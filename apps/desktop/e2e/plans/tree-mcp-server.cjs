@@ -38,6 +38,9 @@ const steps = [
      const seen = (b) => b.getBoundingClientRect().width > 0;
      const save = await __t.waitFor(() => { const c = [...document.querySelectorAll('main button')].find((b) => b.textContent.trim() === 'Connect' && seen(b)); return c && [...c.parentElement.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Save' && !b.disabled); }, 5000);
      if (!save) return 'NO SAVE BUTTON';
+     // another transport is still a server of this folder (the choice used to drop the place: the server showed under MCP servers only)
+     const transport = [...document.querySelectorAll('main select[aria-label="Transport"]')].find(seen); if (!transport) return 'NO TRANSPORT';
+     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(transport, 'streamable-http'); transport.dispatchEvent(new Event('change', { bubbles: true })); await __t.sleep(400);
      save.click();
      await __t.waitFor(async () => ((await placed()).length ? true : null), 5000);
      const s = (await placed())[0]; if (!s) return 'NOT PLACED';

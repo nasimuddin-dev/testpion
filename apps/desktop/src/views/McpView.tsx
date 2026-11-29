@@ -434,7 +434,8 @@ const TRANSPORTS: Array<[McpServerConfig['transport'], string]> = [
 /** Switch transport, keeping the name and folder. */
 function withTransport(s: McpServerConfig, t: McpServerConfig['transport']): McpServerConfig {
   if (t === s.transport) return s;
-  const base = { id: s.id, name: s.name, folder: s.folder };
+  // the place in a collection stays too (New MCP server of a collection or folder): without it the server showed under MCP servers only
+  const base = { id: s.id, name: s.name, folder: s.folder, ...(s.collectionId ? { collectionId: s.collectionId, ...(s.folderId ? { folderId: s.folderId } : {}) } : {}) };
   return t === 'stdio' ? { ...base, transport: 'stdio', command: 'node', args: [] } : t === 'mock' ? { ...base, transport: 'mock', mockFile: 'mocks/server.mcp-mock.yaml' } : { ...base, transport: t, url: 'http://127.0.0.1:3000/mcp', headers: [] };
 }
 

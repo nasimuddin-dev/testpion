@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **New MCP server on a collection folder stays in that folder when you pick another transport.** Choosing Streamable HTTP, SSE or Mock on the new server dropped its place, so it showed under MCP servers only.
+
 ## 0.58.0 — 2026-11-24
 
 ### Windows: User Installer, System Installer and a .zip
