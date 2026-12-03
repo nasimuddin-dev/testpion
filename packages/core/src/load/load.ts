@@ -566,11 +566,15 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
     return ok;
   };
 
+  /** A flow: how many runs each user has started (its `{{$iteration}}`). */
+  const flowRuns: number[] = [];
   /** One iteration of one user; false when it failed (a failed request, step or call). */
   const once = async (jar: CookieJar | undefined, vuIndex: number, row?: number): Promise<boolean> => {
     if (flow) {
       try {
-        const r = await flow.iterate(vuIndex, signal, row === undefined ? undefined : cfg.feed?.rows?.[row]);
+        // the run's own variables: who runs it and which of its runs this is, and the row of the data feed
+        const data = row === undefined ? undefined : cfg.feed?.rows?.[row];
+        const r = await flow.iterate(vuIndex, signal, { ...data, ...(data ? { $row: data, $index: row } : {}), $user: vuIndex + 1, $iteration: (flowRuns[vuIndex] = (flowRuns[vuIndex] ?? 0) + 1) });
         if (signal.aborted) return true;
         for (const s of r.steps) {
           if (s.status === 'skipped') continue;

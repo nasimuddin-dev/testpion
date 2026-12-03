@@ -25,7 +25,10 @@ export interface FlowLoadScenario {
   steps: string[];
   /** The URLs the steps send to, resolved as far as the variables allow (for the safeguards). */
   urls: string[];
-  /** One run of the flow for virtual user `vu`; `row`: a row of the data feed, its fields the run's variables. */
+  /**
+   * One run of the flow for virtual user `vu`. `row`: the run's own variables: `$user` (1, 2, …), `$iteration` (this
+   * user's 1st, 2nd … run) and, with a data feed, the row's fields, `$row` and `$index`.
+   */
   iterate(vu: number, signal: AbortSignal, row?: Record<string, unknown>): Promise<{ ok: boolean; ms: number; steps: FlowLoadStepResult[] }>;
 }
 

@@ -127,6 +127,8 @@ export const DYNAMIC_VARIABLES: Array<{ name: string; description: string }> = O
 export const CONTEXT_VARIABLES: Array<{ name: string; description: string }> = [
   { name: '$environment', description: 'The name of the environment the run uses' },
   { name: '$group', description: 'The group (tenant) of the environment the run uses, or nothing' },
+  { name: '$user', description: 'In a flow under load: the number of the virtual user running it (1, 2, …)' },
+  { name: '$iteration', description: "In a flow under load: which of this user's runs this is (1, 2, …)" },
 ];
 
 /** A fresh value of a dynamic variable, or undefined when the name isn't one. */

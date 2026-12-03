@@ -108,8 +108,16 @@ describe('a data feed under load', () => {
     const got: unknown[] = [];
     const flow: FlowLoadScenario = { steps: ['one'], urls: [], iterate: async (_vu, _signal, row) => (got.push(row), { ok: true, ms: 1, steps: [{ ok: true, ms: 1 }] }) } as unknown as FlowLoadScenario;
     const snap = await runLoadTest({ target: { kind: 'flow', file: 'f.yaml' }, feed: { atEnd: 'stop', rows: rows(4) }, virtualUsers: 2, durationSec: 20 }, { flow });
-    expect(got).toEqual(rows(4));
+    expect(got.map((g) => (g as { user: string }).user)).toEqual(['u0', 'u1', 'u2', 'u3']);
+    expect(got[2]).toMatchObject({ user: 'u2', $row: { user: 'u2' }, $index: 2 });
     expect(snap.stopped).toEqual({ reason: 'data' });
+  });
+
+  it('a flow knows its user and which of its runs this is', async () => {
+    const got: Array<Record<string, unknown>> = [];
+    const flow = { steps: ['one'], urls: [], iterate: async (_vu: number, _signal: AbortSignal, row: Record<string, unknown>) => (got.push(row), { ok: true, ms: 1, steps: [{ name: 'one', status: 'passed', ms: 1 }] }) } as unknown as FlowLoadScenario;
+    await runLoadTest({ target: { kind: 'flow', file: 'f.yaml' }, virtualUsers: 2, durationSec: 20, iterationsPerUser: 3 }, { flow });
+    expect(got.map((g) => `${g.$user}:${g.$iteration}`).sort()).toEqual(['1:1', '1:2', '1:3', '2:1', '2:2', '2:3']);
   });
 
   it('a row that names another host passes the same safeguards; a feed with no rows is refused', async () => {

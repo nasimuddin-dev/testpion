@@ -239,7 +239,7 @@ One thing JMeter does not have and TestPion should keep: one model. A flow alrea
 - [ ] **JM-205 Transactions** (S). A group of steps timed and reported as one row, with or without its pauses; thresholds can name it.
 - [ ] **JM-206 Extractors** (M). Declared extractors beside JSONPath: regular expression, between two boundaries, XPath, CSS selector, JMESPath; from body, headers, cookies, status or URL; match number or all; default value.
 - [ ] **JM-207 Checks to match** (S). JMESPath, XPath, XML Schema and size checks where missing.
-- [ ] **JM-208 User and iteration variables** (S). The user's number, the iteration's number, the scenario's name and the generator's name as variables.
+- [x] **JM-208 User and iteration variables** (S). The user's number, the iteration's number, the scenario's name and the generator's name as variables.
 - [ ] **JM-209 Scripts under load for collections** (M). Run a collection's scripts for each user with a measured cost shown in the results, instead of skipping them.
 - [ ] **JM-210 Browser-like HTTP** (M). Fetch a page's embedded resources with a pool per user, a cache per user (conditional requests), a choice to clear cookies and cache each iteration.
 

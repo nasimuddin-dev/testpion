@@ -138,6 +138,8 @@ The results count every step as a request: **Per step** lists each step's reques
 testpion load --test-file rest/checkout.yaml -w . -e Staging --vus 20 --duration 60 --ramp-up 10 --think 500 --threshold "errors<1%" "p95[Pay]<800"
 ```
 
+Every run of the flow knows who runs it: `{{$user}}` is the number of the virtual user (1, 2, …) and `{{$iteration}}` which of that user's runs this is, so a step can send `user-{{$user}}@example.test` or an order number no other user has. With a [data feed](#data-a-row-for-each-iteration-or-user) the row's fields are variables too, with `{{$row}}` (the whole row) and `{{$index}}`. (A request or a collection is resolved before the test, so it has no user number: give it a data feed with *a row for each user*.)
+
 AI agents use `load_test` with `test_file`. See also [Run a flow at scale](/test-runner/integration-testing#run-a-flow-at-scale).
 
 ## Pass or fail (thresholds)
