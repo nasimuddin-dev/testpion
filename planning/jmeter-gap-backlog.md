@@ -265,7 +265,7 @@ One thing JMeter does not have and TestPion should keep: one model. A flow alrea
 - [x] **JM-504 TCP request** (M). *Built: `type: tcp` (samplers/tcp.ts).* Send bytes or text, read until a mark or a length; TLS optional.
 - [x] **JM-505 Command step** (S). *Built: `type: command` (samplers/command.ts); allowed per program and arguments with `testpion trust command`, no prompt in the app yet.* Run a local command as a step, off by default, allowed per workspace like other code execution.
 - [ ] **JM-506 JMS** (L). Publish and subscribe for the brokers people name; only on demand, since each broker needs its own client.
-- [ ] **JM-507 Source address per user** (S). Bind users to a list of local addresses.
+- [x] **JM-507 Source address per user** (S). *Built: net/source-address.ts, `--source-address`, **Send from**; HTTP and TCP steps (not WebSocket, gRPC or SQL connections).* Bind users to a list of local addresses.
 - [x] **JM-508 Sampler interface** (M). *Built: packages/core/src/runner/samplers.ts; sql, tcp and command are written on it. The older step types were NOT moved onto it (they are dispatched by name in execute.ts): a refactor with no user-visible gain, left for when one of them is next changed.* The contract a new protocol implements to be a step and a load target; the built-in ones move onto it.
 
 ### Phase 6: on demand

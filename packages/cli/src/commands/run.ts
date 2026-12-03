@@ -46,6 +46,7 @@ import {
   relativeInside,
   type LoadTarget,
   removeScratchDir,
+  parseSourceAddresses,
 } from '@testpion/core';
 import { hasTemplate, loadReportHtml, samplesJsonl, samplesJtl } from '@testpion/shared';
 import { EXIT, green, red, yellow, dim, bold, CliError, printJson, respond, collectVar, withWorkspace, cliContext, requireCollection, readResults, printLoad, openWorkspace, WORKSPACE_OPTION } from '../shared.js';
@@ -182,6 +183,7 @@ export function registerRunCommands(program: Command): void {
     .option('--metrics-header <header...>', 'with --metrics-out: a header the store asks for, e.g. "Authorization: Token …" (or set TESTPION_METRICS_AUTH)')
     .option('--server-metrics <url>', 'read a Prometheus endpoint of the system under test while the test runs (node_exporter, windows_exporter, the application\'s /metrics): its CPU and memory on the test\'s time axis')
     .option('--server-metric <metric...>', 'with --server-metrics: the metrics to follow instead: name, name{label="v"}, rate(name), "Title = name"')
+    .option('--source-address <addresses...>', 'addresses of this computer the users send from, in turn (IP aliases or several network cards): the server sees several clients; HTTP requests and tcp steps')
     .option('--fresh-users', 'a flow: every run starts as a new visitor (no cookies, an empty cache of page resources); default: a user keeps both between its runs')
     .option('--scenario-order <order>', 'together (default) or sequence: one scenario after the other, each for its weight\'s share of the time, with all the users')
     .option('--feed <fileOrDataset>', 'a data feed: rows of a file or of a dataset of the workspace (CSV, JSON, JSONL, a spreadsheet, a database); a row for each iteration, its fields as {{variables}} of the requests')
@@ -351,6 +353,7 @@ export function registerRunCommands(program: Command): void {
           virtualUsers: Number(o.vus),
           ...(Number(o.apdex) > 0 ? { apdexMs: Number(o.apdex) } : {}),
           ...(o.freshUsers ? { freshUsers: true } : {}),
+          ...(o.sourceAddress?.length ? { sourceAddresses: parseSourceAddresses(o.sourceAddress) } : {}),
           ...(Number(o.sampleEvery) > 0 ? { sampleLog: { every: Math.floor(Number(o.sampleEvery)) } } : {}),
           durationSec: Number(o.duration),
           rampUpSec: Number(o.rampUp),
@@ -480,6 +483,7 @@ interface SavedLoadTest {
   scenarioWeight?: number | string;
   scenarioOrder?: string;
   freshUsers?: boolean;
+  sourceAddresses?: string;
   metricsOut?: string;
   serverMetrics?: string;
   serverMetricNames?: string;
@@ -542,6 +546,7 @@ async function applySavedLoadTest(o: Record<string, unknown>, cmd: Command, url:
   const setIfUnset = (k: string, v: unknown) => {
     if (v !== undefined && v !== '' && !fromCli(k)) o[k] = String(v);
   };
+  if (!fromCli('sourceAddress') && typeof d.sourceAddresses === 'string' && d.sourceAddresses.trim()) o.sourceAddress = parseSourceAddresses(d.sourceAddresses);
   if (d.kind === 'llm') throw new CliError(`"${item.name}" load-tests an LLM provider, which runs in the app only`, EXIT.CONFIG_ERROR);
   if (d.kind === 'collection') {
     if (!fromCli('collection')) o.collection = d.collectionId;

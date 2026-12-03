@@ -288,6 +288,7 @@ export * from './net/policy.js';
 export * from './net/local-guard.js';
 export * from './net/proxy.js';
 export * from './net/process.js';
+export * from './net/source-address.js';
 export * from './net/certificate-check.js';
 export * from './net/production-guard.js';
 export * from './report/regression.js';

@@ -276,6 +276,16 @@ A step that waits (`dependsOn`) for a step a run leaves out by `share`, `oneOf` 
 
 AI agents use `load_test` with `test_file`. See also [Run a flow at scale](/test-runner/integration-testing#run-a-flow-at-scale).
 
+## Users with addresses of their own
+
+A server, a load balancer or a rate limit that looks at the client address sees one client when every user sends from the same address. Give the test a list of this computer's addresses (IP aliases on a network card, or several cards) and the users send from them in turn: user 1 from the first, user 2 from the second, and round again.
+
+```bash
+testpion load --collection Shop -w . --vus 100 --source-address 10.0.0.21 10.0.0.22 10.0.0.23 10.0.0.24
+```
+
+In the app it is **Send from** on the Load view; from an agent, `plan.sourceAddresses`. An address this computer does not have is refused before anything is sent, with the addresses it has. It applies to HTTP requests (GraphQL included) and TCP steps, in every kind of load test, and each address has connection pools of its own, so the fast sending path is kept. At most 32 addresses.
+
 ## The report
 
 **Report (HTML)** under the results' down arrow, or `--report` in the CLI, writes one page you can mail or attach to a build: no scripts, nothing loaded from the network, light and dark.

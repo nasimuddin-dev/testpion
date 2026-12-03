@@ -130,6 +130,8 @@ const drafts = persisted('load', {
   scenarioOrder: 'together' as 'together' | 'sequence',
   /** A flow: every run starts as a new visitor (no cookies, nothing cached). */
   freshUsers: false,
+  /** Addresses of this computer the users send from, in turn (commas or spaces between them). */
+  sourceAddresses: '',
   grpcTarget: 'localhost:50051',
   grpcMethod: '',
   collectionId: '',
@@ -413,6 +415,7 @@ export function LoadView() {
           virtualUsers: d.vus,
           ...(Number(d.apdex) > 0 ? { apdexMs: Number(d.apdex) } : {}),
           ...(d.kind === 'flow' && d.freshUsers ? { freshUsers: true } : {}),
+          ...(d.sourceAddresses?.trim() ? { sourceAddresses: d.sourceAddresses.split(/[\s,;]+/).filter(Boolean) } : {}),
           ...(Number(d.sampleEvery) > 0 ? { sampleLog: { every: Number(d.sampleEvery) } } : {}),
           durationSec: d.duration,
           rampUpSec: d.rampUp,
@@ -859,6 +862,9 @@ export function LoadView() {
         </Field>
         <Field label="Keep one request in" hint="The sample log: the first 100 failures are always kept with what was sent and what came back (secrets masked). Give a number to keep one request in that many too, the latest 100. Empty: failures only.">
           <Input className="mono" data-testid="load-sample-every" value={d.sampleEvery ?? ''} placeholder="failures only" onChange={(e) => set({ sampleEvery: e.target.value.replace(/[^0-9]/g, '') })} />
+        </Field>
+        <Field label="Send from" hint="Addresses of this computer the users send from, in turn: user 1 from the first, user 2 from the second, and round again, so the server, a load balancer or a rate limit sees several clients. They must be addresses this computer has (IP aliases on a network card, or several cards). HTTP requests and TCP steps. Empty: the usual address.">
+          <Input className="mono" data-testid="load-source-addresses" value={d.sourceAddresses ?? ''} placeholder="the usual address" onChange={(e) => set({ sourceAddresses: e.target.value })} />
         </Field>
         <LoadObserveFields value={d} onChange={set} />
         {rules.length > 0 && <Toggle checked={!!d.abortOnFail} onChange={(abortOnFail) => set({ abortOnFail })} label="Stop the test as soon as a rule is lost" />}

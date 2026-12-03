@@ -6,6 +6,7 @@ import { buildUrl, executeHttp, timingSummary } from '../protocols/http/client.j
 import { fastHttpSender, type FastSender } from '../protocols/http/fast-send.js';
 import { LatencyRecorder, round, type LatencyDump } from '../util/stats.js';
 import { sleep } from '../util/concurrency.js';
+import { checkSourceAddresses, currentSourceAddress, withSourceAddress } from '../net/source-address.js';
 import { estimateCost, type ProviderRegistry } from '../ai/index.js';
 import type { Redactor } from '../util/redact.js';
 import { CookieJar } from '../cookies/cookie-jar.js';
@@ -60,6 +61,8 @@ export interface LoadTestConfig {
   startDelaySec?: number;
   /** A flow: every run starts as a new visitor (no cookies, an empty cache of page resources); default: a user keeps both. */
   freshUsers?: boolean;
+  /** Addresses of this computer the users send from: user 1 from the first, user 2 from the second, and round again (HTTP requests and TCP steps). */
+  sourceAddresses?: string[];
   /** After a failed iteration: go on (default), skip the rest of the sequence, stop this user, or stop the test. */
   onError?: OnError;
   /**
@@ -231,6 +234,7 @@ export function applyLoadPlan<T extends LoadTestConfig>(cfg: T, plan: LoadPlanIn
 }
 
 export function checkLoadSafeguards(cfg: LoadTestConfig, resolvedUrl?: string): void {
+  if (cfg.sourceAddresses?.length) checkSourceAddresses(cfg.sourceAddresses);
   const users = peakUsers(cfg);
   if (cfg.maxVirtualUsers && users > cfg.maxVirtualUsers)
     throw new ApsError('ConfigurationError', `Virtual users (${users}) exceed the configured maximum (${cfg.maxVirtualUsers})`, {
@@ -551,7 +555,13 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
   // Requests whose bytes are the same on every send go the generator's fast way (protocols/http/fast-send.ts); the others,
   // and one that turns out to redirect, go through executeHttp. Their connections are counted as the pool opens them.
   const fastOf = (r: HttpRequestSpec) => fastHttpSender(r, { poolConnections: slots, redactor: deps.redactor }).catch(() => undefined);
-  const fast: Array<FastSender | undefined> = cfg.feed ? [] : cfg.target.kind === 'http' ? [await fastOf(cfg.target.request)] : cfg.target.kind === 'sequence' ? await Promise.all(cfg.target.requests.map((r) => fastOf(r.request))) : [];
+  // users with addresses of their own: a list of senders for each address (its pools), made as that address
+  const sources = cfg.sourceAddresses?.length ? checkSourceAddresses(cfg.sourceAddresses) : undefined;
+  const sourceOf = (user: number) => (sources ? sources[user % sources.length] : undefined);
+  const fastOfAll = async (): Promise<Array<FastSender | undefined>> => (cfg.feed ? [] : cfg.target.kind === 'http' ? [await fastOf(cfg.target.request)] : cfg.target.kind === 'sequence' ? await Promise.all(cfg.target.requests.map((r) => fastOf(r.request))) : []);
+  const fastFrom = new Map<string, Array<FastSender | undefined>>();
+  for (const a of sources ?? []) fastFrom.set(a, await withSourceAddress(a, fastOfAll));
+  const fast: Array<FastSender | undefined> = sources ? [...fastFrom.values()].flat() : cfg.feed ? [] : cfg.target.kind === 'http' ? [await fastOf(cfg.target.request)] : cfg.target.kind === 'sequence' ? await Promise.all(cfg.target.requests.map((r) => fastOf(r.request))) : [];
   const fastOrigins = new Set(fast.flatMap((f) => (f ? [f.origin] : [])));
   let fastRequests = 0;
   /** A data feed: the sender of request `i` for row `row`, made when the row is first used (undefined: the full way). */
@@ -596,7 +606,9 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
       recordHttp(x.response);
       return { status: x.response.status, size: x.response.size, exchange: x };
     }
-    const f = row === undefined ? fast[i] : noFast.has(i) ? undefined : await rowSender(i, row, request);
+    const mine = sources ? fastFrom.get(currentSourceAddress() ?? '') : fast;
+    // (rows with addresses: the full way, whose pools are the address's)
+    const f = row === undefined ? mine?.[i] : noFast.has(i) || sources ? undefined : await rowSender(i, row, request);
     if (f) {
       const r = await f.send(jar);
       if (!r.redirect) {
@@ -605,7 +617,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
         return r;
       }
       // it redirects: this request is sent the full way from now on (which follows the redirect, cookies included)
-      if (row === undefined) fast[i] = undefined;
+      if (row === undefined) mine![i] = undefined;
       else noFast.add(i);
     }
     const { response } = await executeHttp(request, { signal, discardBody: true, redactor: deps.redactor, cookieJar: jar, poolConnections: slots });
@@ -711,7 +723,8 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
   /** A flow: how many runs each user has started (its `{{$iteration}}`). */
   const flowRuns: number[] = [];
   /** One iteration of one user; false when it failed (a failed request, step or call). */
-  const once = async (jar: CookieJar | undefined, vuIndex: number, row?: number): Promise<boolean> => {
+  const once = (jar: CookieJar | undefined, vuIndex: number, row?: number): Promise<boolean> => withSourceAddress(sourceOf(vuIndex), () => onceFrom(jar, vuIndex, row));
+  const onceFrom = async (jar: CookieJar | undefined, vuIndex: number, row?: number): Promise<boolean> => {
     if (flow) {
       try {
         // the run's own variables: who runs it and which of its runs this is, and the row of the data feed

@@ -1,6 +1,7 @@
 import { assertHostPath, assertUrlAllowed, getNetworkPolicy } from '../../net/policy.js';
 import { ENGINE_VERSION } from '../../version.js';
 import { currentNet, ensureProxyApplied } from '../../net/proxy.js';
+import { currentSourceAddress } from '../../net/source-address.js';
 import { createWriteStream, openAsBlob, readFileSync, mkdirSync, type WriteStream } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
@@ -79,7 +80,7 @@ export function widePoolSize(connections: number | undefined): number | undefine
 }
 
 /** Connection pools by TLS / proxy settings: at most this many are kept, the least recently used is closed (a host that serves many users with different client certificates must not collect pools without end). */
-const DISPATCHERS_MAX = 32;
+const DISPATCHERS_MAX = 64;
 const dispatchers = new Map<string, Dispatcher>(); // bounded: DISPATCHERS_MAX, least recently used
 
 // the protocol each connection negotiated (ALPN), by origin: how an HTTP/2 response is recognised
@@ -101,8 +102,10 @@ export function dispatcherFor(spec: HttpRequestSpec, pool?: Record<string, unkno
   if (wide && !pool) pool = { connections: wide, pipelining: 1, keepAliveTimeout: 10_000, shared: wide };
   // (a pool of its own, e.g. one connection for NTLM, is never shared: see executeHttpAttempt)
   const net = currentNet(); // this call's session: its proxy, its trusted certificates, its pools
-  if (!wide && !pool && !s.insecure && !s.proxy && !s.clientCert && !s.http1Only && !s.tlsMinVersion && !s.tlsMaxVersion && !s.ciphers?.trim()) return net.baseDispatcher();
-  const key = JSON.stringify([net.id, wide, net.generation, s.insecure, s.proxy, s.clientCert, !!s.http1Only, s.tlsMinVersion, s.tlsMaxVersion, s.ciphers?.trim()]);
+  // a load test's user with an address of its own (net/source-address.ts): pools of that address
+  const from = currentSourceAddress();
+  if (!from && !wide && !pool && !s.insecure && !s.proxy && !s.clientCert && !s.http1Only && !s.tlsMinVersion && !s.tlsMaxVersion && !s.ciphers?.trim()) return net.baseDispatcher();
+  const key = JSON.stringify([from, net.id, wide, net.generation, s.insecure, s.proxy, s.clientCert, !!s.http1Only, s.tlsMinVersion, s.tlsMaxVersion, s.ciphers?.trim()]);
   let d = pool && !wide ? undefined : dispatchers.get(key);
   if (d) {
     // most recently used last
@@ -122,7 +125,7 @@ export function dispatcherFor(spec: HttpRequestSpec, pool?: Record<string, unkno
       if (s.clientCert.passphrase) connect.passphrase = s.clientCert.passphrase;
     }
     const { shared: _shared, ...poolOptions } = (pool ?? {}) as Record<string, unknown>;
-    d = net.makeDispatcher(connect, s.proxy, { ...(s.http1Only ? { allowH2: false } : {}), ...poolOptions });
+    d = net.makeDispatcher(connect, s.proxy, { ...(s.http1Only ? { allowH2: false } : {}), ...poolOptions, ...(from ? { localAddress: from } : {}) }); // (undici: the pool's address, handed to every connect)
     if (!pool || wide) {
       dispatchers.set(key, d);
       while (dispatchers.size > DISPATCHERS_MAX) {
