@@ -118,7 +118,7 @@ testpion export <collection> --format postman|bruno --extras --out <zip|folder> 
 testpion bundle inspect <file>   Read a bundle without a workspace: what it holds, what it needs, what to review
 testpion export-environment <name>   Export an environment in Postman's format
 testpion mcp-server           Serve a workspace to AI agents over MCP (stdio)
-testpion load <url>           Safeguarded load test (--threshold "p95<500" "errors<1%" to pass/fail; --grpc <method> for a gRPC server; --collection, or --test-file <flow> for a whole flow per virtual user)
+testpion load <url>           Safeguarded load test (--threshold "p95<500" "errors<1%" to pass/fail; --grpc <method> for a gRPC server; --collection, or --test-file <flow> for a whole flow per virtual user; --stages "30s:50, 2m:50" or --shape spike for the plan, --arrivals for iterations per second)
 testpion import <bundle> -w [--preview] [--on-conflict keep-both|replace|skip] [--globals merge|replace|skip] [--into <collection[/folder]>]   Preview or import a TestPion bundle; --globals decides what happens to the workspace variables it carries, --into adds its collection's requests under a collection or folder, --undo <importId> takes an import back
 testpion import <input...> -w [--preview|--apply] [--report file]   Import OpenAPI/Swagger, Postman, Insomnia, Bruno (a collection folder too), Hoppscotch, OpenCollection YAML, WSDL (SOAP), a GraphQL schema, HAR, collections, Arazzo workflows (as flow files), or a copied cURL / fetch / PowerShell request; several files, a folder or a ZIP are previewed first. `import-report [id]` and `import-undo <id…>` read and take back an import
 testpion env list|order|diff -w  List environments; set their order; compare two

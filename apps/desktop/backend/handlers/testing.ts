@@ -19,7 +19,11 @@ import {
   isSuiteFile,
   ciConfig,
   type CiConfigOptions,
-  type LoadTestConfig,
+  loadPlan,
+  previewPlan,
+  classicStages,
+  formatStages,
+  type LoadPlanInput,
   type CheckConfig,
   exportOtlp,
   saveTest,
@@ -282,7 +286,14 @@ export function testingHandlers(be: Backend): Handlers {
       }
     },
 
-    'load.start': (p: { config: LoadTestConfig; environment?: string; collection?: { collectionId: string; selection?: string[]; warmUp?: boolean } }) => be.startLoad(p),
+    'load.start': (p: Parameters<typeof be.startLoad>[0]) => be.startLoad(p),
+    /** What a plan will do before it runs (the Load view's chart): its stages, length, peak and the target over time; an error names the stage that cannot run. */
+    /** A load plan checked and drawn before it runs: the stages (the classic ramps as stages too), their text, and the target over time. */
+    'load.plan': ({ plan, users, durationSec, rampUpSec, rampDownSec }: { plan: LoadPlanInput; users?: number; durationSec?: number; rampUpSec?: number; rampDownSec?: number }) => {
+      const cfg = loadPlan({ ...plan, users, durationSec, rampUpSec, rampDownSec });
+      const stages = cfg.stages ?? classicStages(Math.max(1, users ?? 1), Math.max(1, durationSec ?? 1), rampUpSec, rampDownSec);
+      return { ...cfg, ...previewPlan(stages), text: formatStages(stages) };
+    },
     'load.stop': ({ id }: { id: string }) => be.controllers.get(id)?.abort(),
     /** Finished load tests, newest first (one saved load test's with savedId). */
     'load.history': (q: { savedId?: string; query?: string; limit?: number } = {}) => loadHistory(be.ws, q),

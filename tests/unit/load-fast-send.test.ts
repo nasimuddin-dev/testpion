@@ -122,7 +122,8 @@ describe('a load test over the fast way', () => {
     expect(snap.perRequest![1]!.errors).toBe(0);
   });
 
-  it('budget: the generator spends well under 400 µs of its own time per request (it was 164 µs before the fast way, 48 µs after)', async () => {
+  // CPU time is measured, so a machine busy with the whole suite can still inflate it: tried again before it fails
+  it('budget: the generator spends well under 400 µs of its own time per request (it was 164 µs before the fast way, 48 µs after)', { retry: 3 }, async () => {
     const c0 = process.cpuUsage();
     const snap = await runLoadTest({ target: { kind: 'http', request: { method: 'GET', url: `${base}/ok` } }, virtualUsers: 20, durationSec: 1 }, {});
     const c = process.cpuUsage(c0);

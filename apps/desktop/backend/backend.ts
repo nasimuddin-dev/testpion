@@ -49,7 +49,6 @@ import {
   DEFAULT_BASE_URLS,
   type AppSettings,
   type HttpRequestSpec,
-  type LoadTestConfig,
   type LogRecord,
   type McpServerConfig,
   type RunEvent,
@@ -899,7 +898,7 @@ export class Backend {
     return this.startRun(p.name ?? String(p.template.name ?? 'Evaluation'), tests, { environment: p.environment, concurrency: p.concurrency, retries: p.retries, traceMode: 'all' });
   }
 
-  async startLoad(p: { config: LoadTestConfig; environment?: string; collection?: { collectionId: string; selection?: string[]; warmUp?: boolean }; name?: string; savedId?: string; thresholds?: string[] }) {
+  async startLoad(p: Parameters<typeof startLoadImpl>[1]) {
     return startLoadImpl(this, p);
   }
 

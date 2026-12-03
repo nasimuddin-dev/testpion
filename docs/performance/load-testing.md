@@ -27,9 +27,44 @@ LLM targets also report tokens per second, input and output tokens, estimated co
 testpion load http://127.0.0.1:4010/health --vus 50 --duration 30 --ramp-up 5
 ```
 
+## The plan: shape, model and stop rules
+
+A load test follows a **plan**: how the load changes over the test, what the number means, how users pause, and when the test ends. The plan is drawn under the fields before the test runs, and a mistake in it is said in place.
+
+**Shape.** *Ramp up, hold, ramp down* is the classic three numbers. The other shapes are built from the number and the duration you give:
+
+| Shape | What it does | The question it answers |
+|---|---|---|
+| Ramp | climbs for a fifth of the time, holds, ends | how does it behave at the expected load? |
+| Steps | five equal steps up | where does it start to slow? |
+| Spike | a tenth of the load, a sudden peak, back | does it recover? |
+| Soak | the peak for nearly all the time | leaks and slow decay |
+| Stress | climbs to three times the number | where does it give way? |
+| Stages | any shape, written out | |
+
+**Stages** are `duration:target`, comma separated: `30s:50, 2m:50, 10s:0` ramps to 50 in 30 seconds, holds two minutes and ends in 10 seconds. `!` after a target jumps to it at once instead of ramping (`1m:100!`). Durations take `ms`, `s`, `m` and `h`.
+
+**The number is** virtual users, or iterations started per second:
+
+- *Virtual users* (a closed model): each user sends again when its answer is back. A slow server slows the load down, so the numbers flatter it.
+- *Iterations started per second* (an open model, "arrivals"): iterations start at the asked rate whatever the server does, as real traffic does. **Most users at once** caps how many run at the same time (ten times the rate unless you say); an iteration that finds every user busy is **dropped** and counted, and the results show *Dropped arrivals*: more than none means the server could not keep up with the rate.
+
+**Pauses.** *Think time* is a pause after each request: `500` (fixed), `500±200` or `uniform:300-700` (evenly spread), `gaussian:500/100` (mean / deviation) or `poisson:500` (users that act independently). *Pacing* makes each user start an iteration at most that often, however fast the server answers.
+
+**When it ends, other than by time.** *Iterations per user* stops a user after that many (the test ends when all have); *On an error* goes on, starts the next iteration, stops that user or stops the test; **Stop the test as soon as a rule is lost** ends a test whose pass rule can no longer hold, so a broken build does not load a server for the whole duration. The results say why a test ended before its time.
+
+```bash
+testpion load http://127.0.0.1:4010/health --stages "30s:50, 2m:50, 10s:0"
+testpion load http://127.0.0.1:4010/health --shape spike --vus 200 --duration 120
+testpion load http://127.0.0.1:4010/health --arrivals --stages "1m:100, 5m:100" --max-users 500 --threshold "p95<300" --abort-on-fail
+testpion load http://127.0.0.1:4010/health --vus 10 --iterations 100 --think "500±200" --pacing 1000 --on-error stopUser
+```
+
+`--max-iterations <n>` ends the test after that many in all and `--start-delay <seconds>` waits before the first. AI agents pass the same as `plan` to the `load_test` tool; the app reads a plan with the RPC `load.plan` (the stages, their text and the target over time).
+
 ## Saved load tests
 
-**Save** (next to the title; `Save*` when there are changes) keeps the whole configuration: the target, headers and body, users, duration, ramp-up and ramp-down, rate limit, think time and pass/fail rules. It appears under **Saved** in the sidebar, where you can group load tests in folders and right-click one to **Run** it again. Load tests open in tabs like requests, each with its own unsaved changes: a single click in **Saved** opens a preview tab (its name in italics) that the next click replaces, a double-click keeps it, and the first line of the view says where it is (*Load tests › folder › name*). Saved load tests are kept in the workspace file `library/load-tests.json`. Run one from a terminal or CI by name; options you type there win over the saved ones, and `{{variables}}` resolve from the `-e` environment:
+**Save** (next to the title; `Save*` when there are changes) keeps the whole configuration: the target, headers and body, users, duration, the plan (shape or stages, model, pauses, stop rules), rate limit and pass/fail rules. It appears under **Saved** in the sidebar, where you can group load tests in folders and right-click one to **Run** it again. Load tests open in tabs like requests, each with its own unsaved changes: a single click in **Saved** opens a preview tab (its name in italics) that the next click replaces, a double-click keeps it, and the first line of the view says where it is (*Load tests › folder › name*). Saved load tests are kept in the workspace file `library/load-tests.json`. Run one from a terminal or CI by name; options you type there win over the saved ones, and `{{variables}}` resolve from the `-e` environment:
 
 ```bash
 testpion load --saved "Health smoke" -e Staging --duration 30

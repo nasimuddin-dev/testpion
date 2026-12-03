@@ -12,6 +12,8 @@ import { CookieJar } from '../cookies/cookie-jar.js';
 import { parseGrpcTarget, prepareGrpcCall, type GrpcRequestSpec } from '../protocols/grpc/grpc.js';
 import type { ExecServices } from '../runner/execute.js';
 import { flowLoadFile, flowLoadScenario, type FlowLoadScenario } from './flow-load.js';
+import { loadPlan, loadProfile, thinkSampler, type LoadModel, type LoadPlanInput, type LoadStage, type OnError, type ThinkTime } from './profile.js';
+import { evaluateThresholds } from './thresholds.js';
 
 export type LoadTarget =
   | { kind: 'http'; request: HttpRequestSpec }
@@ -32,6 +34,29 @@ export interface LoadTestConfig {
   /** Global cap on request starts per second (0/undefined = unlimited). */
   requestsPerSecond?: number;
   thinkTimeMs?: number;
+  /**
+   * The shape over time (load/profile.ts): with stages, they decide how many users (or arrivals per second) there are
+   * and how long the test runs; `virtualUsers`, `durationSec` and the ramps then only describe the test.
+   */
+  stages?: LoadStage[];
+  /** How a stage's number is read: active users (default), or iterations started per second whatever the server does. */
+  model?: LoadModel;
+  /** `arrivals`: the most iterations in flight at once; one that finds none free is counted as dropped. Default: 10 x the peak rate, at most maxVirtualUsers. */
+  maxUsers?: number;
+  /** A pause after each iteration, fixed or random (wins over thinkTimeMs). */
+  think?: ThinkTime;
+  /** Each iteration of a user takes at least this long: the user waits out the rest (a steady rhythm whatever the latency). */
+  pacingMs?: number;
+  /** Stop rules: a user stops after this many iterations; the test after this many in all. */
+  iterationsPerUser?: number;
+  maxIterations?: number;
+  /** Nothing is sent for this long first. */
+  startDelaySec?: number;
+  /** After a failed iteration: go on (default), skip the rest of the sequence, stop this user, or stop the test. */
+  onError?: OnError;
+  /** Threshold rules that stop the test as soon as one is lost (checked each second after `abortGraceSec`, default 5). */
+  abortOn?: string[];
+  abortGraceSec?: number;
   /** Safeguards (spec §21): remote hosts and production environments require explicit opt-in. */
   allowRemoteHosts?: boolean;
   allowProduction?: boolean;
@@ -75,6 +100,13 @@ export interface LoadSnapshot {
    * DNS, TCP and TLS, on average `setupMs`) or reused one from the pool.
    */
   http?: { ttfb: LatencyStats; newConnections: number; reused: number; setupMs?: number };
+  /** The model and the plan it ran (for the chart of what was asked beside what happened). */
+  model?: LoadModel;
+  stages?: LoadStage[];
+  /** `arrivals`: iterations that were due but found every user busy (the server could not keep up with the rate). */
+  dropped?: number;
+  /** Why it ended before its time: a lost rule, a failed iteration with onError stopTest, or every iteration done. */
+  stopped?: { reason: 'threshold' | 'error' | 'iterations'; rule?: string };
 }
 
 class TokenBucket {
@@ -108,9 +140,32 @@ export function isLocalHost(host: string): boolean {
   return false;
 }
 
+/** The most virtual users the test can have at once: the plan's peak, or for arrivals the cap on iterations in flight. */
+export function peakUsers(cfg: LoadTestConfig): number {
+  if (!cfg.stages?.length) return cfg.virtualUsers;
+  const peak = Math.max(...cfg.stages.map((s) => s.target));
+  // arrivals: ten users per arrival a second covers answers of up to ten seconds; never more than the configured maximum unless asked
+  return cfg.model === 'arrivals' ? Math.max(1, Math.ceil(cfg.maxUsers ?? Math.min(peak * 10, cfg.maxVirtualUsers ?? Infinity))) : Math.ceil(peak);
+}
+
+/**
+ * A test's settings with a plan read into them (load/profile.ts: stages or a shape, the model, pauses, stop rules). With
+ * stages, `virtualUsers` and `durationSec` become the plan's peak and length, which is what the history and the logs name.
+ */
+export function applyLoadPlan<T extends LoadTestConfig>(cfg: T, plan: LoadPlanInput | undefined): T {
+  if (!plan) return cfg;
+  const out = { ...cfg, ...loadPlan({ ...plan, users: cfg.virtualUsers, durationSec: cfg.durationSec, rampUpSec: cfg.rampUpSec, rampDownSec: cfg.rampDownSec }) };
+  if (out.stages?.length) {
+    out.durationSec = out.stages.reduce((sum, s) => sum + s.durationSec, 0);
+    out.virtualUsers = peakUsers(out);
+  }
+  return out;
+}
+
 export function checkLoadSafeguards(cfg: LoadTestConfig, resolvedUrl?: string): void {
-  if (cfg.maxVirtualUsers && cfg.virtualUsers > cfg.maxVirtualUsers)
-    throw new ApsError('ConfigurationError', `Virtual users (${cfg.virtualUsers}) exceed the configured maximum (${cfg.maxVirtualUsers})`, {
+  const users = peakUsers(cfg);
+  if (cfg.maxVirtualUsers && users > cfg.maxVirtualUsers)
+    throw new ApsError('ConfigurationError', `Virtual users (${users}) exceed the configured maximum (${cfg.maxVirtualUsers})`, {
       suggestions: ['Raise the limit in Settings → Load Testing if this is intentional.'],
     });
   if (cfg.environmentIsProduction && !cfg.allowProduction)
@@ -171,7 +226,10 @@ export async function prepareLoadTest(cfg: LoadTestConfig, deps: Pick<LoadTestDe
     if (!cfg.target.requests.length) throw new ApsError('ConfigurationError', 'The collection has no HTTP or GraphQL requests to load-test');
     for (const r of cfg.target.requests) checkLoadSafeguards(cfg, buildUrl(r.request.url, r.request.params, r.request.pathVariables).toString());
   }
-  if (cfg.virtualUsers < 1 || cfg.durationSec <= 0) throw new ApsError('ConfigurationError', 'virtualUsers and durationSec must be positive');
+  if (cfg.stages?.length) loadProfile(cfg.stages); // a stage that cannot run is refused before anything is sent
+  else if (cfg.virtualUsers < 1 || cfg.durationSec <= 0) throw new ApsError('ConfigurationError', 'virtualUsers and durationSec must be positive');
+  if (cfg.model === 'arrivals' && !cfg.stages?.length) throw new ApsError('ConfigurationError', 'The arrivals model needs stages: how many iterations start each second, and for how long');
+  for (const rule of cfg.abortOn ?? []) evaluateThresholds([rule], EMPTY_SNAPSHOT); // a typo fails before the test runs
   // gRPC: the same host safeguards, then one prepared caller for the whole test
   const grpcCaller = cfg.target.kind === 'grpc' ? await (async (t) => {
     const { address, tls } = parseGrpcTarget(t.request.target, t.request.tls);
@@ -199,6 +257,9 @@ export async function prepareLoadTest(cfg: LoadTestConfig, deps: Pick<LoadTestDe
   return { url, grpcCaller, flow, llm };
 }
 
+const NO_LATENCY: LatencyStats = new LatencyRecorder().stats();
+const EMPTY_SNAPSHOT: LoadSnapshot = { elapsedSec: 0, done: false, activeVUs: 0, requests: 0, errors: 0, connectionFailures: 0, errorRate: 0, throughput: 0, currentRps: 0, bytes: 0, latency: NO_LATENCY, statusCodes: {}, errorKinds: {}, series: [] };
+
 /** Live load-test recorders stay exact for 20,000 samples, then become histograms (a 30-minute run never sorts millions of samples per tick). */
 const LIVE_RECORDER = { exactUpTo: 20_000 };
 
@@ -210,6 +271,8 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
   const onAbort = () => ctrl.abort();
   deps.signal?.addEventListener('abort', onAbort, { once: true });
   const signal = ctrl.signal;
+  /** The most users at once: the size of the connection pools and of the pool of users. */
+  const slots = peakUsers(cfg);
 
   const latency = new LatencyRecorder(LIVE_RECORDER);
   const ttft = new LatencyRecorder(LIVE_RECORDER);
@@ -237,7 +300,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
   let bytes = 0;
   // Requests whose bytes are the same on every send go the generator's fast way (protocols/http/fast-send.ts); the others,
   // and one that turns out to redirect, go through executeHttp. Their connections are counted as the pool opens them.
-  const fastOf = (r: HttpRequestSpec) => fastHttpSender(r, { poolConnections: cfg.virtualUsers, redactor: deps.redactor }).catch(() => undefined);
+  const fastOf = (r: HttpRequestSpec) => fastHttpSender(r, { poolConnections: slots, redactor: deps.redactor }).catch(() => undefined);
   const fast: Array<FastSender | undefined> = cfg.target.kind === 'http' ? [await fastOf(cfg.target.request)] : cfg.target.kind === 'sequence' ? await Promise.all(cfg.target.requests.map((r) => fastOf(r.request))) : [];
   const fastOrigins = new Set(fast.flatMap((f) => (f ? [f.origin] : [])));
   let fastRequests = 0;
@@ -276,7 +339,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
       // it redirects: this request is sent the full way from now on (which follows the redirect, cookies included)
       fast[i] = undefined;
     }
-    const { response } = await executeHttp(request, { signal, discardBody: true, redactor: deps.redactor, cookieJar: jar, poolConnections: cfg.virtualUsers });
+    const { response } = await executeHttp(request, { signal, discardBody: true, redactor: deps.redactor, cookieJar: jar, poolConnections: slots });
     recordHttp(response);
     return response;
   };
@@ -290,11 +353,17 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
   let secErr = 0;
   let secLat = new LatencyRecorder(LIVE_RECORDER);
 
+  const profile = cfg.stages?.length ? loadProfile(cfg.stages) : undefined;
+  const arrivals = !!profile && cfg.model === 'arrivals';
+  const delayMs = Math.max(0, cfg.startDelaySec ?? 0) * 1000;
+  if (delayMs) await sleep(delayMs, signal).catch(() => undefined);
   const start = performance.now();
-  const endAt = start + cfg.durationSec * 1000;
+  const endAt = start + (profile ? profile.totalSec : cfg.durationSec) * 1000;
   const up = (cfg.rampUpSec ?? 0) * 1000;
   const down = (cfg.rampDownSec ?? 0) * 1000;
-  const targetVUs = (now: number) => {
+  /** What the plan asks for now: users, or (arrivals) iterations per second. */
+  const targetNow = (now: number) => {
+    if (profile) return profile.at((now - start) / 1000);
     const t = now - start;
     const remaining = endAt - now;
     let f = 1;
@@ -302,7 +371,13 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
     if (down > 0 && remaining < down) f = Math.min(f, remaining / down);
     return Math.max(1, Math.ceil(cfg.virtualUsers * Math.max(0, f)));
   };
+  const targetVUs = (now: number) => (arrivals ? active : Math.ceil(targetNow(now)));
   let active = 0;
+  let dropped = 0;
+  let started = 0;
+  let stopped: LoadSnapshot['stopped'];
+  const nextThink = thinkSampler(cfg.think ?? (cfg.thinkTimeMs || undefined));
+  const onError = cfg.onError ?? 'continue';
   const bucket = cfg.requestsPerSecond ? new TokenBucket(cfg.requestsPerSecond) : undefined;
 
   const per = cfg.target.kind === 'sequence' ? cfg.target.requests.map((r) => ({ name: r.name, requests: 0, errors: 0, latency: new LatencyRecorder(LIVE_RECORDER) })) : (flow?.steps ?? []).map((name) => ({ name, requests: 0, errors: 0, latency: new LatencyRecorder(LIVE_RECORDER) }));
@@ -312,9 +387,10 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
   let iterFailed = 0;
   const iterLatency = new LatencyRecorder(LIVE_RECORDER);
   /** One request of a sequence: counted like a single-request test, and in its own row. */
-  const step = async (i: number, request: HttpRequestSpec, cookieJar?: CookieJar) => {
+  const step = async (i: number, request: HttpRequestSpec, cookieJar?: CookieJar): Promise<boolean> => {
     const t0 = performance.now();
     const row = per[i]!;
+    let ok = true;
     try {
       const response = await sendHttp(i, request, cookieJar);
       const ms = performance.now() - t0;
@@ -324,12 +400,14 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
       secLat.record(ms);
       row.latency.record(ms);
       if (response.status >= 400) {
+        ok = false;
         errors++;
         secErr++;
         row.errors++;
       }
     } catch (e) {
-      if (signal.aborted) return;
+      if (signal.aborted) return true;
+      ok = false;
       const err = normalizeError(e);
       errors++;
       secErr++;
@@ -344,13 +422,15 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
         row.requests++;
       }
     }
+    return ok;
   };
 
-  const once = async (jar: CookieJar | undefined, vuIndex: number) => {
+  /** One iteration of one user; false when it failed (a failed request, step or call). */
+  const once = async (jar: CookieJar | undefined, vuIndex: number): Promise<boolean> => {
     if (flow) {
       try {
         const r = await flow.iterate(vuIndex, signal);
-        if (signal.aborted) return;
+        if (signal.aborted) return true;
         for (const s of r.steps) {
           if (s.status === 'skipped') continue;
           const row = per[stepRow.get(s.name) ?? -1];
@@ -374,27 +454,34 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
         iterations++;
         iterLatency.record(r.ms);
         if (!r.ok) iterFailed++;
+        return r.ok;
       } catch (e) {
-        if (signal.aborted) return;
+        if (signal.aborted) return true;
         const err = normalizeError(e);
         errors++;
         secErr++;
         iterFailed++;
         errKinds[err.kind] = (errKinds[err.kind] ?? 0) + 1;
+        return false;
       }
-      return;
     }
     if (cfg.target.kind === 'sequence') {
       const reqs = cfg.target.requests;
+      let all = true;
       for (let i = 0; i < reqs.length; i++) {
-        if (signal.aborted || performance.now() >= endAt) return;
+        if (signal.aborted || performance.now() >= endAt) return all;
         if (i > 0 && bucket) await bucket.take(signal).catch(() => undefined);
-        await step(i, reqs[i]!.request, jar);
+        if (!(await step(i, reqs[i]!.request, jar))) {
+          all = false;
+          // the rest of the sequence would run on a broken session
+          if (onError !== 'continue') break;
+        }
       }
       iterations++;
-      return;
+      return all;
     }
     const t0 = performance.now();
+    let ok = true;
     try {
       if (grpcCaller) {
         const r = await grpcCaller.call(signal);
@@ -403,6 +490,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
         secLat.record(ms);
         status[r.codeName] = (status[r.codeName] ?? 0) + 1;
         if (r.code !== 0) {
+          ok = false;
           errors++;
           secErr++;
           if (r.codeName === 'UNAVAILABLE' || r.codeName === 'DEADLINE_EXCEEDED') connFail++;
@@ -415,6 +503,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
         latency.record(ms);
         secLat.record(ms);
         if (response.status >= 400) {
+          ok = false;
           errors++;
           secErr++;
         }
@@ -440,7 +529,8 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
         status['200'] = (status['200'] ?? 0) + 1;
       }
     } catch (e) {
-      if (signal.aborted) return;
+      if (signal.aborted) return true;
+      ok = false;
       const err = normalizeError(e);
       errors++;
       secErr++;
@@ -452,23 +542,88 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
       requests++;
       secReq++;
     }
+    return ok;
+  };
+
+  const stopTest = (why: NonNullable<LoadSnapshot['stopped']>) => {
+    stopped ??= why;
+    ctrl.abort();
+  };
+  /** May another iteration start? (the stop rule on iterations in all) */
+  const mayStart = () => {
+    if (cfg.maxIterations && started >= cfg.maxIterations) return false;
+    started++;
+    return true;
+  };
+  /** After an iteration: what a failure means for the user, then its pause (think time, and the rest of its pacing). */
+  const after = async (ok: boolean, t0: number): Promise<boolean> => {
+    if (!ok && onError === 'stopTest') return stopTest({ reason: 'error' }), false;
+    if (!ok && onError === 'stopUser') return false;
+    const pause = Math.max(nextThink(), cfg.pacingMs ? cfg.pacingMs - (performance.now() - t0) : 0);
+    if (pause > 0) await sleep(pause, signal).catch(() => undefined);
+    return true;
   };
 
   const vu = async (i: number) => {
     // a collection: every virtual user keeps its own cookies, like a real session (log in, then use it)
     const jar = cfg.target.kind === 'sequence' ? new CookieJar() : undefined;
+    let mine = 0;
     while (!signal.aborted && performance.now() < endAt) {
-      if (i >= targetVUs(performance.now())) {
+      if (cfg.iterationsPerUser && mine >= cfg.iterationsPerUser) break;
+      if (i >= targetNow(performance.now())) {
         await sleep(100, signal).catch(() => undefined);
         continue;
       }
       if (bucket) await bucket.take(signal).catch(() => undefined);
-      if (signal.aborted || performance.now() >= endAt) break;
+      if (signal.aborted || performance.now() >= endAt || !mayStart()) break;
+      mine++;
       active++;
-      await once(jar, i);
+      const t0 = performance.now();
+      const ok = await once(jar, i);
       active--;
-      if (cfg.thinkTimeMs) await sleep(cfg.thinkTimeMs, signal).catch(() => undefined);
+      if (!(await after(ok, t0))) break;
     }
+  };
+
+  /**
+   * The open model: iterations start at the plan's rate whatever the server does. Each takes a free user (its cookies
+   * stay with it); when every user is busy the iteration is dropped and counted, so a server that cannot keep up
+   * shows as dropped arrivals instead of as a quietly lower load.
+   */
+  const arrive = async () => {
+    const jars = cfg.target.kind === 'sequence' ? Array.from({ length: slots }, () => new CookieJar()) : undefined;
+    const free = Array.from({ length: slots }, (_, i) => slots - 1 - i);
+    const inFlight = new Set<Promise<void>>();
+    let due = 0;
+    let last = performance.now();
+    while (!signal.aborted && last < endAt) {
+      await sleep(1, signal).catch(() => undefined);
+      const now = Math.min(performance.now(), endAt);
+      // the rate at the middle of the interval: exact for a straight ramp
+      due += (targetNow((last + now) / 2) * (now - last)) / 1000;
+      last = now;
+      while (due >= 1 && !signal.aborted) {
+        due--;
+        if (!mayStart()) return void (await Promise.allSettled(inFlight));
+        const i = free.pop();
+        if (i === undefined) {
+          dropped++;
+          continue;
+        }
+        active++;
+        const p: Promise<void> = once(jars?.[i], i)
+          .then((ok) => {
+            if (!ok && onError === 'stopTest') stopTest({ reason: 'error' });
+          })
+          .finally(() => {
+            active--;
+            free.push(i);
+            inFlight.delete(p);
+          });
+        inFlight.add(p);
+      }
+    }
+    await Promise.allSettled(inFlight);
   };
 
   const snapshot = (done: boolean): LoadSnapshot => {
@@ -477,6 +632,9 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
       elapsedSec: round(elapsed, 1),
       done,
       activeVUs: done ? 0 : targetVUs(performance.now()),
+      ...(profile ? { model: cfg.model ?? 'users', stages: profile.stages } : {}),
+      ...(arrivals ? { dropped } : {}),
+      ...(stopped ? { stopped } : {}),
       requests,
       errors,
       connectionFailures: connFail,
@@ -512,11 +670,20 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
     secReq = 0;
     secErr = 0;
     secLat = new LatencyRecorder(LIVE_RECORDER);
-    deps.onSnapshot?.(snapshot(false));
+    const live = snapshot(false);
+    deps.onSnapshot?.(live);
+    // a rule that is already lost ends the test: no point in loading a server that has failed the test
+    if (cfg.abortOn?.length && live.elapsedSec >= (cfg.abortGraceSec ?? 5) && live.requests) {
+      const lost = evaluateThresholds(cfg.abortOn, live).find((t) => !t.passed);
+      if (lost) stopTest({ reason: 'threshold', rule: lost.expr });
+    }
   }, 1000);
 
   try {
-    await Promise.all(Array.from({ length: cfg.virtualUsers }, (_, i) => vu(i)));
+    if (arrivals) await arrive();
+    else await Promise.all(Array.from({ length: slots }, (_, i) => vu(i)));
+    // every iteration the stop rules allow is done, before the plan's time was up
+    if (!signal.aborted && performance.now() < endAt - 50) stopped ??= { reason: 'iterations' };
   } finally {
     clearInterval(ticker);
     if (fastOrigins.size) {
@@ -526,7 +693,6 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
     deps.signal?.removeEventListener('abort', onAbort);
     grpcCaller?.close();
   }
-  void active;
   const final = snapshot(true);
   deps.onSnapshot?.(final);
   return final;

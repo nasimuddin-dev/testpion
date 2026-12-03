@@ -1,9 +1,9 @@
 /** Starting a load test (startLoad): resolves the target, checks the safeguards and runs it in the background. The Backend method is a one-line delegate. */
-import { ApsError, reflectServer, parseGrpcTarget, normalizeError, runLoadTest, buildUrl, evaluateThresholds, recordLoadRun, loadRunRecord, type LoadRunRecord, collectionLoadTarget, shortId, type LoadTestConfig } from '@testpion/core';
+import { ApsError, reflectServer, parseGrpcTarget, normalizeError, runLoadTest, buildUrl, evaluateThresholds, recordLoadRun, loadRunRecord, type LoadRunRecord, collectionLoadTarget, shortId, applyLoadPlan, type LoadPlanInput, type LoadTestConfig } from '@testpion/core';
 import type { Backend } from './backend.js';
 import { linkedController } from './request-context.js';
 
-export async function startLoad(be: Backend, p: { config: LoadTestConfig; environment?: string; collection?: { collectionId: string; selection?: string[]; warmUp?: boolean }; name?: string; savedId?: string; thresholds?: string[] }) {
+export async function startLoad(be: Backend, p: { config: LoadTestConfig; environment?: string; collection?: { collectionId: string; selection?: string[]; warmUp?: boolean }; name?: string; savedId?: string; thresholds?: string[]; plan?: LoadPlanInput }) {
   const id = shortId('load-');
   const ctrl = linkedController();
   be.controllers.set(id, ctrl);
@@ -36,13 +36,21 @@ export async function startLoad(be: Backend, p: { config: LoadTestConfig; enviro
       throw e;
     }
   }
-  const cfg: LoadTestConfig = {
+  let cfg: LoadTestConfig = {
     ...p.config,
     target: p.collection ? target : ctx.vars.resolveDeep(target),
     environmentIsProduction: ctx.environment?.isProduction, allowProduction: ctx.services.production?.allowed, // the guard's consent (production-guard.ts), never the caller's config
     allowRemoteHosts: p.config.allowRemoteHosts || be.settings.loadTesting.allowRemoteHosts,
     maxVirtualUsers: be.settings.loadTesting.maxVirtualUsers,
   };
+  // the plan as the Load view gives it (stages as text, the model, pauses, stop rules; "stop when a rule is lost" uses the test's rules)
+  try {
+    cfg = applyLoadPlan(cfg, p.plan);
+  } catch (e) {
+    be.controllers.delete(id);
+    void ctx.dispose();
+    throw e;
+  }
   // every check (each host's safeguards, the target ready) before Start answers: a refused test is an error here
   const { prepareLoadTest } = await import('@testpion/core');
   const loadDeps = { providers: ctx.services.providers, services: ctx.services, testsDir: be.ws.path('tests') };

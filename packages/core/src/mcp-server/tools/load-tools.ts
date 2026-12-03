@@ -2,7 +2,8 @@ import { withEngine, folderSelection } from './server-kit.js';
 import { ApsError } from '../../errors.js';
 import { collectionLoadTarget } from '../../load/collection-load.js';
 import { loadHistory, loadRunRecord, recordLoadRun } from '../../load/history.js';
-import { runLoadTest, type LoadTarget } from '../../load/load.js';
+import { applyLoadPlan, runLoadTest, type LoadTarget } from '../../load/load.js';
+import type { LoadPlanInput } from '../../load/profile.js';
 import { evaluateThresholds, parseThreshold } from '../../load/thresholds.js';
 import { parseGrpcTarget } from '../../protocols/grpc/grpc.js';
 import { reflectServer } from '../../protocols/grpc/reflection.js';
@@ -26,7 +27,7 @@ export function loadTools(d: ModuleToolDeps): Tool[] {
       name: 'load_test',
       write: true,
       description:
-        'Load-test a local API (localhost / private network only; remote hosts are never allowed from here): a URL, a collection (every virtual user sends its requests in order, with per-user cookies) or a flow file (`test_file`: every virtual user runs the whole flow again and again; per-step numbers and `iteration`: runs of the flow, failed, p50 / p95). At most 50 virtual users and 60 seconds. `warmUp` runs the collection once with scripts first (e.g. to log in). Returns throughput, latency percentiles, error rate, status codes and, for collections, per-request numbers.',
+        'Load-test a local API (localhost / private network only): a URL, a collection (every virtual user sends its requests in order, with per-user cookies) or a flow file (`test_file`; per-step numbers and `iteration`: runs of the flow, failed, p50 / p95). Returns throughput, latency percentiles, error rate, status codes and per-request numbers.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -37,9 +38,10 @@ export function loadTools(d: ModuleToolDeps): Tool[] {
           environment: str('Environment name'),
           virtualUsers: { type: 'number', description: 'Virtual users, 1–50 (default 5)' },
           durationSec: { type: 'number', description: 'Seconds, 1–60 (default 10)' },
-          warmUp: { type: 'boolean', description: 'With collection: run it once with scripts first' },
-          thresholds: { type: 'array', items: { type: 'string' }, description: 'Pass/fail rules, e.g. ["p95<500", "errors<1%", "rps>=20", "p99[Get pet]<800"]; the result says which passed' },
-          grpc: { type: 'object', description: 'Instead of url/collection: a gRPC method, { target: "localhost:50051", method: "pkg.Service/Method", message: {…} } (the server is asked through reflection)', properties: { target: { type: 'string' }, method: { type: 'string' }, message: { type: 'object' } }, required: ['target', 'method'] },
+          warmUp: { type: 'boolean', description: 'With collection: run it once with scripts first (e.g. to log in)' },
+          plan: { type: 'object', description: 'Shape: { stages: "10s:20, 30s:20, 5s:0" (duration:target, "!" = step; max 60 s), model: "arrivals" (targets = iterations/s), maxUsers, think: "500±200", pacingMs, iterationsPerUser, maxIterations, onError, abortOnFail }' },
+          thresholds: { type: 'array', items: { type: 'string' }, description: 'Pass/fail rules, e.g. ["p95<500", "errors<1%", "p99[Get pet]<800"]; says which passed' },
+          grpc: { type: 'object', description: 'Or a gRPC method (through reflection): { target: "localhost:50051", method: "pkg.Service/Method", message: {…} }', properties: { target: { type: 'string' }, method: { type: 'string' }, message: { type: 'object' } }, required: ['target', 'method'] },
         },
       },
       run: async (a) => {
@@ -66,8 +68,11 @@ export function loadTools(d: ModuleToolDeps): Tool[] {
           } else if (a.test_file) target = { kind: 'flow', file: String(a.test_file).replace(/^tests[\\/]/, '') };
           else target = { kind: 'http', request: { method: 'GET', url: ctx.vars.resolve(String(a.url)) } };
           const startedAt = new Date().toISOString();
+          const { abortOnFail, ...plan } = (a.plan ?? {}) as LoadPlanInput & { abortOnFail?: boolean };
+          const cfg = applyLoadPlan({ target, virtualUsers: vus, durationSec: duration, allowRemoteHosts: false, environmentIsProduction: !!ctx.environment?.isProduction, maxVirtualUsers: 50 }, a.plan ? { ...plan, abortOn: abortOnFail ? thresholds : undefined } : undefined);
+          if (cfg.durationSec > 60) throw new ApsError('ValidationError', `The stages run for ${cfg.durationSec} s: a load test from here lasts at most 60 s`);
           const s = await runLoadTest(
-            { target, virtualUsers: vus, durationSec: duration, allowRemoteHosts: false, environmentIsProduction: !!ctx.environment?.isProduction, maxVirtualUsers: 50 },
+            cfg,
             { redactor: ctx.redactor, services: ctx.services, testsDir: store.path('tests') },
           );
           const { series: _series, ...summary } = s;
@@ -77,7 +82,7 @@ export function loadTools(d: ModuleToolDeps): Tool[] {
             const targetText = c ? `collection ${c.name}${a.folder ? ` / ${String(a.folder)}` : ''}` : g ? `gRPC ${String(g.target)} ${String(g.method)}` : a.test_file ? `test file ${target.kind === 'flow' ? target.file : ''}` : `GET ${redactor.redactUrl(String(a.url))}`;
             recordLoadRun(
               store,
-              loadRunRecord(s, { id: shortId('load-'), startedAt, name: targetText, target: targetText, environment, virtualUsers: vus, durationSec: duration, thresholds: checked?.map((t) => ({ expr: t.expr, passed: t.passed, actual: t.actual })) }),
+              loadRunRecord(s, { id: shortId('load-'), startedAt, name: targetText, target: targetText, environment, virtualUsers: cfg.virtualUsers, durationSec: cfg.durationSec, thresholds: checked?.map((t) => ({ expr: t.expr, passed: t.passed, actual: t.actual })) }),
             );
           }
           return { ...prep, environment: environment ?? null, ...summary, ...(checked ? { thresholds: checked, passed: checked.every((t) => t.passed) } : {}) };

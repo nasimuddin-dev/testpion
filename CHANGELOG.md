@@ -4,6 +4,7 @@
 
 ### Load testing
 
+- **A load test follows a plan.** Pick a shape (ramp, steps, spike, soak, stress) or write the stages out (`30s:50, 2m:50, 10s:0`); the plan is drawn before the test runs. The number can be virtual users or **iterations started per second** (an open model: a slow server cannot slow the load down; iterations that find every user busy are counted as dropped). Think time can be random (`500±200`, `gaussian:500/100`, `poisson:500`), with pacing, iterations per user, what to do on an error, and **stop as soon as a pass rule is lost**. In the Load view, `testpion load` (`--stages`, `--shape`, `--arrivals`, `--max-users`, `--pacing`, `--iterations`, `--max-iterations`, `--start-delay`, `--on-error`, `--abort-on-fail`) and the `load_test` tool (`plan`).
 - **Load tests send about three times as many requests per second from the same machine.** A request whose bytes are the same on every send is prepared once and handed straight to the connection pool; its answer is counted without being decoded. Measured on a laptop: 7,500 → 22,500 requests per second at 100 virtual users, on one thread. `npm run bench:load` measures your machine.
 
 ## 0.58.1 — 2026-11-29

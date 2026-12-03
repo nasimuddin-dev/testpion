@@ -94,6 +94,66 @@ function Series({ series, spec, hover, setHover }: { series: LoadPoint[]; spec: 
   );
 }
 
+/** The shape of a load plan before it runs: the target (users, or iterations a second) over the test's time. */
+export function LoadShape({ series, totalSec, peak, unit }: { series: Array<{ t: number; target: number }>; totalSec: number; peak: number; unit: string }) {
+  const [ref, width] = useWidth<HTMLDivElement>();
+  const [hover, setHover] = useState<number>();
+  const h = 84;
+  const max = niceMax(Math.max(1, peak));
+  const innerW = Math.max(0, width - PAD.l - PAD.r);
+  const x = (t: number) => PAD.l + (totalSec ? (t / totalSec) * innerW : 0);
+  const y = (v: number) => PAD.t + (1 - v / max) * (h - PAD.t - PAD.b);
+  const line = series.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p.target).toFixed(1)}`).join(' ');
+  const at = hover !== undefined ? series[hover] : undefined;
+  const time = (sec: number) => (sec >= 120 ? `${Math.round(sec / 6) / 10} min` : `${Math.round(sec * 10) / 10}s`);
+  return (
+    <div
+      ref={ref}
+      className="relative"
+      data-testid="load-shape"
+      onMouseLeave={() => setHover(undefined)}
+      onMouseMove={(e) => {
+        if (series.length < 2 || !innerW) return;
+        const px = e.clientX - e.currentTarget.getBoundingClientRect().left - PAD.l;
+        setHover(Math.max(0, Math.min(series.length - 1, Math.round((px / innerW) * (series.length - 1)))));
+      }}
+    >
+      <svg width={width} height={h} role="img" aria-label={`The plan: up to ${peak} ${unit} over ${time(totalSec)}`}>
+        {[0, max].map((t) => (
+          <g key={t}>
+            <line x1={PAD.l} x2={width - PAD.r} y1={y(t)} y2={y(t)} stroke="var(--line)" strokeWidth={1} />
+            <text x={PAD.l - 6} y={y(t) + 3} textAnchor="end" fontSize={10} fill="var(--muted)">
+              {t}
+            </text>
+          </g>
+        ))}
+        {series.length > 1 && <path d={`${line} L${x(totalSec).toFixed(1)},${y(0)} L${x(0).toFixed(1)},${y(0)} Z`} fill="var(--accent)" opacity={0.12} />}
+        {series.length > 1 && <path d={line} fill="none" stroke="var(--accent)" strokeWidth={2} strokeLinejoin="round" />}
+        {at && (
+          <>
+            <line x1={x(at.t)} x2={x(at.t)} y1={PAD.t} y2={h - PAD.b} stroke="var(--muted)" strokeWidth={1} />
+            <circle cx={x(at.t)} cy={y(at.target)} r={4} fill="var(--accent)" stroke="var(--bg)" strokeWidth={2} />
+          </>
+        )}
+        <text x={PAD.l} y={h - 4} fontSize={10} fill="var(--muted)">
+          0s
+        </text>
+        <text x={width - PAD.r} y={h - 4} fontSize={10} fill="var(--muted)" textAnchor="end">
+          {time(totalSec)}
+        </text>
+      </svg>
+      {at && (
+        <ChartTip x={x(at.t)} width={width}>
+          <div className="font-medium text-fg">At {time(at.t)}</div>
+          <div className="text-muted">
+            <span className="text-fg tabular-nums">{Math.round(at.target * 10) / 10}</span> {unit}
+          </div>
+        </ChartTip>
+      )}
+    </div>
+  );
+}
+
 /** Throughput, p95 latency, errors and virtual users over time, with one crosshair across all four. */
 export function LoadTimeline({ series }: { series: LoadPoint[] }) {
   // the crosshair follows the mouse on every chart; the tooltip shows on the chart under it

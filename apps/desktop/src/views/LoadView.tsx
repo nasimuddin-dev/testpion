@@ -19,7 +19,7 @@ import { useLibrary } from '../lib/library';
 import { useIntent } from '../hooks';
 import { Badge, Button, Callout, cx, Empty, Field, Input, Metric, MetricGrid, PageHeader, Select, Split, Tabs, Toggle, Textarea, NamedOptions } from '../components/ui';
 import { ErrorPanel } from '../components/Results';
-import { LoadTimeline, StatusCodes } from '../components/LoadCharts';
+import { LoadShape, LoadTimeline, StatusCodes } from '../components/LoadCharts';
 import { LoadHistory } from '../components/LoadHistory';
 import type { NormalizedError } from '../api';
 import { useCollectionTree } from '../lib/collections-store';
@@ -44,6 +44,11 @@ interface Snapshot {
   errorKinds: Record<string, number>;
   ai?: { inputTokens: number; outputTokens: number; totalTokens: number; tokensPerSec: number; costUsd?: number; ttft: LatencyStats; interTokenMsAvg?: number; generation: LatencyStats };
   series: Array<{ t: number; rps: number; p95: number; errors: number; vus: number }>;
+  /** `arrivals`: iterations that found every user busy. */
+  model?: 'users' | 'arrivals';
+  dropped?: number;
+  /** Why it ended before its time. */
+  stopped?: { reason: 'threshold' | 'error' | 'iterations'; rule?: string };
   perRequest?: Array<{ name: string; requests: number; errors: number; latency: LatencyStats }>;
   iterations?: number;
   /** A flow target: its runs (how many, failed, how long a run took). */
@@ -119,9 +124,30 @@ const drafts = persisted('load', {
   rampUp: 3,
   rampDown: 2,
   rps: '' as string | number,
-  think: 0,
+  think: 0 as string | number,
+  /** The plan (the same names as a saved load test read by `testpion load --saved`): classic, a preset, or stages written out. */
+  shape: 'classic',
+  stages: '',
+  loadModel: 'users' as 'users' | 'arrivals',
+  maxUsers: '' as string | number,
+  pacing: '' as string | number,
+  iterations: '' as string | number,
+  onError: 'continue',
+  abortOnFail: false,
   allowRemote: false,
 });
+
+const SHAPES: Array<{ id: string; label: string; hint: string }> = [
+  { id: 'classic', label: 'Ramp up, hold, ramp down', hint: 'The ramps you give below.' },
+  { id: 'ramp', label: 'Ramp', hint: 'Climbs for a fifth of the time, holds, then ends.' },
+  { id: 'steps', label: 'Steps', hint: 'Five equal steps up: where does it start to slow?' },
+  { id: 'spike', label: 'Spike', hint: 'A tenth of the load, a sudden peak, then back: does it recover?' },
+  { id: 'soak', label: 'Soak', hint: 'The peak held for nearly all the time: leaks and slow decay.' },
+  { id: 'stress', label: 'Stress', hint: 'Climbs to three times the number: where does it give way?' },
+  { id: 'stages', label: 'Stages (written out)', hint: 'Any shape, stage by stage.' },
+];
+const ON_ERROR: Array<[string, string]> = [['continue', 'Go on'], ['nextIteration', 'Start the next iteration'], ['stopUser', 'Stop that user'], ['stopTest', 'Stop the test']];
+interface PlanPreview { series: Array<{ t: number; target: number }>; totalSec: number; peak: number; text: string }
 
 export function LoadView() {
   // WF-19: open load tests are tabs (each its own draft; a single click in the list opens a preview tab)
@@ -151,6 +177,39 @@ export function LoadView() {
   const rules = (d.thresholds ?? '').split(/[,\n]/).map((r: string) => r.trim()).filter(Boolean);
   const rulesRef = useRef<string[]>([]);
   rulesRef.current = rules;
+  // the plan: what the backend reads (stages, model, pauses, stop rules), checked and drawn as it is edited
+  const custom = d.shape === 'stages';
+  const arrivals = d.loadModel === 'arrivals';
+  const rulesKey = rules.join(',');
+  const plan = useMemo(
+    () => ({
+      stages: custom ? d.stages : undefined,
+      shape: custom ? undefined : d.shape,
+      model: d.loadModel,
+      maxUsers: arrivals ? d.maxUsers || undefined : undefined,
+      think: d.think || undefined,
+      pacingMs: d.pacing || undefined,
+      iterationsPerUser: d.iterations || undefined,
+      onError: d.onError,
+      abortOn: d.abortOnFail && rulesKey ? rulesKey.split(',') : undefined,
+    }),
+    [custom, arrivals, d.stages, d.shape, d.loadModel, d.maxUsers, d.think, d.pacing, d.iterations, d.onError, d.abortOnFail, rulesKey],
+  );
+  const [preview, setPreview] = useState<PlanPreview>();
+  const [planError, setPlanError] = useState<string>();
+  useEffect(() => {
+    let live = true;
+    const t = setTimeout(() => {
+      call<PlanPreview>('load.plan', { plan, users: d.vus, durationSec: d.duration, rampUpSec: d.rampUp, rampDownSec: d.rampDown }).then(
+        (p) => live && (setPreview(p), setPlanError(undefined)),
+        (e) => live && setPlanError(asError(e).message),
+      );
+    }, 150);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [plan, d.vus, d.duration, d.rampUp, d.rampDown]);
   // the environment it runs against: the shared picker (WF-05), the active one until another is picked
   const activeEnv = useApp((s) => s.environment);
   const [environment, setEnvironment] = useState(activeEnv ?? '');
@@ -277,9 +336,9 @@ export function LoadView() {
           rampUpSec: d.rampUp,
           rampDownSec: d.rampDown,
           requestsPerSecond: d.rps ? Number(d.rps) : undefined,
-          thinkTimeMs: d.think || undefined,
           allowRemoteHosts: d.allowRemote,
         },
+        plan,
       });
       setId(r.id);
       setRanIn({ name: env });
@@ -310,7 +369,7 @@ export function LoadView() {
       name: outputFileName({ name: `load-${title}`, status: verdict, ext: '' }),
       environment: ranIn?.name,
       formats: [
-        { format: 'json', build: () => jsonPretty({ name: title, environment: ranIn?.name, target: d.kind, config: { virtualUsers: d.vus, durationSec: d.duration, rampUpSec: d.rampUp, rampDownSec: d.rampDown }, thresholds: checked, results: s }) },
+        { format: 'json', build: () => jsonPretty({ name: title, environment: ranIn?.name, target: d.kind, config: { virtualUsers: d.vus, durationSec: d.duration, rampUpSec: d.rampUp, rampDownSec: d.rampDown, plan: preview?.text, model: d.loadModel }, thresholds: checked, results: s }) },
         ...(s?.perRequest?.length ? [{ key: 'csv', format: 'csv' as const, label: s.iteration ? 'Per step (CSV)' : 'Per request (CSV)', build: () => { const t = tables().perRequest!; return toCsv([t.columns, ...t.rows]); } }] : []),
         { key: 'csv-codes', format: 'csv', label: 'Status codes (CSV)', build: () => { const t = tables().codes; return toCsv([t.columns, ...t.rows]); } },
         { key: 'csv-series', format: 'csv', label: 'Per second (CSV)', build: () => { const t = tables().series; return toCsv([t.columns, ...t.rows]); } },
@@ -330,7 +389,7 @@ export function LoadView() {
       ],
       empty: s ? (s.done ? undefined : 'The load test is still running') : 'Start a load test first',
     };
-  }, [s, checked, current?.name, ranIn?.name, d.kind, d.vus, d.duration, d.rampUp, d.rampDown]);
+  }, [s, checked, current?.name, ranIn?.name, d.kind, d.vus, d.duration, d.rampUp, d.rampDown, d.loadModel, preview?.text]);
   return (
     <Split id="load-sidebar" sidebar initial={18} min={12}>
       <SidebarShell
@@ -517,24 +576,93 @@ export function LoadView() {
             <p className="text-xs text-warn">LLM load tests consume real tokens and may incur provider costs.</p>
           </>
         )}
+        <div className="grid grid-cols-2 gap-2" data-testid="load-plan">
+          <Field label="Shape" hint={SHAPES.find((x) => x.id === d.shape)?.hint}>
+            <Select aria-label="Shape" value={d.shape} onChange={(e) => set({ shape: e.target.value })}>
+              {SHAPES.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="The number is" hint={arrivals ? 'Open model: a slow server cannot slow the load down.' : 'Closed model: a user sends again when its answer is back.'}>
+            <Select aria-label="The number is" value={d.loadModel} onChange={(e) => set({ loadModel: e.target.value as 'users' | 'arrivals' })}>
+              <option value="users">Virtual users</option>
+              <option value="arrivals">Iterations started per second</option>
+            </Select>
+          </Field>
+        </div>
+        {custom && (
+          <Field label="Stages" hint="duration:target, … 30s:50, 2m:50, 10s:0 ramps to 50 in 30 s, holds two minutes, ends in 10 s. 1m:100! jumps to 100.">
+            <Input className="mono" aria-label="Stages" value={d.stages} placeholder="30s:50, 2m:50, 10s:0" onChange={(e) => set({ stages: e.target.value })} />
+          </Field>
+        )}
+        {planError ? (
+          <Callout tone="bad" block className="rounded-md p-2 text-xs" data-testid="load-plan-error">
+            {planError}
+          </Callout>
+        ) : (
+          preview && (
+            <div className="rounded-md border border-line p-2">
+              <div className="flex items-center justify-between text-xs text-muted">
+                <span>
+                  The plan: up to <b className="text-fg tabular-nums">{preview.peak}</b> {arrivals ? 'iterations a second' : plural(preview.peak, 'user').replace(/^\d+ /, '')} over <b className="text-fg tabular-nums">{preview.totalSec}s</b>
+                </span>
+                <span className="mono truncate ml-2" title={preview.text}>
+                  {preview.text}
+                </span>
+              </div>
+              <LoadShape series={preview.series} totalSec={preview.totalSec} peak={preview.peak} unit={arrivals ? 'iterations a second' : 'users'} />
+            </div>
+          )
+        )}
         <div className="grid grid-cols-3 gap-2">
-          <Field label="Virtual users">
-            <Input type="number" min={1} value={d.vus} onChange={(e) => set({ vus: Math.max(1, Number(e.target.value)) })} />
-          </Field>
-          <Field label="Duration (s)">
-            <Input type="number" min={1} value={d.duration} onChange={(e) => set({ duration: Math.max(1, Number(e.target.value)) })} />
-          </Field>
+          {!custom && (
+            <>
+              <Field label={arrivals ? 'Iterations per second' : 'Virtual users'}>
+                <Input type="number" min={1} value={d.vus} onChange={(e) => set({ vus: Math.max(1, Number(e.target.value)) })} />
+              </Field>
+              <Field label="Duration (s)">
+                <Input type="number" min={1} value={d.duration} onChange={(e) => set({ duration: Math.max(1, Number(e.target.value)) })} />
+              </Field>
+            </>
+          )}
+          {d.shape === 'classic' && (
+            <>
+              <Field label="Ramp-up (s)">
+                <Input type="number" min={0} value={d.rampUp} onChange={(e) => set({ rampUp: Number(e.target.value) })} />
+              </Field>
+              <Field label="Ramp-down (s)">
+                <Input type="number" min={0} value={d.rampDown} onChange={(e) => set({ rampDown: Number(e.target.value) })} />
+              </Field>
+            </>
+          )}
+          {arrivals && (
+            <Field label="Most users at once">
+              <Input title="An iteration that finds every user busy is counted as dropped" type="number" min={1} value={d.maxUsers} placeholder="10 × the rate" onChange={(e) => set({ maxUsers: e.target.value })} />
+            </Field>
+          )}
           <Field label="Max req/sec">
             <Input type="number" value={d.rps} placeholder="unlimited" onChange={(e) => set({ rps: e.target.value })} />
           </Field>
-          <Field label="Ramp-up (s)">
-            <Input type="number" min={0} value={d.rampUp} onChange={(e) => set({ rampUp: Number(e.target.value) })} />
-          </Field>
-          <Field label="Ramp-down (s)">
-            <Input type="number" min={0} value={d.rampDown} onChange={(e) => set({ rampDown: Number(e.target.value) })} />
-          </Field>
           <Field label="Think time (ms)">
-            <Input type="number" min={0} value={d.think} onChange={(e) => set({ think: Number(e.target.value) })} />
+            <Input className="mono" aria-label="Think time (ms)" title="A pause after each request: 500 (fixed), 500±200, uniform:300-700, gaussian:500/100 or poisson:500" value={d.think || ''} placeholder="none, 500±200" onChange={(e) => set({ think: e.target.value })} />
+          </Field>
+          <Field label="Pacing (ms)">
+            <Input title="Each user starts an iteration at most this often" type="number" min={0} value={d.pacing} placeholder="none" onChange={(e) => set({ pacing: e.target.value })} />
+          </Field>
+          <Field label="Iterations per user">
+            <Input title="A user stops after this many; the test ends when all have" type="number" min={1} value={d.iterations} placeholder="no limit" onChange={(e) => set({ iterations: e.target.value })} />
+          </Field>
+          <Field label="On an error">
+            <Select aria-label="On an error" value={d.onError} onChange={(e) => set({ onError: e.target.value })}>
+              {ON_ERROR.map(([v, label]) => (
+                <option key={v} value={v}>
+                  {label}
+                </option>
+              ))}
+            </Select>
           </Field>
         </div>
         <Field label="Environment">
@@ -543,6 +671,7 @@ export function LoadView() {
         <Field label="Pass if" hint="Rules checked at the end, comma separated: p95<500, errors<1%, rps>=50, p99[Get pet]<800 (the same as testpion load --threshold)">
           <Input className="mono" value={d.thresholds ?? ''} placeholder="p95<500, errors<1%" onChange={(e) => set({ thresholds: e.target.value })} />
         </Field>
+        {rules.length > 0 && <Toggle checked={!!d.abortOnFail} onChange={(abortOnFail) => set({ abortOnFail })} label="Stop the test as soon as a rule is lost" />}
         <Callout tone="warn" block className="rounded-md p-3 text-sm flex flex-col gap-2">
           <div className="flex items-center gap-2 font-medium text-warn">
             <AlertTriangle size={14} /> Safeguards
@@ -567,6 +696,11 @@ export function LoadView() {
             <div className="flex items-center gap-2">
               <Badge tone={s.done ? 'ok' : 'accent'}>{s.done ? 'finished' : 'running'}</Badge>
               {ranIn && <EnvBadge name={ranIn.name} className="text-sm" />}
+              {s.stopped && (
+                <Badge tone={s.stopped.reason === 'iterations' ? 'default' : 'bad'} title="Why it ended before its time">
+                  {s.stopped.reason === 'threshold' ? `stopped: ${s.stopped.rule ?? 'a rule'} was lost` : s.stopped.reason === 'error' ? 'stopped on an error' : 'every iteration was done'}
+                </Badge>
+              )}
               <span className="text-sm text-muted">
                 {s.elapsedSec}s elapsed · {s.activeVUs} active VUs
               </span>
@@ -574,7 +708,7 @@ export function LoadView() {
                 {s.done && (
                   <AiAction variant="ghost" label="Analyze with AI" request={() => {
                       const { series, ...summary } = s;
-                      return { task: 'analyze-load', title: 'Load test analysis', context: { config: { virtualUsers: d.vus, durationSec: d.duration, rampUpSec: d.rampUp, target: d.kind }, results: summary, lastSeconds: series.slice(-30) } };
+                      return { task: 'analyze-load', title: 'Load test analysis', context: { config: { virtualUsers: d.vus, durationSec: d.duration, plan: preview?.text, model: d.loadModel, target: d.kind }, results: summary, lastSeconds: series.slice(-30) } };
                     }}
                   />
                 )}
@@ -594,6 +728,7 @@ export function LoadView() {
             <MetricGrid>
               <Metric label="Requests" value={s.requests.toLocaleString()} />
               <Metric label="Throughput" value={`${s.throughput}/s`} />
+              {s.model === 'arrivals' && <Metric label="Dropped arrivals" value={(s.dropped ?? 0).toLocaleString()} tone={s.dropped ? 'bad' : 'ok'} sub="every user was busy" />}
               <Metric label="Error rate" value={`${(s.errorRate * 100).toFixed(2)}%`} tone={s.errorRate > 0.01 ? 'bad' : 'ok'} sub={`${s.connectionFailures} connection failures`} />
               <Metric label="p50" value={formatMs(s.latency.p50)} />
               <Metric label="p90" value={formatMs(s.latency.p90)} />

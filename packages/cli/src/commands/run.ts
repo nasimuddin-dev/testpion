@@ -13,6 +13,7 @@ import {
   evaluateThresholds,
   parseThreshold,
   runLoadTest,
+  applyLoadPlan,
   recordLoadRun,
   loadRunRecord,
   Redactor,
@@ -148,7 +149,17 @@ export function registerRunCommands(program: Command): void {
     .argument('[url]', 'target URL (or use --collection); with --grpc, the gRPC server address (host:port, grpcs://host:port for TLS)')
     .option('--collection <nameOrId>', 'load-test a collection: every virtual user sends its requests in order, again and again')
     .option('--test-file <file>', 'load-test a flow (a test file): every virtual user runs the whole flow again and again, its own variables and cookies; numbers per step and per run of the flow')
-    .option('--think <ms>', 'pause of each virtual user between passes / runs of the flow (think time)')
+    .option('--think <ms>', 'pause of each virtual user after an iteration: 500 (fixed), 500±200 or uniform:300-700, gaussian:500/100, poisson:500')
+    .option('--stages <list>', 'the shape over time as duration:target pairs: "30s:50, 2m:50, 10s:0" (ramp to 50, hold, ramp down); "1m:20!" is a step. Replaces --vus/--duration/--ramp-*')
+    .option('--shape <name>', 'a ready shape for --vus at the peak over --duration: ramp, steps, spike, soak, stress')
+    .option('--arrivals', 'read the stages as iterations STARTED per second, whatever the server does (open model); needs --stages or --shape')
+    .option('--max-users <n>', 'with --arrivals: the most iterations in flight at once (default 10 x the peak rate); the rest are counted as dropped')
+    .option('--pacing <ms>', 'each iteration of a user takes at least this long (a steady rhythm whatever the latency)')
+    .option('--iterations <n>', 'stop each user after this many iterations')
+    .option('--max-iterations <n>', 'stop the test after this many iterations in all')
+    .option('--start-delay <sec>', 'wait this long before the first request')
+    .option('--on-error <what>', 'after a failed iteration: continue (default), nextIteration, stopUser, stopTest')
+    .option('--abort-on-fail', 'stop as soon as a --threshold rule is lost (checked each second after 5 s) instead of running to the end')
     .option('-w, --workspace <nameOrPath>', 'workspace (for --collection, --test-file, --saved and {{variables}})')
     .option('-e, --environment <name>', 'environment (for --collection, --test-file, --saved and {{variables}})')
     .option('--folder <nameOrId...>', 'with --collection: only these folders or requests')
@@ -179,6 +190,18 @@ export function registerRunCommands(program: Command): void {
           throw new CliError((e as Error).message, EXIT.CONFIG_ERROR);
         }
       });
+      // the plan (stages, model, pauses, stop rules) is read before anything runs, so a typo doesn't waste a run
+      const planned = <T extends Parameters<typeof applyLoadPlan>[0]>(cfg: T): T => {
+        try {
+          return applyLoadPlan(cfg, {
+            stages: o.stages, shape: o.shape, model: o.arrivals ? 'arrivals' : undefined, maxUsers: o.maxUsers, think: o.think, pacingMs: o.pacing,
+            iterationsPerUser: o.iterations, maxIterations: o.maxIterations, startDelaySec: o.startDelay, onError: o.onError, abortOn: o.abortOnFail ? ((o.threshold as string[] | undefined) ?? []) : undefined,
+          });
+        } catch (e) {
+          throw new CliError((e as Error).message, EXIT.CONFIG_ERROR);
+        }
+      };
+      const shape = planned({ target: { kind: 'http', request: { method: 'GET', url: 'http://localhost' } }, virtualUsers: Number(o.vus), durationSec: Number(o.duration) });
       const headers = ((o.header as string[]) ?? []).map((h) => {
         const i = h.indexOf(':');
         return { key: h.slice(0, i).trim(), value: h.slice(i + 1).trim() };
@@ -233,7 +256,7 @@ export function registerRunCommands(program: Command): void {
       let last = 0;
       const startedAt = new Date().toISOString();
       const snap = await runLoadTest(
-        {
+        planned({
           target,
           environmentIsProduction: isProduction,
           allowProduction: productionAllowed(), // --allow-production
@@ -242,10 +265,9 @@ export function registerRunCommands(program: Command): void {
           rampUpSec: Number(o.rampUp),
           rampDownSec: Number(o.rampDown),
           requestsPerSecond: o.rps ? Number(o.rps) : undefined,
-          thinkTimeMs: o.think ? Number(o.think) : undefined,
           allowRemoteHosts: !!o.allowRemote,
           maxVirtualUsers: settings.loadTesting.maxVirtualUsers,
-        },
+        }),
         {
           ...(flowRun ? { services: flowRun.services, testsDir: flowRun.testsDir } : {}),
           onSnapshot: (s) => {
@@ -286,8 +308,8 @@ export function registerRunCommands(program: Command): void {
                   name: (o._savedName as string | undefined) ?? targetText,
                   target: targetText,
                   environment: o.environment,
-                  virtualUsers: Number(o.vus),
-                  durationSec: Number(o.duration),
+                  virtualUsers: shape.virtualUsers,
+                  durationSec: shape.durationSec,
                   thresholds: checked?.map((t) => ({ expr: t.expr, passed: t.passed, actual: t.actual })),
                 }),
               );
@@ -350,6 +372,15 @@ interface SavedLoadTest {
   rampUp?: number;
   rampDown?: number;
   rps?: string | number;
+  think?: string | number;
+  shape?: string;
+  stages?: string;
+  loadModel?: string;
+  maxUsers?: string | number;
+  pacing?: string | number;
+  iterations?: string | number;
+  onError?: string;
+  abortOnFail?: boolean;
 }
 
 /**
@@ -393,6 +424,16 @@ async function applySavedLoadTest(o: Record<string, unknown>, cmd: Command, url:
   setIfUnset('rampUp', d.rampUp);
   setIfUnset('rampDown', d.rampDown);
   setIfUnset('rps', d.rps);
+  setIfUnset('think', d.think);
+  // the saved shape: stages as text (or a preset by name), and what reads them
+  if (d.shape === 'stages') setIfUnset('stages', d.stages);
+  else if (d.shape && d.shape !== 'classic') setIfUnset('shape', d.shape);
+  if (!fromCli('arrivals') && d.loadModel === 'arrivals') o.arrivals = true;
+  setIfUnset('maxUsers', d.maxUsers);
+  setIfUnset('pacing', d.pacing);
+  setIfUnset('iterations', d.iterations);
+  setIfUnset('onError', d.onError);
+  if (!fromCli('abortOnFail') && d.abortOnFail) o.abortOnFail = true;
   if (!fromCli('threshold') && d.thresholds?.trim()) o.threshold = d.thresholds.split(/[,\n]/).map((r) => r.trim()).filter(Boolean);
   console.log(dim(`Saved load test "${item.name}"`));
   return url;
