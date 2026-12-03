@@ -111,6 +111,16 @@ Import a JMeter test plan (`.jmx`) like any other file: drop it on the window, *
 
 Run a thread group's load test from **Load ▸ Saved**, or `testpion load --saved "<plan> · <thread group>" -w <workspace> -e "<plan> variables"`. Undo takes the whole import back, load tests included.
 
+### Old results (.jtl)
+
+A JMeter results file is read as a finished load test, so an old baseline sits in the load history beside new runs: **Load ▸ Import JMeter results (.jtl)** (on a load test with no results yet), or
+
+```bash
+testpion load --jtl results.jtl -w . --threshold "p95<500" "errors<1%"
+```
+
+It prints the same numbers as a test run here (throughput, percentiles, a row per label, errors by cause, server time from the Latency column), checks the same pass/fail rules (exit 1 when one fails), writes `--json`, and with a workspace keeps the run in the history. The CSV form needs its header line; the XML form is read too. The file is read line by line, so its size does not matter.
+
 ## Saved load tests
 
 **Save** (next to the title; `Save*` when there are changes) keeps the whole configuration: the target, headers and body, users, duration, the plan (shape or stages, model, pauses, stop rules), rate limit and pass/fail rules. It appears under **Saved** in the sidebar, where you can group load tests in folders and right-click one to **Run** it again. Load tests open in tabs like requests, each with its own unsaved changes: a single click in **Saved** opens a preview tab (its name in italics) that the next click replaces, a double-click keeps it, and the first line of the view says where it is (*Load tests › folder › name*). Saved load tests are kept in the workspace file `library/load-tests.json`. Run one from a terminal or CI by name; options you type there win over the saved ones, and `{{variables}}` resolve from the `-e` environment:

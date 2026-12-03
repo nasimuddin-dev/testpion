@@ -297,6 +297,15 @@ export function testingHandlers(be: Backend): Handlers {
     'load.stop': ({ id }: { id: string }) => be.controllers.get(id)?.abort(),
     /** Finished load tests, newest first (one saved load test's with savedId). */
     'load.history': (q: { savedId?: string; query?: string; limit?: number } = {}) => loadHistory(be.ws, q),
+    /** A JMeter results file (.jtl) as a finished load test: kept in the history, its numbers answered. Without a path, the file is asked for. */
+    'load.importJtl': async ({ path }: { path?: string } = {}) => {
+      const file = path ?? (await be.host.openDialog?.({ filters: [{ name: 'JMeter results', extensions: ['jtl', 'csv', 'xml'] }] }));
+      if (!file) return null;
+      const { importJtl } = await import('@testpion/core');
+      const r = await importJtl(be.ws, file);
+      be.host.emit('load.recorded', { id: r.record.id });
+      return { snapshot: r.snapshot, name: r.record.name, startedAt: r.startedAt, samples: r.samples, threads: r.threads };
+    },
     /** Pass/fail rules ("p95<500", "errors<1%") against a finished load test's numbers. */
     'load.thresholds': ({ rules, snapshot }: { rules: string[]; snapshot: Parameters<typeof evaluateThresholds>[1] }) => evaluateThresholds(rules, snapshot),
     'load.parseThreshold': ({ rule }: { rule: string }) => parseThreshold(rule),

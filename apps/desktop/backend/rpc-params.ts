@@ -321,6 +321,7 @@ export const RPC_PARAMS: Record<string, ParamSpec> = {
   'openapi.spec.delete': { path: 'wp' },
   'openapi.spec.duplicate': { path: 'p' },
   'load.start': { config: 'o', collection: 'o?', plan: 'o?', feed: 'o?', setup: 's?', teardown: 's?' },
+  'load.importJtl': { path: 's?' },
   'load.plan': { plan: 'o', users: 'n?', durationSec: 'n?', rampUpSec: 'n?', rampDownSec: 'n?' },
   'load.thresholds': { rules: 'sa', snapshot: 'o' },
   'mcp.deleteServer': { serverId: 's' },

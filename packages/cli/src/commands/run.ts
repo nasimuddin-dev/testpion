@@ -9,6 +9,8 @@ import {
   WorkspaceManager,
   applyLoadHookVars,
   collectionLoadTarget,
+  importJtl,
+  readJtl,
   describeFeed,
   runLoadSetup,
   runLoadTeardown,
@@ -197,8 +199,10 @@ export function registerRunCommands(program: Command): void {
     .option('--allow-remote', 'allow non-local hosts (only systems you are authorised to test)')
     .option('--json <file>', 'write final metrics as JSON')
     .option('-t, --threshold <rule...>', 'pass/fail rules for CI, e.g. "p95<500" "errors<1%" "rps>=50" "p99[Get pet]<800"; exit 1 when one fails')
+    .option('--jtl <file>', 'read a JMeter results file (.jtl: CSV with a header line, or XML) instead of running a test: prints its numbers, checks --threshold rules, writes --json, and with -w keeps it in the load history')
     .option('--saved <name>', 'a load test saved in the app (Load ▸ Save): its target, users, duration, ramps, rate and pass/fail rules; options given here win')
     .action(async (urlArg: string | undefined, o, cmd: Command) => {
+      if (o.jtl) return void (process.exitCode = await loadFromJtl(String(o.jtl), o));
       let url = urlArg;
       if (o.saved) url = await applySavedLoadTest(o, cmd, url);
       if (!url && !o.collection && !o.testFile) throw new CliError('Give a URL, --collection, --test-file or --saved <name>', EXIT.CONFIG_ERROR);
@@ -491,6 +495,27 @@ async function applySavedLoadTest(o: Record<string, unknown>, cmd: Command, url:
   if (!fromCli('threshold') && d.thresholds?.trim()) o.threshold = d.thresholds.split(/[,\n]/).map((r) => r.trim()).filter(Boolean);
   console.log(dim(`Saved load test "${item.name}"`));
   return url;
+}
+
+/** `--jtl`: a JMeter results file as a finished load test (printed, checked, and with a workspace kept in the history). */
+async function loadFromJtl(file: string, o: Record<string, unknown>): Promise<number> {
+  const rules = (o.threshold as string[] | undefined) ?? [];
+  try {
+    rules.forEach(parseThreshold);
+    const path = resolve(file);
+    const r = o.workspace ? await withWorkspace(o.workspace as string, (store) => importJtl(store, path, { thresholds: rules })) : await readJtl(path);
+    const checked = rules.length ? evaluateThresholds(rules, r.snapshot) : undefined;
+    console.log(dim(`${file}: ${r.samples.toLocaleString('en-US')} samples from ${r.startedAt}${r.threads ? `, up to ${r.threads} threads` : ''}${o.workspace ? ' (kept in the load history)' : ''}`));
+    printLoad(r.snapshot);
+    if (checked) {
+      console.log(bold('\nThresholds'));
+      for (const t of checked) console.log(`  ${t.passed ? green('✓') : red('✗')} ${t.expr} ${dim(`(actual ${t.actual ?? 'n/a'}${t.percent ? '%' : ''})`)}`);
+    }
+    if (o.json) writeFileSync(String(o.json), JSON.stringify({ source: file, startedAt: r.startedAt, ...r.snapshot, ...(checked ? { thresholds: checked } : {}) }, null, 2));
+    return checked?.some((t) => !t.passed) ? EXIT.TEST_FAILURE : EXIT.SUCCESS;
+  } catch (e) {
+    throw new CliError((e as Error).message, EXIT.CONFIG_ERROR);
+  }
 }
 
 /** `--setup` / `--teardown`: run the flow once in a context of its own (the set-up's variables are answered, and given to the tear-down). */

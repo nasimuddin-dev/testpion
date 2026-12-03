@@ -257,6 +257,7 @@ export interface RpcParamTypes {
   'kafka.connect': RpcCommonParams & { url: string; reads?: unknown[] };
   'kinds.list': RpcCommonParams & { kind?: string; all?: boolean };
   'lib.save': RpcCommonParams & { kind: string; library: Record<string, unknown> };
+  'load.importJtl': RpcCommonParams & { path?: string };
   'load.plan': RpcCommonParams & { plan: Record<string, unknown>; users?: number; durationSec?: number; rampUpSec?: number; rampDownSec?: number };
   'load.start': RpcCommonParams & { config: Record<string, unknown>; collection?: Record<string, unknown>; plan?: Record<string, unknown>; feed?: Record<string, unknown>; setup?: string; teardown?: string };
   'load.thresholds': RpcCommonParams & { rules: string[]; snapshot: Record<string, unknown> };
@@ -455,4 +456,4 @@ export interface RpcParamTypes {
   'wsock.connect': RpcCommonParams & { url: string; protocols?: string[]; headers?: unknown[] };
 }
 
-export const RPC_METHOD_COUNT = 438;
+export const RPC_METHOD_COUNT = 439;

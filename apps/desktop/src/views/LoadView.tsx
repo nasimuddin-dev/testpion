@@ -323,6 +323,20 @@ export function LoadView() {
       t();
     };
   }, []);
+  /** A JMeter results file as a finished run: shown like a test's results, and kept in the history. */
+  const importJtl = async () => {
+    try {
+      const r = await call<{ snapshot: Snapshot } | null>('load.importJtl', {});
+      if (!r) return;
+      setError(undefined);
+      setChecked(undefined);
+      setPrep(undefined);
+      setRanIn(undefined);
+      setSnap(r.snapshot);
+    } catch (e) {
+      toastError(e, 'Could not read the results file');
+    }
+  };
   const start = async () => {
     setError(undefined);
     setSnap(undefined);
@@ -931,7 +945,7 @@ export function LoadView() {
         ) : (
           !error && (
             <div className="flex flex-col gap-4">
-              <Empty icon={<Gauge size={28} />} title="Configure and start a load test" actions={[{ label: 'Start load test', icon: <Play size={13} />, loading: preparing, onClick: () => void start() }]}>
+              <Empty icon={<Gauge size={28} />} title="Configure and start a load test" actions={[{ label: 'Start load test', icon: <Play size={13} />, loading: preparing, onClick: () => void start() }, { label: 'Import JMeter results (.jtl)', onClick: () => void importJtl() }]}>
                 Reports throughput, p50/p90/p95/p99 latency, error rate, status distribution and — for LLM targets — tokens/sec, time to first token and cost.
               </Empty>
               <div className="px-3">

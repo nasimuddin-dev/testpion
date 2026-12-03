@@ -295,6 +295,7 @@ export * from './load/parallel.js';
 export * from './load/collection-load.js';
 export * from './load/feed.js';
 export * from './load/hooks.js';
+export * from './load/jtl.js';
 export * from './load/thresholds.js';
 export * from './load/history.js';
 export * from './load/flow-load.js';
