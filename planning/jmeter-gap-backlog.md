@@ -253,7 +253,7 @@ One thing JMeter does not have and TestPion should keep: one model. A flow alrea
 
 ### Phase 4: scale
 
-- [ ] **JM-401 Worker threads** (L). Users spread over worker threads; mergeable histograms; one live view. *Accept:* JM-001's numbers scale with cores within a stated factor.
+- [x] **JM-401 Worker threads** (L). Users spread over worker threads; mergeable histograms; one live view. *Accept:* JM-001's numbers scale with cores within a stated factor.
 - [ ] **JM-402 Load agents on your machines** (L). `testpion load agent` on other computers or CI runners; the controller sends the plan and the data, splits the users, merges the results, and stops everything on one command. Paired with a token, TLS on, safeguards checked on every agent. No hosted runner.
 - [ ] **JM-403 A run from CI with several runners** (S). A workflow example that starts agents as jobs and one controller.
 

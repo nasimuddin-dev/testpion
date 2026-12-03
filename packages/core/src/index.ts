@@ -291,6 +291,7 @@ export * from './report/collection-docs.js';
 
 export * from './load/load.js';
 export * from './load/profile.js';
+export * from './load/parallel.js';
 export * from './load/collection-load.js';
 export * from './load/thresholds.js';
 export * from './load/history.js';

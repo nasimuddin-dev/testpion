@@ -49,6 +49,8 @@ interface Snapshot {
   dropped?: number;
   /** Why it ended before its time. */
   stopped?: { reason: 'threshold' | 'error' | 'iterations'; rule?: string };
+  /** How many threads sent it, when more than one. */
+  generators?: number;
   perRequest?: Array<{ name: string; requests: number; errors: number; latency: LatencyStats }>;
   iterations?: number;
   /** A flow target: its runs (how many, failed, how long a run took). */
@@ -702,7 +704,7 @@ export function LoadView() {
                 </Badge>
               )}
               <span className="text-sm text-muted">
-                {s.elapsedSec}s elapsed · {s.activeVUs} active VUs
+                {s.elapsedSec}s elapsed · {s.activeVUs} active VUs{s.generators ? ` · ${s.generators} generator threads` : ''}
               </span>
               <OutputActions spec={spec}>
                 {s.done && (

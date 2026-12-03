@@ -12,7 +12,7 @@ import {
   reflectServer,
   evaluateThresholds,
   parseThreshold,
-  runLoadTest,
+  runLoad,
   applyLoadPlan,
   recordLoadRun,
   loadRunRecord,
@@ -153,6 +153,7 @@ export function registerRunCommands(program: Command): void {
     .option('--stages <list>', 'the shape over time as duration:target pairs: "30s:50, 2m:50, 10s:0" (ramp to 50, hold, ramp down); "1m:20!" is a step. Replaces --vus/--duration/--ramp-*')
     .option('--shape <name>', 'a ready shape for --vus at the peak over --duration: ramp, steps, spike, soak, stress')
     .option('--arrivals', 'read the stages as iterations STARTED per second, whatever the server does (open model); needs --stages or --shape')
+    .option('--workers <n>', 'generator threads for an HTTP or collection target: a number, or auto (default: one per 50 users, up to half the cores); 1 keeps it in one thread', 'auto')
     .option('--max-users <n>', 'with --arrivals: the most iterations in flight at once (default 10 x the peak rate); the rest are counted as dropped')
     .option('--pacing <ms>', 'each iteration of a user takes at least this long (a steady rhythm whatever the latency)')
     .option('--iterations <n>', 'stop each user after this many iterations')
@@ -255,7 +256,7 @@ export function registerRunCommands(program: Command): void {
       }
       let last = 0;
       const startedAt = new Date().toISOString();
-      const snap = await runLoadTest(
+      const snap = await runLoad(
         planned({
           target,
           environmentIsProduction: isProduction,
@@ -276,6 +277,7 @@ export function registerRunCommands(program: Command): void {
             console.log(dim(`[${s.elapsedSec}s] vus=${s.activeVUs} rps=${s.currentRps} total=${s.requests} errors=${s.errors} p95=${s.latency.p95}ms`));
           },
         },
+        { workers: o.workers === 'auto' ? 'auto' : Number(o.workers) || 1 },
       ).finally(() => flowRun?.dispose());
       printLoad(snap);
       const checked = rules.length ? evaluateThresholds(rules, snap) : undefined;

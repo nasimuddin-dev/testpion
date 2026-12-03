@@ -17,6 +17,10 @@ try {
 const outfile = join(root, 'packages', 'cli', 'dist', 'bundle.js');
 await bundleCli({ root, outfile });
 console.log(`bundle.js: ${(statSync(outfile).size / 1024).toFixed(0)} KB`);
+// a load generator in a worker thread (core load/parallel.ts finds it next to bundle.js)
+const workerFile = join(root, 'packages', 'cli', 'dist', 'load-worker.js');
+await bundleCli({ root, outfile: workerFile, entry: 'packages/core/src/load/load-worker.ts' });
+console.log(`load-worker.js: ${(statSync(workerFile).size / 1024).toFixed(0)} KB`);
 // the MCP SDK's server side as one file (loaded by `mcp-server`: about 55 ms against 210 ms for its module files)
 const sdkFile = join(root, 'packages', 'cli', 'dist', 'mcp-sdk.cjs');
 await bundleMcpSdk({ root, outfile: sdkFile });

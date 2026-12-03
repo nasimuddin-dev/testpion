@@ -43,7 +43,8 @@ if (SERVER) {
   const USERS = String(opt('users', '1,100,1000')).split(',').map(Number);
   const SECONDS = Number(opt('seconds', 5));
   const JSON_OUT = opt('json', '');
-  const { runLoadTest } = await import('../packages/core/dist/index.js');
+  const { runLoad } = await import('../packages/core/dist/index.js');
+  const WORKERS = opt('workers', '') === 'auto' ? 'auto' : Number(opt('workers', 0)) || undefined;
 
   const child = fork(fileURLToPath(import.meta.url), ['--server'], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
   const port = await new Promise((resolve) => child.once('message', (m) => resolve(m.port)));
@@ -77,7 +78,7 @@ if (SERVER) {
     const rawRps = await raw(users, Math.min(SECONDS, 3));
     const c0 = cpu();
     const t0 = performance.now();
-    const snap = await runLoadTest({ target: { kind: 'http', request: { method: 'GET', url, headers: [], params: [] } }, virtualUsers: users, durationSec: SECONDS, maxVirtualUsers: 100_000 }, {});
+    const snap = await runLoad({ target: { kind: 'http', request: { method: 'GET', url, headers: [], params: [] } }, virtualUsers: users, durationSec: SECONDS, maxVirtualUsers: 100_000 }, {}, { workers: WORKERS });
     const wall = performance.now() - t0;
     const cpuMs = cpu() - c0;
     rows.push({

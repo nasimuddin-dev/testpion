@@ -4,7 +4,7 @@ import { ApsError, normalizeError } from '../errors.js';
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { buildUrl, executeHttp, timingSummary } from '../protocols/http/client.js';
 import { fastHttpSender, type FastSender } from '../protocols/http/fast-send.js';
-import { LatencyRecorder, round } from '../util/stats.js';
+import { LatencyRecorder, round, type LatencyDump } from '../util/stats.js';
 import { sleep } from '../util/concurrency.js';
 import { estimateCost, type ProviderRegistry } from '../ai/index.js';
 import type { Redactor } from '../util/redact.js';
@@ -12,7 +12,7 @@ import { CookieJar } from '../cookies/cookie-jar.js';
 import { parseGrpcTarget, prepareGrpcCall, type GrpcRequestSpec } from '../protocols/grpc/grpc.js';
 import type { ExecServices } from '../runner/execute.js';
 import { flowLoadFile, flowLoadScenario, type FlowLoadScenario } from './flow-load.js';
-import { loadPlan, loadProfile, thinkSampler, type LoadModel, type LoadPlanInput, type LoadStage, type OnError, type ThinkTime } from './profile.js';
+import { loadPlan, loadProfile, thinkSampler, type LoadModel, type LoadPlanInput, type LoadProfile, type LoadStage, type OnError, type ThinkTime } from './profile.js';
 import { evaluateThresholds } from './thresholds.js';
 
 export type LoadTarget =
@@ -105,6 +105,8 @@ export interface LoadSnapshot {
   stages?: LoadStage[];
   /** `arrivals`: iterations that were due but found every user busy (the server could not keep up with the rate). */
   dropped?: number;
+  /** How many generator threads sent it, when more than one (load/parallel.ts). */
+  generators?: number;
   /** Why it ended before its time: a lost rule, a failed iteration with onError stopTest, or every iteration done. */
   stopped?: { reason: 'threshold' | 'error' | 'iterations'; rule?: string };
 }
@@ -203,6 +205,94 @@ export interface LoadTestDeps {
   flow?: FlowLoadScenario;
   /** From prepareLoadTest: the checks already passed (a host awaits it so Start fails at once). */
   prepared?: PreparedLoadTest;
+  /**
+   * One part of a test that several generators run together (load/parallel.ts): this one has the users whose number is
+   * `index` modulo `count`, and that share of the arrival rate, of the request rate and of the iterations in all.
+   */
+  shard?: { index: number; count: number };
+  /** What was counted, as plain data that adds up across generators: each second, and once more at the end. */
+  onRaw?: (raw: LoadRaw, done: boolean) => void;
+}
+
+/** A generator's counts as plain data (they cross a thread as they are, and add up: see mergeLoadRaw in load/parallel.ts). */
+export interface LoadRaw {
+  requests: number;
+  errors: number;
+  connFail: number;
+  bytes: number;
+  status: Record<string, number>;
+  errKinds: Record<string, number>;
+  latency: LatencyDump;
+  ttfb: LatencyDump;
+  newConns: number;
+  reused: number;
+  setupSum: number;
+  per?: Array<{ requests: number; errors: number; latency: LatencyDump }>;
+  iterations: number;
+  dropped: number;
+  /** Iterations in flight now. */
+  active: number;
+  /** The second that just ended. */
+  sec: { req: number; err: number; lat: LatencyDump };
+  stopped?: LoadSnapshot['stopped'];
+}
+
+/** What a test counted, with its recorders: one generator's own, or several added up. */
+export interface LoadTally {
+  requests: number;
+  errors: number;
+  connFail: number;
+  bytes: number;
+  status: Record<string, number>;
+  errKinds: Record<string, number>;
+  latency: LatencyRecorder;
+  ttfb: LatencyRecorder;
+  newConns: number;
+  reused: number;
+  setupSum: number;
+  per?: Array<{ name: string; requests: number; errors: number; latency: LatencyRecorder }>;
+  iterations: number;
+  dropped: number;
+}
+
+/** What the plan asks for `t` ms into a test of `total` ms: users, or (arrivals) iterations per second. */
+export function planTarget(cfg: LoadTestConfig, profile: LoadProfile | undefined, t: number, total: number): number {
+  if (profile) return profile.at(t / 1000);
+  const up = (cfg.rampUpSec ?? 0) * 1000;
+  const down = (cfg.rampDownSec ?? 0) * 1000;
+  let f = 1;
+  if (up > 0 && t < up) f = t / up;
+  if (down > 0 && total - t < down) f = Math.min(f, (total - t) / down);
+  return Math.max(1, Math.ceil(cfg.virtualUsers * Math.max(0, f)));
+}
+
+/** The snapshot of a tally: the one place that turns counts into the numbers a test reports. */
+export function composeSnapshot(
+  t: LoadTally,
+  x: { elapsed: number; done: boolean; activeVUs: number; series: LoadSnapshot['series']; profile?: LoadProfile; model?: LoadModel; stopped?: LoadSnapshot['stopped']; iteration?: { failed: number; latency: LatencyRecorder } },
+): LoadSnapshot {
+  return {
+    elapsedSec: round(x.elapsed, 1),
+    done: x.done,
+    activeVUs: x.done ? 0 : x.activeVUs,
+    ...(x.profile ? { model: x.model ?? 'users', stages: x.profile.stages } : {}),
+    ...(x.profile && x.model === 'arrivals' ? { dropped: t.dropped } : {}),
+    ...(x.stopped ? { stopped: x.stopped } : {}),
+    requests: t.requests,
+    errors: t.errors,
+    connectionFailures: t.connFail,
+    errorRate: t.requests ? round(t.errors / t.requests, 4) : 0,
+    throughput: x.elapsed ? round(t.requests / x.elapsed, 2) : 0,
+    currentRps: x.series.length ? x.series[x.series.length - 1]!.rps : 0,
+    bytes: t.bytes,
+    latency: t.latency.stats(),
+    statusCodes: { ...t.status },
+    errorKinds: { ...t.errKinds },
+    series: x.series.slice(-600),
+    ...(t.per ? { iterations: t.iterations, perRequest: t.per.map((p) => ({ name: p.name, requests: p.requests, errors: p.errors, latency: p.latency.stats() })) } : {}),
+    ...(x.iteration ? { iteration: { count: t.iterations, failed: x.iteration.failed, latency: x.iteration.latency.stats() } } : {}),
+    ...(t.newConns + t.reused ? { http: { ttfb: t.ttfb.stats(), newConnections: t.newConns, reused: t.reused, setupMs: t.newConns ? round(t.setupSum / t.newConns, 1) : undefined } } : {}),
+  };
 }
 
 /** A load test that passed every check, with what its target needs ready (a gRPC caller, a flow's steps, a model). */
@@ -261,7 +351,7 @@ const NO_LATENCY: LatencyStats = new LatencyRecorder().stats();
 const EMPTY_SNAPSHOT: LoadSnapshot = { elapsedSec: 0, done: false, activeVUs: 0, requests: 0, errors: 0, connectionFailures: 0, errorRate: 0, throughput: 0, currentRps: 0, bytes: 0, latency: NO_LATENCY, statusCodes: {}, errorKinds: {}, series: [] };
 
 /** Live load-test recorders stay exact for 20,000 samples, then become histograms (a 30-minute run never sorts millions of samples per tick). */
-const LIVE_RECORDER = { exactUpTo: 20_000 };
+export const LIVE_RECORDER = { exactUpTo: 20_000 };
 
 /** Run a load test. The target must already have variables resolved. */
 export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Promise<LoadSnapshot> {
@@ -271,8 +361,17 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
   const onAbort = () => ctrl.abort();
   deps.signal?.addEventListener('abort', onAbort, { once: true });
   const signal = ctrl.signal;
-  /** The most users at once: the size of the connection pools and of the pool of users. */
-  const slots = peakUsers(cfg);
+  /**
+   * The users this generator has: all of them, or (one of several generators) those whose number is its index modulo
+   * the count, so the plan's "users below the target are active" holds across the generators without any talk between them.
+   */
+  const shard = deps.shard;
+  const userIds = Array.from({ length: peakUsers(cfg) }, (_, i) => i).filter((i) => !shard || i % shard.count === shard.index);
+  /** The most users at once here: the size of the connection pools and of the pool of users. */
+  const slots = Math.max(1, userIds.length);
+  const share = shard ? 1 / shard.count : 1;
+  /** This generator's part of the iterations in all (the first generators take the remainder). */
+  const maxIterations = cfg.maxIterations && shard ? Math.floor(cfg.maxIterations / shard.count) + (shard.index < cfg.maxIterations % shard.count ? 1 : 0) : cfg.maxIterations;
 
   const latency = new LatencyRecorder(LIVE_RECORDER);
   const ttft = new LatencyRecorder(LIVE_RECORDER);
@@ -359,18 +458,8 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
   if (delayMs) await sleep(delayMs, signal).catch(() => undefined);
   const start = performance.now();
   const endAt = start + (profile ? profile.totalSec : cfg.durationSec) * 1000;
-  const up = (cfg.rampUpSec ?? 0) * 1000;
-  const down = (cfg.rampDownSec ?? 0) * 1000;
   /** What the plan asks for now: users, or (arrivals) iterations per second. */
-  const targetNow = (now: number) => {
-    if (profile) return profile.at((now - start) / 1000);
-    const t = now - start;
-    const remaining = endAt - now;
-    let f = 1;
-    if (up > 0 && t < up) f = t / up;
-    if (down > 0 && remaining < down) f = Math.min(f, remaining / down);
-    return Math.max(1, Math.ceil(cfg.virtualUsers * Math.max(0, f)));
-  };
+  const targetNow = (now: number) => planTarget(cfg, profile, now - start, endAt - start);
   const targetVUs = (now: number) => (arrivals ? active : Math.ceil(targetNow(now)));
   let active = 0;
   let dropped = 0;
@@ -378,7 +467,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
   let stopped: LoadSnapshot['stopped'];
   const nextThink = thinkSampler(cfg.think ?? (cfg.thinkTimeMs || undefined));
   const onError = cfg.onError ?? 'continue';
-  const bucket = cfg.requestsPerSecond ? new TokenBucket(cfg.requestsPerSecond) : undefined;
+  const bucket = cfg.requestsPerSecond ? new TokenBucket(cfg.requestsPerSecond * share) : undefined;
 
   const per = cfg.target.kind === 'sequence' ? cfg.target.requests.map((r) => ({ name: r.name, requests: 0, errors: 0, latency: new LatencyRecorder(LIVE_RECORDER) })) : (flow?.steps ?? []).map((name) => ({ name, requests: 0, errors: 0, latency: new LatencyRecorder(LIVE_RECORDER) }));
   const stepRow = new Map<string, number>();
@@ -551,7 +640,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
   };
   /** May another iteration start? (the stop rule on iterations in all) */
   const mayStart = () => {
-    if (cfg.maxIterations && started >= cfg.maxIterations) return false;
+    if (cfg.maxIterations && started >= (maxIterations ?? 0)) return false;
     started++;
     return true;
   };
@@ -592,7 +681,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
    */
   const arrive = async () => {
     const jars = cfg.target.kind === 'sequence' ? Array.from({ length: slots }, () => new CookieJar()) : undefined;
-    const free = Array.from({ length: slots }, (_, i) => slots - 1 - i);
+    const free = Array.from({ length: userIds.length }, (_, i) => userIds.length - 1 - i);
     const inFlight = new Set<Promise<void>>();
     let due = 0;
     let last = performance.now();
@@ -600,7 +689,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
       await sleep(1, signal).catch(() => undefined);
       const now = Math.min(performance.now(), endAt);
       // the rate at the middle of the interval: exact for a straight ramp
-      due += (targetNow((last + now) / 2) * (now - last)) / 1000;
+      due += (targetNow((last + now) / 2) * share * (now - last)) / 1000;
       last = now;
       while (due >= 1 && !signal.aborted) {
         due--;
@@ -626,30 +715,30 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
     await Promise.allSettled(inFlight);
   };
 
+  const tally = (): LoadTally => ({
+    requests,
+    errors,
+    connFail,
+    bytes,
+    status,
+    errKinds,
+    latency,
+    ttfb: ttfbRec,
+    newConns: newConns + fastNew,
+    reused: reusedConns + Math.max(0, fastRequests - fastNew),
+    setupSum,
+    per: cfg.target.kind === 'sequence' || flow ? per : undefined,
+    iterations,
+    dropped,
+  });
+  /** The counts as plain data, with the second that just ended (several generators: load/parallel.ts adds them up). */
+  const raw = (): LoadRaw => {
+    const t = tally();
+    return { ...t, status: { ...status }, errKinds: { ...errKinds }, latency: latency.dump(), ttfb: ttfbRec.dump(), per: t.per?.map((p) => ({ requests: p.requests, errors: p.errors, latency: p.latency.dump() })), active, sec: { req: secReq, err: secErr, lat: secLat.dump() }, stopped };
+  };
   const snapshot = (done: boolean): LoadSnapshot => {
     const elapsed = (performance.now() - start) / 1000;
-    const snap: LoadSnapshot = {
-      elapsedSec: round(elapsed, 1),
-      done,
-      activeVUs: done ? 0 : targetVUs(performance.now()),
-      ...(profile ? { model: cfg.model ?? 'users', stages: profile.stages } : {}),
-      ...(arrivals ? { dropped } : {}),
-      ...(stopped ? { stopped } : {}),
-      requests,
-      errors,
-      connectionFailures: connFail,
-      errorRate: requests ? round(errors / requests, 4) : 0,
-      throughput: elapsed ? round(requests / elapsed, 2) : 0,
-      currentRps: series.length ? series[series.length - 1]!.rps : 0,
-      bytes,
-      latency: latency.stats(),
-      statusCodes: { ...status },
-      errorKinds: { ...errKinds },
-      series: series.slice(-600),
-      ...(cfg.target.kind === 'sequence' || flow ? { iterations, perRequest: per.map((p) => ({ name: p.name, requests: p.requests, errors: p.errors, latency: p.latency.stats() })) } : {}),
-      ...(flow ? { iteration: { count: iterations, failed: iterFailed, latency: iterLatency.stats() } } : {}),
-      ...(newConns + reusedConns + fastRequests ? { http: { ttfb: ttfbRec.stats(), newConnections: newConns + fastNew, reused: reusedConns + Math.max(0, fastRequests - fastNew), setupMs: newConns + fastNew ? round(setupSum / (newConns + fastNew), 1) : undefined } } : {}),
-    };
+    const snap = composeSnapshot(tally(), { elapsed, done, activeVUs: targetVUs(performance.now()), series, profile, model: cfg.model, stopped, iteration: flow ? { failed: iterFailed, latency: iterLatency } : undefined });
     if (cfg.target.kind === 'llm')
       snap.ai = {
         inputTokens: tokensIn,
@@ -667,6 +756,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
   const ticker = setInterval(() => {
     const p95 = secLat.stats().p95;
     series.push({ t: round((performance.now() - start) / 1000, 0), rps: secReq, p95, errors: secErr, vus: targetVUs(performance.now()) });
+    deps.onRaw?.(raw(), false);
     secReq = 0;
     secErr = 0;
     secLat = new LatencyRecorder(LIVE_RECORDER);
@@ -681,7 +771,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
 
   try {
     if (arrivals) await arrive();
-    else await Promise.all(Array.from({ length: slots }, (_, i) => vu(i)));
+    else await Promise.all(userIds.map((i) => vu(i)));
     // every iteration the stop rules allow is done, before the plan's time was up
     if (!signal.aborted && performance.now() < endAt - 50) stopped ??= { reason: 'iterations' };
   } finally {
@@ -693,6 +783,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
     deps.signal?.removeEventListener('abort', onAbort);
     grpcCaller?.close();
   }
+  deps.onRaw?.(raw(), true);
   const final = snapshot(true);
   deps.onSnapshot?.(final);
   return final;

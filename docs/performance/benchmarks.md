@@ -46,4 +46,13 @@ Reference run (4 cores / 8 threads laptop, Node 26, one generator thread):
 
 Before 0.59 the same run gave 4,100, 7,500 and 5,400 requests per second (164 to 259 µs per request): a request whose bytes are the same on every send is now prepared once and handed straight to the connection pool, and its answer is counted without being decoded. A request that signs each send (Digest, NTLM, OAuth 1, AWS, Hawk, EdgeGrid), uploads files, retries or has redirect options goes the full way as before.
 
+**Several generator threads.** One thread sends about as much as one CPU core can, so a test of 50 users or more is spread over worker threads (one per 50 users, up to half the cores, because the server under test is often on the same machine; `--workers <n>` chooses, `--workers 1` keeps one thread). Each thread has its own users and connections and posts its counts once a second; latencies are added up as histograms, so the percentiles are those of the whole test. The same run with `npm run bench:load -- --users 200,1000 --workers <n>` (the server has the other half of this laptop's cores, so it is the limit at four threads):
+
+| Users | 1 thread | 2 threads | 4 threads | p95 at 1 / 4 threads |
+|---:|---:|---:|---:|---|
+| 200 | 18,000 | 25,100 | 34,000 | 15.8 / 10.8 ms |
+| 1,000 | 13,400 | 22,100 | 32,400 | 82.7 / 43.2 ms |
+
+A generator that is itself out of CPU reports latencies that are its own queueing, not the server's: with four threads the same server shows half the p95.
+
 :::

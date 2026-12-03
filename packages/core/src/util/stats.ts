@@ -20,6 +20,16 @@ export interface LatencyRecorderOptions {
  * (8 bytes/sample: one million samples ≈ 8 MB) so percentiles are exact, or - with `exactUpTo` - exact up to
  * that many samples and a log-bucket histogram after it (a live snapshot never sorts millions of samples).
  */
+/** A recorder's contents as plain data (LatencyRecorder.dump / absorb): exact samples, or the histogram once it has one. */
+export interface LatencyDump {
+  n: number;
+  sum: number;
+  min: number;
+  max: number;
+  hist?: Uint32Array;
+  samples?: Float64Array;
+}
+
 export class LatencyRecorder {
   private buf = new Float64Array(1024);
   private n = 0;
@@ -66,6 +76,35 @@ export class LatencyRecorder {
 
   get count(): number {
     return this.n;
+  }
+
+  /** Everything recorded, as plain data another recorder can absorb (it crosses a thread or a process as it is). */
+  dump(): LatencyDump {
+    return { n: this.n, sum: this.sum, min: this.minV, max: this.maxV, ...(this.hist ? { hist: this.hist.slice() } : { samples: this.buf.slice(0, this.n) }) };
+  }
+
+  /** Adds what another recorder recorded: exact while both are and the total fits, a histogram from then on. */
+  absorb(d: LatencyDump): this {
+    if (!d.n) return this;
+    if (d.samples && !this.hist && this.n + d.n <= this.exactUpTo) {
+      for (let i = 0; i < d.samples.length; i++) this.record(d.samples[i]!);
+      return this;
+    }
+    if (!this.hist) {
+      const h = new Uint32Array(MAX_BUCKET + 1);
+      for (let i = 0; i < this.n; i++) h[bucketOf(this.buf[i]!)]!++;
+      this.hist = h;
+      this.buf = new Float64Array(0);
+      this.sortedBuf = undefined;
+    }
+    const h = this.hist;
+    if (d.hist) for (let b = 0; b < d.hist.length && b < h.length; b++) h[b]! += d.hist[b]!;
+    else if (d.samples) for (let i = 0; i < d.samples.length; i++) h[bucketOf(d.samples[i]!)]!++;
+    this.n += d.n;
+    this.sum += d.sum;
+    if (d.min < this.minV) this.minV = d.min;
+    if (d.max > this.maxV) this.maxV = d.max;
+    return this;
   }
 
   /** True once the recorder holds a histogram instead of exact samples. */

@@ -51,10 +51,10 @@ export const lazyBuiltins = {
 };
 
 /** Bundle the CLI to `outfile` (with a metafile); the engine's own code comes from source, everything else stays an import. */
-export function bundleCli({ root, outfile }) {
+export function bundleCli({ root, outfile, entry = 'packages/cli/src/index.ts' }) {
   const ranges = thirdPartyRanges(root);
   return build({
-    entryPoints: [join(root, 'packages/cli/src/index.ts')],
+    entryPoints: [join(root, entry)],
     outfile,
     bundle: true,
     platform: 'node',

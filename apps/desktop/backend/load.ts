@@ -1,5 +1,5 @@
 /** Starting a load test (startLoad): resolves the target, checks the safeguards and runs it in the background. The Backend method is a one-line delegate. */
-import { ApsError, reflectServer, parseGrpcTarget, normalizeError, runLoadTest, buildUrl, evaluateThresholds, recordLoadRun, loadRunRecord, type LoadRunRecord, collectionLoadTarget, shortId, applyLoadPlan, type LoadPlanInput, type LoadTestConfig } from '@testpion/core';
+import { ApsError, reflectServer, parseGrpcTarget, normalizeError, runLoad, buildUrl, evaluateThresholds, recordLoadRun, loadRunRecord, type LoadRunRecord, collectionLoadTarget, shortId, applyLoadPlan, type LoadPlanInput, type LoadTestConfig } from '@testpion/core';
 import type { Backend } from './backend.js';
 import { linkedController } from './request-context.js';
 
@@ -74,7 +74,8 @@ export async function startLoad(be: Backend, p: { config: LoadTestConfig; enviro
           : t.kind === 'flow' ? `test file ${t.file}` : `collection ${be.ws.getCollection(p.collection!.collectionId).name}${info ? ` (${info.requests.length} requests)` : ''}`;
   const startedAt = new Date().toISOString();
   const ws = be.ws;
-  void runLoadTest(cfg, { ...loadDeps, prepared, pricing: be.settings.pricing, redactor: ctx.redactor, signal: ctrl.signal, onSnapshot: (s) => be.host.emit('load.snapshot', { id, snapshot: s }) })
+  // several generator threads when the test is big enough to need them (HTTP and collection targets)
+  void runLoad(cfg, { ...loadDeps, prepared, pricing: be.settings.pricing, redactor: ctx.redactor, signal: ctrl.signal, onSnapshot: (s) => be.host.emit('load.snapshot', { id, snapshot: s }) }, { workers: 'auto' })
     .then((snap) => {
       // every finished load test is kept in the workspace history (runs/load/history.jsonl)
       if (!snap.requests) return;

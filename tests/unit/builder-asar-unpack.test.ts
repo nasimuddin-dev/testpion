@@ -11,11 +11,12 @@ const build = readFileSync(join(process.cwd(), 'apps/desktop/scripts/build-main.
 describe('electron-builder asarUnpack', () => {
   it('the script worker and the lazy bundles are unpacked from app.asar', () => {
     expect(builder.asar).toBe(true);
-    expect(builder.asarUnpack).toEqual(expect.arrayContaining(['dist-electron/script-worker.cjs', 'dist-electron/lazy/**']));
+    expect(builder.asarUnpack).toEqual(expect.arrayContaining(['dist-electron/script-worker.cjs', 'dist-electron/load-worker.cjs', 'dist-electron/lazy/**']));
   });
 
   it('they are files the build really makes under dist-electron, and are shipped (files: dist-electron/**)', () => {
     expect(build).toContain("'script-worker.cjs'");
+    expect(build).toContain("'load-worker.cjs'");
     expect(build).toMatch(/lazy/);
     expect(builder.files).toContain('dist-electron/**');
     expect(builder.files).not.toContain('!dist-electron/script-worker.cjs');
