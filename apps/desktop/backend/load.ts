@@ -1,9 +1,9 @@
 /** Starting a load test (startLoad): resolves the target, checks the safeguards and runs it in the background. The Backend method is a one-line delegate. */
-import { ApsError, reflectServer, parseGrpcTarget, normalizeError, runLoad, buildUrl, evaluateThresholds, recordLoadRun, loadRunRecord, type LoadRunRecord, collectionLoadTarget, collectionScriptScenario, shortId, applyLoadPlan, workspaceLoadFeed, feedVariants, runLoadSetup, runLoadTeardown, type LoadHookResult, type WorkspaceFeedInput, type LoadPlanInput, type LoadTestConfig } from '@testpion/core';
+import { ApsError, reflectServer, parseGrpcTarget, normalizeError, runLoadObserved, checkLoadObserve, headerMap, type LoadObserve, buildUrl, evaluateThresholds, recordLoadRun, loadRunRecord, type LoadRunRecord, collectionLoadTarget, collectionScriptScenario, shortId, applyLoadPlan, workspaceLoadFeed, feedVariants, runLoadSetup, runLoadTeardown, type LoadHookResult, type WorkspaceFeedInput, type LoadPlanInput, type LoadTestConfig } from '@testpion/core';
 import type { Backend } from './backend.js';
 import { linkedController } from './request-context.js';
 
-export async function startLoad(be: Backend, p: { config: LoadTestConfig; environment?: string; collection?: { collectionId: string; selection?: string[]; warmUp?: boolean; scripts?: boolean }; name?: string; savedId?: string; thresholds?: string[]; plan?: LoadPlanInput; feed?: WorkspaceFeedInput; setup?: string; teardown?: string }) {
+export async function startLoad(be: Backend, p: { config: LoadTestConfig; environment?: string; collection?: { collectionId: string; selection?: string[]; warmUp?: boolean; scripts?: boolean }; name?: string; savedId?: string; thresholds?: string[]; plan?: LoadPlanInput; feed?: WorkspaceFeedInput; setup?: string; teardown?: string; observe?: { metricsOut?: string; metricsAuth?: string; serverMetrics?: string; serverMetricNames?: string[] } }) {
   const id = shortId('load-');
   const ctrl = linkedController();
   be.controllers.set(id, ctrl);
@@ -120,8 +120,23 @@ export async function startLoad(be: Backend, p: { config: LoadTestConfig; enviro
           : scripted ? `collection ${be.ws.getCollection(p.collection!.collectionId).name} (${scripted.steps.length} requests, with scripts)` : t.kind === 'flow' ? (t.scenarios?.length ? `${t.scenarios.length} scenarios${t.order === 'sequence' ? ' in sequence' : ''}: ${t.scenarios.map((x) => x.file).join(', ')}` : `test file ${t.file}`) : `collection ${be.ws.getCollection(p.collection!.collectionId).name}${info?.requests ? ` (${info.requests.length} requests)` : ''}`;
   const startedAt = new Date().toISOString();
   const ws = be.ws;
+  // where the live numbers go and where the server's are read: their addresses may hold {{variables}} (a token)
+  let observe: LoadObserve | undefined;
+  try {
+    observe = p.observe && {
+      metricsOut: p.observe.metricsOut && ctx.vars.resolve(p.observe.metricsOut),
+      metricsHeaders: headerMap(p.observe.metricsAuth && ctx.vars.resolve(p.observe.metricsAuth)),
+      serverMetrics: p.observe.serverMetrics && ctx.vars.resolve(p.observe.serverMetrics),
+      serverMetricNames: p.observe.serverMetricNames,
+      labels: { test: p.name || targetText, ...(p.environment ? { environment: p.environment } : {}) },
+    };
+    checkLoadObserve(observe);
+  } catch (e) {
+    await abandon();
+    throw e;
+  }
   // several generator threads when the test is big enough to need them (HTTP and collection targets)
-  void runLoad(cfg, { ...loadDeps, prepared, pricing: be.settings.pricing, redactor: ctx.redactor, signal: ctrl.signal, onSnapshot: (s) => be.host.emit('load.snapshot', { id, snapshot: s }) }, { workers: 'auto' })
+  void runLoadObserved(cfg, { ...loadDeps, prepared, pricing: be.settings.pricing, redactor: ctx.redactor, signal: ctrl.signal, onSnapshot: (s) => be.host.emit('load.snapshot', { id, snapshot: s }) }, { workers: 'auto' }, observe)
     .then((snap) => {
       // every finished load test is kept in the workspace history (runs/load/history.jsonl)
       if (!snap.requests) return;

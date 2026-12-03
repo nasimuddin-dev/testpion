@@ -125,6 +125,8 @@ Import a JMeter test plan (`.jmx`) like any other file: drop it on the window, *
 | Pre- and post-processors, assertions on every sample | a collection [with its scripts](#with-its-scripts-for-every-user): the results say what they cost |
 | Several thread groups | [several scenarios](#several-scenarios-in-one-test): together by weight, or one after the other |
 | Retrieve all embedded resources, HTTP Cache Manager, clear cookies / cache each iteration | a step's [`resources:`](#a-page-like-a-browser-loads-it) with a cache per user; `--fresh-users` |
+| Backend Listener (InfluxDB, Graphite) | [live numbers out](#live-numbers-in-your-own-dashboards): InfluxDB, Prometheus remote write, OpenTelemetry |
+| PerfMon Metrics Collector (plugin, with its server agent) | [the server beside the load](#the-server-beside-the-load): any Prometheus endpoint |
 | JSR223 / BeanShell elements, JDBC, JMS and other samplers, plugin thread groups' shapes | not imported: each is named in the report with its place in the plan |
 
 Run a thread group's load test from **Load ▸ Saved**, or `testpion load --saved "<plan> · <thread group>" -w <workspace> -e "<plan> variables"`. Undo takes the whole import back, load tests included.
@@ -283,6 +285,53 @@ testpion load --jtl results.jtl --report jmeter.html       # from a JMeter resul
 It holds the verdict with every rule and what was measured, the headline numbers, four charts over time (throughput, p95 response time, errors, users; hover a point for its value), the response time distribution, percentiles for every request and the server's first byte, a row per request or step, the errors by cause and the status codes, and the set-up of the test.
 
 **APDEX** is one number between 0 and 1 for "were users satisfied": a request answered within the target time counts 1, within four times the target a half, and a slower or failed one nothing. The target is 500 ms unless you set **Satisfied within (ms)** on the load test (`--apdex 300` in the CLI). 0.94 and up reads as excellent, 0.85 good, 0.7 fair, 0.5 poor. A rule can ask for it: `apdex>=0.85`.
+
+## The server beside the load
+
+A response time says the server is slow, not why. Give the load test a Prometheus endpoint of the system under test (**Server metrics from**, `--server-metrics`) and it is read every two seconds while the test runs: its numbers are drawn under the load's charts, on the same time axis, and they are in the report and in `--json` (`server`).
+
+```bash
+testpion load --saved "Checkout" -w . --server-metrics http://server:9100/metrics
+testpion load "http://localhost:8080/api/orders" --server-metrics http://localhost:8080/metrics --server-metric "rate(http_server_requests_seconds_count)" "Pool = hikaricp_connections_active"
+```
+
+- **Nothing to install from TestPion:** the endpoint is [node_exporter](https://github.com/prometheus/node_exporter) or [windows_exporter](https://github.com/prometheus-community/windows_exporter) on the server (the machine's CPU and memory), or the application's own `/metrics` (then the process's CPU and memory). It runs on your machine; TestPion only reads it.
+- **Metrics to follow** (`--server-metric`): a gauge by name (`http_requests_in_flight`, the sum of its series), a counter as its increase per second (`rate(http_requests_total)`), only some series (`db_pool{state="idle"}`), with a title (`Pool = db_pool`). Without names: CPU and memory.
+- A reading that fails is counted and the next one tried: the test never waits for the server's metrics.
+
+## Live numbers in your own dashboards
+
+**Send live numbers to** (`--metrics-out`) sends the numbers of each second while the test runs to the time-series store you already watch, so the load is on the same dashboard as everything else:
+
+| Store | Address |
+| --- | --- |
+| InfluxDB (line protocol, v2 or v1) | `influxdb:http://localhost:8086/api/v2/write?org=me&bucket=load` |
+| Prometheus (remote write; also Mimir, VictoriaMetrics, Grafana Cloud) | `prometheus:http://localhost:9090/api/v1/write` |
+| OpenTelemetry (OTLP over HTTP, to a collector) | `otlp:http://localhost:4318` |
+
+```bash
+testpion load --saved "Checkout" -w . --metrics-out "influxdb:http://localhost:8086/api/v2/write?org=me&bucket=load" --metrics-header "Authorization: Token $INFLUX_TOKEN"
+```
+
+What is sent, each second, with the test's name and environment as labels: `testpion_load_requests_per_second`, `testpion_load_errors_per_second`, `testpion_load_p95_milliseconds`, `testpion_load_active_users`, `testpion_load_requests_total` and `testpion_load_errors_total` (InfluxDB: one measurement, `testpion_load`, with these as fields; OpenTelemetry: `testpion.load.…`).
+
+- **It never slows the test.** One write is in flight at a time; a write that fails or takes more than three seconds is dropped, and the results say how many seconds were sent and how many were not, with the reason.
+- **A token** goes in **Authorization for the store** (`Token {{influxToken}}`, kept in a variable), `--metrics-header`, or the `TESTPION_METRICS_AUTH` environment variable in CI.
+- Prometheus must accept remote write (`--web.enable-remote-write-receiver`).
+
+A collector on your own computer that takes the numbers and shows them to Prometheus (`otelcol --config collector.yaml`):
+
+```yaml
+receivers:
+  otlp:
+    protocols:
+      http: { endpoint: 127.0.0.1:4318 }
+exporters:
+  prometheus: { endpoint: 127.0.0.1:9464 }
+service:
+  pipelines:
+    metrics: { receivers: [otlp], exporters: [prometheus] }
+```
 
 ## Errors by cause
 

@@ -4,7 +4,9 @@ import { collectionLoadTarget, collectionScriptScenario } from '../../load/colle
 import { parseScenario } from '../../load/scenarios.js';
 import { feedVariants, workspaceLoadFeed } from '../../load/feed.js';
 import { loadHistory, loadRunRecord, recordLoadRun } from '../../load/history.js';
-import { applyLoadPlan, runLoadTest, type LoadTarget } from '../../load/load.js';
+import { applyLoadPlan, isLocalHost, type LoadTarget } from '../../load/load.js';
+import { checkLoadObserve, runLoadObserved, type LoadObserve } from '../../load/observe.js';
+import { parseMetricsOut } from '../../load/metrics-out.js';
 import type { LoadPlanInput } from '../../load/profile.js';
 import { evaluateThresholds, parseThreshold } from '../../load/thresholds.js';
 import { parseGrpcTarget } from '../../protocols/grpc/grpc.js';
@@ -43,7 +45,7 @@ export function loadTools(d: ModuleToolDeps): Tool[] {
           feed: str('A dataset: a row per iteration, fields as {{variables}}'),
           warmUp: { type: 'boolean', description: 'Collection: a scripted run first' },
           scripts: { type: 'boolean', description: 'Collection: scripts for every user' },
-          plan: { type: 'object', description: 'Shape: { stages: "10s:20, 30s:20, 5s:0" (time:target, "!" = step; max 60 s), model: "arrivals" (targets = iterations/s), maxUsers, think: "500±200", pacingMs, iterationsPerUser, maxIterations, onError, abortOnFail, scenarios: ["file:weight"] (more flows beside test_file), order: "sequence" }' },
+          plan: { type: 'object', description: 'Shape: { stages: "10s:20, 30s:20, 5s:0" (time:target, "!" = step; max 60 s), model: "arrivals" (targets = iterations/s), maxUsers, think: "500±200", pacingMs, iterationsPerUser, maxIterations, onError, abortOnFail, scenarios: ["file:weight"], order, freshUsers, metricsOut: "influxdb:<url>", serverMetrics: "<url>" }' },
           thresholds: { type: 'array', items: { type: 'string' }, description: 'Pass/fail rules: ["p95<500", "errors<1%", "p99[Get pet]<800"]' },
           grpc: { type: 'object', description: 'Or gRPC: { target: "host:50051", method: "pkg.Service/Method", message: {…} }', properties: { target: { type: 'string' }, method: { type: 'string' }, message: { type: 'object' } }, required: ['target', 'method'] },
         },
@@ -87,13 +89,14 @@ export function loadTools(d: ModuleToolDeps): Tool[] {
             prep = { unresolved: [...missing] };
           } else target = { kind: 'http', request: { method: 'GET', url: ctx.vars.resolve(String(a.url)) } };
           const startedAt = new Date().toISOString();
-          const { abortOnFail, scenarios: _scenarios, order: _order, freshUsers, ...plan } = (a.plan ?? {}) as LoadPlanInput & { abortOnFail?: boolean; scenarios?: unknown; order?: unknown; freshUsers?: unknown };
+          const { abortOnFail, scenarios: _scenarios, order: _order, freshUsers, metricsOut, serverMetrics, serverMetricNames, ...plan } = (a.plan ?? {}) as LoadPlanInput & { abortOnFail?: boolean; scenarios?: unknown; order?: unknown; freshUsers?: unknown; metricsOut?: unknown; serverMetrics?: unknown; serverMetricNames?: unknown };
+          // around the test: both stay on this computer or its network, like the target
+          const observe: LoadObserve = { ...(typeof metricsOut === 'string' ? { metricsOut: ctx.vars.resolve(metricsOut) } : {}), ...(typeof serverMetrics === 'string' ? { serverMetrics: ctx.vars.resolve(serverMetrics), serverMetricNames: Array.isArray(serverMetricNames) ? serverMetricNames.map(String) : undefined } : {}), labels: { test: c ? c.name : String(a.test_file ?? a.url ?? 'load test') } };
+          checkLoadObserve(observe);
+          for (const u of [observe.metricsOut && parseMetricsOut(observe.metricsOut).url, observe.serverMetrics]) if (u && !isLocalHost(new URL(u).hostname)) throw new ApsError('ValidationError', `From here, metrics are sent to and read from this computer or its network only, not ${new URL(u).hostname}`);
           const cfg = applyLoadPlan({ target, ...(feed ? { feed: { ...feed.choices, ...(a.test_file || flow ? { rows: feed.rows } : {}) } } : {}), sampleLog: { failures: 5, bodyBytes: 500 }, ...(freshUsers === true ? { freshUsers: true } : {}), virtualUsers: vus, durationSec: duration, allowRemoteHosts: false, environmentIsProduction: !!ctx.environment?.isProduction, maxVirtualUsers: 50 }, a.plan ? { ...plan, abortOn: abortOnFail ? thresholds : undefined } : undefined);
           if (cfg.durationSec > 60) throw new ApsError('ValidationError', `The stages run for ${cfg.durationSec} s: a load test from here lasts at most 60 s`);
-          const s = await runLoadTest(
-            cfg,
-            { redactor: ctx.redactor, services: ctx.services, testsDir: store.path('tests'), ...(flow ? { flow } : {}) },
-          );
+          const s = await runLoadObserved(cfg, { redactor: ctx.redactor, services: ctx.services, testsDir: store.path('tests'), ...(flow ? { flow } : {}) }, { workers: 1 }, observe);
           const { series: _series, ...summary } = s;
           const checked = thresholds.length ? evaluateThresholds(thresholds, s) : undefined;
           // kept in the workspace's load history like the app's load tests (load_history reads it)

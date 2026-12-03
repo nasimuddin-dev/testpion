@@ -27,6 +27,7 @@ import { useDatasets } from '../lib/use-datasets';
 import { EnvBadge, EnvSelect } from '../components/EnvSelect';
 import { apdexRating, jsonPretty, loadReportHtml, markdownTable, outputFileName, samplesJsonl, samplesJtl, toCsv, type LoadSample } from '@testpion/shared';
 import { LoadSamples } from '../components/LoadSamples';
+import { LoadObserved, LoadObserveFields, observeOf, type MetricsOutView, type ServerMetricsView } from '../components/LoadObserve';
 import { OutputActions } from '../components/output/OutputFrame';
 import type { OutputSpec } from '../components/output/output-core';
 
@@ -57,6 +58,8 @@ interface Snapshot {
   scenarios?: Array<{ name: string; share: number; iterations: number; failed: number; requests: number; errors: number; latency: LatencyStats }>;
   scenarioOrder?: 'together' | 'sequence';
   pageResources?: { fetched: number; notModified: number; fromCache: number; failed: number; bytes: number };
+  server?: ServerMetricsView;
+  metricsOut?: MetricsOutView;
   errorCauses?: Array<{ step?: string; cause: string; count: number }>;
   apdex?: { t: number; score: number; satisfied: number; tolerating: number; frustrated: number };
   distribution?: Array<{ upTo: number; count: number }>;
@@ -138,6 +141,11 @@ const drafts = persisted('load', {
   apdex: '',
   /** The sample log: besides the failures, keep one request in this many (empty = none). */
   sampleEvery: '',
+  /** Around the test: where its live numbers go, and where the server's numbers are read. */
+  metricsOut: '',
+  metricsAuth: '',
+  serverMetrics: '',
+  serverMetricNames: '',
   method: 'GET',
   url: '{{baseUrl}}/health',
   headers: [] as KeyValue[],
@@ -397,6 +405,7 @@ export function LoadView() {
         savedId: current ? savedId : undefined,
         name: current?.name,
         thresholds: rules.length ? rules : undefined,
+        observe: observeOf(d),
         collection: d.kind === 'collection' ? { collectionId, selection: d.folderId ? [d.folderId] : undefined, warmUp: d.warmUp && !d.scripts, scripts: !!d.scripts } : undefined,
         config: {
           target,
@@ -850,6 +859,7 @@ export function LoadView() {
         <Field label="Keep one request in" hint="The sample log: the first 100 failures are always kept with what was sent and what came back (secrets masked). Give a number to keep one request in that many too, the latest 100. Empty: failures only.">
           <Input className="mono" data-testid="load-sample-every" value={d.sampleEvery ?? ''} placeholder="failures only" onChange={(e) => set({ sampleEvery: e.target.value.replace(/[^0-9]/g, '') })} />
         </Field>
+        <LoadObserveFields value={d} onChange={set} />
         {rules.length > 0 && <Toggle checked={!!d.abortOnFail} onChange={(abortOnFail) => set({ abortOnFail })} label="Stop the test as soon as a rule is lost" />}
         <Callout tone="warn" block className="rounded-md p-3 text-sm flex flex-col gap-2">
           <div className="flex items-center gap-2 font-medium text-warn">
@@ -1051,6 +1061,7 @@ export function LoadView() {
                 {s.errorCauses.length > 20 && <div className="text-xs text-muted mt-1">The {s.errorCauses.length - 20} rarer causes are in the exports.</div>}
               </div>
             )}
+            <LoadObserved server={s.server} metricsOut={s.metricsOut} done={s.done} />
             {s.done && !!s.samples?.length && <LoadSamples samples={s.samples} />}
             {s.done && <LoadHistory savedId={current ? savedId : undefined} />}
           </div>

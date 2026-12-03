@@ -248,8 +248,8 @@ One thing JMeter does not have and TestPion should keep: one model. A flow alrea
 - [x] **JM-301 Sample log** (M). Failures and one sample in N kept with request and response (bounded, secrets masked); open one from the results like a history entry; export as JSONL and JTL-compatible CSV.
 - [x] **JM-302 Errors by cause** (S). A table of errors grouped by status, check and message, per step.
 - [x] **JM-303 Report** (M). The HTML report gains APDEX (with its two limits as settings), percentiles over time, the response time distribution, users over time and the error table; `testpion load report <run|file.jtl>` builds it later from a saved run.
-- [ ] **JM-304 Live metrics out** (M). Send the per-second numbers while the test runs to InfluxDB, Prometheus remote write or OpenTelemetry; a small local collector config in the docs.
-- [ ] **JM-305 Server numbers beside the load** (M). Read CPU, memory and custom metrics from a Prometheus endpoint or an agent on the server and draw them on the same time axis.
+- [x] **JM-304 Live metrics out** (M). Send the per-second numbers while the test runs to InfluxDB, Prometheus remote write or OpenTelemetry; a small local collector config in the docs.
+- [x] **JM-305 Server numbers beside the load** (M). Read CPU, memory and custom metrics from a Prometheus endpoint or an agent on the server and draw them on the same time axis.
 
 ### Phase 4: scale
 

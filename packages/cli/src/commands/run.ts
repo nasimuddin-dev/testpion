@@ -11,6 +11,10 @@ import {
   collectionLoadTarget,
   collectionScriptScenario,
   parseScenario,
+  runLoadObserved,
+  checkLoadObserve,
+  headerMap,
+  type LoadObserve,
   type LoadScenarioRef,
   type ScenarioOrder,
   importJtl,
@@ -174,6 +178,10 @@ export function registerRunCommands(program: Command): void {
     .option('--arrivals', 'read the stages as iterations STARTED per second, whatever the server does (open model); needs --stages or --shape')
     .option('--workers <n>', 'generator threads for an HTTP or collection target: a number, or auto (default: one per 50 users, up to half the cores); 1 keeps it in one thread', 'auto')
     .option('--scenario <file[:weight]...>', 'several flows in one test: "rest/browse.yaml:70" "buy=rest/checkout.yaml:30" (name=file:weight); every user belongs to one, the users shared out by weight; results per scenario')
+    .option('--metrics-out <target>', 'send the numbers of each second while the test runs: influxdb:<url>, prometheus:<url> (remote write) or otlp:<url>; a write that fails never slows the test')
+    .option('--metrics-header <header...>', 'with --metrics-out: a header the store asks for, e.g. "Authorization: Token …" (or set TESTPION_METRICS_AUTH)')
+    .option('--server-metrics <url>', 'read a Prometheus endpoint of the system under test while the test runs (node_exporter, windows_exporter, the application\'s /metrics): its CPU and memory on the test\'s time axis')
+    .option('--server-metric <metric...>', 'with --server-metrics: the metrics to follow instead: name, name{label="v"}, rate(name), "Title = name"')
     .option('--fresh-users', 'a flow: every run starts as a new visitor (no cookies, an empty cache of page resources); default: a user keeps both between its runs')
     .option('--scenario-order <order>', 'together (default) or sequence: one scenario after the other, each for its weight\'s share of the time, with all the users')
     .option('--feed <fileOrDataset>', 'a data feed: rows of a file or of a dataset of the workspace (CSV, JSON, JSONL, a spreadsheet, a database); a row for each iteration, its fields as {{variables}} of the requests')
@@ -321,7 +329,20 @@ export function registerRunCommands(program: Command): void {
       }
       let last = 0;
       const startedAt = new Date().toISOString();
-      const snap = await runLoad(
+      const observe: LoadObserve = {
+        metricsOut: o.metricsOut as string | undefined,
+        metricsHeaders: headerMap((o.metricsHeader as string[] | undefined) ?? process.env.TESTPION_METRICS_AUTH),
+        serverMetrics: o.serverMetrics as string | undefined,
+        serverMetricNames: o.serverMetric as string[] | undefined,
+        labels: { test: String(o._savedName ?? o.collection ?? o.testFile ?? url ?? 'load test'), ...(o.environment ? { environment: String(o.environment) } : {}) },
+      };
+      try {
+        checkLoadObserve(observe);
+      } catch (e) {
+        await Promise.all([flowRun?.dispose(), scriptRun?.dispose()]);
+        throw new CliError((e as Error).message, EXIT.CONFIG_ERROR);
+      }
+      const snap = await runLoadObserved(
         planned({
           target,
           ...(feed ? { feed: { ...feed.choices, ...(target.kind === 'flow' ? { rows: feed.rows } : {}) } } : {}),
@@ -347,6 +368,7 @@ export function registerRunCommands(program: Command): void {
           },
         },
         { workers: o.workers === 'auto' ? 'auto' : Number(o.workers) || 1 },
+        observe,
       ).finally(() => Promise.all([flowRun?.dispose(), scriptRun?.dispose()]));
       await tearDown();
       tornDown = true;
@@ -458,6 +480,9 @@ interface SavedLoadTest {
   scenarioWeight?: number | string;
   scenarioOrder?: string;
   freshUsers?: boolean;
+  metricsOut?: string;
+  serverMetrics?: string;
+  serverMetricNames?: string;
   grpcTarget?: string;
   grpcMethod?: string;
   collectionId?: string;
@@ -556,7 +581,8 @@ async function applySavedLoadTest(o: Record<string, unknown>, cmd: Command, url:
   setIfUnset('iterations', d.iterations);
   setIfUnset('onError', d.onError);
   if (!fromCli('abortOnFail') && d.abortOnFail) o.abortOnFail = true;
-  for (const k of ['feed', 'feedQuery', 'feedPer', 'feedOrder', 'feedEnd', 'setup', 'teardown'] as const) setIfUnset(k, d[k]);
+  for (const k of ['feed', 'feedQuery', 'feedPer', 'feedOrder', 'feedEnd', 'setup', 'teardown', 'metricsOut', 'serverMetrics'] as const) setIfUnset(k, d[k]);
+  if (!fromCli('serverMetric') && d.serverMetricNames?.trim()) o.serverMetric = d.serverMetricNames.split(/[\n,]/).map((m) => m.trim()).filter(Boolean);
   if (Number(d.apdex) > 0) setIfUnset('apdex', String(d.apdex));
   if (Number(d.sampleEvery) > 0) setIfUnset('sampleEvery', String(d.sampleEvery));
   if (!fromCli('threshold') && d.thresholds?.trim()) o.threshold = d.thresholds.split(/[,\n]/).map((r) => r.trim()).filter(Boolean);

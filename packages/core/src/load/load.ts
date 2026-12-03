@@ -150,6 +150,9 @@ export interface LoadSnapshot {
   /** Several scenarios: each one's share (of the users, or in sequence of the time), its runs and its requests. */
   scenarios?: Array<{ name: string; share: number; iterations: number; failed: number; requests: number; errors: number; latency: LatencyStats }>;
   scenarioOrder?: ScenarioOrder;
+  /** The server's numbers read beside the test (load/server-metrics.ts), and how sending the live numbers went (load/metrics-out.ts). */
+  server?: import('./server-metrics.js').ServerMetrics;
+  metricsOut?: import('./metrics-out.js').MetricsOutStats;
   /** Pages with their resources (`resources:` on a step): requests sent for them, answers of "not changed", copies used from the users' caches, failures and bytes. */
   pageResources?: { fetched: number; notModified: number; fromCache: number; failed: number; bytes: number };
   /**

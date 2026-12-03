@@ -13,6 +13,7 @@ export interface LoadReportSnapshot {
   perRequest?: Array<{ name: string; requests: number; errors: number; latency: LoadReportLatency; transaction?: true }>;
   scenarios?: Array<{ name: string; share: number; iterations: number; failed: number; requests: number; errors: number; latency: LoadReportLatency }>;
   scenarioOrder?: 'together' | 'sequence';
+  server?: { from: string; series: Array<{ name: string; unit: string; points: Array<{ t: number; v: number }> }>; error?: string };
   errorCauses?: Array<{ step?: string; cause: string; count: number }>;
   apdex?: { t: number; score: number; satisfied: number; tolerating: number; frustrated: number };
   distribution?: Array<{ upTo: number; count: number }>;
@@ -185,6 +186,12 @@ export function loadReportHtml(r: LoadReportInput): string {
   let times = numbersTable(['', ...pctCols.map((c) => `${c} (ms)`)], [['Every request', ...pct(s.latency)], ...(s.http?.ttfb.count ? [['Server (first byte)', ...pct(s.http.ttfb)] as Array<string | number>] : [])]);
   if (s.apdex) times += `<p class="sub">APDEX ${s.apdex.score.toFixed(2)} (${apdexRating(s.apdex.score)}): ${num(s.apdex.satisfied)} satisfied (within ${ms(s.apdex.t)}), ${num(s.apdex.tolerating)} tolerated (within ${ms(s.apdex.t * 4)}), ${num(s.apdex.frustrated)} slower or failed.</p>`;
   sections.push({ title: 'Response times', html: `${s.distribution?.length ? `<div class="charts one">${distributionChart(s.distribution, s.requests)}</div>` : ''}${times}` });
+  const drawn = (s.server?.series ?? []).filter((m) => m.points.length > 1);
+  if (s.server && drawn.length)
+    sections.push({
+      title: 'The server',
+      html: `<p class="sub">Read from ${esc(s.server.from)} while the test ran, on the test's time axis.</p><div class="charts">${drawn.map((m) => timeChart(m.name, m.unit, m.points.map((p, i) => ({ t: p.t, from: i ? m.points[i - 1]!.t : 0, v: p.v })))).join('')}</div>`,
+    });
   if (s.scenarios?.length)
     sections.push({
       title: s.scenarioOrder === 'sequence' ? 'Per scenario (one after the other)' : 'Per scenario',
