@@ -21,7 +21,7 @@ export { MIGRATE_TOOLS, type MigrateTool } from '@testpion/shared';
 type Step = 'source' | 'preview' | 'done';
 
 interface Applied {
-  imported: Array<{ input: { name: string; source: string }; result?: { format: string; report?: ImportReport; updated?: Array<{ collectionId: string; name: string; applied: { replaced: number; added: number; skipped: number } }>; collection?: { id: string; name: string }; environments?: Array<{ name: string }>; flows?: Array<{ path: string }>; notes?: string[]; specKeptBoth?: { existing: string }; specPath?: string; scriptWarnings?: Array<{ where: string; script: string; api: string; hint: string }>; scripts?: Parameters<typeof toastUnchangedScripts>[0] }; error?: { message: string } }>;
+  imported: Array<{ input: { name: string; source: string }; result?: { format: string; report?: ImportReport; updated?: Array<{ collectionId: string; name: string; applied: { replaced: number; added: number; skipped: number } }>; collection?: { id: string; name: string }; environments?: Array<{ name: string }>; flows?: Array<{ path: string }>; loadTests?: Array<{ name: string }>; notes?: string[]; specKeptBoth?: { existing: string }; specPath?: string; scriptWarnings?: Array<{ where: string; script: string; api: string; hint: string }>; scripts?: Parameters<typeof toastUnchangedScripts>[0] }; error?: { message: string } }>;
   receipts: string[];
   snippets: Array<{ request?: string; collection?: string }>;
 }
@@ -104,7 +104,7 @@ export function ImportDialog({ onClose, onDone, initial, tool: toolIn, migrate }
       setStep('done');
       await useApp.getState().refreshWorkspace();
       onDone();
-      const made = r.imported.flatMap((i) => [i.result?.collection?.name, ...(i.result?.environments ?? []).map((e) => e.name), ...(i.result?.flows ?? []).map((f) => `flow ${f.path}`)]).filter(Boolean) as string[];
+      const made = r.imported.flatMap((i) => [i.result?.collection?.name, ...(i.result?.environments ?? []).map((e) => e.name), ...(i.result?.flows ?? []).map((f) => `flow ${f.path}`), ...(i.result?.loadTests ?? []).map((l) => `load test ${l.name}`)]).filter(Boolean) as string[];
       const failed = r.imported.filter((i) => i.error).length;
       if (r.receipts.length)
         useApp.getState().toast(`Imported ${made.length ? made.slice(0, 3).join(', ') + (made.length > 3 ? ` and ${made.length - 3} more` : '') : 'it'}${failed ? `; ${failed} could not be imported` : ''}`, failed ? 'warning' : 'success', undefined, {
@@ -244,7 +244,7 @@ export function ImportDialog({ onClose, onDone, initial, tool: toolIn, migrate }
                 </details>
               )}
             </div>
-          ) : <p className="text-sm text-muted">Drop files, a folder or a link anywhere on the window, or choose them below. Postman (v1, v2, Git folders), Insomnia, Bruno (folders and OpenCollection YAML), Hoppscotch, Thunder Client, Yaak, HTTPie, Apidog, OpenAPI / Swagger, AsyncAPI, HAR, WSDL, GraphQL schemas, .env, .http, cURL, TestPion files and TestPion bundles (a bundle opens its own preview). A ZIP (a Postman data export, a zipped collection) is opened. You see what will be created, and what will not come over, before anything is written.</p>}
+          ) : <p className="text-sm text-muted">Drop files, a folder or a link anywhere on the window, or choose them below. Postman (v1, v2, Git folders), Insomnia, Bruno (folders and OpenCollection YAML), Hoppscotch, Thunder Client, Yaak, HTTPie, Apidog, JMeter (.jmx), OpenAPI / Swagger, AsyncAPI, HAR, WSDL, GraphQL schemas, .env, .http, cURL, TestPion files and TestPion bundles (a bundle opens its own preview). A ZIP (a Postman data export, a zipped collection) is opened. You see what will be created, and what will not come over, before anything is written.</p>}
           {!choosing && (
             <p className="text-xs">
               <LinkButton icon={null} onClick={() => setChoosing(true)} data-import-migrate>

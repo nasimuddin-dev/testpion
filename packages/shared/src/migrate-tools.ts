@@ -16,7 +16,7 @@ export const MIGRATE_TOOLS = {
   yaak: { label: 'Yaak', how: 'In Yaak, open the workspace menu ▸ Export Data (a JSON file), or choose the git-sync folder (yaak.*.yaml files).' },
   httpie: { label: 'HTTPie', how: 'In HTTPie for Desktop, open the collection ▸ ⋯ ▸ Export (a JSON file); environments the same way. A copied `http` command can be pasted.' },
   apidog: { label: 'Apidog', how: 'In Apidog, open Project settings ▸ Export data ▸ Apidog (JSON). An OpenAPI or Postman export of the project works too and keeps more of the design.' },
-  other: { label: 'Another tool', how: 'OpenAPI / Swagger, HAR, cURL, .http files, WSDL, AsyncAPI and GraphQL schemas import as they are. Paste a cURL command, drop a file, or choose a folder.' },
+  other: { label: 'Another tool', how: 'OpenAPI / Swagger, HAR, cURL, .http files, WSDL, AsyncAPI, GraphQL schemas and JMeter test plans (.jmx: requests, checks and a saved load test per thread group) import as they are. Paste a cURL command, drop a file, or choose a folder.' },
 } as const;
 
 export type MigrateTool = keyof typeof MIGRATE_TOOLS;

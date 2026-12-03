@@ -194,7 +194,7 @@ export function collectionsHandlers(be: Backend): Handlers {
       // an OpenAPI document is kept in specs/ and its requests get an openapi contract check
       // .env imports: secret-looking values go to the OS secret store, never into workspace files
       const r = importIntoWorkspace(be.ws, text, { name: envName, secrets: be.secrets, scripts: keepPm ? 'keep' : 'tp' });
-      return { format: r.format, collection: r.collection?.name, environment: r.environments?.map((e) => e.name).join(', ') || r.environment?.name, specPath: r.specPath, specKeptBoth: r.specKeptBoth, collectionId: r.collection?.id, contractChecks: r.contractChecks, scriptWarnings: r.scriptWarnings, savedItems: r.savedItems, notes: r.notes, scripts: r.scripts, flows: r.flows?.map((f) => f.path) };
+      return { format: r.format, collection: r.collection?.name, environment: r.environments?.map((e) => e.name).join(', ') || r.environment?.name, specPath: r.specPath, specKeptBoth: r.specKeptBoth, collectionId: r.collection?.id, contractChecks: r.contractChecks, scriptWarnings: r.scriptWarnings, savedItems: r.savedItems, notes: r.notes, scripts: r.scripts, flows: r.flows?.map((f) => f.path), loadTests: r.loadTests?.map((l) => l.name) };
     },
     // record.* (the reverse proxy, a capture mode of the HTTP Debugger): handlers/debugger-reverse.ts
     /** Security findings in a collection's request definitions (typed-in secrets, secrets in URLs, plain http …). */

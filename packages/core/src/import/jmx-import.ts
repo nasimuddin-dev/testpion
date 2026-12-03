@@ -1,0 +1,363 @@
+import { nodeRequire } from '../util/lazy-require.js';
+import type { BodyConfig, CheckConfig, CollectionFolder, CollectionNode, KeyValue, SavedHttpRequest } from '../model/types.js';
+import { ApsError } from '../errors.js';
+import { shortId, slugify } from '../util/ids.js';
+import { Findings, newDocument, type ImportDocument } from './model.js';
+import { collectionOf } from './import-helpers.js';
+
+/**
+ * An Apache JMeter test plan (.jmx) as an import document (planning/jmeter-gap-backlog.md, JM-002).
+ *
+ * The plan becomes a collection: a folder per thread group, a folder per controller inside it, a request per HTTP
+ * sampler (HTTP Request Defaults applied, header managers as folder or request headers). What applies to every
+ * sampler in its scope in JMeter (assertions, extractors under the plan, a thread group or a controller) becomes the
+ * test script of that folder, which runs after every request inside. Assertions become checks where there is one, a
+ * generated test otherwise; extractors become a test script that sets the variable. User defined variables become an environment. Each thread group also becomes a saved load test
+ * of its folder (users, ramp-up, duration or loops, think time from its timers).
+ *
+ * Nothing is dropped silently: an element with no place here (a JSR223 script, a JDBC or JMS sampler, a controller's
+ * logic, a CSV data set) is a finding that names the element and where it sits in the plan.
+ */
+
+let fxp: typeof import('fast-xml-parser') | undefined;
+const xml = (): typeof import('fast-xml-parser') => (fxp ??= typeof require === 'function' ? require('fast-xml-parser') : nodeRequire('fast-xml-parser'));
+
+export function isJmx(text: string): boolean {
+  return /^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<jmeterTestPlan[\s>]/.test(text.slice(0, 2000));
+}
+
+/** A saved load test the import makes from a thread group; `folderPath` names its folder in the imported collection. */
+export interface ImportedLoadTest {
+  name: string;
+  folderPath: string[];
+  data: Record<string, unknown>;
+}
+
+type Prop = string | El | Prop[];
+/** An element of the plan: its tag, test name, properties by name and (from the hashTree after it) its children. */
+interface El {
+  tag: string;
+  name: string;
+  enabled: boolean;
+  gui: string;
+  props: Record<string, Prop>;
+  children: El[];
+}
+type Raw = Record<string, unknown>;
+
+const tagOf = (o: Raw): string => Object.keys(o).find((k) => k !== ':@') ?? '';
+const attrs = (o: Raw): Record<string, string> => (o[':@'] as Record<string, string> | undefined) ?? {};
+const textOf = (kids: Raw[]): string => kids.map((k) => (k['#text'] !== undefined ? String(k['#text']) : '')).join('');
+
+function element(o: Raw): El {
+  const tag = tagOf(o);
+  const a = attrs(o);
+  const el: El = { tag, name: a['@_testname'] ?? a['@_name'] ?? tag, enabled: a['@_enabled'] !== 'false', gui: a['@_guiclass'] ?? '', props: {}, children: [] };
+  for (const kid of (o[tag] as Raw[]) ?? []) {
+    const t = tagOf(kid);
+    if (!t || t === '#text') continue;
+    const key = attrs(kid)['@_name'] ?? t;
+    const inner = (kid[t] as Raw[]) ?? [];
+    if (t === 'elementProp') el.props[key] = element(kid);
+    else if (t === 'collectionProp') el.props[key] = inner.filter((x) => tagOf(x) && tagOf(x) !== '#text').map((x) => (tagOf(x) === 'elementProp' ? element(x) : textOf((x[tagOf(x)] as Raw[]) ?? [])));
+    else el.props[key] = textOf(inner);
+  }
+  return el;
+}
+
+/** The elements of a hashTree: each is followed by the hashTree of its children. */
+function tree(nodes: Raw[]): El[] {
+  const out: El[] = [];
+  for (const n of nodes) {
+    const t = tagOf(n);
+    if (!t || t === '#text') continue;
+    if (t === 'hashTree') {
+      const last = out[out.length - 1];
+      if (last) last.children = tree((n.hashTree as Raw[]) ?? []);
+    } else out.push(element(n));
+  }
+  return out;
+}
+
+const str = (e: El, k: string): string => (typeof e.props[k] === 'string' ? (e.props[k] as string) : '');
+const list = (e: El | undefined, k: string): El[] => (e && Array.isArray(e.props[k]) ? (e.props[k] as Prop[]).filter((x): x is El => typeof x === 'object' && !Array.isArray(x)) : []);
+const texts = (e: El, k: string): string[] => (Array.isArray(e.props[k]) ? (e.props[k] as Prop[]).filter((x): x is string => typeof x === 'string') : []);
+const child = (e: El, k: string): El | undefined => (e.props[k] && typeof e.props[k] === 'object' && !Array.isArray(e.props[k]) ? (e.props[k] as El) : undefined);
+
+const THREAD_GROUPS = /ThreadGroup$/;
+const CONTROLLERS = /Controller$|^InterleaveControl$|^RandomOrderController$/;
+const PLAIN_CONTROLLERS = new Set(['GenericController', 'TransactionController']);
+const HTTP_SAMPLERS = new Set(['HTTPSamplerProxy', 'HTTPSampler', 'HTTPSampler2', 'AjpSampler']);
+const QUIET = /^(ResultCollector|CookieManager|CacheManager|DNSCacheManager|KeystoreConfig|TestFragmentController|WorkBench|BackendListener|Summariser|kg\.apc\..*(Gui|Listener|Collector).*)$/;
+const TIMERS = /Timer$/;
+const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH']);
+
+export function parseJmx(text: string): ImportDocument {
+  let parsed: Raw[];
+  try {
+    parsed = new (xml().XMLParser)({ preserveOrder: true, ignoreAttributes: false, attributeNamePrefix: '@_', parseTagValue: false, trimValues: false, processEntities: true }).parse(text) as Raw[];
+  } catch (e) {
+    throw new ApsError('ValidationError', `The JMeter plan is not valid XML: ${(e as Error).message}`);
+  }
+  const root = parsed.find((n) => tagOf(n) === 'jmeterTestPlan');
+  const top = root ? tree((((root.jmeterTestPlan as Raw[]) ?? []).find((n) => tagOf(n) === 'hashTree')?.hashTree as Raw[]) ?? []) : [];
+  const plan = top.find((e) => e.tag === 'TestPlan');
+  if (!plan) throw new ApsError('ValidationError', 'The file has no JMeter test plan (a jmeterTestPlan with a TestPlan element)');
+  const findings = new Findings();
+  const version = root ? attrs(root)['@_jmeter'] : undefined;
+  const doc = newDocument('jmeter', text, { tool: 'JMeter', ...(version ? { version } : {}) });
+  const planName = plan.name && plan.name !== 'TestPlan' ? plan.name : 'JMeter plan';
+
+  // ---- variables: ${name} → {{name}}, the functions that have an equal here; the others stay as written and are named
+  const variables = new Map<string, string>();
+  const unknownFns = new Set<string>();
+  const v = (raw: string, where: string[] = []): string =>
+    raw.replace(/\$\{([^{}]+)\}/g, (all, inner: string) => {
+      const fn = /^__(\w+)(?:\((.*)\))?$/s.exec(inner.trim());
+      if (!fn) return `{{${inner.trim()}}}`;
+      const [, name, argText = ''] = fn;
+      const args = argText.split(',').map((a) => a.trim());
+      if (name === 'P' || name === 'property') {
+        if (args[0] && !variables.has(args[0])) variables.set(args[0], args[1] ?? '');
+        return `{{${args[0]}}}`;
+      }
+      if (name === 'V') return `{{${args[0]}}}`;
+      if (name === 'UUID') return '{{$guid}}';
+      if (name === 'time' && (!args[0] || args[0] === '/1000')) return args[0] ? '{{$timestamp}}' : '{{$timestampMs}}';
+      if (name === 'Random' && /^-?\d+$/.test(args[0] ?? '') && /^-?\d+$/.test(args[1] ?? '')) return `{{$randomInt(${args[0]},${args[1]})}}`;
+      if (!unknownFns.has(name!)) {
+        unknownFns.add(name!);
+        findings.add({ code: 'TEMPLATE_TAG_UNSUPPORTED', severity: 'changed', where, message: `The JMeter function ${all} has no equal here: it stays as text`, suggestion: 'Replace it with a variable, a dynamic variable ({{$guid}}, {{$timestamp}}, {{$randomInt}}) or a pre-request script.', original: all });
+      }
+      return all;
+    });
+  const args = (e: El | undefined): Array<{ name: string; value: string; el: El }> => list(e, 'Arguments.arguments').map((a) => ({ name: str(a, 'Argument.name'), value: str(a, 'Argument.value'), el: a }));
+  for (const a of args(child(plan, 'TestPlan.user_defined_variables'))) if (a.name) variables.set(a.name, v(a.value));
+
+  // ---- what applies to every sampler below the element it sits in
+  interface Scope {
+    path: string[];
+    defaults: El[];
+    /** Checks of the levels above (a check has no folder to sit on: each request in scope gets it). */
+    checks: CheckConfig[];
+    timers: El[];
+  }
+  let skipped = 0;
+  const loadTests: ImportedLoadTest[] = [];
+  const notImported = (e: El, path: string[], what: string, suggestion?: string) =>
+    findings.add({ code: 'NOT_IMPORTED', severity: 'not-imported', where: [...path, e.name], message: `"${e.name}" (${e.tag}${path.length ? `, in ${path.join(' › ')}` : ''}): ${what} was not imported`, ...(suggestion ? { suggestion } : {}) });
+
+  const headersOf = (e: El): KeyValue[] => list(e, 'HeaderManager.headers').filter((h) => str(h, 'Header.name')).map((h) => ({ key: str(h, 'Header.name'), value: v(str(h, 'Header.value')), enabled: true }));
+  const js = (s: string) => JSON.stringify(s);
+
+  /** An assertion as checks, or as lines of a test script; anything else is a finding. */
+  const assertion = (a: El, where: string[], checks: CheckConfig[], script: string[]) => {
+    if (a.tag === 'ResponseAssertion') {
+      const field = str(a, 'Assertion.test_field');
+      const type = Number(str(a, 'Assertion.test_type')) || 0;
+      const not = !!(type & 4);
+      const any = !!(type & 32);
+      const patterns = texts(a, 'Asserion.test_strings').concat(texts(a, 'Assertion.test_strings'));
+      if (!patterns.length) return;
+      if (/response_code$/.test(field) && type & 8 && !not && patterns.length === 1 && /^\d{3}$/.test(patterns[0]!)) return void checks.push({ type: 'status', expected: Number(patterns[0]) });
+      const subject = /response_code$/.test(field) ? 'String(tp.response.code)' : /response_headers$/.test(field) ? 'JSON.stringify(tp.response.headers)' : /response_message$/.test(field) ? 'String(tp.response.status)' : 'tp.response.text()';
+      const one = (p: string) => (type & 16 ? `s.includes(${js(v(p))})` : type & 8 ? `s === ${js(v(p))}` : type & 1 ? `new RegExp(${js('^(?:' + p + ')$')}, 's').test(s)` : `new RegExp(${js(p)}, 's').test(s)`);
+      const all = patterns.map(one).join(any ? ' || ' : ' && ');
+      script.push(`tp.test(${js(a.name)}, () => { const s = ${subject}; if (${not ? '' : '!'}(${all})) throw new Error(${js(`${a.name}: the response ${not ? 'matches' : 'does not match'} ${patterns.join(', ')}`)}); });`);
+      return;
+    }
+    if (a.tag === 'JSONPathAssertion') {
+      const path = str(a, 'JSON_PATH');
+      const expectValue = str(a, 'JSONVALIDATION') === 'true';
+      if (str(a, 'INVERT') === 'true' || str(a, 'ISREGEX') === 'true' && expectValue && /[\\^$.*+?()[\]{}|]/.test(str(a, 'EXPECTED_VALUE'))) return notImported(a, where, 'an inverted or regular-expression JSON assertion', 'Write it as a check or a test on the request.');
+      const expected = str(a, 'EXPECTED_VALUE');
+      const value: unknown = /^-?\d+(\.\d+)?$/.test(expected) ? Number(expected) : expected === 'true' ? true : expected === 'false' ? false : v(expected);
+      return void checks.push(expectValue ? { type: 'equals', path, expected: value, name: a.name } : { type: 'exists', path, name: a.name });
+    }
+    if (a.tag === 'DurationAssertion') {
+      const ms = Number(str(a, 'DurationAssertion.duration'));
+      if (ms > 0) script.push(`tp.test(${js(a.name)}, () => { if (tp.response.responseTime > ${ms}) throw new Error('took ' + tp.response.responseTime + ' ms, more than ${ms} ms'); });`);
+      return;
+    }
+    if (a.tag === 'SizeAssertion') return notImported(a, where, 'the size assertion', 'Check the size in a test: tp.response.text().length.');
+    notImported(a, where, /JSR223|BeanShell/.test(a.tag) ? 'the scripted assertion (Groovy / BeanShell does not run here)' : 'the assertion', 'Write it as a check or a JavaScript test on the request.');
+  };
+
+  /** An extractor as lines of a test script that set the variable. */
+  const extractor = (x: El, where: string[], script: string[]) => {
+    if (x.tag === 'RegexExtractor') {
+      const name = str(x, 'RegexExtractor.refname');
+      const template = str(x, 'RegexExtractor.template') || '$1$';
+      const group = Number(/\$(\d+)\$/.exec(template)?.[1] ?? 1);
+      const source = str(x, 'RegexExtractor.useHeaders') === 'true' ? 'JSON.stringify(tp.response.headers)' : 'tp.response.text()';
+      const fallback = str(x, 'RegexExtractor.default');
+      script.push(`{ const m = new RegExp(${js(str(x, 'RegexExtractor.regex'))}).exec(${source}); tp.variables.set(${js(name)}, m ? m[${group}] : ${js(fallback)}); }`);
+      return;
+    }
+    if (x.tag === 'JSONPostProcessor') {
+      const names = str(x, 'JSONPostProcessor.referenceNames').split(';');
+      const paths = str(x, 'JSONPostProcessor.jsonPathExprs').split(';');
+      const defaults = str(x, 'JSONPostProcessor.defaultValues').split(';');
+      names.forEach((name, i) => {
+        const path = (paths[i] ?? '').trim();
+        // a path of names and indexes ($.a.b[0].c) is read here; filters and wildcards are not
+        const steps = /^\$((?:\.[A-Za-z_][\w-]*|\[\d+\]|\['[^']+'\])*)$/.exec(path);
+        if (!name || !steps) return notImported(x, where, `the JSON extractor of "${name}" (${path})`, 'Set the variable in a test script: tp.variables.set(name, …).');
+        const keys = [...steps[1]!.matchAll(/\.([A-Za-z_][\w-]*)|\[(\d+)\]|\['([^']+)'\]/g)].map((m) => (m[2] !== undefined ? Number(m[2]) : (m[1] ?? m[3])!));
+        script.push(`{ let x; try { x = tp.response.json(); for (const k of ${JSON.stringify(keys)}) x = x == null ? undefined : x[k]; } catch { x = undefined; } tp.variables.set(${js(name)}, x === undefined ? ${js(defaults[i] ?? '')} : typeof x === 'object' ? JSON.stringify(x) : String(x)); }`);
+      });
+      return;
+    }
+    if (x.tag === 'BoundaryExtractor') {
+      const [l, r] = [str(x, 'BoundaryExtractor.lboundary'), str(x, 'BoundaryExtractor.rboundary')];
+      script.push(`{ const s = tp.response.text(); const a = s.indexOf(${js(l)}); const b = a < 0 ? -1 : s.indexOf(${js(r)}, a + ${l.length}); tp.variables.set(${js(str(x, 'BoundaryExtractor.refname'))}, b < 0 ? ${js(str(x, 'BoundaryExtractor.default'))} : s.slice(a + ${l.length}, b)); }`);
+      return;
+    }
+    notImported(x, where, /JSR223|BeanShell/.test(x.tag) ? 'the scripted post-processor (Groovy / BeanShell does not run here)' : `the ${x.tag}`, 'Set the variable in a JavaScript test script: tp.variables.set(name, …).');
+  };
+
+  const isAssertion = (e: El) => /Assertion$/.test(e.tag);
+  const isExtractor = (e: El) => /Extractor$|PostProcessor$/.test(e.tag);
+
+  const sampler = (s: El, scope: Scope): SavedHttpRequest => {
+    const where = [...scope.path, s.name];
+    // the nearest HTTP Request Defaults win
+    const fromDefaults = (k: string) => [...scope.defaults].reverse().map((d) => str(d, k)).find(Boolean) ?? '';
+    const prop = (k: string) => str(s, k) || fromDefaults(k);
+    const method = (str(s, 'HTTPSampler.method') || 'GET').toUpperCase();
+    const path = str(s, 'HTTPSampler.path') || fromDefaults('HTTPSampler.path');
+    let url: string;
+    if (/^https?:\/\//i.test(path)) url = path;
+    else {
+      const domain = prop('HTTPSampler.domain');
+      const port = prop('HTTPSampler.port');
+      const protocol = (prop('HTTPSampler.protocol') || 'http').toLowerCase();
+      if (!domain) findings.add({ code: 'VALUE_NEEDED', severity: 'changed', where, field: 'url', message: `"${s.name}" names no server (and no HTTP Request Defaults does): its URL starts with {{host}}`, suggestion: 'Set host in the environment.' });
+      url = `${protocol}://${domain || '{{host}}'}${port && !((protocol === 'http' && port === '80') || (protocol === 'https' && port === '443')) ? `:${port}` : ''}${path.startsWith('/') || !path ? path : `/${path}`}`;
+    }
+    const own = args(child(s, 'HTTPsampler.Arguments'));
+    const files = list(child(s, 'HTTPsampler.Files'), 'HTTPFileArgs.files');
+    const raw = str(s, 'HTTPSampler.postBodyRaw') === 'true';
+    const multipart = files.length > 0 || str(s, 'HTTPSampler.DO_MULTIPART_POST') === 'true';
+    let body: BodyConfig | undefined;
+    let params: KeyValue[] = [];
+    if (BODY_METHODS.has(method) || (raw && own.length)) {
+      if (raw) {
+        const content = v(own.map((a) => a.value).join(''), where);
+        if (content) body = { type: /^\s*[{[]/.test(content) ? 'json' : /^\s*</.test(content) ? 'xml' : 'text', content };
+      } else if (multipart) {
+        body = { type: 'multipart', fields: [...own.map((a) => ({ key: v(a.name, where), value: v(a.value, where), kind: 'text' as const, enabled: true })), ...files.map((f) => ({ key: str(f, 'File.paramname'), value: v(str(f, 'File.path'), where), kind: 'file' as const, enabled: true }))] } as BodyConfig;
+      } else if (own.length) body = { type: 'form-urlencoded', fields: own.map((a) => ({ key: v(a.name, where), value: v(a.value, where), enabled: true })) } as BodyConfig;
+    } else params = own.filter((a) => a.name).map((a) => ({ key: v(a.name, where), value: v(a.value, where), enabled: true }));
+
+    const headers: KeyValue[] = [];
+    const checks: CheckConfig[] = [];
+    const script: string[] = [];
+    checks.push(...scope.checks);
+    for (const c of s.children) {
+      if (!c.enabled) skipped++;
+      else if (c.tag === 'HeaderManager') headers.push(...headersOf(c));
+      else if (isAssertion(c)) assertion(c, where, checks, script);
+      else if (isExtractor(c)) extractor(c, where, script);
+      else if (TIMERS.test(c.tag) || QUIET.test(c.tag)) continue; // (a timer under a sampler: the thread group's think time covers pauses)
+      else notImported(c, where, /PreProcessor$/.test(c.tag) ? 'the pre-processor' : `the ${c.tag}`, /JSR223|BeanShell/.test(c.tag) ? 'Groovy / BeanShell does not run here: write it as a JavaScript pre-request or test script.' : undefined);
+    }
+    const timeout = Number(str(s, 'HTTPSampler.response_timeout')) || 0;
+    const noFollow = str(s, 'HTTPSampler.follow_redirects') === 'false' && str(s, 'HTTPSampler.auto_redirects') !== 'true';
+    return {
+      kind: 'http',
+      id: shortId('req-'),
+      name: s.name,
+      ...(str(s, 'TestPlan.comments') ? { description: str(s, 'TestPlan.comments') } : {}),
+      request: { method, url: v(url, where), params, headers, ...(body ? { body } : {}), auth: { type: 'inherit' }, ...(timeout || noFollow ? { settings: { ...(timeout ? { timeoutMs: timeout } : {}), ...(noFollow ? { followRedirects: false } : {}) } } : {}) },
+      ...(checks.length ? { assertions: checks } : {}),
+      ...(script.length ? { testScript: script.join('\n') } : {}),
+    };
+  };
+
+  /** The think time of the first timer in scope, as the Load view writes it, and a request rate from a throughput timer. */
+  const pauses = (timers: El[], where: string[]): { think?: string; rps?: number } => {
+    const out: { think?: string; rps?: number } = {};
+    for (const t of timers) {
+      const delay = Number(str(t, 'ConstantTimer.delay')) || 0;
+      const range = Number(str(t, 'RandomTimer.range')) || 0;
+      if (t.tag === 'ConstantThroughputTimer' || t.tag === 'PreciseThroughputTimer') out.rps ??= Math.round(((Number(str(t, 'throughput')) || 0) / (t.tag === 'PreciseThroughputTimer' ? 1 : 60)) * 100) / 100 || undefined;
+      else if (out.think) continue;
+      else if (t.tag === 'ConstantTimer') out.think = String(delay);
+      else if (t.tag === 'UniformRandomTimer') out.think = `uniform:${delay}-${delay + range}`;
+      else if (t.tag === 'GaussianRandomTimer') out.think = `gaussian:${delay}/${range}`;
+      else if (t.tag === 'PoissonRandomTimer') out.think = `poisson:${delay + range}`;
+      else notImported(t, where, `the ${t.tag}`, 'Set think time or pacing on the load test.');
+    }
+    return out;
+  };
+
+  const walk = (els: El[], scope: Scope): { items: CollectionNode[]; headers: KeyValue[]; script: string[] } => {
+    // config and scoped elements first: in JMeter they apply to the whole level wherever they sit in it
+    const mine: Scope = { path: scope.path, defaults: [...scope.defaults], checks: [...scope.checks], timers: [...scope.timers] };
+    const headers: KeyValue[] = [];
+    const script: string[] = [];
+    for (const e of els) {
+      if (!e.enabled) continue;
+      if (e.tag === 'ConfigTestElement' && /HttpDefaults/.test(e.gui)) mine.defaults.push(e);
+      else if (e.tag === 'HeaderManager') headers.push(...headersOf(e));
+      else if (e.tag === 'Arguments') for (const a of args(e)) a.name && variables.set(a.name, v(a.value));
+      else if (isAssertion(e)) assertion(e, scope.path, mine.checks, script);
+      else if (isExtractor(e)) extractor(e, scope.path, script);
+      else if (TIMERS.test(e.tag)) mine.timers.push(e);
+    }
+    const items: CollectionNode[] = [];
+    for (const e of els) {
+      const where = scope.path;
+      if (!e.enabled) {
+        skipped++;
+        continue;
+      }
+      if (HTTP_SAMPLERS.has(e.tag)) items.push(sampler(e, mine));
+      else if (THREAD_GROUPS.test(e.tag) || CONTROLLERS.test(e.tag)) {
+        const path = [...where, e.name];
+        const inner = walk(e.children, { ...mine, path, timers: THREAD_GROUPS.test(e.tag) ? [] : mine.timers });
+        const folder: CollectionFolder = { kind: 'folder', id: shortId('fld-'), name: e.name, items: inner.items, ...(inner.headers.length ? { headers: inner.headers } : {}), ...(inner.script.length ? { testScript: inner.script.join('\n') } : {}), ...(str(e, 'TestPlan.comments') ? { description: str(e, 'TestPlan.comments') } : {}) };
+        items.push(folder);
+        if (THREAD_GROUPS.test(e.tag)) threadGroup(e, path, [...mine.timers, ...e.children.filter((c) => c.enabled && TIMERS.test(c.tag))]);
+        else if (!PLAIN_CONTROLLERS.has(e.tag))
+          findings.add({ code: 'JMETER_LOGIC', severity: 'changed', where: path, message: `"${e.name}" (${e.tag}${where.length ? `, in ${where.join(' › ')}` : ''}) is a folder here: its requests are in it, its logic (${e.tag.replace(/Controller$|Control$/, '').toLowerCase() || 'control'}) is not carried`, suggestion: 'For loops, conditions and branches use a flow (Tests): a flow can be put under load as it is.' });
+      } else if (e.tag === 'CSVDataSet')
+        findings.add({ code: 'NOT_IMPORTED', severity: 'not-imported', where: [...where, e.name], message: `"${e.name}" (CSV Data Set${where.length ? `, in ${where.join(' › ')}` : ''}): the file ${str(e, 'filename') || '(none)'} with the variables ${str(e, 'variableNames') || '(from its header)'} was not imported`, suggestion: 'Import the CSV as a dataset and run the collection with it, or set the variables in the environment.' });
+      else if (e.tag === 'AuthManager') notImported(e, where, 'the HTTP Authorization Manager', 'Set the authorization on the collection or its folders.');
+      else if (e.tag === 'ConfigTestElement' || e.tag === 'HeaderManager' || e.tag === 'Arguments' || isAssertion(e) || isExtractor(e) || TIMERS.test(e.tag) || QUIET.test(e.tag)) continue;
+      else notImported(e, where, /Sampler|Request$/.test(e.tag) ? 'the sampler (only HTTP samplers have a place here)' : `the ${e.tag}`, /JSR223|BeanShell/.test(e.tag) ? 'Groovy / BeanShell does not run here: write it as a JavaScript script, or a script step of a flow.' : undefined);
+    }
+    return { items, headers, script };
+  };
+
+  const threadGroup = (g: El, path: string[], timers: El[]) => {
+    const loopsText = str(child(g, 'ThreadGroup.main_controller') ?? g, 'LoopController.loops');
+    const loops = Number(loopsText);
+    const forever = loopsText === '-1' || str(child(g, 'ThreadGroup.main_controller') ?? g, 'LoopController.continue_forever') === 'true';
+    const scheduled = str(g, 'ThreadGroup.scheduler') === 'true' || !!Number(str(g, 'ThreadGroup.duration'));
+    const duration = Number(str(g, 'ThreadGroup.duration')) || Number(str(g, 'Hold')) || 0;
+    const users = Number(str(g, 'ThreadGroup.num_threads')) || Number(str(g, 'TargetLevel')) || 1;
+    const ramp = Number(str(g, 'ThreadGroup.ramp_time')) || Number(str(g, 'RampUp')) || 0;
+    const { think, rps } = pauses(timers, path);
+    const timed = scheduled && duration > 0;
+    if (!timed && forever) findings.add({ code: 'VALUE_NEEDED', severity: 'changed', where: path, field: 'duration', message: `"${g.name}" loops for ever with no duration: its load test runs 60 seconds`, suggestion: 'Set the duration on the load test.' });
+    if (g.tag !== 'ThreadGroup' && !/^(Setup|Post)ThreadGroup$/.test(g.tag)) findings.add({ code: 'JMETER_LOGIC', severity: 'changed', where: path, message: `"${g.name}" (${g.tag}): the shape of a plugin thread group is not read; its load test has the users and times the file names`, suggestion: 'Write the shape as stages on the load test (for example 30s:50, 2m:50, 10s:0).' });
+    const onError = { continue: 'continue', startnextloop: 'nextIteration', stopthread: 'stopUser', stoptest: 'stopTest', stoptestnow: 'stopTest' }[str(g, 'ThreadGroup.on_sample_error')] ?? 'continue';
+    loadTests.push({
+      name: `${planName} · ${g.name}`,
+      folderPath: path,
+      data: { kind: 'collection', warmUp: false, vus: users, duration: timed ? duration : forever ? 60 : Math.max(ramp + 1, 60), rampUp: Math.min(ramp, timed ? duration : ramp), rampDown: 0, think: think ?? 0, rps: rps ?? '', iterations: !timed && !forever && loops > 0 ? loops : '', shape: 'classic', stages: '', loadModel: 'users', maxUsers: '', pacing: '', onError, abortOnFail: false, thresholds: '', allowRemote: false },
+    });
+  };
+
+  const { items, headers, script } = walk(plan.children, { path: [], defaults: [], checks: [], timers: [] });
+  const collection = collectionOf(planName, items, { ...(headers.length ? { headers } : {}), ...(script.length ? { testScript: script.join('\n') } : {}), ...(str(plan, 'TestPlan.comments') ? { description: str(plan, 'TestPlan.comments') } : {}) } as Parameters<typeof collectionOf>[2]);
+  doc.collections.push(collection);
+  if (variables.size) doc.environments.push({ id: slugify(`${planName} variables`) || 'jmeter', name: `${planName} variables`, variables: [...variables].map(([key, value]) => ({ key, value, enabled: true })) });
+  if (skipped) findings.add({ code: 'NOTE', severity: 'info', message: `${skipped} disabled ${skipped === 1 ? 'element was' : 'elements were'} left out, as JMeter leaves them out of a run` });
+  if (loadTests.length) findings.add({ code: 'NOTE', severity: 'info', message: `${loadTests.length} saved load ${loadTests.length === 1 ? 'test was' : 'tests were'} made from the thread groups (Load ▸ Saved): ${loadTests.map((l) => l.name).join(', ')}`, reportOnly: true });
+  doc.loadTests = loadTests;
+  doc.findings.push(...findings.list);
+  return doc;
+}

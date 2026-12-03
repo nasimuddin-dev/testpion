@@ -266,6 +266,7 @@ export function registerImportCommands(program: Command): void {
           environment: r.environment?.name,
           environments: r.environments?.map((e) => e.name),
           flows: r.flows,
+          loadTests: r.loadTests,
           updated: r.updated,
           globals: r.globals,
           cookies: r.cookies,
@@ -351,6 +352,7 @@ export function registerImportCommands(program: Command): void {
 function printImported(r: WorkspaceImportResult, label?: string): void {
   for (const u of r.updated ?? []) console.log(green(`${label ? `${label}: ` : ''}Updated collection "${u.name}": ${u.applied.replaced} replaced, ${u.applied.added} added, ${u.applied.skipped} left as they are`));
   console.log(green(`${label ? `${label}: ` : ''}Imported ${r.format}: ${r.collection ? `collection "${r.collection.name}"` : ''}${r.collections && r.collections.length > 1 ? ` and ${r.collections.length - 1} more` : ''}${r.environments?.length ? ` ${r.environments.length > 1 ? 'environments' : 'environment'} ${r.environments.map((e) => `"${e.name}"`).join(', ')}` : ''}${r.flows?.length ? `${r.flows.length} flow${r.flows.length > 1 ? 's' : ''}` : ''}`));
+  for (const l of r.loadTests ?? []) console.log(dim(`  load test "${l.name}"  (testpion load --saved "${l.name}" -w <workspace>${r.environments?.[0] ? ` -e "${r.environments[0].name}"` : ''} runs it)`));
   for (const f of r.flows ?? []) console.log(dim(`  ${f.path}  (workflow ${f.workflowId}, ${f.steps} steps; testpion flow ${f.path.replace(/^tests\//, '')} shows it)`));
   if (r.specPath) console.log(dim(`Kept the document as ${r.specPath}${r.contractChecks ? `; ${r.contractChecks} requests check the OpenAPI contract` : ''}`));
   if (r.scripts?.converted) console.log(dim(`Converted ${r.scripts.converted} script${r.scripts.converted === 1 ? '' : 's'} to tp.*${keepPmApplies(r.format) ? ' (--keep-pm keeps pm.*)' : ''}`));

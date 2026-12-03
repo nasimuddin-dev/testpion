@@ -64,6 +64,29 @@ testpion load http://127.0.0.1:4010/health --vus 10 --iterations 100 --think "50
 
 **Several threads.** A test of an HTTP endpoint or a collection with 50 virtual users or more is sent from several generator threads (one per 50 users, up to half the CPU cores), so one machine produces several times the load and the latencies are the server's rather than the generator's own queueing; the results' header says how many threads sent it. The plan holds across the threads: users, arrival rate, request rate and iterations are shared out exactly, and the rules of the whole test (stop on a lost rule, stop the test on an error) are kept in one place. `testpion load --workers <n>` chooses the number (`1`: one thread). Flows, gRPC and LLM targets run in one thread. Numbers: [Benchmarks](/performance/benchmarks#the-load-generator).
 
+## Coming from JMeter
+
+Import a JMeter test plan (`.jmx`) like any other file: drop it on the window, **Import** ▸ choose, or `testpion import plan.jmx -w <workspace>`. The plan becomes things you already know here, and the import report says what had no place:
+
+| In the plan | Here |
+|---|---|
+| Test plan | a collection (its comment as the description) |
+| Thread group | a folder, and a **saved load test** of that folder (users, ramp-up, duration or loops, what to do on an error) |
+| Controller | a folder; the logic of an If, Loop, While or other logic controller is not carried (the report names it): use a flow (a test file; see [A flow as the scenario](#a-flow-as-the-scenario)) for branches and loops |
+| HTTP Request | a request: method, URL (HTTP Request Defaults applied), parameters or body (raw, form, multipart), timeout |
+| HTTP Header Manager | headers of the collection, the folder or the request it sits in |
+| User Defined Variables, `${__P(name,default)}` | an environment (*plan name* variables) |
+| `${name}`, `${__UUID()}`, `${__time()}`, `${__Random(a,b)}` | `{{name}}`, `{{$guid}}`, `{{$timestampMs}}`, `{{$randomInt(a,b)}}`; a function with no equal stays as text and is named |
+| Response Assertion, JSON Assertion, Duration Assertion | a check (status, a JSON value) or a generated test |
+| Regular Expression, JSON and Boundary extractors | a test script that sets the variable (`tp.variables.set`) |
+| Assertions and extractors under a thread group or controller | the test script of that folder: it runs after every request inside |
+| Constant, Uniform, Gaussian and Poisson timers | the load test's think time (`500`, `uniform:300-700`, `gaussian:500/100`, `poisson:500`) |
+| Constant Throughput Timer | the load test's request rate |
+| Cookie Manager, listeners | nothing to do: every virtual user keeps its own cookies, and results are always collected |
+| JSR223 / BeanShell elements, JDBC, JMS and other samplers, CSV Data Set, plugin thread groups' shapes | not imported: each is named in the report with its place in the plan |
+
+Run a thread group's load test from **Load ▸ Saved**, or `testpion load --saved "<plan> · <thread group>" -w <workspace> -e "<plan> variables"`. Undo takes the whole import back, load tests included.
+
 ## Saved load tests
 
 **Save** (next to the title; `Save*` when there are changes) keeps the whole configuration: the target, headers and body, users, duration, the plan (shape or stages, model, pauses, stop rules), rate limit and pass/fail rules. It appears under **Saved** in the sidebar, where you can group load tests in folders and right-click one to **Run** it again. Load tests open in tabs like requests, each with its own unsaved changes: a single click in **Saved** opens a preview tab (its name in italics) that the next click replaces, a double-click keeps it, and the first line of the view says where it is (*Load tests › folder › name*). Saved load tests are kept in the workspace file `library/load-tests.json`. Run one from a terminal or CI by name; options you type there win over the saved ones, and `{{variables}}` resolve from the `-e` environment:

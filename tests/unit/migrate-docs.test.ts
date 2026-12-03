@@ -9,7 +9,7 @@ import { IMPORT_FORMATS } from '../../packages/shared/src/import-formats.js';
 const docs = resolve(__dirname, '..', '..', 'docs');
 
 /** Formats that are not one of the tools of the guides (standards, snippets, TestPion's own). */
-const NOT_A_TOOL = new Set(['openapi', 'swagger', 'har', 'aps-collection', 'aps-workspace', 'graphql-sdl', 'dotenv', 'wsdl', 'asyncapi', 'http-file', 'arazzo']);
+const NOT_A_TOOL = new Set(['openapi', 'swagger', 'har', 'aps-collection', 'aps-workspace', 'graphql-sdl', 'dotenv', 'wsdl', 'asyncapi', 'http-file', 'arazzo', 'jmeter']); // (a JMeter plan is a load test, not an API client's collection: its table is in docs/performance/load-testing.md)
 
 describe('docs/migrate', () => {
   it('has a page for every importer, and the overview', () => {

@@ -52,6 +52,7 @@ export interface ImportAnyResult {
   notes?: string[];
   scripts?: ImportScriptsSummary;
   flows?: ArazzoFlowFile[];
+  loadTests?: ImportDocument['loadTests'];
   /** A schema or definition to keep in the workspace (a GraphQL SDL: specs/graphql/<name>.graphql), relative to the workspace. */
   specFile?: { path: string; text: string };
   /** Every collection of the file (an archive of a Postman account holds many); `collection` is the first. */
@@ -76,6 +77,7 @@ export function legacyResult(doc: ImportDocument, opts: { globalsAsEnvironment?:
     ...(notes.length ? { notes } : {}),
     ...(doc.scripts ? { scripts: doc.scripts } : {}),
     ...(doc.flows ? { flows: doc.flows } : {}),
+    ...(doc.loadTests?.length ? { loadTests: doc.loadTests } : {}),
     ...(doc.specFile ? { specFile: doc.specFile } : {}),
   };
 }

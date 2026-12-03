@@ -1,5 +1,6 @@
 import type { Collection, Environment } from '../model/types.js';
 import type { ArazzoFlowFile } from './arazzo.js';
+import type { ImportedLoadTest } from './jmx-import.js';
 import type { ImportScriptsSummary } from './import-scripts.js';
 import type { ScriptTool } from '../scripts/convert/index.js';
 
@@ -88,6 +89,8 @@ export interface ImportDocument {
   /** gRPC calls and connections (library items), by kind. */
   savedItems?: unknown;
   flows?: ArazzoFlowFile[];
+  /** Saved load tests of the first collection's folders (a JMeter plan's thread groups): to the library, Load ▸ Saved. */
+  loadTests?: ImportedLoadTest[];
   /** Workspace globals (Postman's globals file): the values go to the workspace's globals on this computer, secrets to the secret store. */
   globals?: Array<{ key: string; value: string; secret?: boolean }>;
   /** Cookies of the source's cookie jar (Insomnia): they go to the workspace's cookie jar on this computer. */

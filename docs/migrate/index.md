@@ -36,4 +36,4 @@ Drop the files (or a folder, a ZIP, a repository link) on the window, or open **
 | Updates on re-import | yes | yes | yes | yes | yes | yes | yes | yes |
 | Write back (export) | yes | yes | yes | no | no | no | no | no |
 
-Other formats import too: OpenAPI and Swagger, AsyncAPI, WSDL, HAR, `.http` files, `.env` files, GraphQL schemas, Arazzo workflows, and a copied cURL, fetch, PowerShell or HTTPie command. See [Export and import](/getting-started/export-import) and [Import fidelity](/getting-started/import-fidelity).
+Other formats import too: OpenAPI and Swagger, AsyncAPI, WSDL, HAR, `.http` files, `.env` files, GraphQL schemas, Arazzo workflows, JMeter test plans (`.jmx`: see [Load testing](/performance/load-testing#coming-from-jmeter)), and a copied cURL, fetch, PowerShell or HTTPie command. See [Export and import](/getting-started/export-import) and [Import fidelity](/getting-started/import-fidelity).

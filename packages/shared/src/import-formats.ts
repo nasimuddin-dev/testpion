@@ -25,6 +25,7 @@ export const IMPORT_FORMATS = {
   apidog: ['json'],
   dotenv: ['env'],
   wsdl: ['wsdl', 'xml'],
+  jmeter: ['jmx'],
   asyncapi: ['yaml', 'yml', 'json'],
   'http-file': ['http', 'rest'],
   arazzo: ['yaml', 'yml', 'json'],

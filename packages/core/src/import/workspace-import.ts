@@ -46,6 +46,8 @@ export interface WorkspaceImportResult {
   scripts?: ImportScriptsSummary;
   /** gRPC calls and connections restored from a TestPion collection file, by kind. */
   savedItems?: Record<string, number>;
+  /** A JMeter plan: the saved load tests made from its thread groups. */
+  loadTests?: Array<{ id: string; name: string }>;
   /** Arazzo imports: the flow files written (one per workflow), relative to the workspace. */
   flows?: Array<{ path: string; workflowId: string; steps: number }>;
   /** The compatibility report: per item imported fully / with changes / not imported, and why (the notes above stay for compatibility). */
@@ -261,6 +263,14 @@ export function importIntoWorkspace(
       const placed = store.getCollection(out.collection.id);
       for (const m of [...made.collections, ...(made.updated ?? [])]) if (m.id === placed.id) m.version = placed.version;
       out.collection = placed;
+    }
+    // a JMeter plan's thread groups: a saved load test of each one's folder (Load ▸ Saved)
+    if (r.loadTests?.length) {
+      const lib = store.getLibrary('load-tests');
+      const added = r.loadTests.map((l) => ({ id: shortId('lib-'), name: l.name, data: { ...l.data, collectionId: out.collection!.id, folderId: folderByPath(out.collection!, l.folderPath)?.id ?? '' }, updatedAt: new Date().toISOString() }));
+      store.saveLibrary('load-tests', { folders: lib.folders, items: [...lib.items, ...added] });
+      made.library.push({ kind: 'load-tests', ids: added.map((i) => i.id) });
+      out.loadTests = added.map((i) => ({ id: i.id, name: i.name }));
     }
     const warnings = scriptCompatibility(collection, (name) => store.readScriptPackage(name) !== undefined);
     if (warnings.length) out.scriptWarnings = warnings;

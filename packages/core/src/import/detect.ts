@@ -4,6 +4,7 @@ import { WORKSPACE_FORMATS } from '../storage/workspace.js';
 import type { ImportFormat } from '@testpion/shared';
 import { looksLikeBru } from './bru.js';
 import { isWsdl } from './wsdl.js';
+import { isJmx } from './jmx-import.js';
 import { detectOtherTool } from './other-tools.js';
 import { isDotenv } from './dotenv.js';
 import { isAsyncApi } from './asyncapi.js';
@@ -20,6 +21,7 @@ import { isPostmanV1, isPostmanV3Bundle } from './postman-versions.js';
 /** Which format a text is in; every format it returns has its file extensions in IMPORT_FORMATS (the pickers' filter). */
 export function detectFormat(text: string): ImportFormat | 'unknown' {
   const t = text.trim();
+  if (isJmx(t)) return 'jmeter';
   if (isWsdl(t)) return 'wsdl';
   // an .http / .rest file (VS Code REST Client, JetBrains HTTP Client)
   if (isHttpFile(t)) return 'http-file';
