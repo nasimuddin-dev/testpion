@@ -4,6 +4,7 @@
 
 ### Load testing
 
+- **Errors by cause.** A load test's results say why requests failed, not only how many: the errors grouped by status, network error, gRPC code or (in a flow) the failing check, with the request or step each came from, most frequent first. In the results, the exports and `testpion load`.
 - **Before and after the test.** A load test can run a flow once before the load and one once after it (**Load ▸ Before the test / After the test**, `testpion load --setup seed.yaml --teardown clean.yaml`). What the set-up extracts (a token, an id) reaches the requests, every run of a flow and the tear-down; a set-up that fails stops the test before a request is sent, and the tear-down runs whatever happened.
 - **A flow step says what it does under load.** One key on a step, `load:`: `once: true` (the user's first run only, such as logging in: its token stays for the later runs), `share: 30%` (in that part of the runs), `oneOf: <group>` with `weight` (one of the group a run, at random), `inTurn: <group>` (one a run, in turn), `lock: <name>` (one user at a time) and `transaction: <name>` (steps timed and reported as one row, which pass/fail rules can name: `p95[Checkout]<800`). An ordinary run of the flow is unchanged.
 - **A flow under load knows its user and its run.** `{{$user}}` (1, 2, …) and `{{$iteration}}` (this user's first, second … run) are variables of every run, so each user can have its own account name or order number; with a data feed, `{{$row}}` and `{{$index}}` too.

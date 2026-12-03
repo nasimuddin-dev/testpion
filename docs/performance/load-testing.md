@@ -193,6 +193,10 @@ A step that waits (`dependsOn`) for a step a run leaves out by `share`, `oneOf` 
 
 AI agents use `load_test` with `test_file`. See also [Run a flow at scale](/test-runner/integration-testing#run-a-flow-at-scale).
 
+## Errors by cause
+
+When requests fail, the results say **why**, not only how many: a table of the errors grouped by cause, most frequent first. A cause is the status (`HTTP 503`), the network error (`NetworkError: connect ECONNREFUSED …`), a gRPC code, or in a flow the failing check of the step (`expected $.total to be 5, got 3`); for a collection or a flow each cause names the request or step it came from. The table is in the results, in the HTML, CSV and JSON exports (`errorCauses`) and in `testpion load` output. At most 100 causes are kept apart (the rest are counted together), so a message with an id in it cannot grow the list without end.
+
 ## Pass or fail (thresholds)
 
 

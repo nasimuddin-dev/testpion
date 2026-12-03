@@ -58,6 +58,7 @@ export function mergeLoadRaw(raws: LoadRaw[], names?: string[]): LoadTally {
     t.bytes += r.bytes;
     for (const [k, v] of Object.entries(r.status)) t.status[k] = (t.status[k] ?? 0) + v;
     for (const [k, v] of Object.entries(r.errKinds)) t.errKinds[k] = (t.errKinds[k] ?? 0) + v;
+    for (const [k, v] of Object.entries(r.causes ?? {})) (t.causes ??= {})[k] = (t.causes[k] ?? 0) + v;
     t.latency.absorb(r.latency);
     t.ttfb.absorb(r.ttfb);
     t.newConns += r.newConns;

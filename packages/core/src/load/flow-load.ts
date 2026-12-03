@@ -18,6 +18,8 @@ export interface FlowLoadStepResult {
   status: string;
   ms: number;
   httpStatus?: number;
+  /** A failed step: its error, else its first failing check. */
+  problem?: string;
 }
 
 /** What the load engine runs for a flow target. */
@@ -90,7 +92,8 @@ export async function flowLoadScenario(o: { file: string; services: ExecServices
         ms: r.durationMs,
         steps: r.steps.map((s) => {
           const st = (s.metadata as { status?: unknown } | undefined)?.status;
-          return { name: s.name, status: s.status, ms: s.latencyMs ?? s.durationMs, ...(typeof st === 'number' ? { httpStatus: st } : {}) };
+          const problem = s.status === 'failed' || s.status === 'error' ? (s.error?.message ?? s.checks.find((c) => !c.passed)?.message) : undefined;
+          return { name: s.name, status: s.status, ms: s.latencyMs ?? s.durationMs, ...(typeof st === 'number' ? { httpStatus: st } : {}), ...(problem ? { problem } : {}) };
         }),
       };
     },

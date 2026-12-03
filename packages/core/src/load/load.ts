@@ -102,6 +102,8 @@ export interface LoadSnapshot {
   latency: LatencyStats;
   statusCodes: Record<string, number>;
   errorKinds: Record<string, number>;
+  /** The errors by cause, most frequent first (a status, a failed check, a network error; at most 50): which step, what, how often. */
+  errorCauses?: Array<{ step?: string; cause: string; count: number }>;
   ai?: {
     inputTokens: number;
     outputTokens: number;
@@ -247,6 +249,8 @@ export interface LoadRaw {
   bytes: number;
   status: Record<string, number>;
   errKinds: Record<string, number>;
+  /** Errors by cause: `step\u0001cause` → count (see loadErrorCauses). */
+  causes?: Record<string, number>;
   latency: LatencyDump;
   ttfb: LatencyDump;
   newConns: number;
@@ -270,6 +274,7 @@ export interface LoadTally {
   bytes: number;
   status: Record<string, number>;
   errKinds: Record<string, number>;
+  causes?: Record<string, number>;
   latency: LatencyRecorder;
   ttfb: LatencyRecorder;
   newConns: number;
@@ -313,6 +318,7 @@ export function composeSnapshot(
     latency: t.latency.stats(),
     statusCodes: { ...t.status },
     errorKinds: { ...t.errKinds },
+    ...(t.causes && Object.keys(t.causes).length ? { errorCauses: loadErrorCauses(t.causes) } : {}),
     series: x.series.slice(-600),
     ...(t.per ? { iterations: t.iterations, perRequest: t.per.map((p) => ({ name: p.name, requests: p.requests, errors: p.errors, latency: p.latency.stats(), ...(p.transaction ? { transaction: true as const } : {}) })) } : {}),
     ...(x.iteration ? { iteration: { count: t.iterations, failed: x.iteration.failed, latency: x.iteration.latency.stats() } } : {}),
@@ -388,6 +394,30 @@ export async function prepareLoadTest(cfg: LoadTestConfig, deps: Pick<LoadTestDe
 }
 
 const NO_LATENCY: LatencyStats = new LatencyRecorder().stats();
+/** The most causes a test keeps apart; the rest are counted together (a message with an id in it must not grow without end). */
+const MAX_CAUSES = 100;
+const OTHER_CAUSES = '\u0001other errors';
+
+/** One more error of a cause (and a step) in a `causes` record. */
+export function countLoadError(causes: Record<string, number>, cause: string, step = '', n = 1): void {
+  const text = cause.replace(/\s+/g, ' ').trim().slice(0, 200) || 'error';
+  let key = `${step}\u0001${text}`;
+  if (!(key in causes) && Object.keys(causes).length >= MAX_CAUSES) key = OTHER_CAUSES;
+  causes[key] = (causes[key] ?? 0) + n;
+}
+
+/** A `causes` record as rows, most frequent first. */
+export function loadErrorCauses(causes: Record<string, number>, limit = 50): NonNullable<LoadSnapshot['errorCauses']> {
+  return Object.entries(causes)
+    .map(([key, count]) => {
+      const at = key.indexOf('\u0001');
+      const step = key.slice(0, at);
+      return { ...(step ? { step } : {}), cause: key.slice(at + 1), count };
+    })
+    .sort((a, b) => b.count - a.count || a.cause.localeCompare(b.cause))
+    .slice(0, limit);
+}
+
 const EMPTY_SNAPSHOT: LoadSnapshot = { elapsedSec: 0, done: false, activeVUs: 0, requests: 0, errors: 0, connectionFailures: 0, errorRate: 0, throughput: 0, currentRps: 0, bytes: 0, latency: NO_LATENCY, statusCodes: {}, errorKinds: {}, series: [] };
 
 /** Live load-test recorders stay exact for 20,000 samples, then become histograms (a 30-minute run never sorts millions of samples per tick). */
@@ -418,6 +448,8 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
   const gen = new LatencyRecorder(LIVE_RECORDER);
   const status: Record<string, number> = {};
   const errKinds: Record<string, number> = {};
+  const causes: Record<string, number> = {};
+  const errorCause = (err: { kind: string; message?: string }) => `${err.kind}${err.message ? `: ${err.message}` : ''}`;
   const series: LoadSnapshot['series'] = [];
   let requests = 0;
   let errors = 0;
@@ -552,6 +584,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
         errors++;
         secErr++;
         mine.errors++;
+        countLoadError(causes, `HTTP ${response.status}`, mine.name);
       }
     } catch (e) {
       if (signal.aborted) return true;
@@ -560,6 +593,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
       errors++;
       secErr++;
       mine.errors++;
+      countLoadError(causes, errorCause(err), mine.name);
       errKinds[err.kind] = (errKinds[err.kind] ?? 0) + 1;
       if (err.kind === 'NetworkError' || err.kind === 'TimeoutError') connFail++;
       status[err.kind] = (status[err.kind] ?? 0) + 1;
@@ -596,6 +630,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
           if (bad) {
             errors++;
             secErr++;
+            countLoadError(causes, s.problem ?? (s.httpStatus !== undefined ? `HTTP ${s.httpStatus}` : s.status), s.name);
           }
           if (row) {
             row.requests++;
@@ -620,6 +655,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
         errors++;
         secErr++;
         iterFailed++;
+        countLoadError(causes, errorCause(err));
         errKinds[err.kind] = (errKinds[err.kind] ?? 0) + 1;
         return false;
       }
@@ -652,6 +688,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
           ok = false;
           errors++;
           secErr++;
+          countLoadError(causes, `gRPC ${r.codeName}`);
           if (r.codeName === 'UNAVAILABLE' || r.codeName === 'DEADLINE_EXCEEDED') connFail++;
         }
       } else if (cfg.target.kind === 'http') {
@@ -665,6 +702,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
           ok = false;
           errors++;
           secErr++;
+          countLoadError(causes, `HTTP ${response.status}`);
         }
       } else {
         const tgt = cfg.target as Extract<LoadTarget, { kind: 'llm' }>;
@@ -693,6 +731,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
       const err = normalizeError(e);
       errors++;
       secErr++;
+      countLoadError(causes, errorCause(err));
       errKinds[err.kind] = (errKinds[err.kind] ?? 0) + 1;
       if (err.kind === 'NetworkError' || err.kind === 'TimeoutError') connFail++;
       const st = (err.details?.status as number | undefined) ?? err.kind;
@@ -821,6 +860,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
     bytes,
     status,
     errKinds,
+    causes,
     latency,
     ttfb: ttfbRec,
     newConns: newConns + fastNew,
@@ -833,7 +873,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
   /** The counts as plain data, with the second that just ended (several generators: load/parallel.ts adds them up). */
   const raw = (): LoadRaw => {
     const t = tally();
-    return { ...t, status: { ...status }, errKinds: { ...errKinds }, latency: latency.dump(), ttfb: ttfbRec.dump(), per: t.per?.map((p) => ({ requests: p.requests, errors: p.errors, latency: p.latency.dump() })), active, sec: { req: secReq, err: secErr, lat: secLat.dump() }, stopped };
+    return { ...t, status: { ...status }, errKinds: { ...errKinds }, causes: { ...causes }, latency: latency.dump(), ttfb: ttfbRec.dump(), per: t.per?.map((p) => ({ requests: p.requests, errors: p.errors, latency: p.latency.dump() })), active, sec: { req: secReq, err: secErr, lat: secLat.dump() }, stopped };
   };
   const snapshot = (done: boolean): LoadSnapshot => {
     const elapsed = (performance.now() - start) / 1000;

@@ -251,6 +251,11 @@ export function printLoad(s: LoadSnapshot): void {
     console.log(`  server time   p50 ${s.http.ttfb.p50}ms · p95 ${s.http.ttfb.p95}ms (time to first byte)`);
     console.log(`  connections   ${s.http.newConnections} new${s.http.setupMs !== undefined ? ` (set-up ${s.http.setupMs}ms each)` : ''} · ${s.http.reused} reused`);
   }
+  if (s.errorCauses?.length) {
+    console.log(bold('\nErrors by cause'));
+    for (const e of s.errorCauses.slice(0, 15)) console.log(`  ${String(e.count).padStart(6)}  ${e.step ? `${e.step}: ` : ''}${e.cause}`);
+    if (s.errorCauses.length > 15) console.log(dim(`  … and ${s.errorCauses.length - 15} more (--json has them all)`));
+  }
   if (s.iteration) console.log(`  flow runs     ${s.iteration.count} (${s.iteration.failed} failed) · p50 ${s.iteration.latency.p50}ms · p95 ${s.iteration.latency.p95}ms per run`);
   if (s.perRequest?.length) {
     console.log(bold(s.iteration ? `\nPer step (${s.iteration.count} runs of the flow)` : `\nPer request (${s.iterations ?? 0} passes through the collection)`));

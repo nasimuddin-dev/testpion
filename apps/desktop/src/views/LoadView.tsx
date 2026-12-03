@@ -53,6 +53,7 @@ interface Snapshot {
   /** How many threads sent it, when more than one. */
   generators?: number;
   perRequest?: Array<{ name: string; requests: number; errors: number; latency: LatencyStats; transaction?: true }>;
+  errorCauses?: Array<{ step?: string; cause: string; count: number }>;
   iterations?: number;
   /** A flow target: its runs (how many, failed, how long a run took). */
   iteration?: { count: number; failed: number; latency: LatencyStats };
@@ -91,6 +92,7 @@ function loadTables(s: Snapshot, checked?: Array<{ expr: string; actual?: number
     checks: checked?.length ? { columns: ['rule', 'actual', 'passed'], rows: checked.map((c) => [c.expr, c.actual === undefined ? '' : `${c.actual}${c.percent ? '%' : ''}`, c.passed]) } : undefined,
     perRequest: s.perRequest?.length ? { columns: ['request', 'requests', 'errors', ...latCols], rows: s.perRequest.map((p) => [p.transaction ? `${p.name} (transaction)` : p.name, p.requests, p.errors, ...lat(p.latency)]) } : undefined,
     codes: { columns: ['status', 'count'], rows: Object.entries(s.statusCodes) },
+    errors: s.errorCauses?.length ? { columns: ['step', 'cause', 'count'], rows: s.errorCauses.map((e) => [e.step ?? '', e.cause, e.count]) } : undefined,
     series: { columns: ['second', 'rps', 'p95Ms', 'errors', 'vus'], rows: s.series.map((x) => [x.t, x.rps, x.p95, x.errors, x.vus]) },
   };
 }
@@ -405,6 +407,7 @@ export function LoadView() {
       formats: [
         { format: 'json', build: () => jsonPretty({ name: title, environment: ranIn?.name, target: d.kind, config: { virtualUsers: d.vus, durationSec: d.duration, rampUpSec: d.rampUp, rampDownSec: d.rampDown, plan: preview?.text, model: d.loadModel }, thresholds: checked, results: s }) },
         ...(s?.perRequest?.length ? [{ key: 'csv', format: 'csv' as const, label: s.iteration ? 'Per step (CSV)' : 'Per request (CSV)', build: () => { const t = tables().perRequest!; return toCsv([t.columns, ...t.rows]); } }] : []),
+        ...(s?.errorCauses?.length ? [{ key: 'csv-errors', format: 'csv' as const, label: 'Errors by cause (CSV)', build: () => { const t = tables().errors!; return toCsv([t.columns, ...t.rows]); } }] : []),
         { key: 'csv-codes', format: 'csv', label: 'Status codes (CSV)', build: () => { const t = tables().codes; return toCsv([t.columns, ...t.rows]); } },
         { key: 'csv-series', format: 'csv', label: 'Per second (CSV)', build: () => { const t = tables().series; return toCsv([t.columns, ...t.rows]); } },
         { format: 'html', build: () => {
@@ -412,6 +415,7 @@ export function LoadView() {
           const sections: HtmlSection[] = [{ title: 'Summary', table: t.summary }];
           if (t.checks) sections.push({ title: 'Pass if', table: t.checks });
           if (t.perRequest) sections.push({ title: s?.iteration ? 'Per step' : 'Per request', table: t.perRequest });
+          if (t.errors) sections.push({ title: 'Errors by cause', table: t.errors });
           sections.push({ title: 'Status codes', table: t.codes }, { title: 'Per second', table: t.series });
           return htmlDocument(title, sections, { subtitle: ranIn?.name ? `environment ${ranIn.name}` : undefined, generatedAt: new Date().toISOString() });
         } },
@@ -896,6 +900,30 @@ export function LoadView() {
                     ))}
                   </tbody>
                 </table>
+              </div>
+            )}
+            {!!s.errorCauses?.length && (
+              <div data-testid="load-errors">
+                <div className="text-xs text-muted font-semibold mb-1">Errors by cause</div>
+                <table className="w-full text-sm">
+                  <thead className="text-xs text-muted text-left">
+                    <tr>
+                      {s.errorCauses.some((e) => e.step) && <th className="font-medium py-1">Step</th>}
+                      <th className="font-medium py-1">Cause</th>
+                      <th className="font-medium text-right">Errors</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {s.errorCauses.slice(0, 20).map((e) => (
+                      <tr key={`${e.step ?? ''}|${e.cause}`} className="border-t border-line">
+                        {s.errorCauses!.some((x) => x.step) && <td className="py-1 pr-2 whitespace-nowrap">{e.step}</td>}
+                        <td className="py-1 pr-2 break-words">{e.cause}</td>
+                        <td className="text-right tabular-nums text-bad">{e.count.toLocaleString()}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {s.errorCauses.length > 20 && <div className="text-xs text-muted mt-1">The {s.errorCauses.length - 20} rarer causes are in the exports.</div>}
               </div>
             )}
             {s.done && <LoadHistory savedId={current ? savedId : undefined} />}
