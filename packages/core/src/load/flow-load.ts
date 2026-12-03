@@ -20,6 +20,8 @@ export interface FlowLoadStepResult {
   httpStatus?: number;
   /** A failed step: its error, else its first failing check. */
   problem?: string;
+  /** A collection with its scripts: the time the request's scripts and checks took, beside `ms`. */
+  scriptMs?: number;
 }
 
 /** What the load engine runs for a flow target. */
@@ -30,6 +32,8 @@ export interface FlowLoadScenario {
   transactions?: Array<{ name: string; steps: string[] }>;
   /** The URLs the steps send to, resolved as far as the variables allow (for the safeguards). */
   urls: string[];
+  /** A collection run with its scripts (the rows are requests, the runs passes through the collection). */
+  scripts?: true;
   /**
    * One run of the flow for virtual user `vu`. `row`: the run's own variables: `$user` (1, 2, …), `$iteration` (this
    * user's 1st, 2nd … run) and, with a data feed, the row's fields, `$row` and `$index`.

@@ -1,9 +1,9 @@
 /** Starting a load test (startLoad): resolves the target, checks the safeguards and runs it in the background. The Backend method is a one-line delegate. */
-import { ApsError, reflectServer, parseGrpcTarget, normalizeError, runLoad, buildUrl, evaluateThresholds, recordLoadRun, loadRunRecord, type LoadRunRecord, collectionLoadTarget, shortId, applyLoadPlan, workspaceLoadFeed, feedVariants, runLoadSetup, runLoadTeardown, type LoadHookResult, type WorkspaceFeedInput, type LoadPlanInput, type LoadTestConfig } from '@testpion/core';
+import { ApsError, reflectServer, parseGrpcTarget, normalizeError, runLoad, buildUrl, evaluateThresholds, recordLoadRun, loadRunRecord, type LoadRunRecord, collectionLoadTarget, collectionScriptScenario, shortId, applyLoadPlan, workspaceLoadFeed, feedVariants, runLoadSetup, runLoadTeardown, type LoadHookResult, type WorkspaceFeedInput, type LoadPlanInput, type LoadTestConfig } from '@testpion/core';
 import type { Backend } from './backend.js';
 import { linkedController } from './request-context.js';
 
-export async function startLoad(be: Backend, p: { config: LoadTestConfig; environment?: string; collection?: { collectionId: string; selection?: string[]; warmUp?: boolean }; name?: string; savedId?: string; thresholds?: string[]; plan?: LoadPlanInput; feed?: WorkspaceFeedInput; setup?: string; teardown?: string }) {
+export async function startLoad(be: Backend, p: { config: LoadTestConfig; environment?: string; collection?: { collectionId: string; selection?: string[]; warmUp?: boolean; scripts?: boolean }; name?: string; savedId?: string; thresholds?: string[]; plan?: LoadPlanInput; feed?: WorkspaceFeedInput; setup?: string; teardown?: string }) {
   const id = shortId('load-');
   const ctrl = linkedController();
   be.controllers.set(id, ctrl);
@@ -56,13 +56,21 @@ export async function startLoad(be: Backend, p: { config: LoadTestConfig; enviro
       throw e;
     }
   }
+  let scripted: ReturnType<typeof collectionScriptScenario> | undefined;
   if (p.collection) {
     const col = be.ws.getCollection(p.collection.collectionId);
     if (!col) throw new ApsError('ConfigurationError', 'Collection not found');
     try {
+      if (p.collection.scripts) {
+        // its scripts run for every user: the collection runs like the Collection Runner, again and again
+        scripted = collectionScriptScenario({ collection: col, selection: p.collection.selection, services: ctx.services });
+        target = { kind: 'flow', file: `collection:${col.name}`, name: col.name };
+        info = { requests: scripted.steps, unresolved: [] };
+      } else {
       const t = await collectionLoadTarget({ collection: col, selection: p.collection.selection, services: ctx.services, warmUp: p.collection.warmUp, rows: feed?.rows, signal: ctrl.signal });
       target = t.target;
       info = { requests: t.target.requests.map((r) => r.name), unresolved: t.unresolved, warmUp: t.warmUp && { passed: t.warmUp.passed, failed: t.warmUp.failed + t.warmUp.errors } };
+      }
     } catch (e) {
       await abandon();
       throw e;
@@ -92,7 +100,7 @@ export async function startLoad(be: Backend, p: { config: LoadTestConfig; enviro
   }
   // every check (each host's safeguards, the target ready) before Start answers: a refused test is an error here
   const { prepareLoadTest } = await import('@testpion/core');
-  const loadDeps = { providers: ctx.services.providers, services: ctx.services, testsDir };
+  const loadDeps = { providers: ctx.services.providers, services: ctx.services, testsDir, ...(scripted ? { flow: scripted } : {}) };
   let prepared;
   try {
     prepared = await prepareLoadTest(cfg, loadDeps);
@@ -109,7 +117,7 @@ export async function startLoad(be: Backend, p: { config: LoadTestConfig; enviro
         ? `gRPC ${t.request.target} ${t.request.method}`
         : t.kind === 'llm'
           ? `LLM ${t.model.provider}${t.model.name ? `/${t.model.name}` : ''}`
-          : t.kind === 'flow' ? `test file ${t.file}` : `collection ${be.ws.getCollection(p.collection!.collectionId).name}${info?.requests ? ` (${info.requests.length} requests)` : ''}`;
+          : scripted ? `collection ${be.ws.getCollection(p.collection!.collectionId).name} (${scripted.steps.length} requests, with scripts)` : t.kind === 'flow' ? `test file ${t.file}` : `collection ${be.ws.getCollection(p.collection!.collectionId).name}${info?.requests ? ` (${info.requests.length} requests)` : ''}`;
   const startedAt = new Date().toISOString();
   const ws = be.ws;
   // several generator threads when the test is big enough to need them (HTTP and collection targets)

@@ -1,4 +1,7 @@
-import type { Collection, HttpRequestSpec, RunSummary } from '../model/types.js';
+import type { Collection, HttpRequestSpec, RunSummary, TestResult } from '../model/types.js';
+import { CookieJar } from '../cookies/cookie-jar.js';
+import type { VariableScope } from '../vars/variables.js';
+import type { FlowLoadScenario } from './flow-load.js';
 import type { ExecServices } from '../runner/execute.js';
 import { collectionRequests, runCollection } from '../runner/collection-run.js';
 import { ApsError } from '../errors.js';
@@ -9,7 +12,8 @@ import { rowScope } from './feed.js';
  * A collection (or some folders / requests of it) as a load-test target: each virtual user sends its
  * HTTP and GraphQL requests in order, again and again, with the collection's auth inheritance.
  *
- * Scripts don't run under load (they would measure the sandbox, not the API). A `warmUp` pass runs the
+ * Scripts don't run under load unless asked (`collectionScriptScenario` below runs them for every user and
+ * says what they cost). A `warmUp` pass runs the
  * selection once like the Collection Runner first, with scripts, so values they set (a login token, an
  * id) are in the variables the load test uses. Variables are resolved once, before the load starts; with
  * `rows` (a data feed, load/feed.ts) once more for each row, the row's fields being variables.
@@ -53,4 +57,62 @@ export async function collectionLoadTarget(opts: {
   });
   const unresolved = new Set<string>(scopes ? scopes.flatMap((s) => [...s.unresolved]) : vars.unresolved);
   return { target: { kind: 'sequence', name: collection.name, requests }, warmUp, unresolved: [...unresolved] };
+}
+
+/**
+ * A collection as a load scenario with its scripts: every virtual user runs the selection like the Collection Runner
+ * does (pre-request and test scripts, checks, `setNextRequest`), again and again, with its own variables and cookies.
+ * What a script sets (a token) stays for that user's later passes. Each request reports the time its scripts and
+ * checks took beside the request's own time, so the results can say what the scripts cost.
+ */
+export function collectionScriptScenario(opts: { collection: Collection; selection?: string[]; services: ExecServices }): FlowLoadScenario {
+  const { collection, services } = opts;
+  const refs = collectionRequests(collection, opts.selection);
+  if (!refs.length) throw new ApsError('ConfigurationError', 'Nothing to load-test: the selection has no requests');
+  const steps = [...new Set(refs.map((ref) => [...ref.path, ref.name].join(' / ')))];
+  const urls = refs
+    .map((ref) => (ref.node.kind === 'graphql' ? ref.node.request.endpoint : ref.node.request.url))
+    .filter((u): u is string => typeof u === 'string' && !!u)
+    .map((u) => services.vars.resolve(u))
+    // a value only a script sets is not known yet: the host is what the safeguards look at
+    .map((u) => (/^\{\{/.test(u) ? u : u.replace(/\{\{\s*([^}]+?)\s*\}\}/g, '$1')));
+  const users = new Map<number, { vars: VariableScope; jar: CookieJar }>();
+  return {
+    steps,
+    urls,
+    scripts: true,
+    iterate: async (vu, signal, row) => {
+      let user = users.get(vu);
+      if (!user) users.set(vu, (user = { vars: services.vars.clone(), jar: new CookieJar() }));
+      for (const [k, v] of Object.entries(row ?? {})) user.vars.set(k, v, 'runtime');
+      const got: TestResult[] = [];
+      const data = row?.$row && typeof row.$row === 'object' ? [row.$row as Record<string, unknown>] : undefined;
+      const summary = await runCollection({
+        name: collection.name,
+        collection,
+        selection: opts.selection,
+        services: { ...services, vars: user.vars, cookieJar: user.jar, persistVariable: undefined, pinned: undefined },
+        ...(data ? { data } : {}),
+        signal,
+        traceMode: 'none',
+        onEvent: (e) => void (e.type === 'test-end' && got.push(e.result)),
+      });
+      return {
+        ok: summary.failed + summary.errors === 0 && !summary.cancelled,
+        ms: summary.durationMs,
+        steps: got.map((r) => {
+          const st = (r.metadata as { status?: unknown } | undefined)?.status;
+          const problem = r.status === 'failed' || r.status === 'error' ? (r.error?.message ?? r.checks.find((c) => !c.passed)?.message) : undefined;
+          return {
+            name: r.name,
+            status: r.status,
+            ms: r.latencyMs ?? r.durationMs,
+            ...(typeof st === 'number' ? { httpStatus: st } : {}),
+            ...(problem ? { problem } : {}),
+            ...(r.latencyMs !== undefined ? { scriptMs: Math.max(0, r.durationMs - r.latencyMs) } : {}),
+          };
+        }),
+      };
+    },
+  };
 }

@@ -58,6 +58,8 @@ interface Snapshot {
   apdex?: { t: number; score: number; satisfied: number; tolerating: number; frustrated: number };
   distribution?: Array<{ upTo: number; count: number }>;
   samples?: LoadSample[];
+  /** A collection run with its scripts: their time per request, and their share of the users' time. */
+  scripts?: { ms: LatencyStats; share: number };
   iterations?: number;
   /** A flow target: its runs (how many, failed, how long a run took). */
   iteration?: { count: number; failed: number; latency: LatencyStats };
@@ -120,6 +122,8 @@ const drafts = persisted('load', {
   collectionId: '',
   folderId: '',
   warmUp: true,
+  /** A collection: run its scripts and checks for every user (the results say what they cost). */
+  scripts: false,
   thresholds: '',
   /** APDEX: the response time (ms) a user is satisfied with; empty = 500. */
   apdex: '',
@@ -383,7 +387,7 @@ export function LoadView() {
         savedId: current ? savedId : undefined,
         name: current?.name,
         thresholds: rules.length ? rules : undefined,
-        collection: d.kind === 'collection' ? { collectionId, selection: d.folderId ? [d.folderId] : undefined, warmUp: d.warmUp } : undefined,
+        collection: d.kind === 'collection' ? { collectionId, selection: d.folderId ? [d.folderId] : undefined, warmUp: d.warmUp && !d.scripts, scripts: !!d.scripts } : undefined,
         config: {
           target,
           virtualUsers: d.vus,
@@ -575,7 +579,8 @@ export function LoadView() {
                 </Select>
               </Field>
             </div>
-            <Toggle checked={d.warmUp} onChange={(warmUp) => set({ warmUp })} label="Run it once first with scripts (for example to log in), then use the variables they set" />
+            {!d.scripts && <Toggle checked={d.warmUp} onChange={(warmUp) => set({ warmUp })} label="Run it once first with scripts (for example to log in), then use the variables they set" />}
+            <Toggle checked={!!d.scripts} onChange={(scripts) => set({ scripts })} data-testid="load-scripts" label="Run the scripts and checks for every user, like the Collection Runner (slower: the results say what they cost)" />
             <p className="text-xs text-muted">Every virtual user sends the HTTP and GraphQL requests in order, again and again. Scripts don't run under load; variables are resolved once, before it starts.</p>
           </>
         ) : d.kind === 'http' || d.kind === 'grpc' ? (
@@ -889,7 +894,9 @@ export function LoadView() {
             {s.perRequest && (
               <div>
                 <div className="text-xs text-muted font-semibold mb-1">
-                  {s.iteration
+                  {s.scripts && s.iteration
+                    ? `Per request · ${plural(s.iteration.count, 'pass', 'passes')} through the collection, with scripts${s.iteration.failed ? `, ${s.iteration.failed} failed` : ''} · scripts and checks p95 ${formatMs(s.scripts.ms.p95)} a request, ${(s.scripts.share * 100).toFixed(1)}% of the users' time`
+                    : s.iteration
                     ? `Per step · ${plural(s.iteration.count, 'run')} of the flow${s.iteration.failed ? `, ${s.iteration.failed} failed` : ''} · p50 ${formatMs(s.iteration.latency.p50)} / p95 ${formatMs(s.iteration.latency.p95)} a run`
                     : `Per request · ${plural(s.iterations ?? 0, 'pass', 'passes')} through the collection`}
                 </div>

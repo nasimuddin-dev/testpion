@@ -259,9 +259,10 @@ export function printLoad(s: LoadSnapshot): void {
     if (s.errorCauses.length > 15) console.log(dim(`  … and ${s.errorCauses.length - 15} more (--json has them all)`));
   }
   if (s.samples?.length) console.log(`  sample log    ${s.samples.filter((x) => x.failed).length} failed and ${s.samples.filter((x) => !x.failed).length} other requests kept with what was sent and what came back (--samples <file>, or --json)`);
-  if (s.iteration) console.log(`  flow runs     ${s.iteration.count} (${s.iteration.failed} failed) · p50 ${s.iteration.latency.p50}ms · p95 ${s.iteration.latency.p95}ms per run`);
+  if (s.scripts) console.log(`  scripts       p50 ${s.scripts.ms.p50}ms · p95 ${s.scripts.ms.p95}ms a request (scripts and checks) · ${(s.scripts.share * 100).toFixed(1)}% of the users' time`);
+  if (s.iteration) console.log(`  ${s.scripts ? 'passes   ' : 'flow runs'}     ${s.iteration.count} (${s.iteration.failed} failed) · p50 ${s.iteration.latency.p50}ms · p95 ${s.iteration.latency.p95}ms per run`);
   if (s.perRequest?.length) {
-    console.log(bold(s.iteration ? `\nPer step (${s.iteration.count} runs of the flow)` : s.iterations ? `\nPer request (${s.iterations} passes through the collection)` : '\nPer request'));
+    console.log(bold(s.scripts && s.iteration ? `\nPer request (${s.iteration.count} passes through the collection, with scripts)` : s.iteration ? `\nPer step (${s.iteration.count} runs of the flow)` : s.iterations ? `\nPer request (${s.iterations} passes through the collection)` : '\nPer request'));
     const label = (p: { name: string; transaction?: true }) => (p.transaction ? `${p.name} (transaction)` : p.name);
     const w = Math.min(48, Math.max(...s.perRequest.map((p) => label(p).length)));
     for (const p of s.perRequest)

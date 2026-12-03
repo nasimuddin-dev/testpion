@@ -114,6 +114,11 @@ export interface LoadSnapshot {
    * and every failed request nothing.
    */
   apdex?: { t: number; score: number; satisfied: number; tolerating: number; frustrated: number };
+  /**
+   * A collection run with its scripts: what the scripts and checks cost. `ms`: their time per request; `share`: their
+   * part of the users' time (0.2: a fifth of every pass went to scripts, not to the API).
+   */
+  scripts?: { ms: LatencyStats; share: number };
   /** At the end: the sample log (the first failures, one request in N), in the order they were sent. */
   samples?: LoadSample[];
   /** At the end: how many requests took up to each time (ms); the last row is the slowest request. */
@@ -325,7 +330,7 @@ export function planTarget(cfg: LoadTestConfig, profile: LoadProfile | undefined
 /** The snapshot of a tally: the one place that turns counts into the numbers a test reports. */
 export function composeSnapshot(
   t: LoadTally,
-  x: { elapsed: number; done: boolean; activeVUs: number; series: LoadSnapshot['series']; profile?: LoadProfile; model?: LoadModel; stopped?: LoadSnapshot['stopped']; iteration?: { failed: number; latency: LatencyRecorder }; apdexMs?: number; sampleLog?: LoadSampleOptions | false },
+  x: { elapsed: number; done: boolean; activeVUs: number; series: LoadSnapshot['series']; profile?: LoadProfile; model?: LoadModel; stopped?: LoadSnapshot['stopped']; iteration?: { failed: number; latency: LatencyRecorder }; apdexMs?: number; sampleLog?: LoadSampleOptions | false; scripts?: { latency: LatencyRecorder; ms: number; of: number } },
 ): LoadSnapshot {
   return {
     elapsedSec: round(x.elapsed, 1),
@@ -350,6 +355,7 @@ export function composeSnapshot(
     ...(x.done && t.samples?.length ? { samples: mergeSamples([t.samples], sampleOptions(x.sampleLog)) } : {}),
     series: x.series.slice(-600),
     ...(t.per ? { iterations: t.iterations, perRequest: t.per.map((p) => ({ name: p.name, requests: p.requests, errors: p.errors, latency: p.latency.stats(), ...(p.transaction ? { transaction: true as const } : {}) })) } : {}),
+    ...(x.scripts ? { scripts: { ms: x.scripts.latency.stats(), share: x.scripts.of ? round(x.scripts.ms / x.scripts.of, 3) : 0 } } : {}),
     ...(x.iteration ? { iteration: { count: t.iterations, failed: x.iteration.failed, latency: x.iteration.latency.stats() } } : {}),
     ...(t.newConns + t.reused ? { http: { ttfb: t.ttfb.stats(), newConnections: t.newConns, reused: t.reused, setupMs: t.newConns ? round(t.setupSum / t.newConns, 1) : undefined } } : {}),
   };
@@ -625,6 +631,10 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
   let iterations = 0;
   let iterFailed = 0;
   const iterLatency = new LatencyRecorder(LIVE_RECORDER);
+  // a collection with its scripts: what the scripts took, and the users' time they are a share of
+  const scriptLat = new LatencyRecorder(LIVE_RECORDER);
+  let scriptMs = 0;
+  let passMs = 0;
   /** One request of a sequence: counted like a single-request test, and in its own row. */
   const step = async (i: number, request: HttpRequestSpec, cookieJar?: CookieJar, row?: number, user?: number): Promise<boolean> => {
     const t0 = performance.now();
@@ -687,6 +697,10 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
           secReq++;
           latency.record(s.ms);
           secLat.record(s.ms);
+          if (s.scriptMs !== undefined) {
+            scriptLat.record(s.scriptMs);
+            scriptMs += s.scriptMs;
+          }
           const code = s.httpStatus !== undefined ? String(s.httpStatus) : s.status;
           status[code] = (status[code] ?? 0) + 1;
           if (bad) {
@@ -710,6 +724,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
           if (ran.some((s) => s.status === 'failed' || s.status === 'error')) t.row.errors++;
         }
         iterations++;
+        passMs += r.ms;
         iterLatency.record(r.ms);
         if (!r.ok) iterFailed++;
         return r.ok;
@@ -949,7 +964,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
   };
   const snapshot = (done: boolean): LoadSnapshot => {
     const elapsed = (performance.now() - start) / 1000;
-    const snap = composeSnapshot(done ? { ...tally(), samples: samples.list() } : tally(), { elapsed, done, sampleLog: cfg.sampleLog, activeVUs: targetVUs(performance.now()), series, profile, model: cfg.model, stopped, iteration: flow ? { failed: iterFailed, latency: iterLatency } : undefined, apdexMs: cfg.apdexMs });
+    const snap = composeSnapshot(done ? { ...tally(), samples: samples.list() } : tally(), { elapsed, done, sampleLog: cfg.sampleLog, activeVUs: targetVUs(performance.now()), series, profile, model: cfg.model, stopped, iteration: flow ? { failed: iterFailed, latency: iterLatency } : undefined, apdexMs: cfg.apdexMs, ...(flow?.scripts ? { scripts: { latency: scriptLat, ms: scriptMs, of: passMs } } : {}) });
     if (cfg.target.kind === 'llm')
       snap.ai = {
         inputTokens: tokensIn,

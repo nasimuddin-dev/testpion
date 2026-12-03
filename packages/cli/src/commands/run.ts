@@ -9,6 +9,7 @@ import {
   WorkspaceManager,
   applyLoadHookVars,
   collectionLoadTarget,
+  collectionScriptScenario,
   importJtl,
   readJtl,
   describeFeed,
@@ -187,6 +188,7 @@ export function registerRunCommands(program: Command): void {
     .option('-e, --environment <name>', 'environment (for --collection, --test-file, --saved and {{variables}})')
     .option('--folder <nameOrId...>', 'with --collection: only these folders or requests')
     .option('--warm-up', 'with --collection: run it once first with scripts (e.g. to log in), then use the variables they set')
+    .option('--scripts', 'with --collection: run its scripts and checks for every user, like the Collection Runner; the results say what they cost')
     .option('--grpc <method>', 'load-test a gRPC method (package.Service/Method) on the server given as [url]; -d is the request message as JSON, -H metadata')
     .option('--proto <files...>', 'with --grpc: .proto files (default: ask the server through reflection)')
     .option('-X, --method <method>', 'HTTP method', 'GET')
@@ -251,6 +253,7 @@ export function registerRunCommands(program: Command): void {
       const settings = new WorkspaceManager().loadSettings();
       let target: LoadTarget = { kind: 'http', request: { method: o.method, url: url ?? '', headers, body: o.data ? { type: /^\s*[{[]/.test(o.data) ? 'json' : 'text', content: o.data } : undefined } };
       let isProduction = false;
+      let scriptRun: Awaited<ReturnType<typeof openCollectionScripts>> | undefined;
       if (o.grpc) {
         if (!url) throw new CliError('Give the gRPC server address, e.g. testpion load localhost:50051 --grpc pkg.Service/Method', EXIT.CONFIG_ERROR);
         const protoFiles = ((o.proto as string[] | undefined) ?? []).map((f) => ({ name: f.replace(/\\/g, '/'), text: readFileSync(f, 'utf8') }));
@@ -260,6 +263,10 @@ export function registerRunCommands(program: Command): void {
           descriptorSet = (await reflectServer(t, { metadata: headers })).descriptorSet;
         }
         target = { kind: 'grpc', request: { target: url, method: o.grpc, message: o.data ?? '{}', metadata: headers, protoFiles, descriptorSet } };
+      } else if (o.collection && o.scripts) {
+        scriptRun = await openCollectionScripts(String(o.collection), o.folder as string[] | undefined, o.workspace, o.environment, hookVars);
+        target = scriptRun.target;
+        isProduction = scriptRun.isProduction;
       } else if (o.collection) {
         ({ target, isProduction } = await withWorkspace(o.workspace, async (store) => {
           const ctx = cliContext(store, o.environment);
@@ -320,6 +327,7 @@ export function registerRunCommands(program: Command): void {
         }),
         {
           ...(flowRun ? { services: flowRun.services, testsDir: flowRun.testsDir } : {}),
+          ...(scriptRun ? { services: scriptRun.services, flow: scriptRun.flow } : {}),
           onSnapshot: (s) => {
             if (s.done || Date.now() - last < 1000) return;
             last = Date.now();
@@ -327,7 +335,7 @@ export function registerRunCommands(program: Command): void {
           },
         },
         { workers: o.workers === 'auto' ? 'auto' : Number(o.workers) || 1 },
-      ).finally(() => flowRun?.dispose());
+      ).finally(() => Promise.all([flowRun?.dispose(), scriptRun?.dispose()]));
       await tearDown();
       tornDown = true;
       printLoad(snap);
@@ -344,7 +352,9 @@ export function registerRunCommands(program: Command): void {
               : target.kind === 'sequence'
                 ? `collection ${String(o.collection)}${o.folder ? ` / ${String(o.folder)}` : ''}`
                 : target.kind === 'flow'
-                  ? `test file ${target.file}`
+                  ? scriptRun
+                    ? `collection ${String(o.collection)}${o.folder ? ` / ${String(o.folder)}` : ''} (with scripts)`
+                    : `test file ${target.file}`
                   : 'load test';
       if (o.report)
         writeFileSync(
@@ -433,6 +443,7 @@ interface SavedLoadTest {
   collectionId?: string;
   folderId?: string;
   warmUp?: boolean;
+  scripts?: boolean;
   thresholds?: string;
   method?: string;
   url?: string;
@@ -491,6 +502,7 @@ async function applySavedLoadTest(o: Record<string, unknown>, cmd: Command, url:
     if (!fromCli('collection')) o.collection = d.collectionId;
     if (!fromCli('folder') && d.folderId) o.folder = [d.folderId];
     if (!fromCli('warmUp') && d.warmUp) o.warmUp = true;
+    if (!fromCli('scripts') && d.scripts) o.scripts = true;
   } else if (d.kind === 'grpc') {
     url = url ?? d.grpcTarget;
     if (!fromCli('grpc')) o.grpc = d.grpcMethod;
@@ -614,6 +626,26 @@ async function readCliFeed(o: Record<string, unknown>, flow: boolean) {
 }
 
 /** A flow as a load target: the file inside tests/, and the engine context its runs use (closed after the test). */
+/** `--collection … --scripts`: the collection as a scenario whose scripts run for every user; the workspace stays open while it runs. */
+async function openCollectionScripts(name: string, folder: string[] | undefined, workspace: string | undefined, environment: string | undefined, hookVars?: LoadHookVars) {
+  const { store, ephemeral } = openWorkspace(workspace, undefined, new WorkspaceManager());
+  const close = () => {
+    store.close();
+    if (ephemeral) removeScratchDir(ephemeral);
+  };
+  try {
+    const col = requireCollection(store, name, { loadable: true });
+    const ctx = cliContext(store, environment);
+    applyLoadHookVars(hookVars, ctx.vars);
+    const flow = collectionScriptScenario({ collection: col, selection: resolveSelection(col, folder), services: ctx.services });
+    console.log(dim(`${flow.steps.length} requests per pass, with their scripts: ${flow.steps.join(' → ')}`));
+    return { target: { kind: 'flow', file: `collection:${col.name}`, name: col.name } as LoadTarget, isProduction: !!ctx.environment?.isProduction, services: ctx.services, flow, dispose: async () => (await ctx.dispose(), close()) };
+  } catch (e) {
+    close();
+    throw e;
+  }
+}
+
 async function openFlowLoad(file: string, workspace: string | undefined, environment: string | undefined, hookVars?: LoadHookVars) {
   const { store, ephemeral } = openWorkspace(workspace, existsSync(resolve(file)) ? dirname(resolve(file)) : undefined, new WorkspaceManager());
   try {

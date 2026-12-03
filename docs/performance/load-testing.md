@@ -122,6 +122,7 @@ Import a JMeter test plan (`.jmx`) like any other file: drop it on the window, *
 | View Results Tree, Save Responses to a file | [the sample log](#the-sample-log): failures and one request in N, with request and response |
 | Cookie Manager, listeners | nothing to do: every virtual user keeps its own cookies, and results are always collected |
 | CSV Data Set | the load test's [data feed](#data-a-row-for-each-iteration-or-user): the dataset of that file name, a row for each iteration (recycle, or stop at the end of the file); put the file in `datasets/` (the report says so, and which header line it needs) |
+| Pre- and post-processors, assertions on every sample | a collection [with its scripts](#with-its-scripts-for-every-user): the results say what they cost |
 | JSR223 / BeanShell elements, JDBC, JMS and other samplers, plugin thread groups' shapes | not imported: each is named in the report with its place in the plan |
 
 Run a thread group's load test from **Load ▸ Saved**, or `testpion load --saved "<plan> · <thread group>" -w <workspace> -e "<plan> variables"`. Undo takes the whole import back, load tests included.
@@ -149,12 +150,25 @@ testpion load --saved "Health smoke" -e Staging --duration 30
 Choose **Collection** as the target in the **Load** view (or `testpion load --collection`) to load-test a user journey instead of one endpoint: every virtual user sends the collection's HTTP and GraphQL requests in order, again and again, like Postman's performance tests. Pick the whole collection or one folder.
 
 - **Auth and variables:** the collection's auth inheritance applies, and variables come from the environment picked in the **Environment** field. They are resolved once, before the load starts.
-- **Warm-up:** scripts don't run under load (they would measure the script sandbox rather than the API). Turn on **Run it once first with scripts** (`--warm-up`) to run the selection once like the Collection Runner: values its scripts set, such as a login token, are then used by the load test. Variables that are still undefined are listed.
+- **Warm-up:** unless you ask (see below), scripts don't run under load (they would measure the script sandbox rather than the API). Turn on **Run it once first with scripts** (`--warm-up`) to run the selection once like the Collection Runner: values its scripts set, such as a login token, are then used by the load test. Variables that are still undefined are listed.
 - **Cookies:** each virtual user keeps its own cookies, so a *log in → use the session → log out* sequence works for every user.
 - **Results:** besides the totals, a **Per request** table shows each request's count, errors and p50/p95/p99, and how many passes through the collection were made.
 
 ```bash
 testpion load --collection "Veterinary API" -w . -e Staging --folder Patients --warm-up --vus 20 --duration 60
+```
+
+### With its scripts, for every user
+
+When one login for everybody is not the test (each user needs its own token, a script signs every request, the checks in the test scripts decide what failed), turn on **Run the scripts and checks for every user** (`--scripts`, MCP `scripts: true`). Every virtual user then runs the selection like the Collection Runner does: pre-request and test scripts, `tp.test` checks, `setNextRequest`, with its own variables and cookies. What a script sets stays for that user's later passes, so a login request can skip itself once the user has a token.
+
+- **A failed check is an error**, counted under its request with its message as the cause.
+- **What the scripts cost is in the results:** the time the scripts and checks took for a request (p50, p95) and their share of the users' time. A share of 20% means a fifth of every pass went to scripts, not to the API: the request rate you see is that much lower than the machine could send. The response times stay the requests' own.
+- **A data file** gives each pass its row, as variables and as `tp.iterationData`.
+- The run uses one process: scripts are not split over the load workers.
+
+```bash
+testpion load --collection "Veterinary API" -w . -e Staging --scripts --vus 20 --duration 60
 ```
 
 ## A gRPC method
