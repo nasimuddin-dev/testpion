@@ -39,7 +39,7 @@ import {
   type LoadTarget,
   removeScratchDir,
 } from '@testpion/core';
-import { hasTemplate, loadReportHtml } from '@testpion/shared';
+import { hasTemplate, loadReportHtml, samplesJsonl, samplesJtl } from '@testpion/shared';
 import { EXIT, green, red, yellow, dim, bold, CliError, printJson, respond, collectVar, withWorkspace, cliContext, requireCollection, readResults, printLoad, openWorkspace, WORKSPACE_OPTION } from '../shared.js';
 import { addOutputOptions } from '../output-save.js';
 import { runWatching, watchTargets } from '../watch.js';
@@ -199,6 +199,8 @@ export function registerRunCommands(program: Command): void {
     .option('--ramp-down <sec>', 'ramp-down seconds', '0')
     .option('--allow-remote', 'allow non-local hosts (only systems you are authorised to test)')
     .option('--json <file>', 'write final metrics as JSON')
+    .option('--sample-every <n>', 'the sample log: besides the first 100 failures, keep one request in n with what was sent and what came back (secrets masked)')
+    .option('--samples <file>', 'write the sample log: JSON Lines, or the columns of a JMeter results file when the name ends in .jtl or .csv')
     .option('--from <results.json>', 'read the results a test wrote with --json instead of running one: prints them, checks --threshold rules again, writes --report')
     .option('--report <file.html>', 'write the report as one HTML page: the verdict, charts over time, the response time distribution, APDEX, a row per request, errors by cause (also with --jtl)')
     .option('--apdex <ms>', 'APDEX: the response time a user is satisfied with (default 500); four times it is tolerated')
@@ -309,6 +311,7 @@ export function registerRunCommands(program: Command): void {
           allowProduction: productionAllowed(), // --allow-production
           virtualUsers: Number(o.vus),
           ...(Number(o.apdex) > 0 ? { apdexMs: Number(o.apdex) } : {}),
+          ...(Number(o.sampleEvery) > 0 ? { sampleLog: { every: Math.floor(Number(o.sampleEvery)) } } : {}),
           durationSec: Number(o.duration),
           rampUpSec: Number(o.rampUp),
           rampDownSec: Number(o.rampDown),
@@ -358,6 +361,7 @@ export function registerRunCommands(program: Command): void {
             generatedAt: new Date().toISOString(),
           }),
         );
+      if (o.samples) writeFileSync(String(o.samples), /\.(jtl|csv)$/i.test(String(o.samples)) ? samplesJtl(snap.samples ?? [], startedAt) : samplesJsonl(snap.samples ?? []));
       if (o.json) writeFileSync(o.json, JSON.stringify({ environment: o.environment ?? null, startedAt, source: targetText, ...snap, ...(checked ? { thresholds: checked } : {}) }, null, 2));
       // in a workspace, the run joins its load test history (the app's Load view and the load_history MCP tool)
       if ((o.workspace || o.saved || o.collection || o.testFile) && snap.requests) {
@@ -456,6 +460,7 @@ interface SavedLoadTest {
   feedOrder?: string;
   feedEnd?: string;
   apdex?: number | string;
+  sampleEvery?: number | string;
   /** Flows (files of tests/) that run once before and once after the load. */
   setup?: string;
   teardown?: string;
@@ -514,6 +519,7 @@ async function applySavedLoadTest(o: Record<string, unknown>, cmd: Command, url:
   if (!fromCli('abortOnFail') && d.abortOnFail) o.abortOnFail = true;
   for (const k of ['feed', 'feedQuery', 'feedPer', 'feedOrder', 'feedEnd', 'setup', 'teardown'] as const) setIfUnset(k, d[k]);
   if (Number(d.apdex) > 0) setIfUnset('apdex', String(d.apdex));
+  if (Number(d.sampleEvery) > 0) setIfUnset('sampleEvery', String(d.sampleEvery));
   if (!fromCli('threshold') && d.thresholds?.trim()) o.threshold = d.thresholds.split(/[,\n]/).map((r) => r.trim()).filter(Boolean);
   console.log(dim(`Saved load test "${item.name}"`));
   return url;

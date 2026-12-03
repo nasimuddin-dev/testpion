@@ -25,7 +25,8 @@ import type { NormalizedError } from '../api';
 import { useCollectionTree } from '../lib/collections-store';
 import { useDatasets } from '../lib/use-datasets';
 import { EnvBadge, EnvSelect } from '../components/EnvSelect';
-import { apdexRating, jsonPretty, loadReportHtml, markdownTable, outputFileName, toCsv } from '@testpion/shared';
+import { apdexRating, jsonPretty, loadReportHtml, markdownTable, outputFileName, samplesJsonl, samplesJtl, toCsv, type LoadSample } from '@testpion/shared';
+import { LoadSamples } from '../components/LoadSamples';
 import { OutputActions } from '../components/output/OutputFrame';
 import type { OutputSpec } from '../components/output/output-core';
 
@@ -56,6 +57,7 @@ interface Snapshot {
   errorCauses?: Array<{ step?: string; cause: string; count: number }>;
   apdex?: { t: number; score: number; satisfied: number; tolerating: number; frustrated: number };
   distribution?: Array<{ upTo: number; count: number }>;
+  samples?: LoadSample[];
   iterations?: number;
   /** A flow target: its runs (how many, failed, how long a run took). */
   iteration?: { count: number; failed: number; latency: LatencyStats };
@@ -121,6 +123,8 @@ const drafts = persisted('load', {
   thresholds: '',
   /** APDEX: the response time (ms) a user is satisfied with; empty = 500. */
   apdex: '',
+  /** The sample log: besides the failures, keep one request in this many (empty = none). */
+  sampleEvery: '',
   method: 'GET',
   url: '{{baseUrl}}/health',
   headers: [] as KeyValue[],
@@ -383,6 +387,7 @@ export function LoadView() {
           target,
           virtualUsers: d.vus,
           ...(Number(d.apdex) > 0 ? { apdexMs: Number(d.apdex) } : {}),
+          ...(Number(d.sampleEvery) > 0 ? { sampleLog: { every: Number(d.sampleEvery) } } : {}),
           durationSec: d.duration,
           rampUpSec: d.rampUp,
           rampDownSec: d.rampDown,
@@ -427,6 +432,7 @@ export function LoadView() {
         { format: 'json', build: () => jsonPretty({ name: title, environment: ranIn?.name, target: d.kind, config: { virtualUsers: d.vus, durationSec: d.duration, rampUpSec: d.rampUp, rampDownSec: d.rampDown, plan: preview?.text, model: d.loadModel }, thresholds: checked, results: s }) },
         ...(s?.perRequest?.length ? [{ key: 'csv', format: 'csv' as const, label: s.iteration ? 'Per step (CSV)' : 'Per request (CSV)', build: () => { const t = tables().perRequest!; return toCsv([t.columns, ...t.rows]); } }] : []),
         ...(s?.errorCauses?.length ? [{ key: 'csv-errors', format: 'csv' as const, label: 'Errors by cause (CSV)', build: () => { const t = tables().errors!; return toCsv([t.columns, ...t.rows]); } }] : []),
+        ...(s?.samples?.length ? [{ key: 'samples', format: 'jsonl' as const, label: 'Samples (JSON Lines)', build: () => samplesJsonl(s.samples!) }, { key: 'samples-jtl', format: 'csv' as const, label: 'Samples (JMeter .jtl columns)', build: () => samplesJtl(s.samples!, Date.now() - s.elapsedSec * 1000) }] : []),
         { key: 'csv-codes', format: 'csv', label: 'Status codes (CSV)', build: () => { const t = tables().codes; return toCsv([t.columns, ...t.rows]); } },
         { key: 'csv-series', format: 'csv', label: 'Per second (CSV)', build: () => { const t = tables().series; return toCsv([t.columns, ...t.rows]); } },
         // the report: the verdict, charts over time, the distribution, APDEX, the tables (the same page as testpion load --report)
@@ -780,6 +786,9 @@ export function LoadView() {
         <Field label="Satisfied within (ms)" hint="APDEX: a request answered within this time satisfies its user, within four times it is tolerated, a slower or failed one is not. Empty: 500 ms. A rule can ask for a score: apdex>=0.85">
           <Input className="mono" data-testid="load-apdex" value={d.apdex ?? ''} placeholder="500" onChange={(e) => set({ apdex: e.target.value.replace(/[^0-9]/g, '') })} />
         </Field>
+        <Field label="Keep one request in" hint="The sample log: the first 100 failures are always kept with what was sent and what came back (secrets masked). Give a number to keep one request in that many too, the latest 100. Empty: failures only.">
+          <Input className="mono" data-testid="load-sample-every" value={d.sampleEvery ?? ''} placeholder="failures only" onChange={(e) => set({ sampleEvery: e.target.value.replace(/[^0-9]/g, '') })} />
+        </Field>
         {rules.length > 0 && <Toggle checked={!!d.abortOnFail} onChange={(abortOnFail) => set({ abortOnFail })} label="Stop the test as soon as a rule is lost" />}
         <Callout tone="warn" block className="rounded-md p-3 text-sm flex flex-col gap-2">
           <div className="flex items-center gap-2 font-medium text-warn">
@@ -942,6 +951,7 @@ export function LoadView() {
                 {s.errorCauses.length > 20 && <div className="text-xs text-muted mt-1">The {s.errorCauses.length - 20} rarer causes are in the exports.</div>}
               </div>
             )}
+            {s.done && !!s.samples?.length && <LoadSamples samples={s.samples} />}
             {s.done && <LoadHistory savedId={current ? savedId : undefined} />}
           </div>
         ) : (

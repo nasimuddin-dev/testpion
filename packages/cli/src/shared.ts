@@ -258,6 +258,7 @@ export function printLoad(s: LoadSnapshot): void {
     for (const e of s.errorCauses.slice(0, 15)) console.log(`  ${String(e.count).padStart(6)}  ${e.step ? `${e.step}: ` : ''}${e.cause}`);
     if (s.errorCauses.length > 15) console.log(dim(`  … and ${s.errorCauses.length - 15} more (--json has them all)`));
   }
+  if (s.samples?.length) console.log(`  sample log    ${s.samples.filter((x) => x.failed).length} failed and ${s.samples.filter((x) => !x.failed).length} other requests kept with what was sent and what came back (--samples <file>, or --json)`);
   if (s.iteration) console.log(`  flow runs     ${s.iteration.count} (${s.iteration.failed} failed) · p50 ${s.iteration.latency.p50}ms · p95 ${s.iteration.latency.p95}ms per run`);
   if (s.perRequest?.length) {
     console.log(bold(s.iteration ? `\nPer step (${s.iteration.count} runs of the flow)` : s.iterations ? `\nPer request (${s.iterations} passes through the collection)` : '\nPer request'));

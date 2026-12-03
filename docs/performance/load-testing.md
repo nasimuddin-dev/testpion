@@ -106,6 +106,7 @@ Import a JMeter test plan (`.jmx`) like any other file: drop it on the window, *
 | Constant, Uniform, Gaussian and Poisson timers | the load test's think time (`500`, `uniform:300-700`, `gaussian:500/100`, `poisson:500`) |
 | Constant Throughput Timer | the load test's request rate |
 | Aggregate Report, Summary Report, the HTML dashboard (APDEX, response times over time, the distribution) | [the report](#the-report): `--report load.html`, also from a `.jtl` |
+| View Results Tree, Save Responses to a file | [the sample log](#the-sample-log): failures and one request in N, with request and response |
 | Cookie Manager, listeners | nothing to do: every virtual user keeps its own cookies, and results are always collected |
 | CSV Data Set | the load test's [data feed](#data-a-row-for-each-iteration-or-user): the dataset of that file name, a row for each iteration (recycle, or stop at the end of the file); put the file in `datasets/` (the report says so, and which header line it needs) |
 | JSR223 / BeanShell elements, JDBC, JMS and other samplers, plugin thread groups' shapes | not imported: each is named in the report with its place in the plan |
@@ -221,6 +222,20 @@ It holds the verdict with every rule and what was measured, the headline numbers
 ## Errors by cause
 
 When requests fail, the results say **why**, not only how many: a table of the errors grouped by cause, most frequent first. A cause is the status (`HTTP 503`), the network error (`NetworkError: connect ECONNREFUSED …`), a gRPC code, or in a flow the failing check of the step (`expected $.total to be 5, got 3`); for a collection or a flow each cause names the request or step it came from. The table is in the results, in the HTML, CSV and JSON exports (`errorCauses`) and in `testpion load` output. At most 100 causes are kept apart (the rest are counted together), so a message with an id in it cannot grow the list without end.
+
+## The sample log
+
+A load test counts requests; it does not keep them. The **sample log** is the part it keeps, so a failure can be read instead of guessed from its status: the first 100 failed requests, with the user, the time, the cause, and what was sent and what came back (headers and the start of each body, secrets masked like everywhere else). It is under the results (**Sample log**: choose a row), in `--json`, and in the report's numbers.
+
+```bash
+testpion load https://staging.example.com/api/pay -u 50 --duration 60 --samples failures.jsonl
+testpion load https://staging.example.com/api/pay -u 50 --duration 60 --sample-every 1000 --samples samples.jtl
+```
+
+- It costs nothing while nothing fails: requests still go the generator's fast way. After a request fails, its next sends are read whole until the log is full, so the first failure of a request shows only what was counted and the ones after it show the response.
+- **Keep one request in** (`--sample-every 1000`) also keeps one request in that many whether it failed or not, the latest 100: a look at what a normal answer was.
+- `--samples <file>` writes JSON Lines, or the columns of a JMeter results file when the name ends in `.jtl` or `.csv` (JMeter's listeners read it). The results' down arrow has both as **Samples**.
+- For a flow, a failed step is kept with its cause and time; to read its request, run the flow by itself.
 
 ## Pass or fail (thresholds)
 

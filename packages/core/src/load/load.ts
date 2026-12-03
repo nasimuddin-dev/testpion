@@ -14,6 +14,7 @@ import type { ExecServices } from '../runner/execute.js';
 import { flowLoadFile, flowLoadScenario, type FlowLoadScenario } from './flow-load.js';
 import { loadPlan, loadProfile, thinkSampler, type LoadModel, type LoadPlanInput, type LoadProfile, type LoadStage, type OnError, type ThinkTime } from './profile.js';
 import { evaluateThresholds } from './thresholds.js';
+import { mergeSamples, SampleLog, sampleOptions, type LoadSample, type LoadSampleOptions, type SampleExchange } from './samples.js';
 
 export type LoadTarget =
   /** `variants`: the request once per row of the data feed (see `feed`), its variables resolved with that row. */
@@ -61,6 +62,8 @@ export interface LoadTestConfig {
    * the run's variables).
    */
   feed?: LoadFeed;
+  /** The sample log: the first failures (100 unless set) and one request in N, kept with request and response; false keeps none. */
+  sampleLog?: LoadSampleOptions | false;
   /** APDEX: the response time (ms) a user is satisfied with (default 500); up to four times it is tolerated. */
   apdexMs?: number;
   /** Threshold rules that stop the test as soon as one is lost (checked each second after `abortGraceSec`, default 5). */
@@ -109,6 +112,8 @@ export interface LoadSnapshot {
    * and every failed request nothing.
    */
   apdex?: { t: number; score: number; satisfied: number; tolerating: number; frustrated: number };
+  /** At the end: the sample log (the first failures, one request in N), in the order they were sent. */
+  samples?: LoadSample[];
   /** At the end: how many requests took up to each time (ms); the last row is the slowest request. */
   distribution?: Array<{ upTo: number; count: number }>;
   /** The errors by cause, most frequent first (a status, a failed check, a network error; at most 50): which step, what, how often. */
@@ -262,6 +267,8 @@ export interface LoadRaw {
   causes?: Record<string, number>;
   /** The response times of the requests that failed with an answer (they are in `latency` too; APDEX takes them out). */
   errLat?: LatencyDump;
+  /** With the last counts only: the samples this generator kept. */
+  samples?: LoadSample[];
   latency: LatencyDump;
   ttfb: LatencyDump;
   newConns: number;
@@ -287,6 +294,7 @@ export interface LoadTally {
   errKinds: Record<string, number>;
   causes?: Record<string, number>;
   errLatency?: LatencyRecorder;
+  samples?: LoadSample[];
   latency: LatencyRecorder;
   ttfb: LatencyRecorder;
   newConns: number;
@@ -311,7 +319,7 @@ export function planTarget(cfg: LoadTestConfig, profile: LoadProfile | undefined
 /** The snapshot of a tally: the one place that turns counts into the numbers a test reports. */
 export function composeSnapshot(
   t: LoadTally,
-  x: { elapsed: number; done: boolean; activeVUs: number; series: LoadSnapshot['series']; profile?: LoadProfile; model?: LoadModel; stopped?: LoadSnapshot['stopped']; iteration?: { failed: number; latency: LatencyRecorder }; apdexMs?: number },
+  x: { elapsed: number; done: boolean; activeVUs: number; series: LoadSnapshot['series']; profile?: LoadProfile; model?: LoadModel; stopped?: LoadSnapshot['stopped']; iteration?: { failed: number; latency: LatencyRecorder }; apdexMs?: number; sampleLog?: LoadSampleOptions | false },
 ): LoadSnapshot {
   return {
     elapsedSec: round(x.elapsed, 1),
@@ -333,6 +341,7 @@ export function composeSnapshot(
     ...(t.causes && Object.keys(t.causes).length ? { errorCauses: loadErrorCauses(t.causes) } : {}),
     ...(t.requests ? { apdex: loadApdex(t, x.apdexMs) } : {}),
     ...(x.done && t.latency.count ? { distribution: loadDistribution(t.latency) } : {}),
+    ...(x.done && t.samples?.length ? { samples: mergeSamples([t.samples], sampleOptions(x.sampleLog)) } : {}),
     series: x.series.slice(-600),
     ...(t.per ? { iterations: t.iterations, perRequest: t.per.map((p) => ({ name: p.name, requests: p.requests, errors: p.errors, latency: p.latency.stats(), ...(p.transaction ? { transaction: true as const } : {}) })) } : {}),
     ...(x.iteration ? { iteration: { count: t.iterations, failed: x.iteration.failed, latency: x.iteration.latency.stats() } } : {}),
@@ -546,7 +555,13 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
     signal.addEventListener('abort', () => (fast.forEach((f) => f?.abort(signal.reason)), rowSenders.forEach((l) => l.forEach((p) => void p?.then((f) => f?.abort(signal.reason))))), { once: true });
   }
   /** One HTTP request of the test, the fast way when it can: its status and size (latency is the caller's). */
-  const sendHttp = async (i: number, request: HttpRequestSpec, jar?: CookieJar, row?: number): Promise<{ status: number; size: number }> => {
+  const sendHttp = async (i: number, request: HttpRequestSpec, jar?: CookieJar, row?: number): Promise<{ status: number; size: number; exchange?: SampleExchange }> => {
+    // one the sample log reads whole (one in N, or the send after a failure) goes the full way, its body kept
+    if (samples.wantFull(i)) {
+      const x = await executeHttp(request, { signal, maxPreviewBytes: samples.o.bodyBytes, redactor: deps.redactor ?? samples.redactor, cookieJar: jar, poolConnections: slots });
+      recordHttp(x.response);
+      return { status: x.response.status, size: x.response.size, exchange: x };
+    }
     const f = row === undefined ? fast[i] : noFast.has(i) ? undefined : await rowSender(i, row, request);
     if (f) {
       const r = await f.send(jar);
@@ -578,6 +593,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
   const delayMs = Math.max(0, cfg.startDelaySec ?? 0) * 1000;
   if (delayMs) await sleep(delayMs, signal).catch(() => undefined);
   const start = performance.now();
+  const samples = new SampleLog(cfg.sampleLog, deps.redactor, start);
   const endAt = start + (profile ? profile.totalSec : cfg.durationSec) * 1000;
   /** What the plan asks for now: users, or (arrivals) iterations per second. */
   const targetNow = (now: number) => planTarget(cfg, profile, now - start, endAt - start);
@@ -603,7 +619,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
   let iterFailed = 0;
   const iterLatency = new LatencyRecorder(LIVE_RECORDER);
   /** One request of a sequence: counted like a single-request test, and in its own row. */
-  const step = async (i: number, request: HttpRequestSpec, cookieJar?: CookieJar, row?: number): Promise<boolean> => {
+  const step = async (i: number, request: HttpRequestSpec, cookieJar?: CookieJar, row?: number, user?: number): Promise<boolean> => {
     const t0 = performance.now();
     const mine = per[i]!;
     let ok = true;
@@ -623,6 +639,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
         errLat.record(ms);
         countLoadError(causes, `HTTP ${response.status}`, mine.name);
       }
+      if (!ok || response.exchange) samples.record({ i, user, name: mine.name, request, status: response.status, t0, ms, failed: !ok, ...(ok ? {} : { cause: `HTTP ${response.status}` }), exchange: response.exchange });
     } catch (e) {
       if (signal.aborted) return true;
       ok = false;
@@ -631,6 +648,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
       secErr++;
       mine.errors++;
       countLoadError(causes, errorCause(err), mine.name);
+      samples.record({ user, name: mine.name, request, status: err.kind, t0, ms: performance.now() - t0, failed: true, cause: errorCause(err) });
       errKinds[err.kind] = (errKinds[err.kind] ?? 0) + 1;
       if (err.kind === 'NetworkError' || err.kind === 'TimeoutError') connFail++;
       status[err.kind] = (status[err.kind] ?? 0) + 1;
@@ -668,6 +686,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
             errors++;
             secErr++;
             errLat.record(s.ms);
+            samples.record({ user: vuIndex + 1, name: s.name, status: s.httpStatus ?? s.status, t0: performance.now() - s.ms, ms: s.ms, failed: true, cause: s.problem ?? (s.httpStatus !== undefined ? `HTTP ${s.httpStatus}` : s.status) });
             countLoadError(causes, s.problem ?? (s.httpStatus !== undefined ? `HTTP ${s.httpStatus}` : s.status), s.name);
           }
           if (row) {
@@ -704,7 +723,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
       for (let i = 0; i < reqs.length; i++) {
         if (signal.aborted || performance.now() >= endAt) return all;
         if (i > 0 && bucket) await bucket.take(signal).catch(() => undefined);
-        if (!(await step(i, (row === undefined ? undefined : reqs[i]!.variants?.[row]) ?? reqs[i]!.request, jar, row))) {
+        if (!(await step(i, (row === undefined ? undefined : reqs[i]!.variants?.[row]) ?? reqs[i]!.request, jar, row, vuIndex + 1))) {
           all = false;
           // the rest of the sequence would run on a broken session
           if (onError !== 'continue') break;
@@ -727,12 +746,15 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
           errors++;
           secErr++;
           errLat.record(ms);
+          samples.record({ user: vuIndex + 1, status: r.codeName, t0, ms, failed: true, cause: `gRPC ${r.codeName}` });
           countLoadError(causes, `gRPC ${r.codeName}`);
           if (r.codeName === 'UNAVAILABLE' || r.codeName === 'DEADLINE_EXCEEDED') connFail++;
         }
       } else if (cfg.target.kind === 'http') {
-        const response = await sendHttp(0, (row === undefined ? undefined : cfg.target.variants?.[row]) ?? cfg.target.request, undefined, row);
+        const sent = (row === undefined ? undefined : cfg.target.variants?.[row]) ?? cfg.target.request;
+        const response = await sendHttp(0, sent, undefined, row);
         const ms = performance.now() - t0;
+        if (response.status >= 400 || response.exchange) samples.record({ i: 0, user: vuIndex + 1, request: sent, status: response.status, t0, ms, failed: response.status >= 400, ...(response.status >= 400 ? { cause: `HTTP ${response.status}` } : {}), exchange: response.exchange });
         bytes += response.size;
         status[response.status] = (status[response.status] ?? 0) + 1;
         latency.record(ms);
@@ -772,6 +794,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
       errors++;
       secErr++;
       countLoadError(causes, errorCause(err));
+      samples.record({ user: vuIndex + 1, ...(cfg.target.kind === 'http' ? { request: cfg.target.request } : {}), status: err.kind, t0, ms: performance.now() - t0, failed: true, cause: errorCause(err) });
       errKinds[err.kind] = (errKinds[err.kind] ?? 0) + 1;
       if (err.kind === 'NetworkError' || err.kind === 'TimeoutError') connFail++;
       const st = (err.details?.status as number | undefined) ?? err.kind;
@@ -912,13 +935,14 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
     dropped,
   });
   /** The counts as plain data, with the second that just ended (several generators: load/parallel.ts adds them up). */
-  const raw = (): LoadRaw => {
+  const raw = (done = false): LoadRaw => {
     const t = tally();
-    return { ...t, status: { ...status }, errKinds: { ...errKinds }, causes: { ...causes }, errLat: errLat.dump(), latency: latency.dump(), ttfb: ttfbRec.dump(), per: t.per?.map((p) => ({ requests: p.requests, errors: p.errors, latency: p.latency.dump() })), active, sec: { req: secReq, err: secErr, lat: secLat.dump() }, stopped };
+    const kept = done ? samples.list() : [];
+    return { ...t, ...(kept.length ? { samples: kept } : {}), status: { ...status }, errKinds: { ...errKinds }, causes: { ...causes }, errLat: errLat.dump(), latency: latency.dump(), ttfb: ttfbRec.dump(), per: t.per?.map((p) => ({ requests: p.requests, errors: p.errors, latency: p.latency.dump() })), active, sec: { req: secReq, err: secErr, lat: secLat.dump() }, stopped };
   };
   const snapshot = (done: boolean): LoadSnapshot => {
     const elapsed = (performance.now() - start) / 1000;
-    const snap = composeSnapshot(tally(), { elapsed, done, activeVUs: targetVUs(performance.now()), series, profile, model: cfg.model, stopped, iteration: flow ? { failed: iterFailed, latency: iterLatency } : undefined, apdexMs: cfg.apdexMs });
+    const snap = composeSnapshot(done ? { ...tally(), samples: samples.list() } : tally(), { elapsed, done, sampleLog: cfg.sampleLog, activeVUs: targetVUs(performance.now()), series, profile, model: cfg.model, stopped, iteration: flow ? { failed: iterFailed, latency: iterLatency } : undefined, apdexMs: cfg.apdexMs });
     if (cfg.target.kind === 'llm')
       snap.ai = {
         inputTokens: tokensIn,
@@ -963,7 +987,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
     deps.signal?.removeEventListener('abort', onAbort);
     grpcCaller?.close();
   }
-  deps.onRaw?.(raw(), true);
+  deps.onRaw?.(raw(true), true);
   const final = snapshot(true);
   deps.onSnapshot?.(final);
   return final;

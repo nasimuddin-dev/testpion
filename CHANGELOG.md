@@ -4,6 +4,7 @@
 
 ### Load testing
 
+- **The sample log.** A load test keeps its first 100 failed requests with what was sent and what came back (secrets masked), and one request in N when asked (**Keep one request in**, `--sample-every`): under the results, in `--json`, and as a file with `--samples failures.jsonl` (or `.jtl` for JMeter's columns). It costs nothing while nothing fails.
 - **A report of a load test.** `testpion load … --report load.html` (and **Report (HTML)** under the results' down arrow) writes one self-contained page: the verdict with each rule, throughput, p95 response time, errors and users over time, the response time distribution, a row per request, the errors by cause. It can be built later from saved numbers (`--from load.json`) or from a JMeter results file (`--jtl results.jtl`).
 - **APDEX.** Every load test has an APDEX score (satisfied within a target time, 500 ms unless set with **Satisfied within** or `--apdex`; failed requests never count), shown in the results and usable as a rule: `apdex>=0.85`.
 - **JMeter results (.jtl) in the load history.** `testpion load --jtl results.jtl -w .` (or **Import JMeter results** on the Load view) reads a JMeter results file, CSV or XML, as a finished load test: the same numbers, per label rows, errors by cause and pass/fail rules as a test run here, kept in the history so an old baseline compares with new runs.
