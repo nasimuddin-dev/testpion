@@ -8,6 +8,13 @@ import {
   webhookFlows,
   WorkspaceManager,
   collectionLoadTarget,
+  describeFeed,
+  FEED_MAX_FLOW_ROWS,
+  FEED_MAX_ROWS,
+  feedVariants,
+  loadFeed,
+  readFeedRows,
+  workspaceDatasetFile,
   parseGrpcTarget,
   reflectServer,
   evaluateThresholds,
@@ -154,6 +161,11 @@ export function registerRunCommands(program: Command): void {
     .option('--shape <name>', 'a ready shape for --vus at the peak over --duration: ramp, steps, spike, soak, stress')
     .option('--arrivals', 'read the stages as iterations STARTED per second, whatever the server does (open model); needs --stages or --shape')
     .option('--workers <n>', 'generator threads for an HTTP or collection target: a number, or auto (default: one per 50 users, up to half the cores); 1 keeps it in one thread', 'auto')
+    .option('--feed <fileOrDataset>', 'a data feed: rows of a file or of a dataset of the workspace (CSV, JSON, JSONL, a spreadsheet, a database); a row for each iteration, its fields as {{variables}} of the requests')
+    .option('--feed-query <sql>', 'with --feed on a database or a spreadsheet: the query or the sheet')
+    .option('--feed-per <what>', 'a row for each: iteration (default) or user (a user keeps its row for the whole test)')
+    .option('--feed-order <order>', 'sequential (default) or random')
+    .option('--feed-end <what>', 'after the last row: recycle (default: start again) or stop (each row is used once, then the test ends)')
     .option('--max-users <n>', 'with --arrivals: the most iterations in flight at once (default 10 x the peak rate); the rest are counted as dropped')
     .option('--pacing <ms>', 'each iteration of a user takes at least this long (a steady rhythm whatever the latency)')
     .option('--iterations <n>', 'stop each user after this many iterations')
@@ -203,6 +215,8 @@ export function registerRunCommands(program: Command): void {
         }
       };
       const shape = planned({ target: { kind: 'http', request: { method: 'GET', url: 'http://localhost' } }, virtualUsers: Number(o.vus), durationSec: Number(o.duration) });
+      // the data feed is read before anything runs too
+      const feed = o.feed ? await readCliFeed(o, !!o.testFile) : undefined;
       const headers = ((o.header as string[]) ?? []).map((h) => {
         const i = h.indexOf(':');
         return { key: h.slice(0, i).trim(), value: h.slice(i + 1).trim() };
@@ -224,7 +238,7 @@ export function registerRunCommands(program: Command): void {
           const ctx = cliContext(store, o.environment);
           try {
             const col = requireCollection(store, String(o.collection), { loadable: true });
-            const t = await collectionLoadTarget({ collection: col, selection: resolveSelection(col, o.folder), services: ctx.services, warmUp: !!o.warmUp });
+            const t = await collectionLoadTarget({ collection: col, selection: resolveSelection(col, o.folder), services: ctx.services, warmUp: !!o.warmUp, rows: feed?.rows });
             if (t.warmUp) console.log(dim(`Warm-up: ${t.warmUp.passed} passed, ${t.warmUp.failed + t.warmUp.errors} failed`));
             if (t.unresolved.length) console.log(yellow(`Unresolved variables: ${t.unresolved.join(', ')} (set them in the environment, or use --warm-up when scripts set them)`));
             console.log(dim(`${t.target.requests.length} requests per pass: ${t.target.requests.map((r) => r.name).join(' → ')}`));
@@ -235,13 +249,17 @@ export function registerRunCommands(program: Command): void {
         }));
       }
       // {{variables}} in a URL / saved load test resolve from the workspace and -e environment
-      if (target.kind !== 'sequence' && hasTemplate(JSON.stringify(target))) {
+      if (target.kind !== 'sequence' && (hasTemplate(JSON.stringify(target)) || (feed && target.kind === 'http'))) {
         const unresolved = target;
         ({ target, isProduction } = await withWorkspace(o.workspace, async (store, ephemeral) => {
           const ctx = cliContext(store, o.environment);
           try {
-            const resolved: LoadTarget = ctx.vars.resolveDeep(unresolved);
-            if (ctx.vars.unresolved.size) console.log(yellow(`Unresolved variables: ${[...ctx.vars.unresolved].join(', ')}${ephemeral ? ' (no workspace found: pass -w)' : ' (pick an environment with -e)'}`));
+            // with a feed the request is resolved once per row, and the first row's stands for it
+            const missing = new Set<string>();
+            const variants = feed && unresolved.kind === 'http' ? feedVariants(unresolved.request, ctx.vars, feed.rows, missing) : undefined;
+            const resolved: LoadTarget = variants && unresolved.kind === 'http' ? { kind: 'http', request: variants[0]!, variants } : ctx.vars.resolveDeep(unresolved);
+            if (!variants) for (const u of ctx.vars.unresolved) missing.add(u);
+            if (missing.size) console.log(yellow(`Unresolved variables: ${[...missing].join(', ')}${ephemeral ? ' (no workspace found: pass -w)' : ' (pick an environment with -e)'}`));
             return { target: resolved, isProduction: !!ctx.environment?.isProduction };
           } finally {
             await ctx.dispose();
@@ -259,6 +277,7 @@ export function registerRunCommands(program: Command): void {
       const snap = await runLoad(
         planned({
           target,
+          ...(feed ? { feed: { ...feed.choices, ...(target.kind === 'flow' ? { rows: feed.rows } : {}) } } : {}),
           environmentIsProduction: isProduction,
           allowProduction: productionAllowed(), // --allow-production
           virtualUsers: Number(o.vus),
@@ -383,6 +402,12 @@ interface SavedLoadTest {
   iterations?: string | number;
   onError?: string;
   abortOnFail?: boolean;
+  /** The data feed: a dataset of the workspace by name, and its choices. */
+  feed?: string;
+  feedQuery?: string;
+  feedPer?: string;
+  feedOrder?: string;
+  feedEnd?: string;
 }
 
 /**
@@ -436,9 +461,27 @@ async function applySavedLoadTest(o: Record<string, unknown>, cmd: Command, url:
   setIfUnset('iterations', d.iterations);
   setIfUnset('onError', d.onError);
   if (!fromCli('abortOnFail') && d.abortOnFail) o.abortOnFail = true;
+  for (const k of ['feed', 'feedQuery', 'feedPer', 'feedOrder', 'feedEnd'] as const) setIfUnset(k, d[k]);
   if (!fromCli('threshold') && d.thresholds?.trim()) o.threshold = d.thresholds.split(/[,\n]/).map((r) => r.trim()).filter(Boolean);
   console.log(dim(`Saved load test "${item.name}"`));
   return url;
+}
+
+/** `--feed`: the rows of a file, or of a dataset of the workspace by its name, and the checked choices. */
+async function readCliFeed(o: Record<string, unknown>, flow: boolean) {
+  if (o.grpc) throw new CliError('A data feed is for a URL, a collection or a flow, not for --grpc', EXIT.CONFIG_ERROR);
+  const name = String(o.feed);
+  try {
+    const choices = loadFeed({ per: o.feedPer as string | undefined, order: o.feedOrder as string | undefined, atEnd: o.feedEnd as string | undefined });
+    const path = existsSync(resolve(name)) ? resolve(name) : await withWorkspace(o.workspace as string | undefined, (store) => workspaceDatasetFile(store, name).file);
+    const max = flow ? FEED_MAX_FLOW_ROWS : FEED_MAX_ROWS;
+    const { rows, truncated } = await readFeedRows({ path, query: o.feedQuery as string | undefined }, max);
+    if (truncated) console.log(yellow(`The feed has more than ${max.toLocaleString('en-US')} rows: the first ${max.toLocaleString('en-US')} are used`));
+    console.log(dim(`Data feed ${name}, ${describeFeed(choices, rows.length)}`));
+    return { rows, choices };
+  } catch (e) {
+    throw e instanceof CliError ? e : new CliError((e as Error).message, EXIT.CONFIG_ERROR);
+  }
 }
 
 /** A flow as a load target: the file inside tests/, and the engine context its runs use (closed after the test). */

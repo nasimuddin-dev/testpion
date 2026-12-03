@@ -63,6 +63,10 @@ describe('a JMeter test plan (.jmx)', () => {
     expect(d.loadTests![0]!.data).toMatchObject({ kind: 'collection', vus: 50, rampUp: 10, duration: 120, think: 'uniform:300-700', onError: 'nextIteration', iterations: '' });
     // 20 loops and no duration: iterations per user
     expect(d.loadTests![1]!.data).toMatchObject({ vus: 5, rampUp: 1, iterations: 20, think: 0 });
+    // the CSV Data Set of Buyers is that load test's data feed; the other thread group has none
+    expect(d.loadTests![0]!.data).toMatchObject({ feed: 'users.csv', feedPer: 'iteration', feedOrder: 'sequential', feedEnd: 'recycle' });
+    expect(d.loadTests![1]!.data.feed).toBeUndefined();
+    expect(importDocument(shop).document.findings.find((x) => x.field === 'feed')!.suggestion).toBe("Put users.csv in the workspace's datasets/ folder; its first line must name the columns (user,password): JMeter had the names in the plan.");
   });
 
   it('says what has no place here, by name and place; nothing is dropped silently', () => {
@@ -72,7 +76,7 @@ describe('a JMeter test plan (.jmx)', () => {
         'not-imported | "Sign" (JSR223PreProcessor, in Buyers › Log in): the pre-processor was not imported',
         'changed | The JMeter function ${__machineName()} has no equal here: it stays as text',
         'changed | "If logged in" (IfController, in Buyers) is a folder here: its requests are in it, its logic (if) is not carried',
-        'not-imported | "Users" (CSV Data Set, in Buyers): the file users.csv with the variables user,password was not imported',
+        'changed | "Users" (CSV Data Set, in Buyers): "Shop checkout · Buyers" takes a row of the dataset users.csv for each iteration; the file itself is not part of the plan',
         'not-imported | "Check order row" (JDBCSampler, in Buyers): the sampler (only HTTP samplers have a place here) was not imported',
         'info | 1 disabled element was left out, as JMeter leaves them out of a run',
       ]),

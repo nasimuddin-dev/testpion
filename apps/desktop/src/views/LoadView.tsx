@@ -23,6 +23,7 @@ import { LoadShape, LoadTimeline, StatusCodes } from '../components/LoadCharts';
 import { LoadHistory } from '../components/LoadHistory';
 import type { NormalizedError } from '../api';
 import { useCollectionTree } from '../lib/collections-store';
+import { useDatasets } from '../lib/use-datasets';
 import { EnvBadge, EnvSelect } from '../components/EnvSelect';
 import { htmlDocument, jsonPretty, markdownTable, outputFileName, toCsv, type HtmlSection } from '@testpion/shared';
 import { OutputActions } from '../components/output/OutputFrame';
@@ -48,7 +49,7 @@ interface Snapshot {
   model?: 'users' | 'arrivals';
   dropped?: number;
   /** Why it ended before its time. */
-  stopped?: { reason: 'threshold' | 'error' | 'iterations'; rule?: string };
+  stopped?: { reason: 'threshold' | 'error' | 'iterations' | 'data'; rule?: string };
   /** How many threads sent it, when more than one. */
   generators?: number;
   perRequest?: Array<{ name: string; requests: number; errors: number; latency: LatencyStats }>;
@@ -136,6 +137,11 @@ const drafts = persisted('load', {
   iterations: '' as string | number,
   onError: 'continue',
   abortOnFail: false,
+  /** The data feed: a dataset by its name, a row for each iteration or user, and what happens after the last row. */
+  feed: '',
+  feedPer: 'iteration',
+  feedOrder: 'sequential',
+  feedEnd: 'recycle',
   allowRemote: false,
 });
 
@@ -173,7 +179,10 @@ export function LoadView() {
     void call<TreeNode[]>('tests.tree').then((t) => setTestFiles(flat(t)), () => setTestFiles([]));
   }, [d.kind]);
   const [preparing, setPreparing] = useState(false);
-  const [prep, setPrep] = useState<{ requests: string[]; unresolved: string[]; warmUp?: { passed: number; failed: number } }>();
+  const [prep, setPrep] = useState<{ requests?: string[]; unresolved: string[]; warmUp?: { passed: number; failed: number }; feed?: { rows: number; truncated: boolean; text: string } }>();
+  const datasets = useDatasets();
+  /** Targets that take a data feed (a row's fields as variables). */
+  const feedable = d.kind === 'http' || d.kind === 'collection' || d.kind === 'flow';
   // pass/fail rules, checked when the test finishes
   const [checked, setChecked] = useState<Array<{ expr: string; actual?: number; passed: boolean; percent?: boolean }>>();
   const rules = (d.thresholds ?? '').split(/[,\n]/).map((r: string) => r.trim()).filter(Boolean);
@@ -324,7 +333,7 @@ export function LoadView() {
             : d.kind === 'flow'
               ? { kind: 'flow', file: testFile }
               : { kind: 'sequence', requests: [] };
-      const r = await call<{ id: string; requests?: string[]; unresolved?: string[]; warmUp?: { passed: number; failed: number } }>('load.start', {
+      const r = await call<{ id: string; requests?: string[]; unresolved?: string[]; warmUp?: { passed: number; failed: number }; feed?: { rows: number; truncated: boolean; text: string } }>('load.start', {
         environment: env,
         // for the history: which saved load test, and its pass/fail rules
         savedId: current ? savedId : undefined,
@@ -341,10 +350,11 @@ export function LoadView() {
           allowRemoteHosts: d.allowRemote,
         },
         plan,
+        feed: feedable && d.feed ? { dataset: d.feed, per: d.feedPer, order: d.feedOrder, atEnd: d.feedPer === 'user' ? 'recycle' : d.feedEnd } : undefined,
       });
       setId(r.id);
       setRanIn({ name: env });
-      if (r.requests) setPrep({ requests: r.requests, unresolved: r.unresolved ?? [], warmUp: r.warmUp });
+      if (r.requests || r.feed || r.unresolved?.length) setPrep({ requests: r.requests, unresolved: r.unresolved ?? [], warmUp: r.warmUp, feed: r.feed });
       useApp.getState().setActivity(r.id, `Load test: ${d.vus} VUs`);
     } catch (e) {
       setError(asError(e));
@@ -667,6 +677,42 @@ export function LoadView() {
             </Select>
           </Field>
         </div>
+        {feedable && (
+          <Field label="Data" hint="A row of a dataset for each iteration: its fields are variables of the requests, like {{email}} (the same as testpion load --feed)">
+            <div className="flex flex-wrap gap-2">
+              <Select aria-label="Data" className="min-w-[12rem]" value={d.feed} disabled={!datasets.length && !d.feed} title={datasets.length ? undefined : 'No datasets in this workspace yet: add a CSV, JSON or JSONL file to its datasets/ folder'} onChange={(e) => set({ feed: e.target.value })}>
+                <option value="">{datasets.length ? 'None' : 'None (no datasets yet)'}</option>
+                {d.feed && !datasets.some((x) => x.name === d.feed) && <option value={d.feed}>{d.feed} (not found)</option>}
+                {datasets.map((x) => (
+                  <option key={x.path} value={x.name}>
+                    {x.name}
+                  </option>
+                ))}
+              </Select>
+              {d.feed && (
+                <Select aria-label="A row for each" value={d.feedPer} onChange={(e) => set({ feedPer: e.target.value })}>
+                  <option value="iteration">A row for each iteration</option>
+                  <option value="user">A row for each user</option>
+                </Select>
+              )}
+              {d.feed && d.feedPer !== 'user' && (
+                <Select
+                  aria-label="The rows"
+                  value={`${d.feedOrder}:${d.feedEnd}`}
+                  onChange={(e) => {
+                    const [feedOrder, feedEnd] = e.target.value.split(':');
+                    set({ feedOrder, feedEnd });
+                  }}
+                >
+                  <option value="sequential:recycle">In order, again from the first</option>
+                  <option value="sequential:stop">In order, each once: then the test ends</option>
+                  <option value="random:recycle">In random order</option>
+                  <option value="random:stop">In random order, each once: then the test ends</option>
+                </Select>
+              )}
+            </div>
+          </Field>
+        )}
         <Field label="Environment">
           <EnvSelect value={env} onChange={(name) => setEnvironment(name ?? '')} />
         </Field>
@@ -699,8 +745,8 @@ export function LoadView() {
               <Badge tone={s.done ? 'ok' : 'accent'}>{s.done ? 'finished' : 'running'}</Badge>
               {ranIn && <EnvBadge name={ranIn.name} className="text-sm" />}
               {s.stopped && (
-                <Badge tone={s.stopped.reason === 'iterations' ? 'default' : 'bad'} title="Why it ended before its time">
-                  {s.stopped.reason === 'threshold' ? `stopped: ${s.stopped.rule ?? 'a rule'} was lost` : s.stopped.reason === 'error' ? 'stopped on an error' : 'every iteration was done'}
+                <Badge tone={s.stopped.reason === 'iterations' || s.stopped.reason === 'data' ? 'default' : 'bad'} title="Why it ended before its time">
+                  {s.stopped.reason === 'threshold' ? `stopped: ${s.stopped.rule ?? 'a rule'} was lost` : s.stopped.reason === 'error' ? 'stopped on an error' : s.stopped.reason === 'data' ? 'every row of the data was used' : 'every iteration was done'}
                 </Badge>
               )}
               <span className="text-sm text-muted">
@@ -760,8 +806,9 @@ export function LoadView() {
             )}
             <LoadTimeline series={s.series} />
             <StatusCodes codes={s.statusCodes} />
-            {prep && (prep.unresolved.length > 0 || prep.warmUp) && (
+            {prep && (prep.unresolved.length > 0 || prep.warmUp || prep.feed) && (
               <div className="text-xs text-muted">
+                {prep.feed && <span data-testid="load-feed">{`Data: ${prep.feed.text}${prep.feed.truncated ? ' (the dataset has more rows: the first are used)' : ''}. `}</span>}
                 {prep.warmUp && `Warm-up: ${prep.warmUp.passed} passed${prep.warmUp.failed ? `, ${prep.warmUp.failed} failed` : ''}. `}
                 {prep.unresolved.length > 0 && <span className="text-warn">Unresolved variables: {prep.unresolved.join(', ')}.</span>}
               </div>

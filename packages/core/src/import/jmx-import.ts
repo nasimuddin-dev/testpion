@@ -322,13 +322,33 @@ export function parseJmx(text: string): ImportDocument {
         if (THREAD_GROUPS.test(e.tag)) threadGroup(e, path, [...mine.timers, ...e.children.filter((c) => c.enabled && TIMERS.test(c.tag))]);
         else if (!PLAIN_CONTROLLERS.has(e.tag))
           findings.add({ code: 'JMETER_LOGIC', severity: 'changed', where: path, message: `"${e.name}" (${e.tag}${where.length ? `, in ${where.join(' › ')}` : ''}) is a folder here: its requests are in it, its logic (${e.tag.replace(/Controller$|Control$/, '').toLowerCase() || 'control'}) is not carried`, suggestion: 'For loops, conditions and branches use a flow (Tests): a flow can be put under load as it is.' });
-      } else if (e.tag === 'CSVDataSet')
-        findings.add({ code: 'NOT_IMPORTED', severity: 'not-imported', where: [...where, e.name], message: `"${e.name}" (CSV Data Set${where.length ? `, in ${where.join(' › ')}` : ''}): the file ${str(e, 'filename') || '(none)'} with the variables ${str(e, 'variableNames') || '(from its header)'} was not imported`, suggestion: 'Import the CSV as a dataset and run the collection with it, or set the variables in the environment.' });
+      } else if (e.tag === 'CSVDataSet') dataSets.push({ el: e, path: where });
       else if (e.tag === 'AuthManager') notImported(e, where, 'the HTTP Authorization Manager', 'Set the authorization on the collection or its folders.');
       else if (e.tag === 'ConfigTestElement' || e.tag === 'HeaderManager' || e.tag === 'Arguments' || isAssertion(e) || isExtractor(e) || TIMERS.test(e.tag) || QUIET.test(e.tag)) continue;
       else notImported(e, where, /Sampler|Request$/.test(e.tag) ? 'the sampler (only HTTP samplers have a place here)' : `the ${e.tag}`, /JSR223|BeanShell/.test(e.tag) ? 'Groovy / BeanShell does not run here: write it as a JavaScript script, or a script step of a flow.' : undefined);
     }
     return { items, headers, script };
+  };
+
+  /** CSV Data Sets, with the level they sit in: each is the data feed of the load tests of that level (see `feeds`). */
+  const dataSets: Array<{ el: El; path: string[] }> = [];
+  const feeds = () => {
+    for (const { el, path } of dataSets) {
+      const file = str(el, 'filename').split(/[\\/]/).pop() ?? '';
+      const at = `"${el.name}" (CSV Data Set${path.length ? `, in ${path.join(' › ')}` : ''})`;
+      const names = str(el, 'variableNames');
+      // the thread groups it reaches: the one it is in, or all of them from the plan's own level
+      const tests = loadTests.filter((t) => path.every((p, i) => t.folderPath[i] === p));
+      const free = tests.filter((t) => !t.data.feed);
+      if (!file || !free.length) {
+        findings.add({ code: 'NOT_IMPORTED', severity: 'not-imported', where: [...path, el.name], message: `${at}: the file ${file || '(none)'} with the variables ${names || '(from its header)'} was not imported${file && tests.length ? ' (a load test takes one data feed, and this one has one already)' : ''}`, suggestion: 'Put the rows in one dataset and choose it as the Data of the load test, or set the variables in the environment.' });
+        continue;
+      }
+      const stop = str(el, 'recycle') === 'false' && str(el, 'stopThread') === 'true';
+      for (const t of free) Object.assign(t.data, { feed: file, feedPer: 'iteration', feedOrder: 'sequential', feedEnd: stop ? 'stop' : 'recycle' });
+      const header = names && str(el, 'ignoreFirstLine') !== 'true' ? `; its first line must name the columns (${names}): JMeter had the names in the plan` : '';
+      findings.add({ code: 'VALUE_NEEDED', severity: 'changed', where: [...path, el.name], field: 'feed', message: `${at}: ${free.map((t) => `"${t.name}"`).join(', ')} take${free.length === 1 ? 's' : ''} a row of the dataset ${file} for each iteration; the file itself is not part of the plan`, suggestion: `Put ${file} in the workspace's datasets/ folder${header}.` });
+    }
   };
 
   const threadGroup = (g: El, path: string[], timers: El[]) => {
@@ -352,6 +372,7 @@ export function parseJmx(text: string): ImportDocument {
   };
 
   const { items, headers, script } = walk(plan.children, { path: [], defaults: [], checks: [], timers: [] });
+  feeds();
   const collection = collectionOf(planName, items, { ...(headers.length ? { headers } : {}), ...(script.length ? { testScript: script.join('\n') } : {}), ...(str(plan, 'TestPlan.comments') ? { description: str(plan, 'TestPlan.comments') } : {}) } as Parameters<typeof collectionOf>[2]);
   doc.collections.push(collection);
   if (variables.size) doc.environments.push({ id: slugify(`${planName} variables`) || 'jmeter', name: `${planName} variables`, variables: [...variables].map(([key, value]) => ({ key, value, enabled: true })) });

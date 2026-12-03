@@ -25,8 +25,8 @@ export interface FlowLoadScenario {
   steps: string[];
   /** The URLs the steps send to, resolved as far as the variables allow (for the safeguards). */
   urls: string[];
-  /** One run of the flow for virtual user `vu`. */
-  iterate(vu: number, signal: AbortSignal): Promise<{ ok: boolean; ms: number; steps: FlowLoadStepResult[] }>;
+  /** One run of the flow for virtual user `vu`; `row`: a row of the data feed, its fields the run's variables. */
+  iterate(vu: number, signal: AbortSignal, row?: Record<string, unknown>): Promise<{ ok: boolean; ms: number; steps: FlowLoadStepResult[] }>;
 }
 
 /** The flow file of a load target: inside `testsDir` (relative paths; absolute ones must be inside it too). */
@@ -59,10 +59,10 @@ export async function flowLoadScenario(o: { file: string; services: ExecServices
   return {
     steps: names,
     urls,
-    iterate: async (vu, signal) => {
+    iterate: async (vu, signal, row) => {
       let jar = jars.get(vu);
       if (!jar) jars.set(vu, (jar = new CookieJar()));
-      const r = await runFlowOnce({ file: o.file, tests, output, services: o.services, signal, concurrency: o.stepConcurrency ?? 4, cookieJar: jar, name: 'load iteration' });
+      const r = await runFlowOnce({ file: o.file, tests, output, services: o.services, ...(row ? { inputs: row } : {}), signal, concurrency: o.stepConcurrency ?? 4, cookieJar: jar, name: 'load iteration' });
       return {
         ok: r.status === 'passed',
         ms: r.durationMs,

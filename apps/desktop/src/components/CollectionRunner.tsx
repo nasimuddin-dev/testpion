@@ -2,6 +2,7 @@ import { Database, FileSpreadsheet, History, ListChecks, Play, Wand2, X } from '
 import { LABEL } from '../lib/vocabulary';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { call, on } from '../api';
+import { useDatasets } from '../lib/use-datasets';
 import { promptText, toastError, useApp, attempt } from '../store';
 import type { Collection, CollectionNode, Library } from '../types';
 import { timeAgo, plural } from '../lib/format';
@@ -235,12 +236,7 @@ export function CollectionRunner({ collection, folderId, onFolderChange, dataPat
   };
 
   // data files already in the workspace (datasets/), offered next to the file picker
-  const [datasets, setDatasets] = useState<Array<{ path: string; name: string }>>([]);
-  useEffect(() => {
-    const load = () => void call<Array<{ path: string; name: string }>>('datasets.list').then(setDatasets, () => setDatasets([]));
-    load();
-    return on<{ kind?: string; kinds?: string[]; method?: string }>('data.changed', (p) => (p?.kind === 'datasets' || !!p?.kinds?.includes('datasets') || p?.method === 'ws.open') && load());
-  }, []);
+  const datasets = useDatasets();
 
   const pickData = async () => {
     try {

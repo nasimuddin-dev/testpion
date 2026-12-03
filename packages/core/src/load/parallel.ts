@@ -182,7 +182,7 @@ export async function runLoad(cfg: LoadTestConfig, deps: LoadTestDeps, opts: { w
       clearInterval(ticker);
     }
     if (failed) throw failed;
-    if (!signal.aborted && performance.now() - start < totalMs - 50) stopped ??= { reason: 'iterations' };
+    if (!signal.aborted && performance.now() - start < totalMs - 50) stopped ??= { reason: latest.some((r) => r?.stopped?.reason === 'data') ? 'data' : 'iterations' };
     const final = view(true);
     deps.onSnapshot?.(final);
     return final;

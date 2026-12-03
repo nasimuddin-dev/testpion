@@ -16,10 +16,11 @@ import { loadPlan, loadProfile, thinkSampler, type LoadModel, type LoadPlanInput
 import { evaluateThresholds } from './thresholds.js';
 
 export type LoadTarget =
-  | { kind: 'http'; request: HttpRequestSpec }
+  /** `variants`: the request once per row of the data feed (see `feed`), its variables resolved with that row. */
+  | { kind: 'http'; request: HttpRequestSpec; variants?: HttpRequestSpec[] }
   | { kind: 'llm'; model: ModelRef; prompt: string; stream?: boolean }
   /** Each virtual user runs these requests in order, again and again (a collection or folder; see collectionLoadTarget). */
-  | { kind: 'sequence'; name?: string; requests: Array<{ name: string; request: HttpRequestSpec }> }
+  | { kind: 'sequence'; name?: string; requests: Array<{ name: string; request: HttpRequestSpec; variants?: HttpRequestSpec[] }> }
   /** A unary or server-streaming gRPC method (one client, calls multiplexed over its connection). */
   | { kind: 'grpc'; request: GrpcRequestSpec }
   /** A flow (test file): each virtual user runs the whole flow again and again; per step and per iteration numbers (see flow-load.ts). */
@@ -54,6 +55,12 @@ export interface LoadTestConfig {
   startDelaySec?: number;
   /** After a failed iteration: go on (default), skip the rest of the sequence, stop this user, or stop the test. */
   onError?: OnError;
+  /**
+   * A data feed (load/feed.ts): each iteration, or each user, runs with a row of data. The rows are the target's
+   * `variants` (a request or a collection, resolved per row before the test) or `rows` (a flow: the row's fields are
+   * the run's variables).
+   */
+  feed?: LoadFeed;
   /** Threshold rules that stop the test as soon as one is lost (checked each second after `abortGraceSec`, default 5). */
   abortOn?: string[];
   abortGraceSec?: number;
@@ -62,6 +69,23 @@ export interface LoadTestConfig {
   allowProduction?: boolean;
   environmentIsProduction?: boolean;
   maxVirtualUsers?: number;
+}
+
+export interface LoadFeed {
+  /** A new row for each iteration (default), or one row for each user for the whole test. */
+  per?: 'iteration' | 'user';
+  order?: 'sequential' | 'random';
+  /** After the last row: start again (default), or start no more iterations (each row is used once). */
+  atEnd?: 'recycle' | 'stop';
+  /** A flow target: the rows themselves. */
+  rows?: Array<Record<string, unknown>>;
+}
+
+/** How many rows a test's data feed has (0: no feed). */
+export function feedRowCount(cfg: LoadTestConfig): number {
+  if (!cfg.feed) return 0;
+  const t = cfg.target;
+  return t.kind === 'http' ? (t.variants?.length ?? 0) : t.kind === 'sequence' ? (t.requests[0]?.variants?.length ?? 0) : t.kind === 'flow' ? (cfg.feed.rows?.length ?? 0) : 0;
 }
 
 export interface LoadSnapshot {
@@ -108,7 +132,7 @@ export interface LoadSnapshot {
   /** How many generator threads sent it, when more than one (load/parallel.ts). */
   generators?: number;
   /** Why it ended before its time: a lost rule, a failed iteration with onError stopTest, or every iteration done. */
-  stopped?: { reason: 'threshold' | 'error' | 'iterations'; rule?: string };
+  stopped?: { reason: 'threshold' | 'error' | 'iterations' | 'data'; rule?: string };
 }
 
 class TokenBucket {
@@ -309,12 +333,27 @@ export interface PreparedLoadTest {
  * rather than an event after it; runLoadTest calls it when it isn't given the result.
  */
 export async function prepareLoadTest(cfg: LoadTestConfig, deps: Pick<LoadTestDeps, 'providers' | 'services' | 'testsDir' | 'flow'> = {}): Promise<PreparedLoadTest> {
-  const url = cfg.target.kind === 'http' ? buildUrl(cfg.target.request.url, cfg.target.request.params, cfg.target.request.pathVariables).toString() : undefined;
+  // with a data feed the request as written still has the row's variables in it: the first row's stands for it
+  const first = (r: { request: HttpRequestSpec; variants?: HttpRequestSpec[] }) => (cfg.feed && r.variants?.[0]) || r.request;
+  const urlOf = (r: HttpRequestSpec) => buildUrl(r.url, r.params, r.pathVariables).toString();
+  const url = cfg.target.kind === 'http' ? urlOf(first(cfg.target)) : undefined;
   checkLoadSafeguards(cfg, url);
   // a sequence: every host must pass the safeguards
   if (cfg.target.kind === 'sequence') {
     if (!cfg.target.requests.length) throw new ApsError('ConfigurationError', 'The collection has no HTTP or GraphQL requests to load-test');
-    for (const r of cfg.target.requests) checkLoadSafeguards(cfg, buildUrl(r.request.url, r.request.params, r.request.pathVariables).toString());
+    for (const r of cfg.target.requests) checkLoadSafeguards(cfg, urlOf(first(r)));
+  }
+  // a data feed: a row can name another host, so every row's requests pass the safeguards too (each host once)
+  if (cfg.feed) {
+    const rows = feedRowCount(cfg);
+    if (!rows) throw new ApsError('ConfigurationError', 'The data feed has no rows', { suggestions: ['Choose a dataset with rows, or run the test without data.'] });
+    const seen = new Set<string>();
+    for (const v of cfg.target.kind === 'http' ? (cfg.target.variants ?? []) : cfg.target.kind === 'sequence' ? cfg.target.requests.flatMap((r) => r.variants ?? []) : []) {
+      const u = buildUrl(v.url, v.params, v.pathVariables);
+      if (seen.has(u.origin)) continue;
+      seen.add(u.origin);
+      checkLoadSafeguards(cfg, u.toString());
+    }
   }
   if (cfg.stages?.length) loadProfile(cfg.stages); // a stage that cannot run is refused before anything is sent
   else if (cfg.virtualUsers < 1 || cfg.durationSec <= 0) throw new ApsError('ConfigurationError', 'virtualUsers and durationSec must be positive');
@@ -354,7 +393,7 @@ const EMPTY_SNAPSHOT: LoadSnapshot = { elapsedSec: 0, done: false, activeVUs: 0,
 export const LIVE_RECORDER = { exactUpTo: 20_000 };
 
 /** Run a load test. The target must already have variables resolved. */
-export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Promise<LoadSnapshot> {
+export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}): Promise<LoadSnapshot> {
   const { grpcCaller, flow, llm } = deps.prepared ?? (await prepareLoadTest(cfg, deps));
 
   const ctrl = new AbortController();
@@ -400,9 +439,20 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
   // Requests whose bytes are the same on every send go the generator's fast way (protocols/http/fast-send.ts); the others,
   // and one that turns out to redirect, go through executeHttp. Their connections are counted as the pool opens them.
   const fastOf = (r: HttpRequestSpec) => fastHttpSender(r, { poolConnections: slots, redactor: deps.redactor }).catch(() => undefined);
-  const fast: Array<FastSender | undefined> = cfg.target.kind === 'http' ? [await fastOf(cfg.target.request)] : cfg.target.kind === 'sequence' ? await Promise.all(cfg.target.requests.map((r) => fastOf(r.request))) : [];
+  const fast: Array<FastSender | undefined> = cfg.feed ? [] : cfg.target.kind === 'http' ? [await fastOf(cfg.target.request)] : cfg.target.kind === 'sequence' ? await Promise.all(cfg.target.requests.map((r) => fastOf(r.request))) : [];
   const fastOrigins = new Set(fast.flatMap((f) => (f ? [f.origin] : [])));
   let fastRequests = 0;
+  /** A data feed: the sender of request `i` for row `row`, made when the row is first used (undefined: the full way). */
+  const rowSenders: Array<Array<Promise<FastSender | undefined> | undefined>> = [];
+  const noFast = new Set<number>();
+  const rowSender = (i: number, row: number, request: HttpRequestSpec): Promise<FastSender | undefined> => {
+    const list = (rowSenders[i] ??= []);
+    return (list[row] ??= fastOf(request).then((f) => {
+      if (f) fastOrigins.add(f.origin);
+      if (f && signal.aborted) f.abort(signal.reason);
+      return f;
+    }));
+  };
   let fastNew = 0;
   const connecting = new WeakMap<object, number>();
   const originOf = (m: unknown) => {
@@ -420,14 +470,15 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
     const t = connecting.get(o.key);
     if (t !== undefined) setupSum += performance.now() - t;
   };
-  if (fastOrigins.size) {
+  const counted = fastOrigins.size > 0 || !!cfg.feed;
+  if (counted) {
     subscribe('undici:client:beforeConnect', onBeforeConnect);
     subscribe('undici:client:connected', onConnected);
-    signal.addEventListener('abort', () => fast.forEach((f) => f?.abort(signal.reason)), { once: true });
+    signal.addEventListener('abort', () => (fast.forEach((f) => f?.abort(signal.reason)), rowSenders.forEach((l) => l.forEach((p) => void p?.then((f) => f?.abort(signal.reason))))), { once: true });
   }
   /** One HTTP request of the test, the fast way when it can: its status and size (latency is the caller's). */
-  const sendHttp = async (i: number, request: HttpRequestSpec, jar?: CookieJar): Promise<{ status: number; size: number }> => {
-    const f = fast[i];
+  const sendHttp = async (i: number, request: HttpRequestSpec, jar?: CookieJar, row?: number): Promise<{ status: number; size: number }> => {
+    const f = row === undefined ? fast[i] : noFast.has(i) ? undefined : await rowSender(i, row, request);
     if (f) {
       const r = await f.send(jar);
       if (!r.redirect) {
@@ -436,7 +487,8 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
         return r;
       }
       // it redirects: this request is sent the full way from now on (which follows the redirect, cookies included)
-      fast[i] = undefined;
+      if (row === undefined) fast[i] = undefined;
+      else noFast.add(i);
     }
     const { response } = await executeHttp(request, { signal, discardBody: true, redactor: deps.redactor, cookieJar: jar, poolConnections: slots });
     recordHttp(response);
@@ -476,23 +528,23 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
   let iterFailed = 0;
   const iterLatency = new LatencyRecorder(LIVE_RECORDER);
   /** One request of a sequence: counted like a single-request test, and in its own row. */
-  const step = async (i: number, request: HttpRequestSpec, cookieJar?: CookieJar): Promise<boolean> => {
+  const step = async (i: number, request: HttpRequestSpec, cookieJar?: CookieJar, row?: number): Promise<boolean> => {
     const t0 = performance.now();
-    const row = per[i]!;
+    const mine = per[i]!;
     let ok = true;
     try {
-      const response = await sendHttp(i, request, cookieJar);
+      const response = await sendHttp(i, request, cookieJar, row);
       const ms = performance.now() - t0;
       bytes += response.size;
       status[response.status] = (status[response.status] ?? 0) + 1;
       latency.record(ms);
       secLat.record(ms);
-      row.latency.record(ms);
+      mine.latency.record(ms);
       if (response.status >= 400) {
         ok = false;
         errors++;
         secErr++;
-        row.errors++;
+        mine.errors++;
       }
     } catch (e) {
       if (signal.aborted) return true;
@@ -500,7 +552,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
       const err = normalizeError(e);
       errors++;
       secErr++;
-      row.errors++;
+      mine.errors++;
       errKinds[err.kind] = (errKinds[err.kind] ?? 0) + 1;
       if (err.kind === 'NetworkError' || err.kind === 'TimeoutError') connFail++;
       status[err.kind] = (status[err.kind] ?? 0) + 1;
@@ -508,17 +560,17 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
       if (!signal.aborted) {
         requests++;
         secReq++;
-        row.requests++;
+        mine.requests++;
       }
     }
     return ok;
   };
 
   /** One iteration of one user; false when it failed (a failed request, step or call). */
-  const once = async (jar: CookieJar | undefined, vuIndex: number): Promise<boolean> => {
+  const once = async (jar: CookieJar | undefined, vuIndex: number, row?: number): Promise<boolean> => {
     if (flow) {
       try {
-        const r = await flow.iterate(vuIndex, signal);
+        const r = await flow.iterate(vuIndex, signal, row === undefined ? undefined : cfg.feed?.rows?.[row]);
         if (signal.aborted) return true;
         for (const s of r.steps) {
           if (s.status === 'skipped') continue;
@@ -560,7 +612,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
       for (let i = 0; i < reqs.length; i++) {
         if (signal.aborted || performance.now() >= endAt) return all;
         if (i > 0 && bucket) await bucket.take(signal).catch(() => undefined);
-        if (!(await step(i, reqs[i]!.request, jar))) {
+        if (!(await step(i, (row === undefined ? undefined : reqs[i]!.variants?.[row]) ?? reqs[i]!.request, jar, row))) {
           all = false;
           // the rest of the sequence would run on a broken session
           if (onError !== 'continue') break;
@@ -585,7 +637,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
           if (r.codeName === 'UNAVAILABLE' || r.codeName === 'DEADLINE_EXCEEDED') connFail++;
         }
       } else if (cfg.target.kind === 'http') {
-        const response = await sendHttp(0, cfg.target.request);
+        const response = await sendHttp(0, (row === undefined ? undefined : cfg.target.variants?.[row]) ?? cfg.target.request, undefined, row);
         const ms = performance.now() - t0;
         bytes += response.size;
         status[response.status] = (status[response.status] ?? 0) + 1;
@@ -634,6 +686,31 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
     return ok;
   };
 
+  /**
+   * The data feed: which row an iteration of user `i` runs with. One of several generators takes the rows whose number
+   * is its index modulo the count, so each row is used once across them. `END`: every row is used and the feed stops.
+   */
+  const feed = cfg.feed;
+  const END = -1;
+  const feedRows = feed ? Array.from({ length: feedRowCount(cfg) }, (_, r) => r).filter((r) => !shard || feed.per === 'user' || r % shard.count === shard.index) : [];
+  if (feed?.order === 'random' && feed.atEnd === 'stop') for (let k = feedRows.length - 1; k > 0; k--) {
+    const j = Math.floor(Math.random() * (k + 1));
+    [feedRows[k], feedRows[j]] = [feedRows[j]!, feedRows[k]!];
+  }
+  let feedAt = 0;
+  let feedEnded = false;
+  const nextRow = (i: number): number | undefined => {
+    if (!feed) return undefined;
+    if (!feedRows.length) return (feedEnded = true), END;
+    if (feed.per === 'user') return feedRows[i % feedRows.length];
+    if (feed.atEnd !== 'stop' && feed.order === 'random') return feedRows[Math.floor(Math.random() * feedRows.length)];
+    if (feedAt >= feedRows.length) {
+      if (feed.atEnd === 'stop') return (feedEnded = true), END;
+      feedAt = 0;
+    }
+    return feedRows[feedAt++];
+  };
+
   const stopTest = (why: NonNullable<LoadSnapshot['stopped']>) => {
     stopped ??= why;
     ctrl.abort();
@@ -664,11 +741,13 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
         continue;
       }
       if (bucket) await bucket.take(signal).catch(() => undefined);
-      if (signal.aborted || performance.now() >= endAt || !mayStart()) break;
+      if (signal.aborted || performance.now() >= endAt) break;
+      const row = nextRow(i);
+      if (row === END || !mayStart()) break;
       mine++;
       active++;
       const t0 = performance.now();
-      const ok = await once(jar, i);
+      const ok = await once(jar, i, row);
       active--;
       if (!(await after(ok, t0))) break;
     }
@@ -699,8 +778,10 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
           dropped++;
           continue;
         }
+        const row = nextRow(userIds[i] ?? i);
+        if (row === END) return void (free.push(i), await Promise.allSettled(inFlight));
         active++;
-        const p: Promise<void> = once(jars?.[i], i)
+        const p: Promise<void> = once(jars?.[i], i, row)
           .then((ok) => {
             if (!ok && onError === 'stopTest') stopTest({ reason: 'error' });
           })
@@ -773,10 +854,10 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
     if (arrivals) await arrive();
     else await Promise.all(userIds.map((i) => vu(i)));
     // every iteration the stop rules allow is done, before the plan's time was up
-    if (!signal.aborted && performance.now() < endAt - 50) stopped ??= { reason: 'iterations' };
+    if (!signal.aborted && performance.now() < endAt - 50) stopped ??= { reason: feedEnded ? 'data' : 'iterations' };
   } finally {
     clearInterval(ticker);
-    if (fastOrigins.size) {
+    if (counted) {
       unsubscribe('undici:client:beforeConnect', onBeforeConnect);
       unsubscribe('undici:client:connected', onConnected);
     }

@@ -3,6 +3,7 @@ import type { ExecServices } from '../runner/execute.js';
 import { collectionRequests, runCollection } from '../runner/collection-run.js';
 import { ApsError } from '../errors.js';
 import type { LoadTarget } from './load.js';
+import { rowScope } from './feed.js';
 
 /**
  * A collection (or some folders / requests of it) as a load-test target: each virtual user sends its
@@ -10,13 +11,15 @@ import type { LoadTarget } from './load.js';
  *
  * Scripts don't run under load (they would measure the sandbox, not the API). A `warmUp` pass runs the
  * selection once like the Collection Runner first, with scripts, so values they set (a login token, an
- * id) are in the variables the load test uses. Variables are resolved once, before the load starts.
+ * id) are in the variables the load test uses. Variables are resolved once, before the load starts; with
+ * `rows` (a data feed, load/feed.ts) once more for each row, the row's fields being variables.
  */
 export async function collectionLoadTarget(opts: {
   collection: Collection;
   selection?: string[];
   services: ExecServices;
   warmUp?: boolean;
+  rows?: Array<Record<string, unknown>>;
   signal?: AbortSignal;
 }): Promise<{ target: Extract<LoadTarget, { kind: 'sequence' }>; warmUp?: RunSummary; unresolved: string[] }> {
   const { collection, services } = opts;
@@ -26,7 +29,7 @@ export async function collectionLoadTarget(opts: {
   if (opts.warmUp) warmUp = await runCollection({ name: `${collection.name} (warm-up)`, collection, selection: opts.selection, services, signal: opts.signal, traceMode: 'none' });
 
   const vars = services.vars.clone();
-  const requests = refs.map((ref) => {
+  const resolved = (ref: (typeof refs)[number], vars: typeof services.vars): HttpRequestSpec => {
     const n = ref.node;
     let spec: HttpRequestSpec;
     if (n.kind === 'graphql') {
@@ -40,7 +43,14 @@ export async function collectionLoadTarget(opts: {
         auth: ref.auth ?? g.auth,
       };
     } else spec = { ...n.request, auth: ref.auth ?? n.request.auth };
-    return { name: [...ref.path, ref.name].join(' / '), request: vars.resolveDeep(spec) };
+    return vars.resolveDeep(spec);
+  };
+  const scopes = opts.rows?.map((row) => rowScope(services.vars, row));
+  // with rows the request as written has the rows' variables in it: the first row's stands for it
+  const requests = refs.map((ref) => {
+    const variants = scopes?.map((s) => resolved(ref, s));
+    return { name: [...ref.path, ref.name].join(' / '), request: variants?.[0] ?? resolved(ref, vars), ...(variants ? { variants } : {}) };
   });
-  return { target: { kind: 'sequence', name: collection.name, requests }, warmUp, unresolved: [...vars.unresolved] };
+  const unresolved = new Set<string>(scopes ? scopes.flatMap((s) => [...s.unresolved]) : vars.unresolved);
+  return { target: { kind: 'sequence', name: collection.name, requests }, warmUp, unresolved: [...unresolved] };
 }

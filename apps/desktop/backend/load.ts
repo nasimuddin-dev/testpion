@@ -1,16 +1,27 @@
 /** Starting a load test (startLoad): resolves the target, checks the safeguards and runs it in the background. The Backend method is a one-line delegate. */
-import { ApsError, reflectServer, parseGrpcTarget, normalizeError, runLoad, buildUrl, evaluateThresholds, recordLoadRun, loadRunRecord, type LoadRunRecord, collectionLoadTarget, shortId, applyLoadPlan, type LoadPlanInput, type LoadTestConfig } from '@testpion/core';
+import { ApsError, reflectServer, parseGrpcTarget, normalizeError, runLoad, buildUrl, evaluateThresholds, recordLoadRun, loadRunRecord, type LoadRunRecord, collectionLoadTarget, shortId, applyLoadPlan, workspaceLoadFeed, feedVariants, type WorkspaceFeedInput, type LoadPlanInput, type LoadTestConfig } from '@testpion/core';
 import type { Backend } from './backend.js';
 import { linkedController } from './request-context.js';
 
-export async function startLoad(be: Backend, p: { config: LoadTestConfig; environment?: string; collection?: { collectionId: string; selection?: string[]; warmUp?: boolean }; name?: string; savedId?: string; thresholds?: string[]; plan?: LoadPlanInput }) {
+export async function startLoad(be: Backend, p: { config: LoadTestConfig; environment?: string; collection?: { collectionId: string; selection?: string[]; warmUp?: boolean }; name?: string; savedId?: string; thresholds?: string[]; plan?: LoadPlanInput; feed?: WorkspaceFeedInput }) {
   const id = shortId('load-');
   const ctrl = linkedController();
   be.controllers.set(id, ctrl);
   const ctx = be.context({ environment: p.environment, collectionId: p.collection?.collectionId });
   // a collection: its requests in order (after an optional warm-up run with scripts), variables resolved once
   let target = p.config.target;
-  let info: { requests: string[]; unresolved: string[]; warmUp?: { passed: number; failed: number } } | undefined;
+  let info: { requests?: string[]; unresolved: string[]; warmUp?: { passed: number; failed: number } } | undefined;
+  // a data feed (a dataset of the workspace): read before anything is sent, a row for each iteration or user
+  let feed: Awaited<ReturnType<typeof workspaceLoadFeed>> | undefined;
+  if (p.feed?.dataset) {
+    try {
+      feed = await workspaceLoadFeed(be.ws, p.feed, p.collection ? 'sequence' : target.kind);
+    } catch (e) {
+      be.controllers.delete(id);
+      void ctx.dispose();
+      throw e;
+    }
+  }
   // gRPC: without proto files, the server describes itself (reflection)
   if (target.kind === 'grpc') {
     try {
@@ -27,7 +38,7 @@ export async function startLoad(be: Backend, p: { config: LoadTestConfig; enviro
     const col = be.ws.getCollection(p.collection.collectionId);
     if (!col) throw new ApsError('ConfigurationError', 'Collection not found');
     try {
-      const t = await collectionLoadTarget({ collection: col, selection: p.collection.selection, services: ctx.services, warmUp: p.collection.warmUp, signal: ctrl.signal });
+      const t = await collectionLoadTarget({ collection: col, selection: p.collection.selection, services: ctx.services, warmUp: p.collection.warmUp, rows: feed?.rows, signal: ctrl.signal });
       target = t.target;
       info = { requests: t.target.requests.map((r) => r.name), unresolved: t.unresolved, warmUp: t.warmUp && { passed: t.warmUp.passed, failed: t.warmUp.failed + t.warmUp.errors } };
     } catch (e) {
@@ -36,9 +47,17 @@ export async function startLoad(be: Backend, p: { config: LoadTestConfig; enviro
       throw e;
     }
   }
+  // one request with a feed: resolved once per row, the first row's standing for it
+  if (feed && target.kind === 'http') {
+    const missing = new Set<string>();
+    const variants = feedVariants(target.request, ctx.vars, feed.rows, missing);
+    target = { kind: 'http', request: variants[0]!, variants };
+    info = { unresolved: [...missing] };
+  } else if (!p.collection) target = ctx.vars.resolveDeep(target);
   let cfg: LoadTestConfig = {
     ...p.config,
-    target: p.collection ? target : ctx.vars.resolveDeep(target),
+    target,
+    ...(feed ? { feed: { ...feed.choices, ...(target.kind === 'flow' ? { rows: feed.rows } : {}) } } : {}),
     environmentIsProduction: ctx.environment?.isProduction, allowProduction: ctx.services.production?.allowed, // the guard's consent (production-guard.ts), never the caller's config
     allowRemoteHosts: p.config.allowRemoteHosts || be.settings.loadTesting.allowRemoteHosts,
     maxVirtualUsers: be.settings.loadTesting.maxVirtualUsers,
@@ -71,7 +90,7 @@ export async function startLoad(be: Backend, p: { config: LoadTestConfig; enviro
         ? `gRPC ${t.request.target} ${t.request.method}`
         : t.kind === 'llm'
           ? `LLM ${t.model.provider}${t.model.name ? `/${t.model.name}` : ''}`
-          : t.kind === 'flow' ? `test file ${t.file}` : `collection ${be.ws.getCollection(p.collection!.collectionId).name}${info ? ` (${info.requests.length} requests)` : ''}`;
+          : t.kind === 'flow' ? `test file ${t.file}` : `collection ${be.ws.getCollection(p.collection!.collectionId).name}${info?.requests ? ` (${info.requests.length} requests)` : ''}`;
   const startedAt = new Date().toISOString();
   const ws = be.ws;
   // several generator threads when the test is big enough to need them (HTTP and collection targets)
@@ -94,5 +113,5 @@ export async function startLoad(be: Backend, p: { config: LoadTestConfig; enviro
       void ctx.dispose();
     });
   be.logger.info('Load test started', { id, vus: cfg.virtualUsers, duration: cfg.durationSec });
-  return { id, ...info };
+  return { id, ...info, ...(feed ? { feed: { rows: feed.rows.length, truncated: feed.truncated, text: feed.text } } : {}) };
 }

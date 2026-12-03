@@ -64,6 +64,17 @@ testpion load http://127.0.0.1:4010/health --vus 10 --iterations 100 --think "50
 
 **Several threads.** A test of an HTTP endpoint or a collection with 50 virtual users or more is sent from several generator threads (one per 50 users, up to half the CPU cores), so one machine produces several times the load and the latencies are the server's rather than the generator's own queueing; the results' header says how many threads sent it. The plan holds across the threads: users, arrival rate, request rate and iterations are shared out exactly, and the rules of the whole test (stop on a lost rule, stop the test on an error) are kept in one place. `testpion load --workers <n>` chooses the number (`1`: one thread). Flows, gRPC and LLM targets run in one thread. Numbers: [Benchmarks](/performance/benchmarks#the-load-generator).
 
+## Data: a row for each iteration or user
+
+A load test that sends the same request again and again measures a cache. Give it a **data feed**: a dataset of the workspace (a CSV, JSON or JSONL file in `datasets/`, a spreadsheet, or a query of a database), and every iteration runs with a row of it. The row's fields are variables: with a column `email`, write `{{email}}` in the URL, a header or the body.
+
+- **Load ▸ Data**: choose the dataset, then *a row for each iteration* (the default) or *a row for each user* (a user keeps its row for the whole test: its own account).
+- The rows go **in order, again from the first** after the last (the default), **in order, each once** (the test ends when the data does, and says so), or **in random order**.
+- From a terminal: `testpion load --collection Shop --feed users.csv --feed-end stop`, with `--feed-per user`, `--feed-order random`, and `--feed-query` for a database or a sheet. `--feed` also takes a file path outside the workspace.
+- It works for a URL, a collection and a flow (in a flow the row's fields are the run's variables, like a data-driven run).
+
+The rows cost nothing while the test runs: a request or a collection is resolved **before** the test, once per row, so the generator sends prepared requests at full speed (JMeter reads and substitutes while it sends). For that reason a request or a collection takes the first 10,000 rows of a dataset; a flow takes 100,000. With several generator threads the rows are shared out, so *each once* still means once in the whole test. A row that names another host passes the same safeguards as the target.
+
 ## Coming from JMeter
 
 Import a JMeter test plan (`.jmx`) like any other file: drop it on the window, **Import** ▸ choose, or `testpion import plan.jmx -w <workspace>`. The plan becomes things you already know here, and the import report says what had no place:
@@ -83,7 +94,8 @@ Import a JMeter test plan (`.jmx`) like any other file: drop it on the window, *
 | Constant, Uniform, Gaussian and Poisson timers | the load test's think time (`500`, `uniform:300-700`, `gaussian:500/100`, `poisson:500`) |
 | Constant Throughput Timer | the load test's request rate |
 | Cookie Manager, listeners | nothing to do: every virtual user keeps its own cookies, and results are always collected |
-| JSR223 / BeanShell elements, JDBC, JMS and other samplers, CSV Data Set, plugin thread groups' shapes | not imported: each is named in the report with its place in the plan |
+| CSV Data Set | the load test's [data feed](#data-a-row-for-each-iteration-or-user): the dataset of that file name, a row for each iteration (recycle, or stop at the end of the file); put the file in `datasets/` (the report says so, and which header line it needs) |
+| JSR223 / BeanShell elements, JDBC, JMS and other samplers, plugin thread groups' shapes | not imported: each is named in the report with its place in the plan |
 
 Run a thread group's load test from **Load ▸ Saved**, or `testpion load --saved "<plan> · <thread group>" -w <workspace> -e "<plan> variables"`. Undo takes the whole import back, load tests included.
 

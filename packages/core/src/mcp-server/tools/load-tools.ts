@@ -1,6 +1,7 @@
 import { withEngine, folderSelection } from './server-kit.js';
 import { ApsError } from '../../errors.js';
 import { collectionLoadTarget } from '../../load/collection-load.js';
+import { feedVariants, workspaceLoadFeed } from '../../load/feed.js';
 import { loadHistory, loadRunRecord, recordLoadRun } from '../../load/history.js';
 import { applyLoadPlan, runLoadTest, type LoadTarget } from '../../load/load.js';
 import type { LoadPlanInput } from '../../load/profile.js';
@@ -19,15 +20,15 @@ export function loadTools(d: ModuleToolDeps): Tool[] {
     {
       name: 'load_history',
       description:
-        'Earlier load tests of this workspace, newest first (from the app and from load_test): when, what was tested, virtual users, duration, requests, throughput (req/s), error rate, p50 / p95 / p99 in ms, status codes and pass/fail rules. Use it to see whether an API got slower or less reliable between runs.',
-      inputSchema: { type: 'object', properties: { query: str('Only load tests whose name or target contains this'), limit: { type: 'number', description: 'How many (default 20, max 200)' } } },
+        'Earlier load tests of this workspace, newest first (from the app and from load_test): when, what was tested, virtual users, duration, requests, throughput (req/s), error rate, p50 / p95 / p99 in ms, status codes and pass/fail rules. Shows whether an API got slower or less reliable.',
+      inputSchema: { type: 'object', properties: { query: str('Name or target contains this'), limit: { type: 'number', description: 'How many (default 20, max 200)' } } },
       run: (a) => loadHistory(store, { query: a.query ? String(a.query) : undefined, limit: limitArg(a.limit, 20, 200) }),
     },
     {
       name: 'load_test',
       write: true,
       description:
-        'Load-test a local API (localhost / private network only): a URL, a collection (every virtual user sends its requests in order, with per-user cookies) or a flow file (`test_file`; per-step numbers and `iteration`: runs of the flow, failed, p50 / p95). Returns throughput, latency percentiles, error rate, status codes and per-request numbers.',
+        'Load-test a local API (localhost / private network only): a URL, a collection (each user sends its requests in order, own cookies) or a flow file (`test_file`; per-step numbers and `iteration`: runs of the flow, failed, p50 / p95). Returns throughput, latency percentiles, error rate, status codes and per-request numbers.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -36,12 +37,13 @@ export function loadTools(d: ModuleToolDeps): Tool[] {
           folder: str('With collection: only this folder or request (name or id)'),
           test_file: str('Or a flow file (a path inside tests/): each virtual user runs the whole flow'),
           environment: str('Environment name'),
-          virtualUsers: { type: 'number', description: 'Virtual users, 1–50 (default 5)' },
+          virtualUsers: { type: 'number', description: 'Users, 1–50 (default 5)' },
           durationSec: { type: 'number', description: 'Seconds, 1–60 (default 10)' },
-          warmUp: { type: 'boolean', description: 'With collection: run it once with scripts first (e.g. to log in)' },
+          feed: str('A dataset: a row per iteration, its fields as {{variables}}'),
+          warmUp: { type: 'boolean', description: 'With collection: one run with scripts first (e.g. log in)' },
           plan: { type: 'object', description: 'Shape: { stages: "10s:20, 30s:20, 5s:0" (duration:target, "!" = step; max 60 s), model: "arrivals" (targets = iterations/s), maxUsers, think: "500±200", pacingMs, iterationsPerUser, maxIterations, onError, abortOnFail }' },
           thresholds: { type: 'array', items: { type: 'string' }, description: 'Pass/fail rules, e.g. ["p95<500", "errors<1%", "p99[Get pet]<800"]; says which passed' },
-          grpc: { type: 'object', description: 'Or a gRPC method (through reflection): { target: "localhost:50051", method: "pkg.Service/Method", message: {…} }', properties: { target: { type: 'string' }, method: { type: 'string' }, message: { type: 'object' } }, required: ['target', 'method'] },
+          grpc: { type: 'object', description: 'Or a gRPC method: { target: "localhost:50051", method: "pkg.Service/Method", message: {…} }', properties: { target: { type: 'string' }, method: { type: 'string' }, message: { type: 'object' } }, required: ['target', 'method'] },
         },
       },
       run: async (a) => {
@@ -55,10 +57,11 @@ export function loadTools(d: ModuleToolDeps): Tool[] {
         thresholds.forEach(parseThreshold); // a typo fails before the test runs
         return withEngine({ store, secrets, settings }, { environment, collectionId: c?.id }, async (ctx) => {
           let target: LoadTarget;
-          let prep: { requests: string[]; unresolved: string[] } | undefined;
+          let prep: { requests?: string[]; unresolved: string[] } | undefined;
+          const feed = a.feed ? await workspaceLoadFeed(store, { dataset: String(a.feed) }, c ? 'sequence' : g ? 'grpc' : a.test_file ? 'flow' : 'http') : undefined;
           if (c) {
             const selection = folderSelection(c, a.folder);
-            const t = await collectionLoadTarget({ collection: c, selection, services: ctx.services, warmUp: a.warmUp === true });
+            const t = await collectionLoadTarget({ collection: c, selection, services: ctx.services, warmUp: a.warmUp === true, rows: feed?.rows });
             target = t.target;
             prep = { requests: t.target.requests.map((x) => x.name), unresolved: t.unresolved };
           } else if (g) {
@@ -66,10 +69,15 @@ export function loadTools(d: ModuleToolDeps): Tool[] {
             const descriptorSet = (await reflectServer(parseGrpcTarget(gt))).descriptorSet;
             target = { kind: 'grpc', request: { target: gt, method: String(g.method), message: JSON.stringify(ctx.vars.resolveDeep(g.message ?? {})), descriptorSet } };
           } else if (a.test_file) target = { kind: 'flow', file: String(a.test_file).replace(/^tests[\\/]/, '') };
-          else target = { kind: 'http', request: { method: 'GET', url: ctx.vars.resolve(String(a.url)) } };
+          else if (feed) {
+            const missing = new Set<string>();
+            const variants = feedVariants({ method: 'GET', url: String(a.url) }, ctx.vars, feed.rows, missing);
+            target = { kind: 'http', request: variants[0]!, variants };
+            prep = { unresolved: [...missing] };
+          } else target = { kind: 'http', request: { method: 'GET', url: ctx.vars.resolve(String(a.url)) } };
           const startedAt = new Date().toISOString();
           const { abortOnFail, ...plan } = (a.plan ?? {}) as LoadPlanInput & { abortOnFail?: boolean };
-          const cfg = applyLoadPlan({ target, virtualUsers: vus, durationSec: duration, allowRemoteHosts: false, environmentIsProduction: !!ctx.environment?.isProduction, maxVirtualUsers: 50 }, a.plan ? { ...plan, abortOn: abortOnFail ? thresholds : undefined } : undefined);
+          const cfg = applyLoadPlan({ target, ...(feed ? { feed: { ...feed.choices, ...(a.test_file ? { rows: feed.rows } : {}) } } : {}), virtualUsers: vus, durationSec: duration, allowRemoteHosts: false, environmentIsProduction: !!ctx.environment?.isProduction, maxVirtualUsers: 50 }, a.plan ? { ...plan, abortOn: abortOnFail ? thresholds : undefined } : undefined);
           if (cfg.durationSec > 60) throw new ApsError('ValidationError', `The stages run for ${cfg.durationSec} s: a load test from here lasts at most 60 s`);
           const s = await runLoadTest(
             cfg,
@@ -85,7 +93,7 @@ export function loadTools(d: ModuleToolDeps): Tool[] {
               loadRunRecord(s, { id: shortId('load-'), startedAt, name: targetText, target: targetText, environment, virtualUsers: cfg.virtualUsers, durationSec: cfg.durationSec, thresholds: checked?.map((t) => ({ expr: t.expr, passed: t.passed, actual: t.actual })) }),
             );
           }
-          return { ...prep, environment: environment ?? null, ...summary, ...(checked ? { thresholds: checked, passed: checked.every((t) => t.passed) } : {}) };
+          return { ...prep, ...(feed ? { feed: feed.text } : {}), environment: environment ?? null, ...summary, ...(checked ? { thresholds: checked, passed: checked.every((t) => t.passed) } : {}) };
         });
       },
     },

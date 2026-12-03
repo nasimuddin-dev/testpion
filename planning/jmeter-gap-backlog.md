@@ -234,7 +234,7 @@ One thing JMeter does not have and TestPion should keep: one model. A flow alrea
 
 - [ ] **JM-201 Several scenarios in one load test** (L). Weights or users per scenario, run together or in sequence; results per scenario. Depends on JM-101.
 - [ ] **JM-202 Set-up and tear-down** (S). A flow that runs once before the load and one after, for every target kind; values it sets reach the users.
-- [ ] **JM-203 Data feed** (M). A dataset as a feed under load: next row per user or per iteration, shared or per user, recycle or stop at the end, random order. Database rows too.
+- [x] **JM-203 Data feed** (M). A dataset as a feed under load: next row per user or per iteration, shared or per user, recycle or stop at the end, random order. Database rows too.
 - [ ] **JM-204 Flow blocks for load** (M). Once per user, while (several steps), random one of, random order, in turn (interleave), switch, run for N% of iterations, run for N seconds, one user at a time.
 - [ ] **JM-205 Transactions** (S). A group of steps timed and reported as one row, with or without its pauses; thresholds can name it.
 - [ ] **JM-206 Extractors** (M). Declared extractors beside JSONPath: regular expression, between two boundaries, XPath, CSS selector, JMESPath; from body, headers, cookies, status or URL; match number or all; default value.

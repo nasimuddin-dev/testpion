@@ -427,7 +427,10 @@ interface WorkspaceDatasetPreview {
  * `name` is the file under datasets/ (with or without the folder). A SQLite database lists its tables and reads
  * rows only with `query`.
  */
-export async function readWorkspaceDataset(store: { root: string; path(...p: string[]): string; safePath(rel: string, base?: string): string; workspace?: Pick<Workspace, 'shared'>; sharedView?: Pick<Workspace, 'shared'> }, name: string, opts: { limit?: number; query?: string; cursor?: string | number; offset?: number } = {}): Promise<WorkspaceDatasetPreview> {
+type DatasetStore = { root: string; path(...p: string[]): string; safePath(rel: string, base?: string): string; workspace?: Pick<Workspace, 'shared'>; sharedView?: Pick<Workspace, 'shared'> };
+
+/** The file of a dataset of the workspace by its name (`users.csv`, `datasets/users.csv`, or a shared one by its path). */
+export function workspaceDatasetFile(store: DatasetStore, name: string): { file: string; clean: string } {
   const clean = String(name ?? '')
     .trim()
     .replace(/^datasets[\/]/, '');
@@ -437,6 +440,11 @@ export async function readWorkspaceDataset(store: { root: string; path(...p: str
   if (clean.startsWith('../') && !shared) throw new ApsError('ValidationError', `No shared dataset ${clean}`, { suggestions: ['`testpion datasets` (or the list_datasets tool) lists the datasets, the shared ones by their path.'] });
   const file = shared ?? store.safePath(clean, store.path('datasets'));
   if (!existsSync(file)) throw new ApsError('ValidationError', `No dataset datasets/${clean}`, { suggestions: ['`testpion datasets` (or the list_datasets tool) lists the datasets of the workspace.'] });
+  return { file, clean };
+}
+
+export async function readWorkspaceDataset(store: { root: string; path(...p: string[]): string; safePath(rel: string, base?: string): string; workspace?: Pick<Workspace, 'shared'>; sharedView?: Pick<Workspace, 'shared'> }, name: string, opts: { limit?: number; query?: string; cursor?: string | number; offset?: number } = {}): Promise<WorkspaceDatasetPreview> {
+  const { file, clean } = workspaceDatasetFile(store, name);
   const st = statSync(file);
   const format = formatOf({ path: file });
   const limit = Math.max(0, Math.min(Number(opts.limit ?? 200) || 200, 10_000));

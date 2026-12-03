@@ -239,7 +239,7 @@ export async function* readResults(file: string): AsyncGenerator<TestResult> {
 
 export function printLoad(s: LoadSnapshot): void {
   console.log(bold('\nLoad test results'));
-  if (s.stopped) console.log(`  stopped early ${s.stopped.reason === 'threshold' ? `the rule ${s.stopped.rule} was lost` : s.stopped.reason === 'error' ? 'an iteration failed (--on-error stopTest)' : 'every iteration was done'}`);
+  if (s.stopped) console.log(`  stopped early ${s.stopped.reason === 'threshold' ? `the rule ${s.stopped.rule} was lost` : s.stopped.reason === 'error' ? 'an iteration failed (--on-error stopTest)' : s.stopped.reason === 'data' ? 'every row of the data feed was used' : 'every iteration was done'}`);
   if (s.dropped !== undefined) console.log(`  arrivals      ${s.dropped} dropped (every user was busy)${s.dropped ? ': the server did not keep up with the rate, or raise --max-users' : ''}`);
   if (s.generators) console.log(`  generators    ${s.generators} threads`);
   console.log(`  requests      ${s.requests} (${s.throughput}/s)`);
