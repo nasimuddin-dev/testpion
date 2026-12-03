@@ -261,6 +261,12 @@ export function printLoad(s: LoadSnapshot): void {
   if (s.samples?.length) console.log(`  sample log    ${s.samples.filter((x) => x.failed).length} failed and ${s.samples.filter((x) => !x.failed).length} other requests kept with what was sent and what came back (--samples <file>, or --json)`);
   if (s.scripts) console.log(`  scripts       p50 ${s.scripts.ms.p50}ms · p95 ${s.scripts.ms.p95}ms a request (scripts and checks) · ${(s.scripts.share * 100).toFixed(1)}% of the users' time`);
   if (s.iteration) console.log(`  ${s.scripts ? 'passes   ' : 'flow runs'}     ${s.iteration.count} (${s.iteration.failed} failed) · p50 ${s.iteration.latency.p50}ms · p95 ${s.iteration.latency.p95}ms per run`);
+  if (s.scenarios?.length) {
+    console.log(bold(s.scenarioOrder === 'sequence' ? '\nPer scenario (one after the other)' : '\nPer scenario'));
+    const w = Math.min(32, Math.max(...s.scenarios.map((p) => p.name.length)));
+    for (const p of s.scenarios)
+      console.log(`  ${p.name.slice(0, w).padEnd(w)}  ${String(Math.round(p.share * 100)).padStart(3)}% of the ${s.scenarioOrder === 'sequence' ? 'time ' : 'users'}  ${String(p.iterations).padStart(6)} runs  ${String(p.failed).padStart(4)} failed  ${String(p.requests).padStart(7)} req  p50 ${p.latency.p50}ms · p95 ${p.latency.p95}ms a run`);
+  }
   if (s.perRequest?.length) {
     console.log(bold(s.scripts && s.iteration ? `\nPer request (${s.iteration.count} passes through the collection, with scripts)` : s.iteration ? `\nPer step (${s.iteration.count} runs of the flow)` : s.iterations ? `\nPer request (${s.iterations} passes through the collection)` : '\nPer request'));
     const label = (p: { name: string; transaction?: true }) => (p.transaction ? `${p.name} (transaction)` : p.name);

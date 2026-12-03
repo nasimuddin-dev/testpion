@@ -10,6 +10,9 @@ import {
   applyLoadHookVars,
   collectionLoadTarget,
   collectionScriptScenario,
+  parseScenario,
+  type LoadScenarioRef,
+  type ScenarioOrder,
   importJtl,
   readJtl,
   describeFeed,
@@ -170,6 +173,8 @@ export function registerRunCommands(program: Command): void {
     .option('--shape <name>', 'a ready shape for --vus at the peak over --duration: ramp, steps, spike, soak, stress')
     .option('--arrivals', 'read the stages as iterations STARTED per second, whatever the server does (open model); needs --stages or --shape')
     .option('--workers <n>', 'generator threads for an HTTP or collection target: a number, or auto (default: one per 50 users, up to half the cores); 1 keeps it in one thread', 'auto')
+    .option('--scenario <file[:weight]...>', 'several flows in one test: "rest/browse.yaml:70" "buy=rest/checkout.yaml:30" (name=file:weight); every user belongs to one, the users shared out by weight; results per scenario')
+    .option('--scenario-order <order>', 'together (default) or sequence: one scenario after the other, each for its weight\'s share of the time, with all the users')
     .option('--feed <fileOrDataset>', 'a data feed: rows of a file or of a dataset of the workspace (CSV, JSON, JSONL, a spreadsheet, a database); a row for each iteration, its fields as {{variables}} of the requests')
     .option('--feed-query <sql>', 'with --feed on a database or a spreadsheet: the query or the sheet')
     .option('--feed-per <what>', 'a row for each: iteration (default) or user (a user keeps its row for the whole test)')
@@ -214,6 +219,11 @@ export function registerRunCommands(program: Command): void {
       if (o.from) return void (process.exitCode = loadFromResults(String(o.from), o));
       let url = urlArg;
       if (o.saved) url = await applySavedLoadTest(o, cmd, url);
+      // several scenarios: the flows of one test (with --test-file, that file is the first of them)
+      const scenarios = [...(o.testFile && (o.scenario as string[] | undefined)?.length ? [{ file: String(o.testFile) }] : []), ...((o.scenario as string[] | undefined) ?? []).map(parseScenario)];
+      if (scenarios.length === 1) throw new CliError('Several scenarios need at least two flows: give --scenario twice, or with --test-file', EXIT.CONFIG_ERROR);
+      if (o.scenarioOrder && !['together', 'sequence'].includes(String(o.scenarioOrder))) throw new CliError('--scenario-order is together or sequence', EXIT.CONFIG_ERROR);
+      if (scenarios.length) o.testFile = scenarios[0]!.file;
       if (!url && !o.collection && !o.testFile) throw new CliError('Give a URL, --collection, --test-file or --saved <name>', EXIT.CONFIG_ERROR);
       // thresholds are checked before the test runs, so a typo doesn't waste a run
       const rules = ((o.threshold as string[] | undefined) ?? []).map((r) => {
@@ -303,7 +313,7 @@ export function registerRunCommands(program: Command): void {
         }));
       }
       // a flow: the engine services stay open while the load runs (each virtual user's runs start from their variables)
-      const flowRun = o.testFile ? await openFlowLoad(String(o.testFile), o.workspace, o.environment, hookVars) : undefined;
+      const flowRun = o.testFile ? await openFlowLoad(String(o.testFile), o.workspace, o.environment, hookVars, scenarios, o.scenarioOrder === 'sequence' ? 'sequence' : 'together') : undefined;
       if (flowRun) {
         target = flowRun.target;
         isProduction = flowRun.isProduction;
@@ -354,7 +364,9 @@ export function registerRunCommands(program: Command): void {
                 : target.kind === 'flow'
                   ? scriptRun
                     ? `collection ${String(o.collection)}${o.folder ? ` / ${String(o.folder)}` : ''} (with scripts)`
-                    : `test file ${target.file}`
+                    : target.scenarios?.length
+                      ? `${target.scenarios.length} scenarios${target.order === 'sequence' ? ' in sequence' : ''}: ${target.scenarios.map((x) => x.file).join(', ')}`
+                      : `test file ${target.file}`
                   : 'load test';
       if (o.report)
         writeFileSync(
@@ -437,7 +449,12 @@ export function registerRunCommands(program: Command): void {
 }
 
 interface SavedLoadTest {
-  kind: 'http' | 'llm' | 'collection' | 'grpc';
+  kind: 'http' | 'llm' | 'collection' | 'grpc' | 'flow';
+  testFile?: string;
+  /** Several scenarios: the flows beside testFile, the weight of testFile itself, and how they run. */
+  scenarios?: Array<{ file: string; weight?: number | string }>;
+  scenarioWeight?: number | string;
+  scenarioOrder?: string;
   grpcTarget?: string;
   grpcMethod?: string;
   collectionId?: string;
@@ -503,6 +520,13 @@ async function applySavedLoadTest(o: Record<string, unknown>, cmd: Command, url:
     if (!fromCli('folder') && d.folderId) o.folder = [d.folderId];
     if (!fromCli('warmUp') && d.warmUp) o.warmUp = true;
     if (!fromCli('scripts') && d.scripts) o.scripts = true;
+  } else if (d.kind === 'flow') {
+    const more = (d.scenarios ?? []).filter((s) => s.file);
+    if (!fromCli('testFile') && !fromCli('scenario')) {
+      if (more.length) o.scenario = [`${d.testFile}:${Number(d.scenarioWeight) > 0 ? Number(d.scenarioWeight) : 1}`, ...more.map((s) => `${s.file}:${Number(s.weight) > 0 ? Number(s.weight) : 1}`)];
+      else o.testFile = d.testFile;
+    }
+    setIfUnset('scenarioOrder', d.scenarioOrder);
   } else if (d.kind === 'grpc') {
     url = url ?? d.grpcTarget;
     if (!fromCli('grpc')) o.grpc = d.grpcMethod;
@@ -646,7 +670,7 @@ async function openCollectionScripts(name: string, folder: string[] | undefined,
   }
 }
 
-async function openFlowLoad(file: string, workspace: string | undefined, environment: string | undefined, hookVars?: LoadHookVars) {
+async function openFlowLoad(file: string, workspace: string | undefined, environment: string | undefined, hookVars?: LoadHookVars, scenarios: LoadScenarioRef[] = [], order: ScenarioOrder = 'together') {
   const { store, ephemeral } = openWorkspace(workspace, existsSync(resolve(file)) ? dirname(resolve(file)) : undefined, new WorkspaceManager());
   try {
     const rel = testFileRef(store, file);
@@ -654,9 +678,15 @@ async function openFlowLoad(file: string, workspace: string | undefined, environ
     if (!existsSync(abs)) throw new CliError(`No such test file in tests/: ${file}`, EXIT.CONFIG_ERROR);
     const ctx = cliContext(store, environment);
     applyLoadHookVars(hookVars, ctx.vars);
-    console.log(dim(`Each virtual user runs tests/${rel} again and again`));
+    // several scenarios: every file is in tests/
+    const parts = scenarios.map((s) => {
+      const r = testFileRef(store, s.file);
+      if (!existsSync(store.safePath(r, store.path('tests')))) throw new CliError(`No such test file in tests/: ${s.file}`, EXIT.CONFIG_ERROR);
+      return { ...s, file: r };
+    });
+    console.log(dim(parts.length ? (order === 'sequence' ? `${parts.length} scenarios, one after the other: ${parts.map((p) => `tests/${p.file}`).join(', ')}` : `Each virtual user runs one of ${parts.length} scenarios again and again: ${parts.map((p) => `tests/${p.file}${p.weight ? ` (weight ${p.weight})` : ''}`).join(', ')}`) : `Each virtual user runs tests/${rel} again and again`));
     return {
-      target: { kind: 'flow', file: rel } as LoadTarget,
+      target: { kind: 'flow', file: rel, ...(parts.length ? { scenarios: parts, order } : {}) } as LoadTarget,
       isProduction: !!ctx.environment?.isProduction,
       services: ctx.services,
       testsDir: store.path('tests'),

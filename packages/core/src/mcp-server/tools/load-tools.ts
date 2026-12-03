@@ -1,6 +1,7 @@
 import { withEngine, folderSelection } from './server-kit.js';
 import { ApsError } from '../../errors.js';
 import { collectionLoadTarget, collectionScriptScenario } from '../../load/collection-load.js';
+import { parseScenario } from '../../load/scenarios.js';
 import { feedVariants, workspaceLoadFeed } from '../../load/feed.js';
 import { loadHistory, loadRunRecord, recordLoadRun } from '../../load/history.js';
 import { applyLoadPlan, runLoadTest, type LoadTarget } from '../../load/load.js';
@@ -20,7 +21,7 @@ export function loadTools(d: ModuleToolDeps): Tool[] {
     {
       name: 'load_history',
       description:
-        'Earlier load tests of this workspace, newest first (from the app and from load_test): when, what was tested, virtual users, duration, requests, throughput (req/s), error rate, p50 / p95 / p99 in ms, status codes and pass/fail rules. Shows whether an API got slower or less reliable.',
+        'Earlier load tests of this workspace, newest first: when, target, users, duration, requests, req/s, error rate, p50 / p95 / p99 (ms), status codes, pass/fail rules. Shows whether an API got slower or less reliable.',
       inputSchema: { type: 'object', properties: { query: str('In the name or target'), limit: { type: 'number', description: 'Default 20, max 200' } } },
       run: (a) => loadHistory(store, { query: a.query ? String(a.query) : undefined, limit: limitArg(a.limit, 20, 200) }),
     },
@@ -28,21 +29,21 @@ export function loadTools(d: ModuleToolDeps): Tool[] {
       name: 'load_test',
       write: true,
       description:
-        'Load-test a local API (localhost / private network only): a URL, a collection (each user sends its requests in order, own cookies) or a flow file (`test_file`; per-step numbers and `iteration`: runs of the flow, failed, p50 / p95). Returns throughput, latency percentiles, error rate, status codes and per-request numbers.',
+        'Load-test a local API (localhost / private network only): a URL, a collection (each user sends its requests in order, own cookies) or a flow file (`test_file`; per-step numbers and `iteration`: runs, failed, p50 / p95). Returns throughput, latency percentiles, error rate, status codes, per-request numbers.',
       inputSchema: {
         type: 'object',
         properties: {
-          url: str('URL to load-test (GET), or use collection'),
+          url: str('URL (GET), or use collection'),
           collection: str('Collection name or id'),
-          folder: str('With collection: only this folder or request (name or id)'),
-          test_file: str('Or a flow file (a path inside tests/): each virtual user runs the whole flow'),
+          folder: str('Collection: only this folder or request'),
+          test_file: str('Or a flow file (inside tests/): each user runs the whole flow'),
           environment: str('Environment name'),
           virtualUsers: { type: 'number', description: '1–50 (default 5)' },
           durationSec: { type: 'number', description: '1–60 s (default 10)' },
-          feed: str('A dataset: a row per iteration, its fields as {{variables}}'),
+          feed: str('A dataset: a row per iteration, fields as {{variables}}'),
           warmUp: { type: 'boolean', description: 'Collection: a scripted run first' },
           scripts: { type: 'boolean', description: 'Collection: scripts for every user' },
-          plan: { type: 'object', description: 'Shape: { stages: "10s:20, 30s:20, 5s:0" (time:target, "!" = step; max 60 s), model: "arrivals" (targets = iterations/s), maxUsers, think: "500±200", pacingMs, iterationsPerUser, maxIterations, onError, abortOnFail }' },
+          plan: { type: 'object', description: 'Shape: { stages: "10s:20, 30s:20, 5s:0" (time:target, "!" = step; max 60 s), model: "arrivals" (targets = iterations/s), maxUsers, think: "500±200", pacingMs, iterationsPerUser, maxIterations, onError, abortOnFail, scenarios: ["file:weight"] (more flows beside test_file), order: "sequence" }' },
           thresholds: { type: 'array', items: { type: 'string' }, description: 'Pass/fail rules: ["p95<500", "errors<1%", "p99[Get pet]<800"]' },
           grpc: { type: 'object', description: 'Or gRPC: { target: "host:50051", method: "pkg.Service/Method", message: {…} }', properties: { target: { type: 'string' }, method: { type: 'string' }, message: { type: 'object' } }, required: ['target', 'method'] },
         },
@@ -74,7 +75,11 @@ export function loadTools(d: ModuleToolDeps): Tool[] {
             const gt = ctx.vars.resolve(String(g.target));
             const descriptorSet = (await reflectServer(parseGrpcTarget(gt))).descriptorSet;
             target = { kind: 'grpc', request: { target: gt, method: String(g.method), message: JSON.stringify(ctx.vars.resolveDeep(g.message ?? {})), descriptorSet } };
-          } else if (a.test_file) target = { kind: 'flow', file: String(a.test_file).replace(/^tests[\\/]/, '') };
+          } else if (a.test_file) {
+            const sc = (a.plan ?? {}) as { scenarios?: unknown; order?: unknown };
+            const more = Array.isArray(sc.scenarios) ? sc.scenarios.map((x) => parseScenario(String(x))) : [];
+            target = { kind: 'flow', file: String(a.test_file).replace(/^tests[\\/]/, ''), ...(more.length ? { scenarios: [{ file: String(a.test_file) }, ...more], order: sc.order === 'sequence' ? ('sequence' as const) : ('together' as const) } : {}) };
+          }
           else if (feed) {
             const missing = new Set<string>();
             const variants = feedVariants({ method: 'GET', url: String(a.url) }, ctx.vars, feed.rows, missing);
@@ -82,7 +87,7 @@ export function loadTools(d: ModuleToolDeps): Tool[] {
             prep = { unresolved: [...missing] };
           } else target = { kind: 'http', request: { method: 'GET', url: ctx.vars.resolve(String(a.url)) } };
           const startedAt = new Date().toISOString();
-          const { abortOnFail, ...plan } = (a.plan ?? {}) as LoadPlanInput & { abortOnFail?: boolean };
+          const { abortOnFail, scenarios: _scenarios, order: _order, ...plan } = (a.plan ?? {}) as LoadPlanInput & { abortOnFail?: boolean; scenarios?: unknown; order?: unknown };
           const cfg = applyLoadPlan({ target, ...(feed ? { feed: { ...feed.choices, ...(a.test_file || flow ? { rows: feed.rows } : {}) } } : {}), sampleLog: { failures: 5, bodyBytes: 500 }, virtualUsers: vus, durationSec: duration, allowRemoteHosts: false, environmentIsProduction: !!ctx.environment?.isProduction, maxVirtualUsers: 50 }, a.plan ? { ...plan, abortOn: abortOnFail ? thresholds : undefined } : undefined);
           if (cfg.durationSec > 60) throw new ApsError('ValidationError', `The stages run for ${cfg.durationSec} s: a load test from here lasts at most 60 s`);
           const s = await runLoadTest(

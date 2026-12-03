@@ -123,6 +123,7 @@ Import a JMeter test plan (`.jmx`) like any other file: drop it on the window, *
 | Cookie Manager, listeners | nothing to do: every virtual user keeps its own cookies, and results are always collected |
 | CSV Data Set | the load test's [data feed](#data-a-row-for-each-iteration-or-user): the dataset of that file name, a row for each iteration (recycle, or stop at the end of the file); put the file in `datasets/` (the report says so, and which header line it needs) |
 | Pre- and post-processors, assertions on every sample | a collection [with its scripts](#with-its-scripts-for-every-user): the results say what they cost |
+| Several thread groups | [several scenarios](#several-scenarios-in-one-test): together by weight, or one after the other |
 | JSR223 / BeanShell elements, JDBC, JMS and other samplers, plugin thread groups' shapes | not imported: each is named in the report with its place in the plan |
 
 Run a thread group's load test from **Load ▸ Saved**, or `testpion load --saved "<plan> · <thread group>" -w <workspace> -e "<plan> variables"`. Undo takes the whole import back, load tests included.
@@ -190,6 +191,21 @@ testpion load --test-file rest/checkout.yaml -w . -e Staging --vus 20 --duration
 ```
 
 Every run of the flow knows who runs it: `{{$user}}` is the number of the virtual user (1, 2, …) and `{{$iteration}}` which of that user's runs this is, so a step can send `user-{{$user}}@example.test` or an order number no other user has. With a [data feed](#data-a-row-for-each-iteration-or-user) the row's fields are variables too, with `{{$row}}` (the whole row) and `{{$index}}`. (A request or a collection is resolved before the test, so it has no user number: give it a data feed with *a row for each user*.)
+
+### Several scenarios in one test
+
+Real traffic is a mix: most users browse, a few buy. Each scenario is a flow of its own; **Add a scenario** under the test file (or `--scenario`, twice or more) runs them in one load test, with one plan, one set of stop rules and one set of results.
+
+```bash
+testpion load -w . -e Staging --scenario "Browse=rest/browse.yaml:70" "Buy=rest/checkout.yaml:30" --vus 50 --duration 120 --threshold "errors<1%" "p95[Buy / Pay]<800"
+```
+
+- **Together** (the default): every virtual user belongs to one scenario for the whole test, the users shared out by weight: with 70 and 30, seven users in ten browse and three buy. The share holds from the first user on, so it holds while the plan ramps too.
+- **One after the other** (`--scenario-order sequence`): all the users run the first scenario, then the next, each for its weight's share of the test's time.
+- **Results:** a **Per scenario** table (its share, runs, failed runs, requests, and how long a run took), and the steps named after their scenario (`Buy / Pay`), which is the name a rule or a transaction uses.
+- A flow knows which scenario it runs in: `{{$scenario}}`.
+
+A weight is any positive number; only the proportions count. A scenario's name is its file's name unless you give one (`name=file:weight`).
 
 ### What a step does under load
 

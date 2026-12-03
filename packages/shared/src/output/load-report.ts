@@ -11,6 +11,8 @@ export interface LoadReportSnapshot {
   statusCodes: Record<string, number>;
   series: Array<{ t: number; rps: number; p95: number; errors: number; vus: number }>;
   perRequest?: Array<{ name: string; requests: number; errors: number; latency: LoadReportLatency; transaction?: true }>;
+  scenarios?: Array<{ name: string; share: number; iterations: number; failed: number; requests: number; errors: number; latency: LoadReportLatency }>;
+  scenarioOrder?: 'together' | 'sequence';
   errorCauses?: Array<{ step?: string; cause: string; count: number }>;
   apdex?: { t: number; score: number; satisfied: number; tolerating: number; frustrated: number };
   distribution?: Array<{ upTo: number; count: number }>;
@@ -183,6 +185,14 @@ export function loadReportHtml(r: LoadReportInput): string {
   let times = numbersTable(['', ...pctCols.map((c) => `${c} (ms)`)], [['Every request', ...pct(s.latency)], ...(s.http?.ttfb.count ? [['Server (first byte)', ...pct(s.http.ttfb)] as Array<string | number>] : [])]);
   if (s.apdex) times += `<p class="sub">APDEX ${s.apdex.score.toFixed(2)} (${apdexRating(s.apdex.score)}): ${num(s.apdex.satisfied)} satisfied (within ${ms(s.apdex.t)}), ${num(s.apdex.tolerating)} tolerated (within ${ms(s.apdex.t * 4)}), ${num(s.apdex.frustrated)} slower or failed.</p>`;
   sections.push({ title: 'Response times', html: `${s.distribution?.length ? `<div class="charts one">${distributionChart(s.distribution, s.requests)}</div>` : ''}${times}` });
+  if (s.scenarios?.length)
+    sections.push({
+      title: s.scenarioOrder === 'sequence' ? 'Per scenario (one after the other)' : 'Per scenario',
+      html: numbersTable(
+        ['Scenario', s.scenarioOrder === 'sequence' ? 'Share of the time' : 'Share of the users', 'Runs', 'Failed', 'Requests', 'Errors', 'Run median (ms)', 'Run p95 (ms)'],
+        s.scenarios.map((p) => [p.name, `${Math.round(p.share * 100)}%`, p.iterations, p.failed, p.requests, p.errors, p.latency.p50, p.latency.p95]),
+      ),
+    });
   if (s.perRequest?.length)
     sections.push({
       title: s.iteration ? 'Per step' : 'Per request',

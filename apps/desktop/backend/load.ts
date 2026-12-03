@@ -117,7 +117,7 @@ export async function startLoad(be: Backend, p: { config: LoadTestConfig; enviro
         ? `gRPC ${t.request.target} ${t.request.method}`
         : t.kind === 'llm'
           ? `LLM ${t.model.provider}${t.model.name ? `/${t.model.name}` : ''}`
-          : scripted ? `collection ${be.ws.getCollection(p.collection!.collectionId).name} (${scripted.steps.length} requests, with scripts)` : t.kind === 'flow' ? `test file ${t.file}` : `collection ${be.ws.getCollection(p.collection!.collectionId).name}${info?.requests ? ` (${info.requests.length} requests)` : ''}`;
+          : scripted ? `collection ${be.ws.getCollection(p.collection!.collectionId).name} (${scripted.steps.length} requests, with scripts)` : t.kind === 'flow' ? (t.scenarios?.length ? `${t.scenarios.length} scenarios${t.order === 'sequence' ? ' in sequence' : ''}: ${t.scenarios.map((x) => x.file).join(', ')}` : `test file ${t.file}`) : `collection ${be.ws.getCollection(p.collection!.collectionId).name}${info?.requests ? ` (${info.requests.length} requests)` : ''}`;
   const startedAt = new Date().toISOString();
   const ws = be.ws;
   // several generator threads when the test is big enough to need them (HTTP and collection targets)

@@ -34,11 +34,16 @@ export interface FlowLoadScenario {
   urls: string[];
   /** A collection run with its scripts (the rows are requests, the runs passes through the collection). */
   scripts?: true;
+  /** Several scenarios behind this one (load/scenarios.ts): their names and shares; each run says which it was. */
+  scenarios?: Array<{ name: string; share: number }>;
+  order?: 'together' | 'sequence';
+  /** The test starts now and lasts this long (scenarios in sequence share out the time). */
+  begin?(totalSec: number): void;
   /**
    * One run of the flow for virtual user `vu`. `row`: the run's own variables: `$user` (1, 2, …), `$iteration` (this
    * user's 1st, 2nd … run) and, with a data feed, the row's fields, `$row` and `$index`.
    */
-  iterate(vu: number, signal: AbortSignal, row?: Record<string, unknown>): Promise<{ ok: boolean; ms: number; steps: FlowLoadStepResult[] }>;
+  iterate(vu: number, signal: AbortSignal, row?: Record<string, unknown>): Promise<{ ok: boolean; ms: number; steps: FlowLoadStepResult[]; scenario?: number }>;
 }
 
 /** The flow file of a load target: inside `testsDir` (relative paths; absolute ones must be inside it too). */

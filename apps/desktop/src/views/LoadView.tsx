@@ -54,6 +54,8 @@ interface Snapshot {
   /** How many threads sent it, when more than one. */
   generators?: number;
   perRequest?: Array<{ name: string; requests: number; errors: number; latency: LatencyStats; transaction?: true }>;
+  scenarios?: Array<{ name: string; share: number; iterations: number; failed: number; requests: number; errors: number; latency: LatencyStats }>;
+  scenarioOrder?: 'together' | 'sequence';
   errorCauses?: Array<{ step?: string; cause: string; count: number }>;
   apdex?: { t: number; score: number; satisfied: number; tolerating: number; frustrated: number };
   distribution?: Array<{ upTo: number; count: number }>;
@@ -117,6 +119,10 @@ const drafts = persisted('load', {
   kind: 'http' as 'http' | 'llm' | 'collection' | 'grpc' | 'flow',
   /** A flow (test file inside tests/): every virtual user runs it whole. */
   testFile: '',
+  /** Several scenarios: more flows beside the test file, the weight of the test file itself, and how they run. */
+  scenarios: [] as Array<{ file: string; weight: string }>,
+  scenarioWeight: '',
+  scenarioOrder: 'together' as 'together' | 'sequence',
   grpcTarget: 'localhost:50051',
   grpcMethod: '',
   collectionId: '',
@@ -368,6 +374,7 @@ export function LoadView() {
     const collectionId = d.collectionId || collections[0]?.id;
     if (d.kind === 'collection' && !collectionId) return setError({ kind: 'ValidationError', message: 'There is no collection to load-test' } as NormalizedError);
     const testFile = d.testFile || testFiles[0];
+    const moreScenarios = (d.scenarios ?? []).filter((x) => x.file);
     if (d.kind === 'flow' && !testFile) return setError({ kind: 'ValidationError', message: 'There is no test file to load-test: add a flow under Tests first' } as NormalizedError);
     setPreparing(d.kind === 'collection' || !!d.setup);
     try {
@@ -379,7 +386,7 @@ export function LoadView() {
           : d.kind === 'llm'
             ? { kind: 'llm', model: { provider: d.provider || providers[0]?.id, name: d.model || undefined }, prompt: d.prompt, stream: true }
             : d.kind === 'flow'
-              ? { kind: 'flow', file: testFile }
+              ? { kind: 'flow', file: testFile, ...(moreScenarios.length ? { scenarios: [{ file: testFile, weight: Number(d.scenarioWeight) > 0 ? Number(d.scenarioWeight) : 1 }, ...moreScenarios.map((x) => ({ file: x.file, weight: Number(x.weight) > 0 ? Number(x.weight) : 1 }))], order: d.scenarioOrder ?? 'together' } : {}) }
               : { kind: 'sequence', requests: [] };
       const r = await call<{ id: string; requests?: string[]; unresolved?: string[]; warmUp?: { passed: number; failed: number }; feed?: { rows: number; truncated: boolean; text: string }; setup?: HookResult }>('load.start', {
         environment: env,
@@ -559,6 +566,50 @@ export function LoadView() {
               </Select>
             </Field>
             <p className="text-xs text-muted">Every virtual user runs the whole flow again and again: its steps with their dependencies, extracts, checks and blocks, its own variables and cookies. The numbers are per step, and per run of the flow.</p>
+            {(d.scenarios ?? []).map((sc, i) => (
+              <div key={i} className="grid grid-cols-[1fr_5rem_auto] gap-2 items-end" data-testid="load-scenario">
+                <Field label={`Scenario ${i + 2}`}>
+                  <Select aria-label={`Scenario ${i + 2}`} value={sc.file} onChange={(e) => set({ scenarios: d.scenarios.map((x, j) => (j === i ? { ...x, file: e.target.value } : x)) })}>
+                    {sc.file && !testFiles.includes(sc.file) && <option value={sc.file}>{sc.file} (not found)</option>}
+                    {testFiles.map((f) => (
+                      <option key={f} value={f}>
+                        {f}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field label="Weight" hint="Its share of the users (or, one after the other, of the time) against the other weights. Empty: 1.">
+                  <Input className="mono" aria-label={`Weight of scenario ${i + 2}`} value={sc.weight} placeholder="1" onChange={(e) => set({ scenarios: d.scenarios.map((x, j) => (j === i ? { ...x, weight: e.target.value.replace(/[^0-9.]/g, '') } : x)) })} />
+                </Field>
+                <Button size="sm" title="Take this scenario out of the load test" onClick={() => set({ scenarios: d.scenarios.filter((_, j) => j !== i) })}>
+                  Remove
+                </Button>
+              </div>
+            ))}
+            {!!d.scenarios?.length && (
+              <div className="grid grid-cols-2 gap-2">
+                <Field label="Weight of the test file" hint="The share of the first scenario (the test file above). Empty: 1.">
+                  <Input className="mono" data-testid="load-scenario-weight" value={d.scenarioWeight ?? ''} placeholder="1" onChange={(e) => set({ scenarioWeight: e.target.value.replace(/[^0-9.]/g, '') })} />
+                </Field>
+                <Field label="The scenarios run" hint="Together: every user belongs to one scenario, the users shared out by weight. One after the other: all the users run the first, then the next, each for its weight's share of the time.">
+                  <Select aria-label="The scenarios run" data-testid="load-scenario-order" value={d.scenarioOrder ?? 'together'} onChange={(e) => set({ scenarioOrder: e.target.value as 'together' | 'sequence' })}>
+                    <option value="together">Together, users by weight</option>
+                    <option value="sequence">One after the other, time by weight</option>
+                  </Select>
+                </Field>
+              </div>
+            )}
+            <div>
+              <Button
+                size="sm"
+                data-testid="load-scenario-add"
+                disabled={testFiles.length < 2 || (d.scenarios?.length ?? 0) >= 19}
+                title={testFiles.length < 2 ? 'A second scenario needs a second test file under Tests' : 'Run another flow in the same load test: some users browse while others buy; the results have a row per scenario'}
+                onClick={() => set({ scenarios: [...(d.scenarios ?? []), { file: testFiles.find((f) => f !== (d.testFile || testFiles[0]) && !(d.scenarios ?? []).some((x) => x.file === f)) ?? testFiles[0] ?? '', weight: '' }] })}
+              >
+                Add a scenario
+              </Button>
+            </div>
           </>
         ) : d.kind === 'collection' ? (
           <>
@@ -889,6 +940,37 @@ export function LoadView() {
                 {prep?.feed && <span data-testid="load-feed">{`Data: ${prep.feed.text}${prep.feed.truncated ? ' (the dataset has more rows: the first are used)' : ''}. `}</span>}
                 {prep?.warmUp && `Warm-up: ${prep.warmUp.passed} passed${prep.warmUp.failed ? `, ${prep.warmUp.failed} failed` : ''}. `}
                 {!!prep?.unresolved.length && <span className="text-warn">Unresolved variables: {prep.unresolved.join(', ')}.</span>}
+              </div>
+            )}
+            {!!s.scenarios?.length && (
+              <div data-testid="load-scenarios">
+                <div className="text-xs text-muted font-semibold mb-1">{s.scenarioOrder === 'sequence' ? 'Per scenario · one after the other' : 'Per scenario'}</div>
+                <table className="w-full text-sm">
+                  <thead className="text-xs text-muted text-left">
+                    <tr>
+                      <th className="font-medium py-1">Scenario</th>
+                      <th className="font-medium text-right">{s.scenarioOrder === 'sequence' ? 'Of the time' : 'Of the users'}</th>
+                      <th className="font-medium text-right">Runs</th>
+                      <th className="font-medium text-right">Failed</th>
+                      <th className="font-medium text-right">Requests</th>
+                      <th className="font-medium text-right">Run p50</th>
+                      <th className="font-medium text-right">Run p95</th>
+                    </tr>
+                  </thead>
+                  <tbody className="tabular-nums">
+                    {s.scenarios.map((p) => (
+                      <tr key={p.name} className="border-t border-line">
+                        <td className="py-1 pr-2">{p.name}</td>
+                        <td className="text-right">{Math.round(p.share * 100)}%</td>
+                        <td className="text-right">{p.iterations.toLocaleString()}</td>
+                        <td className={cx('text-right', p.failed ? 'text-bad' : '')}>{p.failed.toLocaleString()}</td>
+                        <td className="text-right">{p.requests.toLocaleString()}</td>
+                        <td className="text-right">{formatMs(p.latency.p50)}</td>
+                        <td className="text-right">{formatMs(p.latency.p95)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
             {s.perRequest && (
