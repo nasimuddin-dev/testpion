@@ -5,6 +5,7 @@
  * many, how many failed, how long they took). The steps' hosts go through the load safeguards before the test starts.
  */
 import { isAbsolute, resolve } from 'node:path';
+import { ResourceCache } from '../protocols/http/page-resources.js';
 import type { TestCase } from '../model/types.js';
 import { ApsError } from '../errors.js';
 import { isInside } from '../storage/fsutil.js';
@@ -22,6 +23,8 @@ export interface FlowLoadStepResult {
   problem?: string;
   /** A collection with its scripts: the time the request's scripts and checks took, beside `ms`. */
   scriptMs?: number;
+  /** A page with its resources (`resources:`): what was fetched, and what the cache saved. */
+  resources?: { fetched: number; notModified: number; fromCache: number; failed: number; bytes: number };
 }
 
 /** What the load engine runs for a flow target. */
@@ -61,7 +64,7 @@ function urlOf(t: TestCase): string | undefined {
 }
 
 /** A flow file as a load scenario with the services' variables (each iteration starts from a copy of them). */
-export async function flowLoadScenario(o: { file: string; services: ExecServices; stepConcurrency?: number; generators?: number }): Promise<FlowLoadScenario> {
+export async function flowLoadScenario(o: { file: string; services: ExecServices; stepConcurrency?: number; generators?: number; freshUsers?: boolean }): Promise<FlowLoadScenario> {
   const tests = await loadFlowSteps(o.file);
   // the output: is not needed under load (nobody reads it): never read the file per iteration
   const output = null;
@@ -73,6 +76,8 @@ export async function flowLoadScenario(o: { file: string; services: ExecServices
     // a value only a step extracts ({{id}}) is not known yet: the host is what the safeguards look at
     .map((u) => (/^\{\{/.test(u) ? u : u.replace(/\{\{\s*([^}]+?)\s*\}\}/g, '$1')));
   const jars = new Map<number, CookieJar>();
+  // pages with their resources: a cache for each user, like its cookies
+  const caches = tests.some((t) => t.type === 'http' && t.resources) ? new Map<number, ResourceCache>() : undefined;
   // the steps' load: keys (runner/load-keys.ts): which steps a run has, locks across the users, transactions
   const choices = hasLoadChoices(tests);
   const once = tests.filter((t) => t.load?.once).map((t) => t.name);
@@ -85,13 +90,16 @@ export async function flowLoadScenario(o: { file: string; services: ExecServices
     urls,
     iterate: async (vu, signal, row) => {
       let jar = jars.get(vu);
-      if (!jar) jars.set(vu, (jar = new CookieJar()));
+      // a new visitor each run: no cookies, nothing cached
+      if (!jar || o.freshUsers) jars.set(vu, (jar = new CookieJar()));
+      let cache = caches?.get(vu);
+      if (caches && (!cache || o.freshUsers)) caches.set(vu, (cache = new ResourceCache()));
       let state = users.get(vu);
       if (choices && !state) users.set(vu, (state = newUserLoadState()));
       if (state) state.runs++;
       // a once step runs until it has passed; what that run left in the variables (a token) is where later runs start
       const learning = !!state && once.length > 0 && !state.onceDone;
-      const r = await runFlowOnce({ file: o.file, tests: state ? iterationSteps(tests, state) : tests, output, services, ...(row || state?.carry ? { inputs: { ...state?.carry, ...row } } : {}), keepRuntime: learning, signal, concurrency: o.stepConcurrency ?? 4, cookieJar: jar, name: 'load iteration' });
+      const r = await runFlowOnce({ file: o.file, tests: state ? iterationSteps(tests, state) : tests, output, services: cache ? { ...services, resourceCache: cache } : services, ...(row || state?.carry ? { inputs: { ...state?.carry, ...row } } : {}), keepRuntime: learning, signal, concurrency: o.stepConcurrency ?? 4, cookieJar: jar, name: 'load iteration' });
       if (learning && once.every((n) => r.steps.some((s) => s.name === n && s.status === 'passed'))) {
         state!.onceDone = true;
         state!.carry = Object.fromEntries(Object.entries(r.runtime ?? {}).filter(([k]) => !row || !(k in row)));
@@ -102,7 +110,8 @@ export async function flowLoadScenario(o: { file: string; services: ExecServices
         steps: r.steps.map((s) => {
           const st = (s.metadata as { status?: unknown } | undefined)?.status;
           const problem = s.status === 'failed' || s.status === 'error' ? (s.error?.message ?? s.checks.find((c) => !c.passed)?.message) : undefined;
-          return { name: s.name, status: s.status, ms: s.latencyMs ?? s.durationMs, ...(typeof st === 'number' ? { httpStatus: st } : {}), ...(problem ? { problem } : {}) };
+          const res = (s.metadata as { resources?: FlowLoadStepResult['resources'] } | undefined)?.resources;
+          return { name: s.name, status: s.status, ms: s.latencyMs ?? s.durationMs, ...(typeof st === 'number' ? { httpStatus: st } : {}), ...(problem ? { problem } : {}), ...(res ? { resources: res } : {}) };
         }),
       };
     },

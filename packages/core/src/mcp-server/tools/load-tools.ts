@@ -87,8 +87,8 @@ export function loadTools(d: ModuleToolDeps): Tool[] {
             prep = { unresolved: [...missing] };
           } else target = { kind: 'http', request: { method: 'GET', url: ctx.vars.resolve(String(a.url)) } };
           const startedAt = new Date().toISOString();
-          const { abortOnFail, scenarios: _scenarios, order: _order, ...plan } = (a.plan ?? {}) as LoadPlanInput & { abortOnFail?: boolean; scenarios?: unknown; order?: unknown };
-          const cfg = applyLoadPlan({ target, ...(feed ? { feed: { ...feed.choices, ...(a.test_file || flow ? { rows: feed.rows } : {}) } } : {}), sampleLog: { failures: 5, bodyBytes: 500 }, virtualUsers: vus, durationSec: duration, allowRemoteHosts: false, environmentIsProduction: !!ctx.environment?.isProduction, maxVirtualUsers: 50 }, a.plan ? { ...plan, abortOn: abortOnFail ? thresholds : undefined } : undefined);
+          const { abortOnFail, scenarios: _scenarios, order: _order, freshUsers, ...plan } = (a.plan ?? {}) as LoadPlanInput & { abortOnFail?: boolean; scenarios?: unknown; order?: unknown; freshUsers?: unknown };
+          const cfg = applyLoadPlan({ target, ...(feed ? { feed: { ...feed.choices, ...(a.test_file || flow ? { rows: feed.rows } : {}) } } : {}), sampleLog: { failures: 5, bodyBytes: 500 }, ...(freshUsers === true ? { freshUsers: true } : {}), virtualUsers: vus, durationSec: duration, allowRemoteHosts: false, environmentIsProduction: !!ctx.environment?.isProduction, maxVirtualUsers: 50 }, a.plan ? { ...plan, abortOn: abortOnFail ? thresholds : undefined } : undefined);
           if (cfg.durationSec > 60) throw new ApsError('ValidationError', `The stages run for ${cfg.durationSec} s: a load test from here lasts at most 60 s`);
           const s = await runLoadTest(
             cfg,

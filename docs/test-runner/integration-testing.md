@@ -153,6 +153,10 @@ extract:
 
 The same selectors are checks: `{ type: css, path: h1.title, expected: Welcome }`, `{ type: xpath, path: 'count(//order)', expected: 2 }`, `{ type: jmespath, path: 'items[0].name', expected: Rex }` (without `expected`, the value must be there), `{ type: size, max: 100000 }` (the body in bytes) and `{ type: is-xml }`.
 
+### A page with what it embeds
+
+`resources: true` on an HTTP step fetches what an HTML answer embeds (style sheets, scripts, images, frames), like a browser: the step's time is the whole page, and a resource that fails fails the step. See [A page like a browser loads it](/performance/load-testing#a-page-like-a-browser-loads-it).
+
 ## Group flows into a suite
 
 A suite names the files that belong together and how to run them:

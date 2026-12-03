@@ -302,6 +302,7 @@ export * from './load/thresholds.js';
 export * from './load/history.js';
 export * from './load/flow-load.js';
 export * from './load/scenarios.js';
+export * from './protocols/http/page-resources.js';
 export * from './report/workspace-report.js';
 export * from './runner/test-from.js';
 export * from './runner/test-from-ref.js';

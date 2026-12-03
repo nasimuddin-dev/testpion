@@ -261,6 +261,7 @@ export function printLoad(s: LoadSnapshot): void {
   if (s.samples?.length) console.log(`  sample log    ${s.samples.filter((x) => x.failed).length} failed and ${s.samples.filter((x) => !x.failed).length} other requests kept with what was sent and what came back (--samples <file>, or --json)`);
   if (s.scripts) console.log(`  scripts       p50 ${s.scripts.ms.p50}ms · p95 ${s.scripts.ms.p95}ms a request (scripts and checks) · ${(s.scripts.share * 100).toFixed(1)}% of the users' time`);
   if (s.iteration) console.log(`  ${s.scripts ? 'passes   ' : 'flow runs'}     ${s.iteration.count} (${s.iteration.failed} failed) · p50 ${s.iteration.latency.p50}ms · p95 ${s.iteration.latency.p95}ms per run`);
+  if (s.pageResources) console.log(`  page resources ${s.pageResources.fetched} fetched (${s.pageResources.notModified} not changed) · ${s.pageResources.fromCache} from the users' caches · ${s.pageResources.failed} failed`);
   if (s.scenarios?.length) {
     console.log(bold(s.scenarioOrder === 'sequence' ? '\nPer scenario (one after the other)' : '\nPer scenario'));
     const w = Math.min(32, Math.max(...s.scenarios.map((p) => p.name.length)));

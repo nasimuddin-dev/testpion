@@ -124,6 +124,7 @@ Import a JMeter test plan (`.jmx`) like any other file: drop it on the window, *
 | CSV Data Set | the load test's [data feed](#data-a-row-for-each-iteration-or-user): the dataset of that file name, a row for each iteration (recycle, or stop at the end of the file); put the file in `datasets/` (the report says so, and which header line it needs) |
 | Pre- and post-processors, assertions on every sample | a collection [with its scripts](#with-its-scripts-for-every-user): the results say what they cost |
 | Several thread groups | [several scenarios](#several-scenarios-in-one-test): together by weight, or one after the other |
+| Retrieve all embedded resources, HTTP Cache Manager, clear cookies / cache each iteration | a step's [`resources:`](#a-page-like-a-browser-loads-it) with a cache per user; `--fresh-users` |
 | JSR223 / BeanShell elements, JDBC, JMS and other samplers, plugin thread groups' shapes | not imported: each is named in the report with its place in the plan |
 
 Run a thread group's load test from **Load ▸ Saved**, or `testpion load --saved "<plan> · <thread group>" -w <workspace> -e "<plan> variables"`. Undo takes the whole import back, load tests included.
@@ -191,6 +192,25 @@ testpion load --test-file rest/checkout.yaml -w . -e Staging --vus 20 --duration
 ```
 
 Every run of the flow knows who runs it: `{{$user}}` is the number of the virtual user (1, 2, …) and `{{$iteration}}` which of that user's runs this is, so a step can send `user-{{$user}}@example.test` or an order number no other user has. With a [data feed](#data-a-row-for-each-iteration-or-user) the row's fields are variables too, with `{{$row}}` (the whole row) and `{{$index}}`. (A request or a collection is resolved before the test, so it has no user number: give it a data feed with *a row for each user*.)
+
+### A page like a browser loads it
+
+An HTML page is not one request: the browser fetches its style sheets, scripts, images and frames too, six at a time, and keeps what the server lets it keep. A step says so with `resources:`.
+
+```yaml
+tests:
+  - name: Home page
+    url: "{{baseUrl}}/"
+    resources: true                       # or a map: { parallel: 6, cache: true, only: "\\.(css|js|png)$", max: 100 }
+```
+
+- **What is fetched:** images, scripts, style sheets and icons (`<link>`), frames, media and their posters; each address once, `<base href>` honoured, with the cookies of the run. Links (`<a>`) are not followed, and an answer that is not HTML is left alone.
+- **The step's time is the page's:** the HTML and everything it embeds. A resource that fails fails the step and is named.
+- **The cache is the user's own.** A copy that is still fresh (`Cache-Control: max-age`, `Expires`) is not asked for again; a stale one is asked for with `If-None-Match` / `If-Modified-Since`, and a `304` costs no body. Under load a virtual user keeps its cache and its cookies between its runs, like a returning visitor.
+- **A new visitor each run:** turn on **Every run starts as a new visitor** (`--fresh-users`): no cookies, nothing cached, for every run of every user.
+- **Results:** how many resources were fetched, how many were answered "not changed", how many came from the users' caches, how many failed.
+
+The same key works in an ordinary run of the flow (the cache then lasts that run).
 
 ### Several scenarios in one test
 

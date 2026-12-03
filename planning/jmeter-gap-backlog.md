@@ -241,7 +241,7 @@ One thing JMeter does not have and TestPion should keep: one model. A flow alrea
 - [x] **JM-207 Checks to match** (S). JMESPath, XPath, XML Schema and size checks where missing. *(Built: jmespath, xpath, css, size, is-xml. Not built: XML Schema (XSD) validation, which needs a libxml build in WebAssembly; say if it is wanted.)*
 - [x] **JM-208 User and iteration variables** (S). The user's number, the iteration's number, the scenario's name and the generator's name as variables.
 - [x] **JM-209 Scripts under load for collections** (M). Run a collection's scripts for each user with a measured cost shown in the results, instead of skipping them.
-- [ ] **JM-210 Browser-like HTTP** (M). Fetch a page's embedded resources with a pool per user, a cache per user (conditional requests), a choice to clear cookies and cache each iteration.
+- [x] **JM-210 Browser-like HTTP** (M). Fetch a page's embedded resources with a pool per user, a cache per user (conditional requests), a choice to clear cookies and cache each iteration.
 
 ### Phase 3: results
 

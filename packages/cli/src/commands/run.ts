@@ -174,6 +174,7 @@ export function registerRunCommands(program: Command): void {
     .option('--arrivals', 'read the stages as iterations STARTED per second, whatever the server does (open model); needs --stages or --shape')
     .option('--workers <n>', 'generator threads for an HTTP or collection target: a number, or auto (default: one per 50 users, up to half the cores); 1 keeps it in one thread', 'auto')
     .option('--scenario <file[:weight]...>', 'several flows in one test: "rest/browse.yaml:70" "buy=rest/checkout.yaml:30" (name=file:weight); every user belongs to one, the users shared out by weight; results per scenario')
+    .option('--fresh-users', 'a flow: every run starts as a new visitor (no cookies, an empty cache of page resources); default: a user keeps both between its runs')
     .option('--scenario-order <order>', 'together (default) or sequence: one scenario after the other, each for its weight\'s share of the time, with all the users')
     .option('--feed <fileOrDataset>', 'a data feed: rows of a file or of a dataset of the workspace (CSV, JSON, JSONL, a spreadsheet, a database); a row for each iteration, its fields as {{variables}} of the requests')
     .option('--feed-query <sql>', 'with --feed on a database or a spreadsheet: the query or the sheet')
@@ -328,6 +329,7 @@ export function registerRunCommands(program: Command): void {
           allowProduction: productionAllowed(), // --allow-production
           virtualUsers: Number(o.vus),
           ...(Number(o.apdex) > 0 ? { apdexMs: Number(o.apdex) } : {}),
+          ...(o.freshUsers ? { freshUsers: true } : {}),
           ...(Number(o.sampleEvery) > 0 ? { sampleLog: { every: Math.floor(Number(o.sampleEvery)) } } : {}),
           durationSec: Number(o.duration),
           rampUpSec: Number(o.rampUp),
@@ -455,6 +457,7 @@ interface SavedLoadTest {
   scenarios?: Array<{ file: string; weight?: number | string }>;
   scenarioWeight?: number | string;
   scenarioOrder?: string;
+  freshUsers?: boolean;
   grpcTarget?: string;
   grpcMethod?: string;
   collectionId?: string;
@@ -527,6 +530,7 @@ async function applySavedLoadTest(o: Record<string, unknown>, cmd: Command, url:
       else o.testFile = d.testFile;
     }
     setIfUnset('scenarioOrder', d.scenarioOrder);
+    if (!fromCli('freshUsers') && d.freshUsers) o.freshUsers = true;
   } else if (d.kind === 'grpc') {
     url = url ?? d.grpcTarget;
     if (!fromCli('grpc')) o.grpc = d.grpcMethod;

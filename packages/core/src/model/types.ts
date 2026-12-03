@@ -282,7 +282,7 @@ export interface TestBase {
 
 export interface HttpTest extends TestBase {
   type: 'http';
-  request: HttpRequestSpec;
+  request: HttpRequestSpec; resources?: import('../protocols/http/page-resources.js').PageResourcesOptions; // resources: an HTML page with what it embeds, like a browser
 }
 
 export interface GraphQLTest extends TestBase {

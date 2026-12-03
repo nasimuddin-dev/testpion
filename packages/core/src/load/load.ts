@@ -58,6 +58,8 @@ export interface LoadTestConfig {
   maxIterations?: number;
   /** Nothing is sent for this long first. */
   startDelaySec?: number;
+  /** A flow: every run starts as a new visitor (no cookies, an empty cache of page resources); default: a user keeps both. */
+  freshUsers?: boolean;
   /** After a failed iteration: go on (default), skip the rest of the sequence, stop this user, or stop the test. */
   onError?: OnError;
   /**
@@ -148,6 +150,8 @@ export interface LoadSnapshot {
   /** Several scenarios: each one's share (of the users, or in sequence of the time), its runs and its requests. */
   scenarios?: Array<{ name: string; share: number; iterations: number; failed: number; requests: number; errors: number; latency: LatencyStats }>;
   scenarioOrder?: ScenarioOrder;
+  /** Pages with their resources (`resources:` on a step): requests sent for them, answers of "not changed", copies used from the users' caches, failures and bytes. */
+  pageResources?: { fetched: number; notModified: number; fromCache: number; failed: number; bytes: number };
   /**
    * HTTP: the server's time to first byte, and the connections: how many requests opened a new one (and paid for
    * DNS, TCP and TLS, on average `setupMs`) or reused one from the pool.
@@ -335,7 +339,7 @@ export function planTarget(cfg: LoadTestConfig, profile: LoadProfile | undefined
 /** The snapshot of a tally: the one place that turns counts into the numbers a test reports. */
 export function composeSnapshot(
   t: LoadTally,
-  x: { elapsed: number; done: boolean; activeVUs: number; series: LoadSnapshot['series']; profile?: LoadProfile; model?: LoadModel; stopped?: LoadSnapshot['stopped']; iteration?: { failed: number; latency: LatencyRecorder }; apdexMs?: number; sampleLog?: LoadSampleOptions | false; scripts?: { latency: LatencyRecorder; ms: number; of: number }; scenarios?: LoadSnapshot['scenarios']; scenarioOrder?: ScenarioOrder },
+  x: { elapsed: number; done: boolean; activeVUs: number; series: LoadSnapshot['series']; profile?: LoadProfile; model?: LoadModel; stopped?: LoadSnapshot['stopped']; iteration?: { failed: number; latency: LatencyRecorder }; apdexMs?: number; sampleLog?: LoadSampleOptions | false; scripts?: { latency: LatencyRecorder; ms: number; of: number }; scenarios?: LoadSnapshot['scenarios']; scenarioOrder?: ScenarioOrder; pageResources?: LoadSnapshot['pageResources'] },
 ): LoadSnapshot {
   return {
     elapsedSec: round(x.elapsed, 1),
@@ -362,6 +366,7 @@ export function composeSnapshot(
     ...(t.per ? { iterations: t.iterations, perRequest: t.per.map((p) => ({ name: p.name, requests: p.requests, errors: p.errors, latency: p.latency.stats(), ...(p.transaction ? { transaction: true as const } : {}) })) } : {}),
     ...(x.scripts ? { scripts: { ms: x.scripts.latency.stats(), share: x.scripts.of ? round(x.scripts.ms / x.scripts.of, 3) : 0 } } : {}),
     ...(x.scenarios ? { scenarios: x.scenarios, scenarioOrder: x.scenarioOrder ?? 'together' } : {}),
+    ...(x.pageResources ? { pageResources: x.pageResources } : {}),
     ...(x.iteration ? { iteration: { count: t.iterations, failed: x.iteration.failed, latency: x.iteration.latency.stats() } } : {}),
     ...(t.newConns + t.reused ? { http: { ttfb: t.ttfb.stats(), newConnections: t.newConns, reused: t.reused, setupMs: t.newConns ? round(t.setupSum / t.newConns, 1) : undefined } } : {}),
   };
@@ -417,7 +422,7 @@ export async function prepareLoadTest(cfg: LoadTestConfig, deps: Pick<LoadTestDe
   let flow: FlowLoadScenario | undefined;
   if (cfg.target.kind === 'flow') {
     if (!deps.flow && !deps.services) throw new ApsError('ConfigurationError', 'A flow load test needs the engine services (variables, providers)');
-    const one = (file: string) => flowLoadScenario({ file: flowLoadFile(file, deps.testsDir ?? process.cwd()), services: deps.services!, generators: deps.shard?.count });
+    const one = (file: string) => flowLoadScenario({ file: flowLoadFile(file, deps.testsDir ?? process.cwd()), services: deps.services!, generators: deps.shard?.count, freshUsers: cfg.freshUsers });
     if (deps.flow) flow = deps.flow;
     else if (cfg.target.scenarios?.length) {
       const parts = checkScenarios(cfg.target.scenarios);
@@ -642,6 +647,8 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
   });
   let iterations = 0;
   let iterFailed = 0;
+  // pages with their resources
+  let pageRes: NonNullable<LoadSnapshot['pageResources']> | undefined;
   // several scenarios: a row each
   const scen = (flow?.scenarios ?? []).map((s) => ({ ...s, iterations: 0, failed: 0, requests: 0, errors: 0, latency: new LatencyRecorder(LIVE_RECORDER) }));
   const iterLatency = new LatencyRecorder(LIVE_RECORDER);
@@ -714,6 +721,15 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
           if (s.scriptMs !== undefined) {
             scriptLat.record(s.scriptMs);
             scriptMs += s.scriptMs;
+          }
+          if (s.resources) {
+            pageRes ??= { fetched: 0, notModified: 0, fromCache: 0, failed: 0, bytes: 0 };
+            pageRes.fetched += s.resources.fetched;
+            pageRes.notModified += s.resources.notModified;
+            pageRes.fromCache += s.resources.fromCache;
+            pageRes.failed += s.resources.failed;
+            pageRes.bytes += s.resources.bytes;
+            bytes += s.resources.bytes;
           }
           const code = s.httpStatus !== undefined ? String(s.httpStatus) : s.status;
           status[code] = (status[code] ?? 0) + 1;
@@ -989,7 +1005,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
   };
   const snapshot = (done: boolean): LoadSnapshot => {
     const elapsed = (performance.now() - start) / 1000;
-    const snap = composeSnapshot(done ? { ...tally(), samples: samples.list() } : tally(), { elapsed, done, sampleLog: cfg.sampleLog, activeVUs: targetVUs(performance.now()), series, profile, model: cfg.model, stopped, iteration: flow ? { failed: iterFailed, latency: iterLatency } : undefined, apdexMs: cfg.apdexMs, ...(flow?.scripts ? { scripts: { latency: scriptLat, ms: scriptMs, of: passMs } } : {}), ...(scen.length ? { scenarios: scen.map((s) => ({ name: s.name, share: round(s.share, 4), iterations: s.iterations, failed: s.failed, requests: s.requests, errors: s.errors, latency: s.latency.stats() })), scenarioOrder: flow?.order } : {}) });
+    const snap = composeSnapshot(done ? { ...tally(), samples: samples.list() } : tally(), { elapsed, done, sampleLog: cfg.sampleLog, activeVUs: targetVUs(performance.now()), series, profile, model: cfg.model, stopped, iteration: flow ? { failed: iterFailed, latency: iterLatency } : undefined, apdexMs: cfg.apdexMs, ...(flow?.scripts ? { scripts: { latency: scriptLat, ms: scriptMs, of: passMs } } : {}), ...(pageRes ? { pageResources: { ...pageRes } } : {}), ...(scen.length ? { scenarios: scen.map((s) => ({ name: s.name, share: round(s.share, 4), iterations: s.iterations, failed: s.failed, requests: s.requests, errors: s.errors, latency: s.latency.stats() })), scenarioOrder: flow?.order } : {}) });
     if (cfg.target.kind === 'llm')
       snap.ai = {
         inputTokens: tokensIn,

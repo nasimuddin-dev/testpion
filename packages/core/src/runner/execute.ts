@@ -1,4 +1,5 @@
 import type { HttpRequestSpec } from '../model/types.js';
+import { fetchPageResources, type ResourceCache } from '../protocols/http/page-resources.js';
 import { deprecationOf } from '@testpion/shared';
 import { pathToFileURL } from 'node:url';
 import type {
@@ -90,6 +91,8 @@ export interface ExecServices {
   stepWait?: (step: string, load: import('./load-keys.js').StepLoad, signal?: AbortSignal) => Promise<void>;
   /** Cookie jar shared by the HTTP/GraphQL requests of a run (Postman's cookie jar). */
   cookieJar?: CookieJar;
+  /** The cache of page resources (steps with `resources:`): one run's, or under load one virtual user's. */
+  resourceCache?: ResourceCache;
   /** Every HTTP response of a test, in full (e.g. `testpion send` prints the body of a saved request). */
   onHttpResponse?: (r: { testId: string; status: number; statusText: string; headers: Array<[string, string]>; body: string; durationMs: number; url: string; timing?: ReturnType<typeof timingSummary> }) => void;
   /** HTTPS: the server certificate a response came with (recorded per host for the workspace's certificate list). */
@@ -459,21 +462,40 @@ async function runHttp(test: HttpTest, scope: VariableScope, svc: ExecServices, 
     s.setAttributes({ url: prepared.url, status: response.status, size: response.size, durationMs: response.durationMs });
     s.span.input = { headers: prepared.headers, body: prepared.bodyPreview };
     s.end({ status: response.status >= 400 ? 'error' : 'ok', output: { status: response.status, headers: response.headers, body: summarize(response.bodyPreview, 16_000) } });
+    // like a browser: what the page embeds, several at a time, through the run's (or the user's) cache
+    const page =
+      test.resources && response.status < 400 && /html/i.test(response.headers.find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? '')
+        ? await fetchPageResources({
+            html: response.bodyPreview,
+            url: response.url ?? prepared.url,
+            options: test.resources,
+            cache: svc.resourceCache,
+            signal,
+            send: async (request) => {
+              const r = (await executeHttp({ ...request, settings: spec.settings }, { signal, redactor: svc.redactor, cookieJar: svc.cookieJar, discardBody: true, maxPreviewBytes: 0 })).response;
+              return { status: r.status, headers: r.headers, size: r.size };
+            },
+          })
+        : undefined;
+    const pageCheck: CheckResult[] = page?.failed
+      ? [{ type: 'resources', name: 'page resources', passed: false, source: 'deterministic', message: `${page.failed} of the page's ${page.count} resources failed: ${(page.failures ?? []).map((f) => `${f.status} ${svc.redactor.redactUrl(f.url)}`).join(', ')}`, expected: 0, actual: page.failed }]
+      : [];
     return {
+      ...(pageCheck.length ? { checks: pageCheck } : {}),
       ctx: {
         testType: 'http',
         status: response.status,
         headers: response.headers,
         body: response.json ?? response.bodyPreview,
         text: response.bodyPreview,
-        latencyMs: response.durationMs,
+        latencyMs: response.durationMs + (page?.ms ?? 0),
         cookies: responseCookies(response.cookies, svc.cookieJar, response.url),
         request: { method: prepared.method, url: prepared.url },
         certificate: response.connection?.certificate,
         readFile: svc.readFile,
       },
       partial: { input: `${prepared.method} ${prepared.url}`, output: summarizeResponse(svc.redactor, response) },
-      metadata: { url: prepared.url, method: prepared.method, status: response.status, size: response.size, truncated: response.truncated, timing: timingSummary(response), ...(deprecation ? { deprecation: deprecation.text } : {}) },
+      metadata: { url: prepared.url, method: prepared.method, status: response.status, size: response.size, truncated: response.truncated, timing: timingSummary(response), ...(deprecation ? { deprecation: deprecation.text } : {}), ...(page ? { resources: { ...page, htmlMs: response.durationMs } } : {}) },
     };
   } catch (e) {
     s.fail(e);

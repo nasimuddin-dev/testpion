@@ -56,6 +56,7 @@ interface Snapshot {
   perRequest?: Array<{ name: string; requests: number; errors: number; latency: LatencyStats; transaction?: true }>;
   scenarios?: Array<{ name: string; share: number; iterations: number; failed: number; requests: number; errors: number; latency: LatencyStats }>;
   scenarioOrder?: 'together' | 'sequence';
+  pageResources?: { fetched: number; notModified: number; fromCache: number; failed: number; bytes: number };
   errorCauses?: Array<{ step?: string; cause: string; count: number }>;
   apdex?: { t: number; score: number; satisfied: number; tolerating: number; frustrated: number };
   distribution?: Array<{ upTo: number; count: number }>;
@@ -123,6 +124,8 @@ const drafts = persisted('load', {
   scenarios: [] as Array<{ file: string; weight: string }>,
   scenarioWeight: '',
   scenarioOrder: 'together' as 'together' | 'sequence',
+  /** A flow: every run starts as a new visitor (no cookies, nothing cached). */
+  freshUsers: false,
   grpcTarget: 'localhost:50051',
   grpcMethod: '',
   collectionId: '',
@@ -399,6 +402,7 @@ export function LoadView() {
           target,
           virtualUsers: d.vus,
           ...(Number(d.apdex) > 0 ? { apdexMs: Number(d.apdex) } : {}),
+          ...(d.kind === 'flow' && d.freshUsers ? { freshUsers: true } : {}),
           ...(Number(d.sampleEvery) > 0 ? { sampleLog: { every: Number(d.sampleEvery) } } : {}),
           durationSec: d.duration,
           rampUpSec: d.rampUp,
@@ -599,6 +603,7 @@ export function LoadView() {
                 </Field>
               </div>
             )}
+            <Toggle checked={!!d.freshUsers} onChange={(freshUsers) => set({ freshUsers })} data-testid="load-fresh-users" label="Every run starts as a new visitor: no cookies, nothing cached (otherwise a user keeps its cookies and its cache of page resources between runs)" />
             <div>
               <Button
                 size="sm"
@@ -940,6 +945,12 @@ export function LoadView() {
                 {prep?.feed && <span data-testid="load-feed">{`Data: ${prep.feed.text}${prep.feed.truncated ? ' (the dataset has more rows: the first are used)' : ''}. `}</span>}
                 {prep?.warmUp && `Warm-up: ${prep.warmUp.passed} passed${prep.warmUp.failed ? `, ${prep.warmUp.failed} failed` : ''}. `}
                 {!!prep?.unresolved.length && <span className="text-warn">Unresolved variables: {prep.unresolved.join(', ')}.</span>}
+              </div>
+            )}
+            {s.pageResources && (
+              <div className="text-xs text-muted" data-testid="load-page-resources">
+                Page resources: {s.pageResources.fetched.toLocaleString()} fetched ({s.pageResources.notModified.toLocaleString()} answered “not changed”), {s.pageResources.fromCache.toLocaleString()} used from the users’ caches
+                {s.pageResources.failed ? <span className="text-bad">, {s.pageResources.failed.toLocaleString()} failed</span> : null}. A step’s time is the page with what it embeds.
               </div>
             )}
             {!!s.scenarios?.length && (

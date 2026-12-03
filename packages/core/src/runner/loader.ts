@@ -1,4 +1,5 @@
 import { isSuiteFile, TEST_EXT, visibleEntries } from './suite-file.js';
+import { resourcesOf } from '../protocols/http/page-resources.js';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseYaml } from '../util/lazy-yaml.js';
@@ -192,7 +193,9 @@ export function normalizeTest(raw: Record<string, unknown>, file?: string, index
         body: bodyOf(r.body ?? (r.json !== undefined ? { type: 'json', content: JSON.stringify(r.json, null, 2) } : undefined), ct),
         settings: r.settings as HttpRequestSpec['settings'],
       };
-      return { ...base, type: 'http', request, variables: vars };
+      const resources = resourcesOf(raw.resources);
+      if (typeof resources === 'string') throw new ApsError('ConfigurationError', `${resources} ${where}`);
+      return { ...base, type: 'http', request, variables: vars, ...(resources ? { resources } : {}) };
     }
     case 'graphql':
       return {
