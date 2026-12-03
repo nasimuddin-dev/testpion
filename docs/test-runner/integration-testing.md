@@ -333,6 +333,64 @@ testpion flow from-har session.har --dry-run                  # print the YAML
 
 The MCP tool `flow_from_exchanges` does the same over what `debugger_capture` captured (`ids`, or `since` a time) or a HAR file in the workspace (`har`).
 
+## Databases, sockets and programs as steps
+
+Three step types reach what an API test usually has to take on trust. They are steps like any other (variables, `extract`, checks, `if`, `repeat`, retries), and a flow that has them runs under load like any other flow.
+
+### A SQL query
+
+```yaml
+- name: The order is in the database
+  type: sql
+  connection: "{{DATABASE_URL}}"      # postgres://… or mysql://… ; or connectionEnv: DATABASE_URL
+  query: select status, total from orders where id = $1
+  params: ["{{orderId}}"]
+  extract: { status: "$.rows[0].status" }
+  assertions:
+    - { type: equals, path: $.rowCount, expected: 1 }
+    - { type: equals, path: "$.rows[0].total", expected: 42 }
+```
+
+The checks see `{ rows, rowCount }`. PostgreSQL takes `$1, $2 …`, MySQL and MariaDB `?` (or a map for `:name`). Up to 1000 rows are kept (`maxRows`).
+
+A step **only reads** unless it says `write: true`: without it only `SELECT`, `WITH`, `VALUES`, `SHOW`, `TABLE` and `EXPLAIN` are sent, one statement, on a session the server itself holds read-only. A step with `write: true` is a data-changing step: on a production environment it asks first, like a POST. Connections are pooled for the run, so a load test does not connect for every query, and the password of the connection never appears in results or traces.
+
+### A TCP exchange
+
+```yaml
+- name: The cache answers
+  type: tcp
+  address: "{{cacheHost}}:6379"       # or tls://host:port
+  send: "PING\r\n"                    # or sendHex: "50494e470d0a", sendBase64: "…"
+  read: { until: "\r\n" }             # or { untilHex: "0d0a" }, { bytes: 4 }; without it: until the server closes
+  assertions: [{ type: contains, expected: PONG }]
+```
+
+The checks see `{ text, hex, bytes }`. The step's time runs from connecting to the last byte read; the connection time and the time to the first byte are kept beside it. A server that closes before the mark or the length arrived fails the step and says how much came.
+
+### A program on this computer
+
+```yaml
+- name: Seed the orders
+  type: command
+  command: node
+  args: [scripts/seed.js, "--count", "{{orders}}"]
+  cwd: scripts                        # a folder inside the workspace
+  env: { API_URL: "{{baseUrl}}" }
+  stdin: "{{payload}}"
+```
+
+The checks see `{ exitCode, stdout, stderr }`, and `json` when the program printed JSON. A non-zero exit fails the step unless a check of its own looks at `$.exitCode`. No shell is involved: the program gets its arguments exactly as listed, whatever a variable holds.
+
+**It is off until you allow it.** A flow can come from git, an import or a teammate, so a program it names runs only after you allowed exactly this program and these arguments (as the step writes them, before variables are filled in) for the workspace on this computer:
+
+```bash
+testpion trust command -w . -- node scripts/seed.js --count "{{orders}}"
+testpion trust list -w .
+```
+
+The decision is kept outside the workspace, so it never travels with the files. In CI, where the flows are your own, `TESTPION_TRUST_COMMANDS=1` allows the command steps of the run. On a production environment a command step always asks first.
+
 ## Debug a flow
 
 The designer's toolbar has **Debug** and **History**, and each step a right-click menu (also **Debug** in the inspector) with **Run from here**, **Run to here**, **Add breakpoint** (<kbd>F9</kbd>) and **Pin last response**.

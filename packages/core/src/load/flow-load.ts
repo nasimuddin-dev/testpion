@@ -9,6 +9,7 @@ import { ResourceCache } from '../protocols/http/page-resources.js';
 import type { TestCase } from '../model/types.js';
 import { ApsError } from '../errors.js';
 import { isInside } from '../storage/fsutil.js';
+import { samplerOf } from '../runner/samplers.js';
 import type { ExecServices } from '../runner/execute.js';
 import { loadFlowSteps, runFlowOnce } from '../runner/flow-data-run.js';
 import { CookieJar } from '../cookies/cookie-jar.js';
@@ -25,6 +26,8 @@ export interface FlowLoadStepResult {
   scriptMs?: number;
   /** A page with its resources (`resources:`): what was fetched, and what the cache saved. */
   resources?: { fetched: number; notModified: number; fromCache: number; failed: number; bytes: number };
+  /** A WebSocket, Socket.IO, MQTT or Kafka step: connecting, the first message after the first send, and the messages each way. */
+  realtime?: { connectMs?: number; messageMs?: number; sent: number; received: number };
 }
 
 /** What the load engine runs for a flow target. */
@@ -73,6 +76,8 @@ export async function flowLoadScenario(o: { file: string; services: ExecServices
     .map(urlOf)
     .filter((u): u is string => !!u)
     .map((u) => o.services.vars.resolve(u))
+    // the steps on the sampler contract say where they send themselves (a database, a TCP address)
+    .concat(tests.flatMap((t) => samplerOf(t.type)?.targets?.(t, (text) => o.services.vars.resolve(text)) ?? []))
     // a value only a step extracts ({{id}}) is not known yet: the host is what the safeguards look at
     .map((u) => (/^\{\{/.test(u) ? u : u.replace(/\{\{\s*([^}]+?)\s*\}\}/g, '$1')));
   const jars = new Map<number, CookieJar>();
@@ -111,7 +116,9 @@ export async function flowLoadScenario(o: { file: string; services: ExecServices
           const st = (s.metadata as { status?: unknown } | undefined)?.status;
           const problem = s.status === 'failed' || s.status === 'error' ? (s.error?.message ?? s.checks.find((c) => !c.passed)?.message) : undefined;
           const res = (s.metadata as { resources?: FlowLoadStepResult['resources'] } | undefined)?.resources;
-          return { name: s.name, status: s.status, ms: s.latencyMs ?? s.durationMs, ...(typeof st === 'number' ? { httpStatus: st } : {}), ...(problem ? { problem } : {}), ...(res ? { resources: res } : {}) };
+          const m = s.metadata as { mode?: unknown; connectMs?: number; messageMs?: number; sent?: number; received?: number } | undefined;
+          const rt = m && typeof m.mode === 'string' && typeof m.received === 'number' ? { connectMs: m.connectMs, messageMs: m.messageMs, sent: m.sent ?? 0, received: m.received } : undefined;
+          return { name: s.name, status: s.status, ms: s.latencyMs ?? s.durationMs, ...(typeof st === 'number' ? { httpStatus: st } : {}), ...(problem ? { problem } : {}), ...(res ? { resources: res } : {}), ...(rt ? { realtime: rt } : {}) };
         }),
       };
     },

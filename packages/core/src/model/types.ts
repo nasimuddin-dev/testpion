@@ -238,7 +238,7 @@ export interface CheckResult {
 
 /* ------------------------------------------------------------------ tests */
 
-export type TestType = 'http' | 'graphql' | 'grpc' | 'websocket' | 'mcp' | 'llm' | 'rag' | 'agent' | 'delay' | 'condition' | 'script' | 'flow' | 'log' | 'set' | 'assert';
+export type TestType = 'http' | 'graphql' | 'grpc' | 'websocket' | 'mcp' | 'llm' | 'rag' | 'agent' | 'delay' | 'condition' | 'script' | 'flow' | 'log' | 'set' | 'assert' | 'sql' | 'tcp' | 'command';
 
 export interface TestBase {
   id?: string;
@@ -327,7 +327,7 @@ export interface WebSocketTest extends TestBase {
   type: 'websocket';
   /** ws:// or wss:// (WebSocket), http(s)://host/namespace (Socket.IO), mqtt(s):// (MQTT), kafka(s)://broker:9092 (Kafka). */
   url: string;
-  mode?: 'websocket' | 'socketio' | 'mqtt' | 'kafka';
+  mode?: 'websocket' | 'socketio' | 'mqtt' | 'kafka'; events?: number; // events: stop listening once this many messages arrived (waitMs is then the longest wait)
   /** WebSocket: text frames (objects are sent as JSON). Socket.IO: `{ event, args?, ack? }`. MQTT: `{ topic, payload?, qos?, retain? }`. Kafka: `{ topic, payload?, key?, headers?, partition? }`. */
   send?: Array<string | Record<string, unknown>>;
   /** MQTT: topic filters to subscribe to first. Kafka: topics to read (`fromBeginning` to read what is already there). */
@@ -429,7 +429,7 @@ export interface AgentTest extends TestBase {
   maxSteps?: number;
 }
 
-export type TestCase = HttpTest | GraphQLTest | GrpcTest | WebSocketTest | McpTest | LlmTest | RagTest | AgentTest | DelayTest | ConditionTest | ScriptTest | FlowTest | LogTest | SetTest | AssertTest;
+export type TestCase = HttpTest | GraphQLTest | GrpcTest | WebSocketTest | McpTest | LlmTest | RagTest | AgentTest | DelayTest | ConditionTest | ScriptTest | FlowTest | LogTest | SetTest | AssertTest | import('../samplers/sql.js').SqlTest | import('../samplers/tcp.js').TcpTest | import('../samplers/command.js').CommandTest;
 
 export interface SuiteConfig {
   name: string;

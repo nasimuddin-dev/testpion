@@ -61,6 +61,7 @@ import { realtimeModeFor, runRealtimeExchange } from '../protocols/realtime.js';
 import { runCondition, runLog, runScriptStep, runSubFlow, type RunSubflow, type StepResponse } from './flow-blocks.js';
 import { runAssert, runSet } from './flow-control.js';
 import type { PinnedResponse } from './debug-hooks.js';
+import { samplerOf } from './samplers.js';
 import { assertProductionStep, isDataChangingMethod, isGraphQLMutation, isGrpcReadMethod, type ProductionGate } from '../net/production-guard.js';
 import { sha256Hex } from '../util/hash.js';
 import { withNet, type NetConfig } from '../net/proxy.js';
@@ -123,6 +124,11 @@ export interface ExecServices {
   production?: ProductionGate;
   /** The judge of the judged RAG metrics (eval/rag/judge.ts): the AI settings, the cache and the budget of this run. */
   ragJudge?: RagJudgeHost;
+  /** The SQL connections of this run (sql steps); without it a shared set that closes itself when idle. */
+  sqlPools?: import('../samplers/sql.js').SqlPools;
+  /** Whether a command step may run this program with these arguments (as written): the workspace's approvals on this computer. Without it: never. */
+  commandAllowed?: (command: string, args: string[]) => boolean;
+  onCommandBlocked?: (command: string, args: string[]) => void;
 }
 
 export interface ExecutionOutcome {
@@ -192,7 +198,7 @@ export function productionStep(test: TestCase, scope: VariableScope): { action: 
     case 'mcp':
       return { action: `MCP tool ${test.tool ?? ''} "${test.name}"`, changesData: !!test.tool };
     default:
-      return { action: test.name, changesData: false };
+      return samplerOf(test.type)?.production?.(test, scope) ?? { action: test.name, changesData: false };
   }
 }
 
@@ -278,8 +284,13 @@ async function executeTestIn(testIn: TestCase, svc: ExecServices, opts: { tracer
           return runSet(test, scope, svc);
         case 'assert':
           return runAssert(test, scope, opts.prev);
-        default:
-          throw new ApsError('ConfigurationError', `Unknown test type "${(test as TestCase).type}"`);
+        default: {
+          // the step types written on the sampler contract (sql, tcp, command)
+          const sampler = samplerOf((test as TestCase).type);
+          if (!sampler) throw new ApsError('ConfigurationError', `Unknown test type "${(test as TestCase).type}"`);
+          const r = await sampler.run(test, scope, svc, root, signal);
+          return { ctx: { ...r.ctx, testType: sampler.type as TestCase['type'] }, partial: { input: r.input, output: r.output }, metadata: r.metadata, checks: r.checks };
+        }
       }
     };
     const r = await withTimeout(run, test.timeoutMs ?? svc.defaultTimeoutMs, opts.signal, `Test "${test.name}"`);
@@ -648,7 +659,7 @@ async function runWebSocket(test: WebSocketTest, scope: VariableScope, svc: Exec
   );
   const s = span.child(`${mode} ${svc.redactor.redactUrl(r.url)}`, 'internal', { input: { send, ...(r.subscribe ? { subscribe: r.subscribe } : {}) } });
   const out = await runRealtimeExchange(
-    { url: r.url, mode, send, waitMs: test.waitMs, headers: r.headers, protocols: test.protocols, auth: r.auth, path: r.path, subscribe: r.subscribe, clientId: r.clientId, username: r.username, password: r.password, groupId: r.groupId, mechanism: test.mechanism },
+    { url: r.url, mode, send, waitMs: test.waitMs, events: test.events, headers: r.headers, protocols: test.protocols, auth: r.auth, path: r.path, subscribe: r.subscribe, clientId: r.clientId, username: r.username, password: r.password, groupId: r.groupId, mechanism: test.mechanism },
     { redactor: svc.redactor, cookieJar: svc.cookieJar, signal },
   );
   if (!out.connected) {
@@ -680,7 +691,9 @@ async function runWebSocket(test: WebSocketTest, scope: VariableScope, svc: Exec
   return {
     ctx: { testType: 'websocket', status: mode === 'websocket' ? 101 : 200, body, text: out.messages.filter((m) => m.direction === 'received').map((m) => m.data).join('\n'), latencyMs: out.durationMs },
     partial: { input: `${mode} ${svc.redactor.redactUrl(r.url)} · ${send.length} sent`, output: summarize(received) },
-    metadata: { url: svc.redactor.redactUrl(r.url), mode, received: received.length },
+    metadata: { url: svc.redactor.redactUrl(r.url), mode, received: out.received ?? received.length, sent: out.sent ?? send.length, ...(out.connectMs !== undefined ? { connectMs: out.connectMs } : {}), ...(out.messageMs !== undefined ? { messageMs: out.messageMs } : {}) },
+    // the messages asked for did not all arrive in time
+    ...(out.missing ? { checks: [{ type: 'events', name: 'messages received', passed: false, source: 'deterministic' as const, message: `${(test.events ?? 0) - out.missing} of ${test.events} messages arrived within ${test.waitMs ?? 1500} ms`, expected: test.events, actual: (test.events ?? 0) - out.missing }] } : {}),
   };
 }
 

@@ -267,6 +267,7 @@ export function printLoad(s: LoadSnapshot): void {
   }
   if (s.server?.error) console.log(yellow(`  server        ${s.server.failed} readings of ${s.server.from} failed: ${s.server.error}`));
   if (s.metricsOut) console.log(`  live metrics  ${s.metricsOut.sent} seconds sent to ${s.metricsOut.to} (${s.metricsOut.kind})${s.metricsOut.failed ? yellow(`; ${s.metricsOut.failed} not sent: ${s.metricsOut.error}`) : ''}`);
+  if (s.realtime) console.log(`  realtime       connect p50 ${s.realtime.connect.p50} ms · p95 ${s.realtime.connect.p95} ms · first message p50 ${s.realtime.message.p50} ms · p95 ${s.realtime.message.p95} ms · ${s.realtime.sent} sent · ${s.realtime.received} received`);
   if (s.pageResources) console.log(`  page resources ${s.pageResources.fetched} fetched (${s.pageResources.notModified} not changed) · ${s.pageResources.fromCache} from the users' caches · ${s.pageResources.failed} failed`);
   if (s.scenarios?.length) {
     console.log(bold(s.scenarioOrder === 'sequence' ? '\nPer scenario (one after the other)' : '\nPer scenario'));

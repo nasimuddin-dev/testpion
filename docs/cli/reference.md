@@ -70,6 +70,7 @@ testpion item uses <ref> -w [--json]       What an item uses and what uses it (r
 testpion item delete|restore <ref|id> -w   Delete any item to Recently deleted by its ref (collection:<id>, environment:<id>, dataset:<name>, spec:specs/<path>, mcp-server:<id>, test:<path>, monitor:<id>, provider:<id>, saved:<library>:<id>), or put one back (--json)
 testpion output <output>        Save an output of the app (run results, History, traces, a timeline, a matrix, the changes …) to a file, byte for byte as the app's down arrow does (--format, --out, --list)
 testpion trust list|forget      What you allowed a workspace on this computer: programs, hosts its scripts may reach, reading secrets (forget --host h | --secrets | --all; --json)
+testpion trust command -- <program> [args...]   Allow a command step (type: command) to run exactly this program and arguments, as the step writes them
 testpion open <ref>              Open an item in the TestPion app by its ref (a testpion://open link, the JSON "ref" of --json output, or kind:id); checked first (--json, --print)
 testpion tests-from-spec <spec> Write a first test suite from an API definition (examples and invalid requests)
 testpion integration-suite <spec|collection> Write an integration suite: a flow per resource (create, read, update, list, delete), the login first

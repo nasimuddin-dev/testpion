@@ -4,7 +4,7 @@
  * FlowDesigner.
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Bot, CheckCheck, Code2, Columns2, Cpu, Eraser, FolderInput, GitBranch, Globe, Hourglass, LogOut, Radio, Repeat, ScrollText, Share2, Sparkles, Timer, Variable, Workflow } from 'lucide-react';
+import { Bot, Cable, CheckCheck, Code2, Columns2, Cpu, Database, Eraser, FolderInput, GitBranch, Globe, Hourglass, LogOut, Radio, Repeat, ScrollText, Share2, Sparkles, SquareTerminal, Timer, Variable, Workflow } from 'lucide-react';
 import { aiButton } from '../lib/ai-menu';
 import { setDragBlock } from '../lib/drag-ref';
 import type { PaletteCommand } from './Shell';
@@ -494,6 +494,30 @@ export const PALETTE: PaletteBlock[] = [
     detail: 'Ask a model; check its answer',
     icon: i(Sparkles),
     step: { name: 'LLM prompt', type: 'llm', model: 'mock', prompt: 'Answer in one word: {{question}}' },
+  },
+  {
+    type: 'sql',
+    label: 'SQL query',
+    group: 'Requests',
+    detail: 'Query PostgreSQL or MySQL; check the rows',
+    icon: i(Database),
+    step: { name: 'SQL query', type: 'sql', connection: '{{DATABASE_URL}}', query: 'select 1 as ok', assertions: [{ type: 'equals', path: '$.rowCount', expected: 1 }] },
+  },
+  {
+    type: 'tcp',
+    label: 'TCP',
+    group: 'Requests',
+    detail: 'Send bytes or text to a port; read the answer',
+    icon: i(Cable),
+    step: { name: 'TCP', type: 'tcp', address: '{{host}}:6379', send: 'PING\r\n', read: { until: '\r\n' }, assertions: [{ type: 'contains', expected: 'PONG' }] },
+  },
+  {
+    type: 'command',
+    label: 'Command',
+    group: 'Requests',
+    detail: 'Run a program on this computer (you allow it first)',
+    icon: i(SquareTerminal),
+    step: { name: 'Command', type: 'command', command: 'node', args: ['--version'], assertions: [{ type: 'equals', path: '$.exitCode', expected: 0 }] },
   },
   {
     type: 'condition',

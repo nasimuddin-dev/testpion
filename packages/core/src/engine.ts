@@ -23,6 +23,9 @@ import { buildRagJudgeHost, type RagJudgeHost } from './eval/rag/judge.js';
 import { prepareAiTask, runAiTask } from './ai/tasks/run.js';
 import type { AiSurface } from './storage/ai-usage.js';
 import { scriptTrustFor, TRUST_SCRIPTS_ENV, type ScriptTrust } from './scripts/script-trust.js';
+import { isCommandTrusted } from './storage/trust.js';
+import { SqlPools } from './samplers/sql.js';
+import { TRUST_COMMANDS_ENV } from './samplers/command.js';
 import { APP_CLAUDE_ID, APP_CLAUDE_SECRET, appClaudeProvider } from './ai/app-provider.js';
 import type { NetConfig } from './net/proxy.js';
 import type { ScriptRunner } from './scripts/script-runner.js';
@@ -157,8 +160,13 @@ export function createEngineContext(opts: ContextOptions): EngineContext {
   const logger = opts.logger ?? new Logger(settings.logLevel, redactor);
   setAiTimeouts({ requestMs: settings.ai?.requestTimeoutMs, idleMs: settings.ai?.idleTimeoutMs }); // how long a model may be silent (Settings ▸ AI)
 
+  const sqlPools = new SqlPools();
   const services: ExecServices = {
     vars,
+    sqlPools,
+    // a command step: this exact program and arguments were allowed for the workspace on this computer (or the run's own switch)
+    commandAllowed: (command, args) => process.env[TRUST_COMMANDS_ENV] === '1' || isCommandTrusted(store, command, args),
+    onCommandBlocked: (command) => logger.warn(`A command step tried to run "${command}", which is not allowed for this workspace on this computer (testpion trust command, or ${TRUST_COMMANDS_ENV}=1)`),
     providers,
     mcp,
     mcpServers,
@@ -207,7 +215,7 @@ export function createEngineContext(opts: ContextOptions): EngineContext {
     },
     ragJudge: createRagJudgeHost({ store, providers, redactor, settings, surface: opts.aiSurface ?? 'cli', env: opts.aiEnv }),
   };
-  return { services, vars, redactor, environment, collection, dispose: () => mcp.close() };
+  return { services, vars, redactor, environment, collection, dispose: async () => void (await Promise.all([mcp.close(), sqlPools.closeAll()])) };
 }
 
 /** Resolve inherited auth for a request inside a collection (nearest folder wins, then the collection). */

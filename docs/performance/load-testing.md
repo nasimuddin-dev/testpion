@@ -214,6 +214,10 @@ tests:
 
 The same key works in an ordinary run of the flow (the cache then lasts that run).
 
+### Not only HTTP
+
+A flow's steps can be WebSocket, Socket.IO, MQTT, Kafka, gRPC, GraphQL, [SQL queries, TCP exchanges and local programs](/test-runner/integration-testing#databases-sockets-and-programs-as-steps), and all of them run for every virtual user. Realtime steps add a **Realtime** line to the results: connecting and the first message after sending (p50, p95) and the messages each way. The hosts of databases and TCP addresses pass the same safeguards as URLs before the test starts.
+
 ### Several scenarios in one test
 
 Real traffic is a mix: most users browse, a few buy. Each scenario is a flow of its own; **Add a scenario** under the test file (or `--scenario`, twice or more) runs them in one load test, with one plan, one set of stop rules and one set of results.

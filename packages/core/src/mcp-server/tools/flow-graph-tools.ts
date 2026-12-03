@@ -85,7 +85,7 @@ export function flowGraphTools({ store }: { store: WorkspaceStore }): Tool[] {
             description: 'One step as in a test file: { name, type, method, url, … }, or a block as above (delay ms: 0 to 600000).',
             properties: {
               name: str('The step name'),
-              type: { type: 'string', enum: ['http', 'graphql', 'grpc', 'websocket', 'mcp', 'llm', 'rag', 'agent', 'delay', 'condition', 'script', 'flow', 'log', 'set', 'assert', 'wait'] },
+              type: { type: 'string', enum: ['http', 'graphql', 'grpc', 'websocket', 'mcp', 'llm', 'rag', 'agent', 'delay', 'condition', 'script', 'flow', 'log', 'set', 'assert', 'sql', 'tcp', 'command', 'wait'] },
               if: str("The step runs only when this is true (status == 200 && $.role == 'admin'); for type condition, the condition"),
               when: { type: 'boolean', description: 'The branch of the condition it depends on: true or false' },
               repeat: { type: 'integer', minimum: 0, maximum: 10000, description: 'Run the step this many times ({{$index}} = 0, 1, …)' },

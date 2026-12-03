@@ -58,6 +58,7 @@ interface Snapshot {
   scenarios?: Array<{ name: string; share: number; iterations: number; failed: number; requests: number; errors: number; latency: LatencyStats }>;
   scenarioOrder?: 'together' | 'sequence';
   pageResources?: { fetched: number; notModified: number; fromCache: number; failed: number; bytes: number };
+  realtime?: { connect: { p50: number; p95: number }; message: { p50: number; p95: number }; sent: number; received: number };
   server?: ServerMetricsView;
   metricsOut?: MetricsOutView;
   errorCauses?: Array<{ step?: string; cause: string; count: number }>;
@@ -955,6 +956,11 @@ export function LoadView() {
                 {prep?.feed && <span data-testid="load-feed">{`Data: ${prep.feed.text}${prep.feed.truncated ? ' (the dataset has more rows: the first are used)' : ''}. `}</span>}
                 {prep?.warmUp && `Warm-up: ${prep.warmUp.passed} passed${prep.warmUp.failed ? `, ${prep.warmUp.failed} failed` : ''}. `}
                 {!!prep?.unresolved.length && <span className="text-warn">Unresolved variables: {prep.unresolved.join(', ')}.</span>}
+              </div>
+            )}
+            {s.realtime && (
+              <div className="text-xs text-muted" data-testid="load-realtime">
+                Realtime: connecting p50 {s.realtime.connect.p50} ms · p95 {s.realtime.connect.p95} ms; first message after sending p50 {s.realtime.message.p50} ms · p95 {s.realtime.message.p95} ms; {s.realtime.sent.toLocaleString()} sent, {s.realtime.received.toLocaleString()} received.
               </div>
             )}
             {s.pageResources && (

@@ -1,5 +1,5 @@
 import type { Command } from 'commander';
-import { forgetHost, forgetSecretReads, forgetTrustedCommands, trustSummary } from '@testpion/core';
+import { forgetHost, forgetSecretReads, forgetTrustedCommands, trustCommand, trustSummary } from '@testpion/core';
 import { dim, bold, printJson, withWorkspace, WORKSPACE_OPTION, JSON_RESULT_OPTION } from '../shared.js';
 
 /** `testpion trust list|forget`: what the user allowed this workspace on this computer (programs, script hosts, secret reads). */
@@ -18,6 +18,18 @@ export function registerTrustCommands(program: Command): void {
         for (const c of s.commands) console.log(`${bold('program')}  ${[c.command, ...c.args].join(' ')}  ${dim(c.at)}`);
         for (const h of s.hosts) console.log(`${bold('host')}     ${h.host === '*' ? 'any host' : h.host}  ${dim(h.at)}`);
         if (s.secretReads) console.log(`${bold('secrets')}  scripts may read secret variables  ${dim(s.secretReads.at)}`);
+      }),
+    );
+  trust
+    .command('command <program> [args...]')
+    .description('allow a command step (type: command) of the workspace to run exactly this program with these arguments, as the step writes them ({{variables}} unfilled); put -- before a program with options: trust command -- node seed.js --count 3')
+    .option(...WORKSPACE_OPTION)
+    .option(...JSON_RESULT_OPTION)
+    .action((command: string, args: string[], o: { workspace?: string; json?: boolean }) =>
+      withWorkspace(o.workspace, (store) => {
+        trustCommand(store, command, args);
+        if (o.json) return printJson(trustSummary(store));
+        console.log(`Allowed for this workspace on this computer: ${bold([command, ...args].join(' '))}`);
       }),
     );
   trust

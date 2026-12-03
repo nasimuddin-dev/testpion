@@ -155,6 +155,8 @@ export interface LoadSnapshot {
   metricsOut?: import('./metrics-out.js').MetricsOutStats;
   /** Pages with their resources (`resources:` on a step): requests sent for them, answers of "not changed", copies used from the users' caches, failures and bytes. */
   pageResources?: { fetched: number; notModified: number; fromCache: number; failed: number; bytes: number };
+  /** WebSocket, Socket.IO, MQTT and Kafka steps: how long connecting took, how long the first message took after the first send, and the messages each way. */
+  realtime?: { connect: LatencyStats; message: LatencyStats; sent: number; received: number };
   /**
    * HTTP: the server's time to first byte, and the connections: how many requests opened a new one (and paid for
    * DNS, TCP and TLS, on average `setupMs`) or reused one from the pool.
@@ -342,7 +344,7 @@ export function planTarget(cfg: LoadTestConfig, profile: LoadProfile | undefined
 /** The snapshot of a tally: the one place that turns counts into the numbers a test reports. */
 export function composeSnapshot(
   t: LoadTally,
-  x: { elapsed: number; done: boolean; activeVUs: number; series: LoadSnapshot['series']; profile?: LoadProfile; model?: LoadModel; stopped?: LoadSnapshot['stopped']; iteration?: { failed: number; latency: LatencyRecorder }; apdexMs?: number; sampleLog?: LoadSampleOptions | false; scripts?: { latency: LatencyRecorder; ms: number; of: number }; scenarios?: LoadSnapshot['scenarios']; scenarioOrder?: ScenarioOrder; pageResources?: LoadSnapshot['pageResources'] },
+  x: { elapsed: number; done: boolean; activeVUs: number; series: LoadSnapshot['series']; profile?: LoadProfile; model?: LoadModel; stopped?: LoadSnapshot['stopped']; iteration?: { failed: number; latency: LatencyRecorder }; apdexMs?: number; sampleLog?: LoadSampleOptions | false; scripts?: { latency: LatencyRecorder; ms: number; of: number }; scenarios?: LoadSnapshot['scenarios']; scenarioOrder?: ScenarioOrder; pageResources?: LoadSnapshot['pageResources']; realtime?: LoadSnapshot['realtime'] },
 ): LoadSnapshot {
   return {
     elapsedSec: round(x.elapsed, 1),
@@ -370,6 +372,7 @@ export function composeSnapshot(
     ...(x.scripts ? { scripts: { ms: x.scripts.latency.stats(), share: x.scripts.of ? round(x.scripts.ms / x.scripts.of, 3) : 0 } } : {}),
     ...(x.scenarios ? { scenarios: x.scenarios, scenarioOrder: x.scenarioOrder ?? 'together' } : {}),
     ...(x.pageResources ? { pageResources: x.pageResources } : {}),
+    ...(x.realtime ? { realtime: x.realtime } : {}),
     ...(x.iteration ? { iteration: { count: t.iterations, failed: x.iteration.failed, latency: x.iteration.latency.stats() } } : {}),
     ...(t.newConns + t.reused ? { http: { ttfb: t.ttfb.stats(), newConnections: t.newConns, reused: t.reused, setupMs: t.newConns ? round(t.setupSum / t.newConns, 1) : undefined } } : {}),
   };
@@ -652,6 +655,8 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
   let iterFailed = 0;
   // pages with their resources
   let pageRes: NonNullable<LoadSnapshot['pageResources']> | undefined;
+  // realtime steps: connecting and the first message, apart from the step's whole time
+  let rt: { connect: LatencyRecorder; message: LatencyRecorder; sent: number; received: number } | undefined;
   // several scenarios: a row each
   const scen = (flow?.scenarios ?? []).map((s) => ({ ...s, iterations: 0, failed: 0, requests: 0, errors: 0, latency: new LatencyRecorder(LIVE_RECORDER) }));
   const iterLatency = new LatencyRecorder(LIVE_RECORDER);
@@ -733,6 +738,13 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
             pageRes.failed += s.resources.failed;
             pageRes.bytes += s.resources.bytes;
             bytes += s.resources.bytes;
+          }
+          if (s.realtime) {
+            rt ??= { connect: new LatencyRecorder(LIVE_RECORDER), message: new LatencyRecorder(LIVE_RECORDER), sent: 0, received: 0 };
+            if (s.realtime.connectMs !== undefined) rt.connect.record(s.realtime.connectMs);
+            if (s.realtime.messageMs !== undefined) rt.message.record(s.realtime.messageMs);
+            rt.sent += s.realtime.sent;
+            rt.received += s.realtime.received;
           }
           const code = s.httpStatus !== undefined ? String(s.httpStatus) : s.status;
           status[code] = (status[code] ?? 0) + 1;
@@ -1008,7 +1020,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
   };
   const snapshot = (done: boolean): LoadSnapshot => {
     const elapsed = (performance.now() - start) / 1000;
-    const snap = composeSnapshot(done ? { ...tally(), samples: samples.list() } : tally(), { elapsed, done, sampleLog: cfg.sampleLog, activeVUs: targetVUs(performance.now()), series, profile, model: cfg.model, stopped, iteration: flow ? { failed: iterFailed, latency: iterLatency } : undefined, apdexMs: cfg.apdexMs, ...(flow?.scripts ? { scripts: { latency: scriptLat, ms: scriptMs, of: passMs } } : {}), ...(pageRes ? { pageResources: { ...pageRes } } : {}), ...(scen.length ? { scenarios: scen.map((s) => ({ name: s.name, share: round(s.share, 4), iterations: s.iterations, failed: s.failed, requests: s.requests, errors: s.errors, latency: s.latency.stats() })), scenarioOrder: flow?.order } : {}) });
+    const snap = composeSnapshot(done ? { ...tally(), samples: samples.list() } : tally(), { elapsed, done, sampleLog: cfg.sampleLog, activeVUs: targetVUs(performance.now()), series, profile, model: cfg.model, stopped, iteration: flow ? { failed: iterFailed, latency: iterLatency } : undefined, apdexMs: cfg.apdexMs, ...(flow?.scripts ? { scripts: { latency: scriptLat, ms: scriptMs, of: passMs } } : {}), ...(pageRes ? { pageResources: { ...pageRes } } : {}), ...(rt ? { realtime: { connect: rt.connect.stats(), message: rt.message.stats(), sent: rt.sent, received: rt.received } } : {}), ...(scen.length ? { scenarios: scen.map((s) => ({ name: s.name, share: round(s.share, 4), iterations: s.iterations, failed: s.failed, requests: s.requests, errors: s.errors, latency: s.latency.stats() })), scenarioOrder: flow?.order } : {}) });
     if (cfg.target.kind === 'llm')
       snap.ai = {
         inputTokens: tokensIn,

@@ -29,6 +29,8 @@ export interface RealtimeExchange {
   protocolVersion?: 4 | 5;
   /** How long to keep listening after the last message was sent (ms, default 1500, max 60000). */
   waitMs?: number;
+  /** Stop listening as soon as this many messages have arrived (waitMs is then the longest wait). */
+  events?: number;
   headers?: KeyValue[];
   protocols?: string[];
   /** Socket.IO handshake auth payload, and path. */
@@ -56,6 +58,14 @@ interface RealtimeResult {
   connected: boolean;
   messages: Array<{ atMs: number; direction: 'sent' | 'received' | 'system'; event?: string; topic?: string; ack?: boolean; data: string; key?: string; partition?: number; offset?: string; headers?: Record<string, string> }>;
   durationMs: number;
+  /** How long connecting took, and from the first send (or the connection) to the first message received. */
+  connectMs?: number;
+  messageMs?: number;
+  /** Messages sent and received (all of them, also past the 1000 that are kept). */
+  sent?: number;
+  received?: number;
+  /** With `events`: how many of them had not arrived when the wait ended. */
+  missing?: number;
 }
 
 /** The mode a URL implies: kafka(s):// → Kafka, mqtt(s):// → MQTT, http(s):// → Socket.IO, otherwise WebSocket. */
@@ -73,8 +83,38 @@ export async function runRealtimeExchange(x: RealtimeExchange, opts: { redactor?
     const values = Object.fromEntries(Object.entries(h).map(([k, v]) => [k, redact(v)]));
     return opts.redactor?.redactHeaders(values) ?? values;
   };
+  // what is measured: the connection, the first message after the first send, and how many went each way
+  const p0 = performance.now();
+  let connectedAt: number | undefined;
+  let sendAt: number | undefined;
+  let firstAt: number | undefined;
+  let sentN = 0;
+  let receivedN = 0;
+  let enough: (() => void) | undefined;
+  const count = (direction: string) => {
+    if (direction === 'sent') sentN++;
+    else if (direction === 'received') {
+      receivedN++;
+      firstAt ??= performance.now();
+      if (x.events && receivedN >= x.events) enough?.();
+    }
+  };
+  /** Listen: for the wait, or until the messages asked for are there. */
+  const listen = (): Promise<void> => (x.events && receivedN >= x.events ? Promise.resolve() : x.events ? Promise.race([sleep(wait, opts.signal), new Promise<void>((ok) => (enough = ok))]) : sleep(wait, opts.signal));
+  const r1 = (ms: number) => Math.round(ms * 10) / 10;
+  const done = (): RealtimeResult => ({
+    mode,
+    connected: true,
+    messages,
+    durationMs: Date.now() - t0,
+    ...(connectedAt !== undefined ? { connectMs: r1(connectedAt - p0) } : {}),
+    ...(firstAt !== undefined ? { messageMs: r1(Math.max(0, firstAt - (sendAt ?? connectedAt ?? p0))) } : {}),
+    sent: sentN,
+    received: receivedN,
+    ...(x.events && receivedN < x.events ? { missing: x.events - receivedN } : {}),
+  });
   const record = (m: { direction: 'sent' | 'received' | 'system'; data: string; event?: string; topic?: string; ack?: boolean; key?: string; partition?: number; offset?: string; headers?: Record<string, string> }) =>
-    messages.length < 1000 &&
+    (count(m.direction), messages.length < 1000) &&
     messages.push({
       atMs: Date.now() - t0,
       direction: m.direction,
@@ -100,6 +140,7 @@ export async function runRealtimeExchange(x: RealtimeExchange, opts: { redactor?
     s.onMessage((m) => record({ direction: m.direction, data: m.data, topic: m.topic, key: m.key, partition: m.partition, offset: m.offset, headers: m.headers }));
     try {
       await s.connect();
+      connectedAt = performance.now();
     } catch (e) {
       return unconnected(e);
     }
@@ -108,14 +149,15 @@ export async function runRealtimeExchange(x: RealtimeExchange, opts: { redactor?
         const o = typeof sub === 'string' ? { topic: sub } : sub;
         await s.subscribe(o.topic, { fromBeginning: !!o.fromBeginning });
       }
+      sendAt = performance.now();
       for (const item of x.send ?? []) {
         if (opts.signal?.aborted) break;
         if (typeof item === 'string' || !('topic' in item)) throw new ApsError('ValidationError', 'Kafka messages are { topic, payload?, key?, headers?, partition? } objects');
         const k = item as KafkaProduce;
         await s.produce(k.topic, payloadText(k.payload), { key: k.key, headers: k.headers, partition: k.partition });
       }
-      await sleep(wait, opts.signal);
-      return { mode, connected: true, messages, durationMs: Date.now() - t0 };
+      await listen();
+      return done();
     } finally {
       await s.closeAndWait();
     }
@@ -126,6 +168,7 @@ export async function runRealtimeExchange(x: RealtimeExchange, opts: { redactor?
     s.onMessage((m) => record({ direction: m.direction, data: m.data, topic: m.topic }));
     try {
       await s.connect();
+      connectedAt = performance.now();
     } catch (e) {
       return unconnected(e);
     }
@@ -134,14 +177,15 @@ export async function runRealtimeExchange(x: RealtimeExchange, opts: { redactor?
         const o = typeof sub === 'string' ? { topic: sub } : sub;
         await s.subscribe(o.topic, o.qos ?? 0);
       }
+      sendAt = performance.now();
       for (const item of x.send ?? []) {
         if (opts.signal?.aborted) break;
         if (typeof item === 'string' || !('topic' in item)) throw new ApsError('ValidationError', 'MQTT messages are { topic, payload?, qos?, retain? } objects');
         const p = item as MqttPublish;
         await s.publish(p.topic, payloadText(p.payload), { qos: p.qos, retain: p.retain });
       }
-      await sleep(wait, opts.signal);
-      return { mode, connected: true, messages, durationMs: Date.now() - t0 };
+      await listen();
+      return done();
     } finally {
       s.close();
     }
@@ -152,14 +196,16 @@ export async function runRealtimeExchange(x: RealtimeExchange, opts: { redactor?
     s.onMessage(record);
     try {
       await s.connect();
+      connectedAt = performance.now();
+      sendAt = performance.now();
       for (const item of x.send ?? []) {
         if (opts.signal?.aborted) break;
         if (typeof item !== 'string' && !('event' in item)) throw new ApsError('ValidationError', 'Socket.IO messages are { event, args?, ack? } objects');
         const e = typeof item === 'string' ? { event: item, args: [] } : item;
         await s.emit(e.event, e.args ?? [], e.ack).catch(() => undefined); // a missing ack is recorded as a message
       }
-      await sleep(wait, opts.signal);
-      return { mode, connected: true, messages, durationMs: Date.now() - t0 };
+      await listen();
+      return done();
     } catch (e) {
       if (s.status === 'closed' && !messages.some((m) => m.direction === 'received')) {
         if (!messages.some((m) => m.data.includes((e as Error).message))) record({ direction: 'system', data: (e as Error).message });
@@ -175,6 +221,7 @@ export async function runRealtimeExchange(x: RealtimeExchange, opts: { redactor?
   s.onMessage((m) => record({ direction: m.direction, data: m.data }));
   try {
     await s.connect();
+    connectedAt = performance.now();
   } catch (e) {
     // the session already logged the reason as a system message
     const msg = (e as Error).message;
@@ -182,14 +229,15 @@ export async function runRealtimeExchange(x: RealtimeExchange, opts: { redactor?
     return { mode, connected: false, messages, durationMs: Date.now() - t0 };
   }
   try {
+    sendAt = performance.now();
     for (const item of x.send ?? []) {
       if (opts.signal?.aborted) break;
       if (typeof item !== 'string') throw new ApsError('ValidationError', 'WebSocket messages are text: give strings (JSON as text)');
       s.send(item);
       await sleep(20);
     }
-    await sleep(wait, opts.signal);
-    return { mode, connected: true, messages, durationMs: Date.now() - t0 };
+    await listen();
+    return done();
   } finally {
     s.close();
   }

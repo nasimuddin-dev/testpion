@@ -15,6 +15,7 @@ import { dbKindOf } from './db-datasets.js';
 import { compileUserRegex } from '../util/safe-regex.js';
 import { parseExpose } from './exposed-flows.js';
 import { parseWebhook } from './flow-webhook-config.js';
+import { samplerOf } from './samplers.js';
 import { controlProblems, finallyOf, paceOf, parallelOf, setScopeOf, untilOf } from './control-keys.js';
 import { loadOf, type StepLoad } from './load-keys.js';
 
@@ -241,6 +242,7 @@ export function normalizeTest(raw: Record<string, unknown>, file?: string, index
         ...(raw.mode || type === 'socketio' || type === 'mqtt' || type === 'kafka' ? { mode: (raw.mode ?? type) as 'websocket' | 'socketio' | 'mqtt' | 'kafka' } : {}),
         send: (Array.isArray(send) ? send : send !== undefined ? [send] : []) as Array<string | Record<string, unknown>>,
         ...(raw.waitMs ?? raw.wait ? { waitMs: Number(raw.waitMs ?? raw.wait) } : {}),
+        ...(Number(raw.events) >= 1 ? { events: Math.floor(Number(raw.events)) } : {}),
         headers: kvList(raw.headers),
         ...(raw.protocols ? { protocols: (Array.isArray(raw.protocols) ? raw.protocols : String(raw.protocols).split(',')).map((p) => String(p).trim()).filter(Boolean) } : {}),
         ...(raw.auth ? { auth: raw.auth as Record<string, unknown> } : {}),
@@ -359,10 +361,13 @@ export function normalizeTest(raw: Record<string, unknown>, file?: string, index
       if (subject !== 'response' && subject !== 'variables') throw new ApsError('ConfigurationError', `subject: is response (the previous step's) or variables, not ${JSON.stringify(raw.subject)} ${where}`);
       return { ...base, type: 'assert', subject, variables: vars };
     }
-    default:
+    default: {
+      const sampler = samplerOf(String(type));
+      if (sampler) return { ...base, ...sampler.read(raw, where), type: sampler.type, variables: vars } as unknown as TestCase;
       throw new ApsError('ConfigurationError', `Unknown or missing test type "${type}" in ${file ?? 'test'} (${name})`, {
-        suggestions: ['Set `type:` to one of http, graphql, grpc, websocket, mcp, llm, rag, agent, delay, condition, script, flow, log, set, assert (or wait: a request polled with until:).'],
+        suggestions: ['Set `type:` to one of http, graphql, grpc, websocket, mcp, llm, rag, agent, sql, tcp, command, delay, condition, script, flow, log, set, assert (or wait: a request polled with until:).'],
       });
+    }
   }
 }
 

@@ -1,0 +1,61 @@
+/**
+ * The sampler contract: what a protocol implements to be a step of a flow. A step is also a load target (a flow under
+ * load runs its steps for every virtual user), so one contract gives both.
+ *
+ * A sampler reads its own keys from the step as written (YAML or JSON), runs it, and says what it would change (for the
+ * production question) and where it sends (for the load safeguards). The runner does the rest for every step alike:
+ * variables, `if`, `repeat`, retries, the time limit, scripts, `extract`, checks, traces.
+ *
+ * The step types added after it exist are written on it (sql, tcp, command: packages/core/src/samplers). The older
+ * ones (http, graphql, grpc, websocket, mcp, llm, rag, agent) are still dispatched by name in execute.ts.
+ */
+import type { CheckResult, TestBase } from '../model/types.js';
+import type { CheckContext } from '../eval/check-registry.js';
+import type { VariableScope } from '../vars/variables.js';
+import type { SpanHandle } from '../trace/tracer.js';
+import type { ExecServices } from './execute.js';
+import { sqlSampler } from '../samplers/sql.js';
+import { tcpSampler } from '../samplers/tcp.js';
+import { commandSampler } from '../samplers/command.js';
+
+export interface SamplerResult {
+  /** What the checks and `extract` see: the status, the body (JSONPath runs on it), the text, the time. */
+  ctx: Omit<CheckContext, 'testType'>;
+  /** One line of what was sent, and the answer as text, for the results. */
+  input?: string;
+  output?: string;
+  metadata?: Record<string, unknown>;
+  /** Checks of the sampler's own (an answer that was cut short …). */
+  checks?: CheckResult[];
+}
+
+export interface Sampler<T extends TestBase = TestBase> {
+  /** The step's `type:`. */
+  type: string;
+  aliases?: string[];
+  /** One line for the list of step types in messages. */
+  summary: string;
+  /** The step's own fields from the step as written; a problem is thrown as a ConfigurationError that ends with `where`. */
+  read(raw: Record<string, unknown>, where: string): Record<string, unknown>;
+  run(test: T, scope: VariableScope, svc: ExecServices, span: SpanHandle, signal: AbortSignal): Promise<SamplerResult>;
+  /** What the step does, for the question before a production environment is changed. */
+  production?(test: T, scope: VariableScope): { action: string; changesData: boolean };
+  /** Where the step sends, as http(s) URLs of its hosts (the load safeguards look at the host). */
+  targets?(test: T, resolve: (text: string) => string): string[];
+}
+
+const samplers = new Map<string, Sampler>();
+
+/** Add a sampler (a second one of the same type or alias is refused). */
+export function registerSampler(s: Sampler<never>): void {
+  for (const name of [s.type, ...(s.aliases ?? [])]) {
+    if (samplers.has(name)) throw new Error(`A sampler for the step type "${name}" is already there`);
+    samplers.set(name, s as unknown as Sampler);
+  }
+}
+
+export const samplerOf = (type: string): Sampler | undefined => samplers.get(type);
+/** The samplers, each once. */
+export const samplerList = (): Sampler[] => [...new Set(samplers.values())];
+
+for (const s of [sqlSampler, tcpSampler, commandSampler]) registerSampler(s as Sampler<never>);

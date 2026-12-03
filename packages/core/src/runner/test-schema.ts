@@ -29,7 +29,7 @@ const COMMON: TestKeyDoc[] = [
   {
     key: 'type',
     description: 'The kind of test; left out, it is guessed: url → http, query → graphql, proto → grpc, tool → mcp, prompt → llm. wait is a request polled with until:.',
-    values: ['http', 'graphql', 'grpc', 'websocket', 'mcp', 'llm', 'rag', 'agent', 'delay', 'condition', 'script', 'flow', 'log', 'set', 'assert', 'wait'],
+    values: ['http', 'graphql', 'grpc', 'websocket', 'mcp', 'llm', 'rag', 'agent', 'delay', 'condition', 'script', 'flow', 'log', 'set', 'assert', 'sql', 'tcp', 'command', 'wait'],
     shape: 'text',
   },
   { key: 'description', description: 'Notes for the reader (Markdown).', shape: 'text' },
@@ -128,6 +128,7 @@ const BY_TYPE: Record<string, TestKeyDoc[]> = {
     { key: 'groupId', description: 'Kafka: the consumer group (default: one of its own, so it never takes messages from a real consumer).', shape: 'text' },
     { key: 'mechanism', description: 'Kafka SASL: plain (default), scram-sha-256 or scram-sha-512, with username and password.', values: ['plain', 'scram-sha-256', 'scram-sha-512'], shape: 'text' },
     { key: 'wait', description: 'Milliseconds to listen after sending (waitMs works too).', shape: 'number' },
+    { key: 'events', description: 'Stop listening as soon as this many messages arrived (wait is then the longest wait); fewer in time fails the step.', shape: 'number' },
     { key: 'headers', description: 'Handshake headers.', shape: 'map' },
     { key: 'protocols', description: 'WebSocket sub-protocols.', shape: 'list' },
     { key: 'auth', description: 'Socket.IO handshake auth payload.', shape: 'map' },
@@ -197,6 +198,30 @@ const BY_TYPE: Record<string, TestKeyDoc[]> = {
       shape: 'text',
     },
   ],
+  sql: [
+    { key: 'connection', description: 'The database: postgres://user:password@host:5432/db or mysql://… ("{{DATABASE_URL}}" keeps the password out of the file).', shape: 'text' },
+    { key: 'connectionEnv', description: 'Or the name of an OS environment variable that holds the connection URL.', shape: 'text' },
+    { key: 'query', description: 'One statement. The checks see { rows, rowCount }: $.rows[0].id, $.rowCount.', shape: 'text' },
+    { key: 'params', description: 'Values for the placeholders: a list for $1, $2 … (PostgreSQL) or ? (MySQL); a map for :name (MySQL).', shape: 'list' },
+    { key: 'write', description: 'true: the statement changes data (INSERT, UPDATE, DELETE, DDL). Without it only reading statements are sent, on a read-only session.', shape: 'boolean' },
+    { key: 'maxRows', description: 'The most rows kept in the result (default 1000; rowCount is the whole count).', shape: 'number' },
+  ],
+  tcp: [
+    { key: 'address', description: 'host:port, tcp://host:port or tls://host:port.', shape: 'text' },
+    { key: 'tls', description: 'true for a TLS connection (insecure: true skips the certificate check).', shape: 'boolean' },
+    { key: 'insecure', description: 'TLS: do not check the certificate (development only).', shape: 'boolean' },
+    { key: 'send', description: 'Text to send (\\r \\n \\t \\xNN are understood).', shape: 'text' },
+    { key: 'sendHex', description: 'Bytes to send as hex pairs (0d0a).', shape: 'text' },
+    { key: 'sendBase64', description: 'Bytes to send as base64.', shape: 'text' },
+    { key: 'read', description: 'When reading ends: { until: "\\n" }, { untilHex: "0d0a" } or { bytes: 4 }; without it, when the server closes. The checks see { text, hex, bytes }.', shape: 'map' },
+  ],
+  command: [
+    { key: 'command', description: 'The program to run on this computer (no shell). It must be allowed first: testpion trust command -- <program> <args>. The checks see { exitCode, stdout, stderr, json }.', shape: 'text' },
+    { key: 'args', description: 'Its arguments, one each.', shape: 'list' },
+    { key: 'cwd', description: 'The folder to run in, inside the workspace (default: the workspace folder).', shape: 'text' },
+    { key: 'env', description: 'Environment variables for the program: { NAME: "{{value}}" }.', shape: 'map' },
+    { key: 'stdin', description: 'Text given to the program on its standard input.', shape: 'text' },
+  ],
   assert: [{ key: 'subject', description: "What the assertions check: response (default: the previous step's response) or variables (path: $.name reads a variable).", values: ['response', 'variables'], shape: 'text' }],
   delay: [{ key: 'ms', description: 'A pause in the flow: the milliseconds to wait (0 to 600000, ten minutes; duration: 2s works too). Never longer than the timeout; a cancelled run stops it at once.', shape: 'number' }],
 };
@@ -218,6 +243,8 @@ const ALIASES: Record<string, string[]> = {
   flow: ['flow'],
   log: ['log'],
   set: ['values'],
+  sql: ['sql', 'statement'],
+  tcp: ['url', 'target'],
 };
 
 const FILE_KEYS: TestKeyDoc[] = [
@@ -463,7 +490,7 @@ export function lintTestFile(text: string, opts: { file?: string; suite?: boolea
     }
   const typeOf = (raw: Record<string, unknown>): string | undefined => {
     const t = raw.type ?? defaults.type;
-    if (typeof t === 'string') return t === 'rest' || t === 'wait' ? 'http' : t === 'prompt' ? 'llm' : ['ws', 'socketio', 'mqtt', 'kafka'].includes(t) ? 'websocket' : t;
+    if (typeof t === 'string') return t === 'rest' || t === 'wait' ? 'http' : t === 'prompt' ? 'llm' : ['ws', 'socketio', 'mqtt', 'kafka'].includes(t) ? 'websocket' : t === 'jdbc' ? 'sql' : t === 'exec' ? 'command' : t;
     return raw.request || raw.url ? 'http' : raw.query ? 'graphql' : raw.protos || raw.proto ? 'grpc' : raw.tool ? 'mcp' : raw.prompt ? 'llm' : undefined;
   };
   const types = new Set(COMMON.find((k) => k.key === 'type')!.values!);
@@ -477,7 +504,7 @@ export function lintTestFile(text: string, opts: { file?: string; suite?: boolea
     // an unknown type is one problem, not one per key: the keys are then checked against every type
     const type = typeKnown ? typeOf({ ...defaults, ...it.raw }) : undefined;
     if (!typeKnown) add('error', `Unknown test type "${String(it.raw.type)}": ${[...types].join(', ')}`, typePair);
-    else if (!type) add('warning', 'Which kind of test is this? Add type: http | graphql | grpc | websocket | mcp | llm | rag | agent | delay | condition | script | flow | log | set | assert (or a url, query, proto, tool or prompt)', it.node);
+    else if (!type) add('warning', 'Which kind of test is this? Add type: http | graphql | grpc | websocket | mcp | llm | rag | agent | delay | condition | script | flow | log | set | assert | sql | tcp | command (or a url, query, proto, tool or prompt)', it.node);
     const ok = known([...COMMON, ...(type ? (BY_TYPE[type] ?? []) : Object.values(BY_TYPE).flat())], [...ALIASES['*']!, ...(type ? (ALIASES[type] ?? []) : Object.values(ALIASES).flat())]);
     for (const p of pairs) {
       const k = keyOf(p);

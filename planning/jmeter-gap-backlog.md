@@ -259,14 +259,14 @@ One thing JMeter does not have and TestPion should keep: one model. A flow alrea
 
 ### Phase 5: more load targets
 
-- [ ] **JM-501 WebSocket, Socket.IO, SSE** (M). Connect, send, wait for a message, as steps under load; connection time and message latency.
-- [ ] **JM-502 MQTT and Kafka** (M). Publish and consume rates, end-to-end latency.
-- [ ] **JM-503 SQL request** (M). A query or statement as a step and as a load target (PostgreSQL, MySQL first), with writes allowed only by an explicit setting and never against production without the usual question.
-- [ ] **JM-504 TCP request** (M). Send bytes or text, read until a mark or a length; TLS optional.
-- [ ] **JM-505 Command step** (S). Run a local command as a step, off by default, allowed per workspace like other code execution.
+- [x] **JM-501 WebSocket, Socket.IO, SSE** (M). *Built: steps under load already; now connection time and first-message latency per step and in the load results, `events: N` to wait for messages. SSE is an HTTP step.* Connect, send, wait for a message, as steps under load; connection time and message latency.
+- [x] **JM-502 MQTT and Kafka** (M). *Built with JM-501: the same numbers; publish and consume in one step gives end-to-end latency. Not built: a separate consume rate per topic.* Publish and consume rates, end-to-end latency.
+- [x] **JM-503 SQL request** (M). *Built: `type: sql` (packages/core/src/samplers/sql.ts).* A query or statement as a step and as a load target (PostgreSQL, MySQL first), with writes allowed only by an explicit setting and never against production without the usual question.
+- [x] **JM-504 TCP request** (M). *Built: `type: tcp` (samplers/tcp.ts).* Send bytes or text, read until a mark or a length; TLS optional.
+- [x] **JM-505 Command step** (S). *Built: `type: command` (samplers/command.ts); allowed per program and arguments with `testpion trust command`, no prompt in the app yet.* Run a local command as a step, off by default, allowed per workspace like other code execution.
 - [ ] **JM-506 JMS** (L). Publish and subscribe for the brokers people name; only on demand, since each broker needs its own client.
 - [ ] **JM-507 Source address per user** (S). Bind users to a list of local addresses.
-- [ ] **JM-508 Sampler interface** (M). The contract a new protocol implements to be a step and a load target; the built-in ones move onto it.
+- [x] **JM-508 Sampler interface** (M). *Built: packages/core/src/runner/samplers.ts; sql, tcp and command are written on it. The older step types were NOT moved onto it (they are dispatched by name in execute.ts): a refactor with no user-visible gain, left for when one of them is next changed.* The contract a new protocol implements to be a step and a load target; the built-in ones move onto it.
 
 ### Phase 6: on demand
 

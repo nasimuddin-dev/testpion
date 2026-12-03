@@ -128,6 +128,21 @@ assertions:
 
 From the terminal, [`testpion mqtt`](../cli/reference.md#mqtt) subscribes, publishes and prints what arrives; AI agents use `realtime_exchange` with `mode: mqtt`.
 
+### How long to listen, and what is measured
+
+`wait` is how long the step listens after sending. With `events: 3` it stops as soon as three messages arrived (`wait` is then the longest it will wait), and it fails when fewer came in time:
+
+```yaml
+- name: The order is confirmed on the socket
+  type: websocket
+  url: "{{wsUrl}}"
+  send: ['{"type":"subscribe","order":"{{orderId}}"}']
+  events: 1
+  wait: 5000
+```
+
+Every WebSocket, Socket.IO, MQTT and Kafka step records how long connecting took and how long the first message took after the first send, with the messages sent and received. In a [load test](/performance/load-testing) of a flow these are reported apart from the step's whole time (**Realtime**: connecting and first message, p50 and p95), which is the end-to-end latency of a publish and its consume when one step does both. Server-sent events need nothing special: an HTTP step reads the stream.
+
 ### Check messages against an AsyncAPI document
 
 The `asyncapi` check is contract testing for realtime APIs: every received message must be one of the messages its channel declares in an AsyncAPI 2 or 3 document. The channel is the message's topic (MQTT, Kafka) or event (Socket.IO), matched against the channels' addresses with their `{parameters}`. For plain WebSocket, name the channel in the check.
