@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Load testing
+
+- **Load tests send about three times as many requests per second from the same machine.** A request whose bytes are the same on every send is prepared once and handed straight to the connection pool; its answer is counted without being decoded. Measured on a laptop: 7,500 → 22,500 requests per second at 100 virtual users, on one thread. `npm run bench:load` measures your machine.
+
 ## 0.58.1 — 2026-11-29
 
 - **New MCP server on a collection folder stays in that folder when you pick another transport.** Choosing Streamable HTTP, SSE or Mock on the new server dropped its place, so it showed under MCP servers only.

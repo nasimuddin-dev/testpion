@@ -26,4 +26,24 @@ Reference run (8-core laptop, Node 26):
 
 These figures are measurements from one machine, not guarantees; run the benchmark on your own hardware.
 
+## The load generator
+
+How much load one machine can produce is set by what the generator itself spends per request. `npm run bench:load` measures it against a local server that runs in other processes (half the cores), next to a bare `node:http` keep-alive loop with the same number of connections:
+
+```bash
+npm run build -w @testpion/shared -w @testpion/core
+npm run bench:load                                  # 1, 100 and 1,000 users, 5 s each
+npm run bench:load -- --users 1,50,500 --seconds 10 --json out.json
+```
+
+Reference run (4 cores / 8 threads laptop, Node 26, one generator thread):
+
+| Users | Requests per second | Bare node:http | p50 / p95 | Generator CPU per request |
+|---:|---:|---:|---|---:|
+| 1 | 11,250 | 9,400 | 0.08 / 0.15 ms | 62 µs |
+| 100 | 22,500 | 14,000 | 3.9 / 6.8 ms | 48 µs |
+| 1,000 | 16,600 | 12,800 | 56 / 70 ms | 62 µs |
+
+Before 0.59 the same run gave 4,100, 7,500 and 5,400 requests per second (164 to 259 µs per request): a request whose bytes are the same on every send is now prepared once and handed straight to the connection pool, and its answer is counted without being decoded. A request that signs each send (Digest, NTLM, OAuth 1, AWS, Hawk, EdgeGrid), uploads files, retries or has redirect options goes the full way as before.
+
 :::

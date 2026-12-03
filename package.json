@@ -23,6 +23,7 @@
     "dev": "npm run dev -w @testpion/desktop",
     "dev:web": "npm run dev:web -w @testpion/desktop",
     "bench": "node scripts/bench.mjs",
+    "bench:load": "node scripts/bench-load.mjs",
     "pack:cli": "node scripts/pack-cli.mjs --tarball",
     "package-manifests": "node scripts/package-manifests.mjs",
     "docs:dev": "npm run dev -w docs",

@@ -1,7 +1,9 @@
 import { isIP } from 'node:net';
 import type { HttpRequestSpec, LatencyStats, ModelRef, PriceEntry } from '../model/types.js';
 import { ApsError, normalizeError } from '../errors.js';
+import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { buildUrl, executeHttp, timingSummary } from '../protocols/http/client.js';
+import { fastHttpSender, type FastSender } from '../protocols/http/fast-send.js';
 import { LatencyRecorder, round } from '../util/stats.js';
 import { sleep } from '../util/concurrency.js';
 import { estimateCost, type ProviderRegistry } from '../ai/index.js';
@@ -233,6 +235,51 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
     }
   };
   let bytes = 0;
+  // Requests whose bytes are the same on every send go the generator's fast way (protocols/http/fast-send.ts); the others,
+  // and one that turns out to redirect, go through executeHttp. Their connections are counted as the pool opens them.
+  const fastOf = (r: HttpRequestSpec) => fastHttpSender(r, { poolConnections: cfg.virtualUsers, redactor: deps.redactor }).catch(() => undefined);
+  const fast: Array<FastSender | undefined> = cfg.target.kind === 'http' ? [await fastOf(cfg.target.request)] : cfg.target.kind === 'sequence' ? await Promise.all(cfg.target.requests.map((r) => fastOf(r.request))) : [];
+  const fastOrigins = new Set(fast.flatMap((f) => (f ? [f.origin] : [])));
+  let fastRequests = 0;
+  let fastNew = 0;
+  const connecting = new WeakMap<object, number>();
+  const originOf = (m: unknown) => {
+    const p = (m as { connectParams?: { protocol?: string; host?: string } }).connectParams;
+    return p?.protocol && p.host ? { key: p as object, origin: `${p.protocol}//${p.host}` } : undefined;
+  };
+  const onBeforeConnect = (m: unknown) => {
+    const o = originOf(m);
+    if (o && fastOrigins.has(o.origin)) connecting.set(o.key, performance.now());
+  };
+  const onConnected = (m: unknown) => {
+    const o = originOf(m);
+    if (!o || !fastOrigins.has(o.origin)) return;
+    fastNew++;
+    const t = connecting.get(o.key);
+    if (t !== undefined) setupSum += performance.now() - t;
+  };
+  if (fastOrigins.size) {
+    subscribe('undici:client:beforeConnect', onBeforeConnect);
+    subscribe('undici:client:connected', onConnected);
+    signal.addEventListener('abort', () => fast.forEach((f) => f?.abort(signal.reason)), { once: true });
+  }
+  /** One HTTP request of the test, the fast way when it can: its status and size (latency is the caller's). */
+  const sendHttp = async (i: number, request: HttpRequestSpec, jar?: CookieJar): Promise<{ status: number; size: number }> => {
+    const f = fast[i];
+    if (f) {
+      const r = await f.send(jar);
+      if (!r.redirect) {
+        fastRequests++;
+        ttfbRec.record(r.ttfbMs);
+        return r;
+      }
+      // it redirects: this request is sent the full way from now on (which follows the redirect, cookies included)
+      fast[i] = undefined;
+    }
+    const { response } = await executeHttp(request, { signal, discardBody: true, redactor: deps.redactor, cookieJar: jar, poolConnections: cfg.virtualUsers });
+    recordHttp(response);
+    return response;
+  };
   let tokensIn = 0;
   let tokensOut = 0;
   let cost = 0;
@@ -269,9 +316,8 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
     const t0 = performance.now();
     const row = per[i]!;
     try {
-      const { response } = await executeHttp(request, { signal, discardBody: true, redactor: deps.redactor, cookieJar, poolConnections: cfg.virtualUsers });
+      const response = await sendHttp(i, request, cookieJar);
       const ms = performance.now() - t0;
-      recordHttp(response);
       bytes += response.size;
       status[response.status] = (status[response.status] ?? 0) + 1;
       latency.record(ms);
@@ -362,9 +408,8 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
           if (r.codeName === 'UNAVAILABLE' || r.codeName === 'DEADLINE_EXCEEDED') connFail++;
         }
       } else if (cfg.target.kind === 'http') {
-        const { response } = await executeHttp(cfg.target.request, { signal, discardBody: true, redactor: deps.redactor, poolConnections: cfg.virtualUsers });
+        const response = await sendHttp(0, cfg.target.request);
         const ms = performance.now() - t0;
-        recordHttp(response);
         bytes += response.size;
         status[response.status] = (status[response.status] ?? 0) + 1;
         latency.record(ms);
@@ -445,7 +490,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
       series: series.slice(-600),
       ...(cfg.target.kind === 'sequence' || flow ? { iterations, perRequest: per.map((p) => ({ name: p.name, requests: p.requests, errors: p.errors, latency: p.latency.stats() })) } : {}),
       ...(flow ? { iteration: { count: iterations, failed: iterFailed, latency: iterLatency.stats() } } : {}),
-      ...(newConns + reusedConns ? { http: { ttfb: ttfbRec.stats(), newConnections: newConns, reused: reusedConns, setupMs: newConns ? round(setupSum / newConns, 1) : undefined } } : {}),
+      ...(newConns + reusedConns + fastRequests ? { http: { ttfb: ttfbRec.stats(), newConnections: newConns + fastNew, reused: reusedConns + Math.max(0, fastRequests - fastNew), setupMs: newConns + fastNew ? round(setupSum / (newConns + fastNew), 1) : undefined } } : {}),
     };
     if (cfg.target.kind === 'llm')
       snap.ai = {
@@ -474,6 +519,10 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps): Prom
     await Promise.all(Array.from({ length: cfg.virtualUsers }, (_, i) => vu(i)));
   } finally {
     clearInterval(ticker);
+    if (fastOrigins.size) {
+      unsubscribe('undici:client:beforeConnect', onBeforeConnect);
+      unsubscribe('undici:client:connected', onConnected);
+    }
     deps.signal?.removeEventListener('abort', onAbort);
     grpcCaller?.close();
   }

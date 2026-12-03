@@ -95,7 +95,7 @@ subscribe('undici:client:connected', (message) => {
 });
 
 /** Reuse connection pools per TLS / proxy / HTTP version configuration (the app-wide proxy settings apply; see net/proxy.ts). */
-function dispatcherFor(spec: HttpRequestSpec, pool?: Record<string, unknown>, connections?: number): Dispatcher | undefined {
+export function dispatcherFor(spec: HttpRequestSpec, pool?: Record<string, unknown>, connections?: number): Dispatcher | undefined {
   const s = spec.settings ?? {};
   const wide = widePoolSize(connections);
   if (wide && !pool) pool = { connections: wide, pipelining: 1, keepAliveTimeout: 10_000, shared: wide };
