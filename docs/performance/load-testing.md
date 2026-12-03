@@ -75,6 +75,17 @@ A load test that sends the same request again and again measures a cache. Give i
 
 The rows cost nothing while the test runs: a request or a collection is resolved **before** the test, once per row, so the generator sends prepared requests at full speed (JMeter reads and substitutes while it sends). For that reason a request or a collection takes the first 10,000 rows of a dataset; a flow takes 100,000. With several generator threads the rows are shared out, so *each once* still means once in the whole test. A row that names another host passes the same safeguards as the target.
 
+## Before and after the test (set-up and tear-down)
+
+A load test can have a flow that runs **once before** the load and one that runs **once after** it: create the data the test needs, log in once for everybody, and remove what was created.
+
+- **Load ▸ Before the test / After the test**: choose a flow of the workspace (a file under Tests). From a terminal: `testpion load ... --setup seed.yaml --teardown clean.yaml`.
+- What the set-up leaves in the variables (what its steps `extract`, such as a token or the id of what it created) reaches the test: a request or a collection is resolved with it, every run of a flow starts from it, and the tear-down has it too.
+- The test starts only when the set-up **passes**: a set-up that fails says which step and why, and no request of the test is sent.
+- The tear-down runs whatever happened to the test (finished, stopped, a lost rule); its own result is shown with the results and never changes them.
+
+It works for every kind of target. (For a login *per user*, use a flow as the scenario with a step marked `load: { once: true }`.)
+
 ## Coming from JMeter
 
 Import a JMeter test plan (`.jmx`) like any other file: drop it on the window, **Import** ▸ choose, or `testpion import plan.jmx -w <workspace>`. The plan becomes things you already know here, and the import report says what had no place:
@@ -82,6 +93,7 @@ Import a JMeter test plan (`.jmx`) like any other file: drop it on the window, *
 | In the plan | Here |
 |---|---|
 | Test plan | a collection (its comment as the description) |
+| setUp / tearDown Thread Group | a folder and a load test like any thread group; to run it once around another test, make it a flow and choose it as that test's [Before / After the test](#before-and-after-the-test-set-up-and-tear-down) |
 | Thread group | a folder, and a **saved load test** of that folder (users, ramp-up, duration or loops, what to do on an error) |
 | Controller | a folder; the logic of an If, Loop, While or other logic controller is not carried (the report names it): use a [flow](#a-flow-as-the-scenario) for branches and loops. In a flow, Once Only is `load: { once: true }`, Throughput (per cent) `share`, Random `oneOf`, Interleave `inTurn`, Critical Section `lock`, Transaction `transaction` ([what a step does under load](#what-a-step-does-under-load)) |
 | HTTP Request | a request: method, URL (HTTP Request Defaults applied), parameters or body (raw, form, multipart), timeout |

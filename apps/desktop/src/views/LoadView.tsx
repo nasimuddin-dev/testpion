@@ -142,8 +142,22 @@ const drafts = persisted('load', {
   feedPer: 'iteration',
   feedOrder: 'sequential',
   feedEnd: 'recycle',
+  /** Flows (files of tests/) that run once before and once after the load. */
+  setup: '',
+  teardown: '',
   allowRemote: false,
 });
+
+/** A set-up or tear-down flow's outcome (load.start answers the first, the load.teardown event the second). */
+interface HookResult {
+  file: string;
+  passed: boolean;
+  durationMs: number;
+  steps: number;
+  failedStep?: string;
+  error?: string;
+}
+const hookText = (r: HookResult) => `${r.file}: ${r.passed ? 'passed' : 'failed'} (${plural(r.steps, 'step')}, ${formatMs(r.durationMs)})${r.passed ? '' : `${r.failedStep ? ` at "${r.failedStep}"` : ''}${r.error ? `: ${r.error}` : ''}`}`;
 
 const SHAPES: Array<{ id: string; label: string; hint: string }> = [
   { id: 'classic', label: 'Ramp up, hold, ramp down', hint: 'The ramps you give below.' },
@@ -173,13 +187,14 @@ export function LoadView() {
   // flow files (tests/, not suites) for the Test file target
   const [testFiles, setTestFiles] = useState<string[]>([]);
   useEffect(() => {
-    if (d.kind !== 'flow') return;
     type TreeNode = { kind: string; path: string; children?: TreeNode[] };
     const flat = (nodes: TreeNode[]): string[] => nodes.flatMap((n) => (n.kind === 'dir' ? flat(n.children ?? []) : /\.(ya?ml|json)$/i.test(n.path) && !/\.suite\.(ya?ml|json)$/i.test(n.path) ? [n.path] : []));
     void call<TreeNode[]>('tests.tree').then((t) => setTestFiles(flat(t)), () => setTestFiles([]));
   }, [d.kind]);
   const [preparing, setPreparing] = useState(false);
-  const [prep, setPrep] = useState<{ requests?: string[]; unresolved: string[]; warmUp?: { passed: number; failed: number }; feed?: { rows: number; truncated: boolean; text: string } }>();
+  const [prep, setPrep] = useState<{ requests?: string[]; unresolved: string[]; warmUp?: { passed: number; failed: number }; feed?: { rows: number; truncated: boolean; text: string }; setup?: HookResult }>();
+  const [tornDown, setTornDown] = useState<HookResult>();
+  const lastId = useRef<string | undefined>(undefined);
   const datasets = useDatasets();
   /** Targets that take a data feed (a row's fields as variables). */
   const feedable = d.kind === 'http' || d.kind === 'collection' || d.kind === 'flow';
@@ -292,6 +307,8 @@ export function LoadView() {
           void call<Array<{ expr: string; actual?: number; passed: boolean; percent?: boolean }>>('load.thresholds', { rules: rulesRef.current, snapshot: p.snapshot }).then(setChecked, (e) => toastError(e));
       }
     });
+    // (the tear-down ends after the last snapshot, when the run's id is already let go)
+    const t = on<{ id: string; result: HookResult }>('load.teardown', (p) => p.id === lastId.current && setTornDown(p.result));
     const b = on<{ id: string; error: NormalizedError }>('load.error', (p) => {
       if (p.id !== idRef.current) return;
       setError(p.error);
@@ -301,6 +318,7 @@ export function LoadView() {
     return () => {
       a();
       b();
+      t();
     };
   }, []);
   const start = async () => {
@@ -317,11 +335,12 @@ export function LoadView() {
     }
     if (d.allowRemote && !(await confirmAction({ title: 'Load test a remote host', message: 'You are about to generate load against a host that is not on this computer.', detail: 'Only continue if you own this system or are explicitly authorised to load test it.', confirmLabel: 'Start load test', tone: 'warning' }))) return;
     setPrep(undefined);
+    setTornDown(undefined);
     const collectionId = d.collectionId || collections[0]?.id;
     if (d.kind === 'collection' && !collectionId) return setError({ kind: 'ValidationError', message: 'There is no collection to load-test' } as NormalizedError);
     const testFile = d.testFile || testFiles[0];
     if (d.kind === 'flow' && !testFile) return setError({ kind: 'ValidationError', message: 'There is no test file to load-test: add a flow under Tests first' } as NormalizedError);
-    setPreparing(d.kind === 'collection');
+    setPreparing(d.kind === 'collection' || !!d.setup);
     try {
       const target =
         d.kind === 'grpc'
@@ -333,7 +352,7 @@ export function LoadView() {
             : d.kind === 'flow'
               ? { kind: 'flow', file: testFile }
               : { kind: 'sequence', requests: [] };
-      const r = await call<{ id: string; requests?: string[]; unresolved?: string[]; warmUp?: { passed: number; failed: number }; feed?: { rows: number; truncated: boolean; text: string } }>('load.start', {
+      const r = await call<{ id: string; requests?: string[]; unresolved?: string[]; warmUp?: { passed: number; failed: number }; feed?: { rows: number; truncated: boolean; text: string }; setup?: HookResult }>('load.start', {
         environment: env,
         // for the history: which saved load test, and its pass/fail rules
         savedId: current ? savedId : undefined,
@@ -350,11 +369,14 @@ export function LoadView() {
           allowRemoteHosts: d.allowRemote,
         },
         plan,
+        setup: d.setup || undefined,
+        teardown: d.teardown || undefined,
         feed: feedable && d.feed ? { dataset: d.feed, per: d.feedPer, order: d.feedOrder, atEnd: d.feedPer === 'user' ? 'recycle' : d.feedEnd } : undefined,
       });
+      lastId.current = r.id;
       setId(r.id);
       setRanIn({ name: env });
-      if (r.requests || r.feed || r.unresolved?.length) setPrep({ requests: r.requests, unresolved: r.unresolved ?? [], warmUp: r.warmUp, feed: r.feed });
+      if (r.requests || r.feed || r.setup || r.unresolved?.length) setPrep({ requests: r.requests, unresolved: r.unresolved ?? [], warmUp: r.warmUp, feed: r.feed, setup: r.setup });
       useApp.getState().setActivity(r.id, `Load test: ${d.vus} VUs`);
     } catch (e) {
       setError(asError(e));
@@ -713,6 +735,26 @@ export function LoadView() {
             </div>
           </Field>
         )}
+        <div className="grid grid-cols-2 gap-2">
+          {(
+            [
+              ['setup', 'Before the test', 'A flow that runs once before the load: what it leaves in the variables (a token, an id) reaches the test. The test starts only when it passes.'],
+              ['teardown', 'After the test', 'A flow that runs once after the load, whatever happened to it, with the variables of the one before.'],
+            ] as const
+          ).map(([key, label, hint]) => (
+            <Field key={key} label={label} hint={hint}>
+              <Select aria-label={label} value={d[key]} disabled={!testFiles.length && !d[key]} title={testFiles.length ? undefined : 'No flows in this workspace yet: add a test file under Tests'} onChange={(e) => set({ [key]: e.target.value })}>
+                <option value="">Nothing</option>
+                {d[key] && !testFiles.includes(d[key]) && <option value={d[key]}>{d[key]} (not found)</option>}
+                {testFiles.map((f) => (
+                  <option key={f} value={f}>
+                    {f}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          ))}
+        </div>
         <Field label="Environment">
           <EnvSelect value={env} onChange={(name) => setEnvironment(name ?? '')} />
         </Field>
@@ -733,7 +775,7 @@ export function LoadView() {
           </Button>
         ) : (
           <Button variant="primary" icon={<Play size={13} />} loading={preparing} onClick={start}>
-            {preparing ? (d.warmUp ? 'Warming up…' : 'Preparing…') : 'Start load test'}
+            {preparing ? (d.setup ? 'Setting up…' : d.warmUp ? 'Warming up…' : 'Preparing…') : 'Start load test'}
           </Button>
         )}
       </div>
@@ -806,11 +848,13 @@ export function LoadView() {
             )}
             <LoadTimeline series={s.series} />
             <StatusCodes codes={s.statusCodes} />
-            {prep && (prep.unresolved.length > 0 || prep.warmUp || prep.feed) && (
+            {((prep && (prep.unresolved.length > 0 || prep.warmUp || prep.feed || prep.setup)) || tornDown) && (
               <div className="text-xs text-muted">
-                {prep.feed && <span data-testid="load-feed">{`Data: ${prep.feed.text}${prep.feed.truncated ? ' (the dataset has more rows: the first are used)' : ''}. `}</span>}
-                {prep.warmUp && `Warm-up: ${prep.warmUp.passed} passed${prep.warmUp.failed ? `, ${prep.warmUp.failed} failed` : ''}. `}
-                {prep.unresolved.length > 0 && <span className="text-warn">Unresolved variables: {prep.unresolved.join(', ')}.</span>}
+                {prep?.setup && <span data-testid="load-setup">{`Set-up ${hookText(prep.setup)}. `}</span>}
+                {tornDown && <span data-testid="load-teardown" className={tornDown.passed ? undefined : 'text-bad'}>{`Tear-down ${hookText(tornDown)}. `}</span>}
+                {prep?.feed && <span data-testid="load-feed">{`Data: ${prep.feed.text}${prep.feed.truncated ? ' (the dataset has more rows: the first are used)' : ''}. `}</span>}
+                {prep?.warmUp && `Warm-up: ${prep.warmUp.passed} passed${prep.warmUp.failed ? `, ${prep.warmUp.failed} failed` : ''}. `}
+                {!!prep?.unresolved.length && <span className="text-warn">Unresolved variables: {prep.unresolved.join(', ')}.</span>}
               </div>
             )}
             {s.perRequest && (

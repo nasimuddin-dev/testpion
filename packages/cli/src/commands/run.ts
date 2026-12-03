@@ -7,8 +7,13 @@ import {
   lintTestFile,
   webhookFlows,
   WorkspaceManager,
+  applyLoadHookVars,
   collectionLoadTarget,
   describeFeed,
+  runLoadSetup,
+  runLoadTeardown,
+  type LoadHookResult,
+  type LoadHookVars,
   FEED_MAX_FLOW_ROWS,
   FEED_MAX_ROWS,
   feedVariants,
@@ -166,6 +171,8 @@ export function registerRunCommands(program: Command): void {
     .option('--feed-per <what>', 'a row for each: iteration (default) or user (a user keeps its row for the whole test)')
     .option('--feed-order <order>', 'sequential (default) or random')
     .option('--feed-end <what>', 'after the last row: recycle (default: start again) or stop (each row is used once, then the test ends)')
+    .option('--setup <file>', 'a flow (a test file) that runs once before the load: what it leaves in the variables (a token, an id) reaches the test; the test does not start unless it passes')
+    .option('--teardown <file>', 'a flow that runs once after the load, whatever happened to it, with the set-up variables')
     .option('--max-users <n>', 'with --arrivals: the most iterations in flight at once (default 10 x the peak rate); the rest are counted as dropped')
     .option('--pacing <ms>', 'each iteration of a user takes at least this long (a steady rhythm whatever the latency)')
     .option('--iterations <n>', 'stop each user after this many iterations')
@@ -217,6 +224,15 @@ export function registerRunCommands(program: Command): void {
       const shape = planned({ target: { kind: 'http', request: { method: 'GET', url: 'http://localhost' } }, virtualUsers: Number(o.vus), durationSec: Number(o.duration) });
       // the data feed is read before anything runs too
       const feed = o.feed ? await readCliFeed(o, !!o.testFile) : undefined;
+      // the set-up flow runs once before everything else; its variables go to every context the test uses
+      const setUp = o.setup ? await runCliHook('setup', String(o.setup), o) : undefined;
+      const hookVars = setUp?.vars;
+      const tearDown = async () => {
+        if (o.teardown) await runCliHook('teardown', String(o.teardown), o, hookVars);
+      };
+      // (the tear-down runs once: after the load and before the results, or here when the test never got that far)
+      let tornDown = false;
+      try {
       const headers = ((o.header as string[]) ?? []).map((h) => {
         const i = h.indexOf(':');
         return { key: h.slice(0, i).trim(), value: h.slice(i + 1).trim() };
@@ -236,6 +252,7 @@ export function registerRunCommands(program: Command): void {
       } else if (o.collection) {
         ({ target, isProduction } = await withWorkspace(o.workspace, async (store) => {
           const ctx = cliContext(store, o.environment);
+          applyLoadHookVars(hookVars, ctx.vars);
           try {
             const col = requireCollection(store, String(o.collection), { loadable: true });
             const t = await collectionLoadTarget({ collection: col, selection: resolveSelection(col, o.folder), services: ctx.services, warmUp: !!o.warmUp, rows: feed?.rows });
@@ -253,6 +270,7 @@ export function registerRunCommands(program: Command): void {
         const unresolved = target;
         ({ target, isProduction } = await withWorkspace(o.workspace, async (store, ephemeral) => {
           const ctx = cliContext(store, o.environment);
+          applyLoadHookVars(hookVars, ctx.vars);
           try {
             // with a feed the request is resolved once per row, and the first row's stands for it
             const missing = new Set<string>();
@@ -267,7 +285,7 @@ export function registerRunCommands(program: Command): void {
         }));
       }
       // a flow: the engine services stay open while the load runs (each virtual user's runs start from their variables)
-      const flowRun = o.testFile ? await openFlowLoad(String(o.testFile), o.workspace, o.environment) : undefined;
+      const flowRun = o.testFile ? await openFlowLoad(String(o.testFile), o.workspace, o.environment, hookVars) : undefined;
       if (flowRun) {
         target = flowRun.target;
         isProduction = flowRun.isProduction;
@@ -298,6 +316,8 @@ export function registerRunCommands(program: Command): void {
         },
         { workers: o.workers === 'auto' ? 'auto' : Number(o.workers) || 1 },
       ).finally(() => flowRun?.dispose());
+      await tearDown();
+      tornDown = true;
       printLoad(snap);
       const checked = rules.length ? evaluateThresholds(rules, snap) : undefined;
       if (checked) {
@@ -341,6 +361,9 @@ export function registerRunCommands(program: Command): void {
       }
       // with thresholds, they decide; without, more than 5% errors fails
       process.exitCode = (checked ? checked.some((t) => !t.passed) : snap.errorRate > 0.05) ? EXIT.TEST_FAILURE : EXIT.SUCCESS;
+      } finally {
+        if (!tornDown) await tearDown();
+      }
     });
   addOutputOptions(
     program
@@ -408,6 +431,9 @@ interface SavedLoadTest {
   feedPer?: string;
   feedOrder?: string;
   feedEnd?: string;
+  /** Flows (files of tests/) that run once before and once after the load. */
+  setup?: string;
+  teardown?: string;
 }
 
 /**
@@ -461,10 +487,36 @@ async function applySavedLoadTest(o: Record<string, unknown>, cmd: Command, url:
   setIfUnset('iterations', d.iterations);
   setIfUnset('onError', d.onError);
   if (!fromCli('abortOnFail') && d.abortOnFail) o.abortOnFail = true;
-  for (const k of ['feed', 'feedQuery', 'feedPer', 'feedOrder', 'feedEnd'] as const) setIfUnset(k, d[k]);
+  for (const k of ['feed', 'feedQuery', 'feedPer', 'feedOrder', 'feedEnd', 'setup', 'teardown'] as const) setIfUnset(k, d[k]);
   if (!fromCli('threshold') && d.thresholds?.trim()) o.threshold = d.thresholds.split(/[,\n]/).map((r) => r.trim()).filter(Boolean);
   console.log(dim(`Saved load test "${item.name}"`));
   return url;
+}
+
+/** `--setup` / `--teardown`: run the flow once in a context of its own (the set-up's variables are answered, and given to the tear-down). */
+async function runCliHook(what: 'setup' | 'teardown', file: string, o: Record<string, unknown>, vars?: LoadHookVars): Promise<{ vars: LoadHookVars } | undefined> {
+  const { store, ephemeral } = openWorkspace(o.workspace as string | undefined, existsSync(resolve(file)) ? dirname(resolve(file)) : undefined, new WorkspaceManager());
+  try {
+    const rel = testFileRef(store, file);
+    const ctx = cliContext(store, o.environment as string | undefined);
+    try {
+      applyLoadHookVars(vars, ctx.vars);
+      const said = (label: string, r: LoadHookResult) => console.log(`${label} tests/${rel}: ${r.passed ? green('passed') : red('failed')} ${dim(`(${r.steps} step${r.steps === 1 ? '' : 's'}, ${Math.round(r.durationMs)} ms)`)}${r.passed ? '' : `${r.failedStep ? ` at "${r.failedStep}"` : ''}${r.error ? `: ${r.error}` : ''}`}`);
+      if (what === 'teardown') return void said('Tear-down', await runLoadTeardown({ file: rel, testsDir: store.path('tests'), services: ctx.services }));
+      try {
+        const r = await runLoadSetup({ file: rel, testsDir: store.path('tests'), services: ctx.services });
+        said('Set-up', r.result);
+        return { vars: r.vars };
+      } catch (e) {
+        throw new CliError((e as Error).message, EXIT.CONFIG_ERROR);
+      }
+    } finally {
+      await ctx.dispose();
+    }
+  } finally {
+    store.close();
+    if (ephemeral) removeScratchDir(ephemeral);
+  }
 }
 
 /** `--feed`: the rows of a file, or of a dataset of the workspace by its name, and the checked choices. */
@@ -485,13 +537,14 @@ async function readCliFeed(o: Record<string, unknown>, flow: boolean) {
 }
 
 /** A flow as a load target: the file inside tests/, and the engine context its runs use (closed after the test). */
-async function openFlowLoad(file: string, workspace: string | undefined, environment: string | undefined) {
+async function openFlowLoad(file: string, workspace: string | undefined, environment: string | undefined, hookVars?: LoadHookVars) {
   const { store, ephemeral } = openWorkspace(workspace, existsSync(resolve(file)) ? dirname(resolve(file)) : undefined, new WorkspaceManager());
   try {
     const rel = testFileRef(store, file);
     const abs = store.safePath(rel, store.path('tests'));
     if (!existsSync(abs)) throw new CliError(`No such test file in tests/: ${file}`, EXIT.CONFIG_ERROR);
     const ctx = cliContext(store, environment);
+    applyLoadHookVars(hookVars, ctx.vars);
     console.log(dim(`Each virtual user runs tests/${rel} again and again`));
     return {
       target: { kind: 'flow', file: rel } as LoadTarget,

@@ -1,13 +1,37 @@
 /** Starting a load test (startLoad): resolves the target, checks the safeguards and runs it in the background. The Backend method is a one-line delegate. */
-import { ApsError, reflectServer, parseGrpcTarget, normalizeError, runLoad, buildUrl, evaluateThresholds, recordLoadRun, loadRunRecord, type LoadRunRecord, collectionLoadTarget, shortId, applyLoadPlan, workspaceLoadFeed, feedVariants, type WorkspaceFeedInput, type LoadPlanInput, type LoadTestConfig } from '@testpion/core';
+import { ApsError, reflectServer, parseGrpcTarget, normalizeError, runLoad, buildUrl, evaluateThresholds, recordLoadRun, loadRunRecord, type LoadRunRecord, collectionLoadTarget, shortId, applyLoadPlan, workspaceLoadFeed, feedVariants, runLoadSetup, runLoadTeardown, type LoadHookResult, type WorkspaceFeedInput, type LoadPlanInput, type LoadTestConfig } from '@testpion/core';
 import type { Backend } from './backend.js';
 import { linkedController } from './request-context.js';
 
-export async function startLoad(be: Backend, p: { config: LoadTestConfig; environment?: string; collection?: { collectionId: string; selection?: string[]; warmUp?: boolean }; name?: string; savedId?: string; thresholds?: string[]; plan?: LoadPlanInput; feed?: WorkspaceFeedInput }) {
+export async function startLoad(be: Backend, p: { config: LoadTestConfig; environment?: string; collection?: { collectionId: string; selection?: string[]; warmUp?: boolean }; name?: string; savedId?: string; thresholds?: string[]; plan?: LoadPlanInput; feed?: WorkspaceFeedInput; setup?: string; teardown?: string }) {
   const id = shortId('load-');
   const ctrl = linkedController();
   be.controllers.set(id, ctrl);
   const ctx = be.context({ environment: p.environment, collectionId: p.collection?.collectionId });
+  const testsDir = be.ws.path('tests');
+  // the tear-down flow runs once after the test, whatever happened to it (also when it never started after its set-up)
+  let setUp: LoadHookResult | undefined;
+  const tearDown = async () => {
+    if (!p.teardown || (p.setup && !setUp)) return;
+    const result = await runLoadTeardown({ file: p.teardown, testsDir, services: ctx.services });
+    be.host.emit('load.teardown', { id, result });
+  };
+  /** The test does not start: what was set up is torn down, and everything of the run is let go. */
+  const abandon = async () => {
+    be.controllers.delete(id);
+    await tearDown();
+    void ctx.dispose();
+  };
+  // the set-up flow runs once before anything else: what it leaves in the variables reaches the target and the users
+  if (p.setup) {
+    try {
+      setUp = (await runLoadSetup({ file: p.setup, testsDir, services: ctx.services, signal: ctrl.signal })).result;
+    } catch (e) {
+      be.controllers.delete(id);
+      void ctx.dispose();
+      throw e;
+    }
+  }
   // a collection: its requests in order (after an optional warm-up run with scripts), variables resolved once
   let target = p.config.target;
   let info: { requests?: string[]; unresolved: string[]; warmUp?: { passed: number; failed: number } } | undefined;
@@ -17,8 +41,7 @@ export async function startLoad(be: Backend, p: { config: LoadTestConfig; enviro
     try {
       feed = await workspaceLoadFeed(be.ws, p.feed, p.collection ? 'sequence' : target.kind);
     } catch (e) {
-      be.controllers.delete(id);
-      void ctx.dispose();
+      await abandon();
       throw e;
     }
   }
@@ -29,8 +52,7 @@ export async function startLoad(be: Backend, p: { config: LoadTestConfig; enviro
       if (!r.protoFiles?.length && !r.descriptorSet) r.descriptorSet = (await reflectServer(parseGrpcTarget(r.target, r.tls), { metadata: r.metadata })).descriptorSet;
       target = { kind: 'grpc', request: r };
     } catch (e) {
-      be.controllers.delete(id);
-      void ctx.dispose();
+      await abandon();
       throw e;
     }
   }
@@ -42,8 +64,7 @@ export async function startLoad(be: Backend, p: { config: LoadTestConfig; enviro
       target = t.target;
       info = { requests: t.target.requests.map((r) => r.name), unresolved: t.unresolved, warmUp: t.warmUp && { passed: t.warmUp.passed, failed: t.warmUp.failed + t.warmUp.errors } };
     } catch (e) {
-      be.controllers.delete(id);
-      void ctx.dispose();
+      await abandon();
       throw e;
     }
   }
@@ -66,19 +87,17 @@ export async function startLoad(be: Backend, p: { config: LoadTestConfig; enviro
   try {
     cfg = applyLoadPlan(cfg, p.plan);
   } catch (e) {
-    be.controllers.delete(id);
-    void ctx.dispose();
+    await abandon();
     throw e;
   }
   // every check (each host's safeguards, the target ready) before Start answers: a refused test is an error here
   const { prepareLoadTest } = await import('@testpion/core');
-  const loadDeps = { providers: ctx.services.providers, services: ctx.services, testsDir: be.ws.path('tests') };
+  const loadDeps = { providers: ctx.services.providers, services: ctx.services, testsDir };
   let prepared;
   try {
     prepared = await prepareLoadTest(cfg, loadDeps);
   } catch (e) {
-    be.controllers.delete(id);
-    void ctx.dispose();
+    await abandon();
     throw e;
   }
   // what was tested, for the history (URLs with secrets masked)
@@ -108,10 +127,11 @@ export async function startLoad(be: Backend, p: { config: LoadTestConfig; enviro
       be.host.emit('load.recorded', { id });
     })
     .catch((e) => be.host.emit('load.error', { id, error: normalizeError(e) }))
-    .finally(() => {
+    .finally(async () => {
       be.controllers.delete(id);
+      await tearDown();
       void ctx.dispose();
     });
   be.logger.info('Load test started', { id, vus: cfg.virtualUsers, duration: cfg.durationSec });
-  return { id, ...info, ...(feed ? { feed: { rows: feed.rows.length, truncated: feed.truncated, text: feed.text } } : {}) };
+  return { id, ...info, ...(setUp ? { setup: setUp } : {}), ...(feed ? { feed: { rows: feed.rows.length, truncated: feed.truncated, text: feed.text } } : {}) };
 }
