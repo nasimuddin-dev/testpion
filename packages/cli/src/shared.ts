@@ -258,7 +258,7 @@ export function printLoad(s: LoadSnapshot): void {
   }
   if (s.iteration) console.log(`  flow runs     ${s.iteration.count} (${s.iteration.failed} failed) · p50 ${s.iteration.latency.p50}ms · p95 ${s.iteration.latency.p95}ms per run`);
   if (s.perRequest?.length) {
-    console.log(bold(s.iteration ? `\nPer step (${s.iteration.count} runs of the flow)` : `\nPer request (${s.iterations ?? 0} passes through the collection)`));
+    console.log(bold(s.iteration ? `\nPer step (${s.iteration.count} runs of the flow)` : s.iterations ? `\nPer request (${s.iterations} passes through the collection)` : '\nPer request'));
     const label = (p: { name: string; transaction?: true }) => (p.transaction ? `${p.name} (transaction)` : p.name);
     const w = Math.min(48, Math.max(...s.perRequest.map((p) => label(p).length)));
     for (const p of s.perRequest)
