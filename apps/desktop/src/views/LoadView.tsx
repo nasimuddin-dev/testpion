@@ -52,7 +52,7 @@ interface Snapshot {
   stopped?: { reason: 'threshold' | 'error' | 'iterations' | 'data'; rule?: string };
   /** How many threads sent it, when more than one. */
   generators?: number;
-  perRequest?: Array<{ name: string; requests: number; errors: number; latency: LatencyStats }>;
+  perRequest?: Array<{ name: string; requests: number; errors: number; latency: LatencyStats; transaction?: true }>;
   iterations?: number;
   /** A flow target: its runs (how many, failed, how long a run took). */
   iteration?: { count: number; failed: number; latency: LatencyStats };
@@ -89,7 +89,7 @@ function loadTables(s: Snapshot, checked?: Array<{ expr: string; actual?: number
   return {
     summary: { columns: ['metric', 'value'], rows: summary },
     checks: checked?.length ? { columns: ['rule', 'actual', 'passed'], rows: checked.map((c) => [c.expr, c.actual === undefined ? '' : `${c.actual}${c.percent ? '%' : ''}`, c.passed]) } : undefined,
-    perRequest: s.perRequest?.length ? { columns: ['request', 'requests', 'errors', ...latCols], rows: s.perRequest.map((p) => [p.name, p.requests, p.errors, ...lat(p.latency)]) } : undefined,
+    perRequest: s.perRequest?.length ? { columns: ['request', 'requests', 'errors', ...latCols], rows: s.perRequest.map((p) => [p.transaction ? `${p.name} (transaction)` : p.name, p.requests, p.errors, ...lat(p.latency)]) } : undefined,
     codes: { columns: ['status', 'count'], rows: Object.entries(s.statusCodes) },
     series: { columns: ['second', 'rps', 'p95Ms', 'errors', 'vus'], rows: s.series.map((x) => [x.t, x.rps, x.p95, x.errors, x.vus]) },
   };
@@ -835,7 +835,14 @@ export function LoadView() {
                   <tbody className="tabular-nums">
                     {s.perRequest.map((p) => (
                       <tr key={p.name} className="border-t border-line">
-                        <td className="py-1 pr-2">{p.name}</td>
+                        <td className="py-1 pr-2">
+                          {p.name}
+                          {p.transaction && (
+                            <Badge className="ml-2" title="Steps of the flow timed as one: its requests are the runs it was in, its time the sum of its steps">
+                              transaction
+                            </Badge>
+                          )}
+                        </td>
                         <td className="text-right">{p.requests.toLocaleString()}</td>
                         <td className={cx('text-right', p.errors ? 'text-bad' : '')}>{p.errors.toLocaleString()}</td>
                         <td className="text-right">{formatMs(p.latency.p50)}</td>

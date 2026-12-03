@@ -83,6 +83,8 @@ export interface ExecServices {
   openExternal?: (url: string) => void | Promise<void>;
   /** Persist values set by scripts via tp.environment/globals/collectionVariables (desktop "current values"). */
   persistVariable?: PersistVariable;
+  /** Under load: a step with `load: { lock }` waits here for its turn among the users; the answer releases it. */
+  stepLock?: (name: string, signal?: AbortSignal) => Promise<() => void>;
   /** Cookie jar shared by the HTTP/GraphQL requests of a run (Postman's cookie jar). */
   cookieJar?: CookieJar;
   /** Every HTTP response of a test, in full (e.g. `testpion send` prints the body of a saved request). */

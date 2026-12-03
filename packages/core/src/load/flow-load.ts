@@ -11,6 +11,7 @@ import { isInside } from '../storage/fsutil.js';
 import type { ExecServices } from '../runner/execute.js';
 import { loadFlowSteps, runFlowOnce } from '../runner/flow-data-run.js';
 import { CookieJar } from '../cookies/cookie-jar.js';
+import { hasLoadChoices, iterationSteps, newUserLoadState, stepLocks, transactionsOf, type UserLoadState } from '../runner/load-keys.js';
 
 export interface FlowLoadStepResult {
   name: string;
@@ -23,6 +24,8 @@ export interface FlowLoadStepResult {
 export interface FlowLoadScenario {
   /** The steps, in file order (the per-step rows). */
   steps: string[];
+  /** Groups of steps timed and reported as one row each (`load: { transaction }`). */
+  transactions?: Array<{ name: string; steps: string[] }>;
   /** The URLs the steps send to, resolved as far as the variables allow (for the safeguards). */
   urls: string[];
   /**
@@ -59,13 +62,29 @@ export async function flowLoadScenario(o: { file: string; services: ExecServices
     // a value only a step extracts ({{id}}) is not known yet: the host is what the safeguards look at
     .map((u) => (/^\{\{/.test(u) ? u : u.replace(/\{\{\s*([^}]+?)\s*\}\}/g, '$1')));
   const jars = new Map<number, CookieJar>();
+  // the steps' load: keys (runner/load-keys.ts): which steps a run has, locks across the users, transactions
+  const choices = hasLoadChoices(tests);
+  const once = tests.filter((t) => t.load?.once).map((t) => t.name);
+  const users = new Map<number, UserLoadState & { carry?: Record<string, unknown> }>();
+  const services: ExecServices = tests.some((t) => t.load?.lock) ? { ...o.services, stepLock: stepLocks() } : o.services;
+  const transactions = transactionsOf(tests);
   return {
     steps: names,
+    ...(transactions.length ? { transactions } : {}),
     urls,
     iterate: async (vu, signal, row) => {
       let jar = jars.get(vu);
       if (!jar) jars.set(vu, (jar = new CookieJar()));
-      const r = await runFlowOnce({ file: o.file, tests, output, services: o.services, ...(row ? { inputs: row } : {}), signal, concurrency: o.stepConcurrency ?? 4, cookieJar: jar, name: 'load iteration' });
+      let state = users.get(vu);
+      if (choices && !state) users.set(vu, (state = newUserLoadState()));
+      if (state) state.runs++;
+      // a once step runs until it has passed; what that run left in the variables (a token) is where later runs start
+      const learning = !!state && once.length > 0 && !state.onceDone;
+      const r = await runFlowOnce({ file: o.file, tests: state ? iterationSteps(tests, state) : tests, output, services, ...(row || state?.carry ? { inputs: { ...state?.carry, ...row } } : {}), keepRuntime: learning, signal, concurrency: o.stepConcurrency ?? 4, cookieJar: jar, name: 'load iteration' });
+      if (learning && once.every((n) => r.steps.some((s) => s.name === n && s.status === 'passed'))) {
+        state!.onceDone = true;
+        state!.carry = Object.fromEntries(Object.entries(r.runtime ?? {}).filter(([k]) => !row || !(k in row)));
+      }
       return {
         ok: r.status === 'passed',
         ms: r.durationMs,

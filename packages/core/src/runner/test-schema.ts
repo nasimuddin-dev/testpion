@@ -73,6 +73,12 @@ const COMMON: TestKeyDoc[] = [
     description: 'A rate limit: steps with pace start at least this far apart across the whole run, even in parallel (pace: 250ms is four requests a second; 1ms to 1m). Put it in defaults: to pace every step of the file.',
     shape: 'text',
   },
+  {
+    key: 'load',
+    description:
+      'What the step does when the flow is the scenario of a load test (an ordinary run runs every step): { once: true } the user\'s first run only (log in; what it extracts stays) · { share: 30% } in 30 % of the runs · { oneOf: group, weight: 3 } one step of the group a run, at random · { inTurn: group } one a run, in turn · { lock: name } one user at a time · { transaction: Checkout } timed with the other steps of the transaction as one row.',
+    shape: 'map',
+  },
 ];
 
 const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];

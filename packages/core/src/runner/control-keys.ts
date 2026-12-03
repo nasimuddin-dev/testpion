@@ -5,6 +5,7 @@
  * key; the loader throws it).
  */
 import type { SetScope, UntilSpec } from '../model/types.js';
+import { loadOf } from './load-keys.js';
 
 /** The longest a Wait until polls: one hour. */
 const MAX_UNTIL_MS = 3_600_000;
@@ -99,5 +100,7 @@ export function controlProblems(raw: Record<string, unknown>, type: string): Arr
   const par = parallelOf(raw);
   if (par && typeof par === 'object') out.push({ key: 'parallel', message: par.problem });
   else if (par && fin === true) out.push({ key: 'parallel', message: 'A finally step runs after the others, one at a time: leave out parallel:' });
+  const load = loadOf(raw);
+  if (typeof load === 'string') out.push({ key: 'load', message: load });
   return out;
 }

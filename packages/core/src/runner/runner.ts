@@ -579,7 +579,10 @@ export async function runTests(opts: RunOptions): Promise<RunSummary> {
     }
     const release = await acquire(t);
     running++;
+    let unlock: (() => void) | undefined;
     try {
+      // under load, one user at a time through the steps of a lock (the wait is not part of the step's time)
+      if (t.load?.lock && opts.services.stepLock) unlock = await opts.services.stepLock(t.load.lock, sig);
       // a rate limit (`pace:`): paced steps start at least `paceMs` apart across the run, whatever the concurrency
       if (t.paceMs) {
         const now = Date.now();
@@ -617,6 +620,7 @@ export async function runTests(opts: RunOptions): Promise<RunSummary> {
         await record({ ...skippedResult(t, 'internal error'), status: 'error', error: err });
       } else settle(id, 'skipped');
     } finally {
+      unlock?.();
       running--;
       release();
     }

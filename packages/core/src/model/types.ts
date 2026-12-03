@@ -1,6 +1,5 @@
 /**
  * Core domain model for TestPion.
- *
  * Everything persisted to disk or exchanged between the engine, the desktop UI and
  * the CLI is described here. Types are intentionally plain JSON-serialisable data.
  */
@@ -278,6 +277,7 @@ export interface TestBase {
   parallel?: string;
   /** A rate limit: the least time (ms) between the starts of two paced steps of a run (`pace: 250ms`), whatever the concurrency. */
   paceMs?: number;
+  load?: import('../runner/load-keys.js').StepLoad; // what the step does when its flow is under load: once, share, oneOf, inTurn, lock, transaction
 }
 
 export interface HttpTest extends TestBase {

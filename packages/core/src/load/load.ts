@@ -114,7 +114,8 @@ export interface LoadSnapshot {
   };
   series: Array<{ t: number; rps: number; p95: number; errors: number; vus: number }>;
   /** Sequences: each request's numbers, in order. */
-  perRequest?: Array<{ name: string; requests: number; errors: number; latency: LatencyStats }>;
+  /** `transaction`: a group of steps of a flow timed as one (its requests: the runs it was in). */
+  perRequest?: Array<{ name: string; requests: number; errors: number; latency: LatencyStats; transaction?: true }>;
   /** Sequences: complete passes through all the requests; flows: runs of the flow. */
   iterations?: number;
   /** Flows: the runs of the whole flow (how many failed, how long one took). */
@@ -274,7 +275,7 @@ export interface LoadTally {
   newConns: number;
   reused: number;
   setupSum: number;
-  per?: Array<{ name: string; requests: number; errors: number; latency: LatencyRecorder }>;
+  per?: Array<{ name: string; requests: number; errors: number; latency: LatencyRecorder; transaction?: true }>;
   iterations: number;
   dropped: number;
 }
@@ -313,7 +314,7 @@ export function composeSnapshot(
     statusCodes: { ...t.status },
     errorKinds: { ...t.errKinds },
     series: x.series.slice(-600),
-    ...(t.per ? { iterations: t.iterations, perRequest: t.per.map((p) => ({ name: p.name, requests: p.requests, errors: p.errors, latency: p.latency.stats() })) } : {}),
+    ...(t.per ? { iterations: t.iterations, perRequest: t.per.map((p) => ({ name: p.name, requests: p.requests, errors: p.errors, latency: p.latency.stats(), ...(p.transaction ? { transaction: true as const } : {}) })) } : {}),
     ...(x.iteration ? { iteration: { count: t.iterations, failed: x.iteration.failed, latency: x.iteration.latency.stats() } } : {}),
     ...(t.newConns + t.reused ? { http: { ttfb: t.ttfb.stats(), newConnections: t.newConns, reused: t.reused, setupMs: t.newConns ? round(t.setupSum / t.newConns, 1) : undefined } } : {}),
   };
@@ -524,6 +525,12 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
   const per = cfg.target.kind === 'sequence' ? cfg.target.requests.map((r) => ({ name: r.name, requests: 0, errors: 0, latency: new LatencyRecorder(LIVE_RECORDER) })) : (flow?.steps ?? []).map((name) => ({ name, requests: 0, errors: 0, latency: new LatencyRecorder(LIVE_RECORDER) }));
   const stepRow = new Map<string, number>();
   per.forEach((p, i) => !stepRow.has(p.name) && stepRow.set(p.name, i));
+  // a flow's transactions: a row each after the steps', timed as the sum of its steps in a run
+  const txRows = (flow?.transactions ?? []).map((t) => {
+    const row: (typeof per)[number] & { transaction: true } = { name: t.name, requests: 0, errors: 0, latency: new LatencyRecorder(LIVE_RECORDER), transaction: true };
+    per.push(row);
+    return { row, steps: new Set(t.steps) };
+  });
   let iterations = 0;
   let iterFailed = 0;
   const iterLatency = new LatencyRecorder(LIVE_RECORDER);
@@ -595,6 +602,13 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
             row.latency.record(s.ms);
             if (bad) row.errors++;
           }
+        }
+        for (const t of txRows) {
+          const ran = r.steps.filter((s) => s.status !== 'skipped' && t.steps.has(s.name));
+          if (!ran.length) continue;
+          t.row.requests++;
+          t.row.latency.record(ran.reduce((sum, s) => sum + s.ms, 0));
+          if (ran.some((s) => s.status === 'failed' || s.status === 'error')) t.row.errors++;
         }
         iterations++;
         iterLatency.record(r.ms);

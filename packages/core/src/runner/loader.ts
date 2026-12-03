@@ -15,6 +15,7 @@ import { compileUserRegex } from '../util/safe-regex.js';
 import { parseExpose } from './exposed-flows.js';
 import { parseWebhook } from './flow-webhook-config.js';
 import { controlProblems, finallyOf, paceOf, parallelOf, setScopeOf, untilOf } from './control-keys.js';
+import { loadOf, type StepLoad } from './load-keys.js';
 
 
 async function parseFile(path: string, given?: string): Promise<unknown> {
@@ -141,6 +142,7 @@ export function normalizeTest(raw: Record<string, unknown>, file?: string, index
   const fin = finallyOf(raw) === true;
   const parallel = parallelOf(raw) as string | undefined;
   const pace = paceOf(raw);
+  const load = loadOf(raw) as StepLoad | undefined;
   const loop = loopOf(raw);
   if (typeof loop === 'string') throw new ApsError('ConfigurationError', `${loop} ${where}`);
   const when = whenOf(raw);
@@ -169,6 +171,7 @@ export function normalizeTest(raw: Record<string, unknown>, file?: string, index
     ...(fin ? { finally: true } : {}),
     ...(parallel ? { parallel } : {}),
     ...(typeof pace === 'number' ? { paceMs: pace } : {}),
+    ...(load ? { load } : {}),
   };
   const vars = (raw.vars ?? (type === 'graphql' ? undefined : type === 'llm' ? undefined : raw.variables)) as Record<string, unknown> | undefined;
 

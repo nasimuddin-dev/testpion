@@ -83,7 +83,7 @@ Import a JMeter test plan (`.jmx`) like any other file: drop it on the window, *
 |---|---|
 | Test plan | a collection (its comment as the description) |
 | Thread group | a folder, and a **saved load test** of that folder (users, ramp-up, duration or loops, what to do on an error) |
-| Controller | a folder; the logic of an If, Loop, While or other logic controller is not carried (the report names it): use a flow (a test file; see [A flow as the scenario](#a-flow-as-the-scenario)) for branches and loops |
+| Controller | a folder; the logic of an If, Loop, While or other logic controller is not carried (the report names it): use a [flow](#a-flow-as-the-scenario) for branches and loops. In a flow, Once Only is `load: { once: true }`, Throughput (per cent) `share`, Random `oneOf`, Interleave `inTurn`, Critical Section `lock`, Transaction `transaction` ([what a step does under load](#what-a-step-does-under-load)) |
 | HTTP Request | a request: method, URL (HTTP Request Defaults applied), parameters or body (raw, form, multipart), timeout |
 | HTTP Header Manager | headers of the collection, the folder or the request it sits in |
 | User Defined Variables, `${__P(name,default)}` | an environment (*plan name* variables) |
@@ -139,6 +139,45 @@ testpion load --test-file rest/checkout.yaml -w . -e Staging --vus 20 --duration
 ```
 
 Every run of the flow knows who runs it: `{{$user}}` is the number of the virtual user (1, 2, …) and `{{$iteration}}` which of that user's runs this is, so a step can send `user-{{$user}}@example.test` or an order number no other user has. With a [data feed](#data-a-row-for-each-iteration-or-user) the row's fields are variables too, with `{{$row}}` (the whole row) and `{{$index}}`. (A request or a collection is resolved before the test, so it has no user number: give it a data feed with *a row for each user*.)
+
+### What a step does under load
+
+A step of the flow can say what it does when the flow is under load, with one key, `load:`. An ordinary run of the flow still runs every step as written.
+
+```yaml
+tests:
+  - name: Log in
+    url: "{{baseUrl}}/login"
+    extract: { token: $.token }
+    load: { once: true }                 # the user's first run only; the token stays for its later runs
+  - name: Search
+    url: "{{baseUrl}}/search?q=shoes"
+    load: { share: 30% }                 # in 30 % of the runs
+  - name: Open a product
+    url: "{{baseUrl}}/products/1"
+    load: { oneOf: browse, weight: 3 }   # one step of the group a run, at random: this one three times as often
+  - name: Open the offers
+    url: "{{baseUrl}}/offers"
+    load: { oneOf: browse }
+  - name: Cart
+    url: "{{baseUrl}}/cart"
+    load: { transaction: Checkout }      # Cart and Pay are timed and reported as one row, Checkout
+  - name: Pay
+    url: "{{baseUrl}}/pay"
+    dependsOn: [cart]
+    load: { transaction: Checkout, lock: payment }   # one user at a time through the steps of this lock
+```
+
+| Key | Under load |
+|---|---|
+| `once: true` | The step runs in the user's first run only (until it has passed). What that run left in the variables, such as a token, is where the user's later runs start. Steps that wait for it run without waiting. |
+| `share: 30%` | The step is in that part of the runs, chosen at random each run. |
+| `oneOf: <group>` | Of the steps naming the group, one runs each run, at random; `weight:` makes one more likely than the others. |
+| `inTurn: <group>` | Of the steps naming the group, one runs each run, in turn: the first, the second, … for each user. |
+| `lock: <name>` | One user at a time goes through the steps naming the lock. The wait is not part of the step's time. |
+| `transaction: <name>` | The steps naming the transaction are timed together: a row of its own in **Per step** (its count is the runs it was in, its time the sum of its steps), and rules can name it: `p95[Checkout]<800`. Give a pause step the same transaction to count the pause in. |
+
+A step that waits (`dependsOn`) for a step a run leaves out by `share`, `oneOf` or `inTurn` is left out with it, so a branch stays whole. Loops, conditions and branches are the flow's own blocks (`repeat`, `forEach`, `if`, a condition step, `until`).
 
 AI agents use `load_test` with `test_file`. See also [Run a flow at scale](/test-runner/integration-testing#run-a-flow-at-scale).
 

@@ -49,6 +49,8 @@ interface FlowIterationResult {
   extracted: Record<string, unknown>;
   /** The file's `output:`, resolved after the run (redacted and bounded); undefined when it declares none. */
   output?: Record<string, unknown>;
+  /** With `keepRuntime`: the run's variables as they are (never shown: a later run of the same user starts from them). */
+  runtime?: Record<string, unknown>;
 }
 
 /** A flow file's steps, read once (a run at scale runs them many times). */
@@ -81,6 +83,8 @@ export async function runFlowOnce(o: {
   /** The file's `output:` when already read (null: it has none); read from the file otherwise. */
   output?: Record<string, unknown> | null;
   inputs?: Record<string, unknown>;
+  /** Answer the run's variables as they are (`runtime`), for a later run to start from. */
+  keepRuntime?: boolean;
   signal?: AbortSignal;
   concurrency?: number;
   retries?: number;
@@ -133,6 +137,7 @@ export async function runFlowOnce(o: {
     ...(bad ? { failedStep: bad.id, error: firstProblem(bad) } : {}),
     extracted,
     ...(output ? { output } : {}),
+    ...(o.keepRuntime ? { runtime: vars.scopeValues('runtime') } : {}),
   };
 }
 
