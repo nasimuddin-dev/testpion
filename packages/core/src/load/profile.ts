@@ -190,6 +190,8 @@ export interface LoadPlanInput {
   rampUpSec?: number;
   rampDownSec?: number;
   maxUsers?: number | string;
+  /** The most requests a second: a number (50), or a schedule like stages ("30s:10, 2m:100, 1m:100"). */
+  rate?: string | number;
   think?: string | number;
   pacingMs?: number | string;
   iterationsPerUser?: number | string;
@@ -202,6 +204,9 @@ export interface LoadPlanInput {
 
 export interface LoadPlanConfig {
   stages?: LoadStage[];
+  requestsPerSecond?: number;
+  /** The most requests a second over time (the last rate stays to the end of the test). */
+  rateStages?: LoadStage[];
   model?: LoadModel;
   maxUsers?: number;
   think?: ThinkTime;
@@ -240,6 +245,18 @@ export function loadPlan(p: LoadPlanInput): LoadPlanConfig {
     if (!out.stages) throw new ApsError('ValidationError', 'The arrivals model needs stages: how many iterations start each second, and for how long', { suggestions: ['For example 30s:20, 2m:20 (ramp to 20 a second in 30 s, hold two minutes).'] });
     out.model = 'arrivals';
     out.maxUsers = positive(p.maxUsers, 'Most users at once');
+  }
+  const rate = typeof p.rate === 'number' ? String(p.rate) : (p.rate ?? '').trim();
+  if (rate) {
+    if (/^\d+(\.\d+)?$/.test(rate)) out.requestsPerSecond = Number(rate) || undefined;
+    else {
+      try {
+        out.rateStages = parseStages(rate);
+        loadProfile(out.rateStages);
+      } catch (e) {
+        throw new ApsError('ValidationError', `The request rate "${rate}" is not a number or a schedule: ${(e as Error).message}`, { suggestions: ['A number is the most requests a second (50). A schedule is duration:rate pairs: 30s:10, 2m:100, 1m:100 (ramp to 10 a second, then to 100, hold).'] });
+      }
+    }
   }
   out.think = parseThinkTime(p.think);
   out.pacingMs = positive(p.pacingMs, 'Pacing');

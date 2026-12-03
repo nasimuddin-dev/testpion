@@ -76,7 +76,7 @@ const COMMON: TestKeyDoc[] = [
   {
     key: 'load',
     description:
-      'What the step does when the flow is the scenario of a load test (an ordinary run runs every step): { once: true } the user\'s first run only (log in; what it extracts stays) · { share: 30% } in 30 % of the runs · { oneOf: group, weight: 3 } one step of the group a run, at random · { inTurn: group } one a run, in turn · { lock: name } one user at a time · { transaction: Checkout } timed with the other steps of the transaction as one row.',
+      'What the step does when the flow is the scenario of a load test (an ordinary run runs every step): { once: true } the user\'s first run only (log in; what it extracts stays) · { share: 30% } in 30 % of the runs · { oneOf: group, weight: 3 } one step of the group a run, at random · { inTurn: group } one a run, in turn · { lock: name } one user at a time · { transaction: Checkout } timed with the other steps of the transaction as one row · { rate: 5 } at most 5 of this step a second across the users (5/s, 300/m) · { together: 10, within: 5s } users wait here until 10 are waiting, then go at once (a spike on one request).',
     shape: 'map',
   },
 ];

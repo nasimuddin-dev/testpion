@@ -582,6 +582,7 @@ export async function runTests(opts: RunOptions): Promise<RunSummary> {
     let unlock: (() => void) | undefined;
     try {
       // under load, one user at a time through the steps of a lock (the wait is not part of the step's time)
+      if (t.load && opts.services.stepWait && (t.load.rate || t.load.together)) await opts.services.stepWait(t.name, t.load, sig);
       if (t.load?.lock && opts.services.stepLock) unlock = await opts.services.stepLock(t.load.lock, sig);
       // a rate limit (`pace:`): paced steps start at least `paceMs` apart across the run, whatever the concurrency
       if (t.paceMs) {

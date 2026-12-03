@@ -194,7 +194,7 @@ export function registerRunCommands(program: Command): void {
     .option('-d, --data <body>', 'request body')
     .option('-u, --vus <n>', 'virtual users', '10')
     .option('--duration <sec>', 'duration in seconds', '10')
-    .option('--rps <n>', 'max requests per second')
+    .option('--rps <n|schedule>', 'the most requests a second: a number, or a schedule like --stages ("30s:10, 2m:100, 1m:100": ramp to 10 a second, then to 100, hold)')
     .option('--ramp-up <sec>', 'ramp-up seconds', '0')
     .option('--ramp-down <sec>', 'ramp-down seconds', '0')
     .option('--allow-remote', 'allow non-local hosts (only systems you are authorised to test)')
@@ -225,7 +225,7 @@ export function registerRunCommands(program: Command): void {
       const planned = <T extends Parameters<typeof applyLoadPlan>[0]>(cfg: T): T => {
         try {
           return applyLoadPlan(cfg, {
-            stages: o.stages, shape: o.shape, model: o.arrivals ? 'arrivals' : undefined, maxUsers: o.maxUsers, think: o.think, pacingMs: o.pacing,
+            stages: o.stages, shape: o.shape, model: o.arrivals ? 'arrivals' : undefined, maxUsers: o.maxUsers, rate: o.rps, think: o.think, pacingMs: o.pacing,
             iterationsPerUser: o.iterations, maxIterations: o.maxIterations, startDelaySec: o.startDelay, onError: o.onError, abortOn: o.abortOnFail ? ((o.threshold as string[] | undefined) ?? []) : undefined,
           });
         } catch (e) {
@@ -315,7 +315,6 @@ export function registerRunCommands(program: Command): void {
           durationSec: Number(o.duration),
           rampUpSec: Number(o.rampUp),
           rampDownSec: Number(o.rampDown),
-          requestsPerSecond: o.rps ? Number(o.rps) : undefined,
           allowRemoteHosts: !!o.allowRemote,
           maxVirtualUsers: settings.loadTesting.maxVirtualUsers,
         }),
@@ -357,7 +356,7 @@ export function registerRunCommands(program: Command): void {
             environment: o.environment,
             startedAt,
             thresholds: checked,
-            config: [['Users', shape.virtualUsers], ['Duration', `${shape.durationSec} s`], ['Ramp up', Number(o.rampUp) ? `${o.rampUp} s` : ''], ['Ramp down', Number(o.rampDown) ? `${o.rampDown} s` : ''], ['Rate limit', o.rps ? `${o.rps} requests a second` : ''], ['Data', o.feed ? String(o.feed) : '']],
+            config: [['Users', shape.virtualUsers], ['Duration', `${shape.durationSec} s`], ['Ramp up', Number(o.rampUp) ? `${o.rampUp} s` : ''], ['Ramp down', Number(o.rampDown) ? `${o.rampDown} s` : ''], ['Rate limit', o.rps ? (/^[\d.]+$/.test(String(o.rps)) ? `${o.rps} requests a second` : `${o.rps} (requests a second over time)`) : ''], ['Data', o.feed ? String(o.feed) : '']],
             generatedAt: new Date().toISOString(),
           }),
         );

@@ -223,13 +223,14 @@ export function LoadView() {
       shape: custom ? undefined : d.shape,
       model: d.loadModel,
       maxUsers: arrivals ? d.maxUsers || undefined : undefined,
+      rate: d.rps || undefined,
       think: d.think || undefined,
       pacingMs: d.pacing || undefined,
       iterationsPerUser: d.iterations || undefined,
       onError: d.onError,
       abortOn: d.abortOnFail && rulesKey ? rulesKey.split(',') : undefined,
     }),
-    [custom, arrivals, d.stages, d.shape, d.loadModel, d.maxUsers, d.think, d.pacing, d.iterations, d.onError, d.abortOnFail, rulesKey],
+    [custom, arrivals, d.stages, d.shape, d.loadModel, d.maxUsers, d.rps, d.think, d.pacing, d.iterations, d.onError, d.abortOnFail, rulesKey],
   );
   const [preview, setPreview] = useState<PlanPreview>();
   const [planError, setPlanError] = useState<string>();
@@ -391,7 +392,6 @@ export function LoadView() {
           durationSec: d.duration,
           rampUpSec: d.rampUp,
           rampDownSec: d.rampDown,
-          requestsPerSecond: d.rps ? Number(d.rps) : undefined,
           allowRemoteHosts: d.allowRemote,
         },
         plan,
@@ -700,7 +700,7 @@ export function LoadView() {
             </Field>
           )}
           <Field label="Max req/sec">
-            <Input type="number" value={d.rps} placeholder="unlimited" onChange={(e) => set({ rps: e.target.value })} />
+            <Input className="mono" aria-label="Max req/sec" title="The most requests a second: a number (50), or a schedule over time like the stages: 30s:10, 2m:100, 1m:100" value={d.rps} placeholder="unlimited, 50, 30s:10, 2m:100" onChange={(e) => set({ rps: e.target.value })} />
           </Field>
           <Field label="Think time (ms)">
             <Input className="mono" aria-label="Think time (ms)" title="A pause after each request: 500 (fixed), 500±200, uniform:300-700, gaussian:500/100 or poisson:500" value={d.think || ''} placeholder="none, 500±200" onChange={(e) => set({ think: e.target.value })} />

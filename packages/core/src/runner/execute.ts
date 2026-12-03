@@ -85,6 +85,8 @@ export interface ExecServices {
   persistVariable?: PersistVariable;
   /** Under load: a step with `load: { lock }` waits here for its turn among the users; the answer releases it. */
   stepLock?: (name: string, signal?: AbortSignal) => Promise<() => void>;
+  /** Under load: what a user waits for before a step (its `load.rate`, the others at a `load.together` step). */
+  stepWait?: (step: string, load: import('./load-keys.js').StepLoad, signal?: AbortSignal) => Promise<void>;
   /** Cookie jar shared by the HTTP/GraphQL requests of a run (Postman's cookie jar). */
   cookieJar?: CookieJar;
   /** Every HTTP response of a test, in full (e.g. `testpion send` prints the body of a saved request). */

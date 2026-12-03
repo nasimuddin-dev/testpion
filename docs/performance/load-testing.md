@@ -64,6 +64,18 @@ testpion load http://127.0.0.1:4010/health --vus 10 --iterations 100 --think "50
 
 **Several threads.** A test of an HTTP endpoint or a collection with 50 virtual users or more is sent from several generator threads (one per 50 users, up to half the CPU cores), so one machine produces several times the load and the latencies are the server's rather than the generator's own queueing; the results' header says how many threads sent it. The plan holds across the threads: users, arrival rate, request rate and iterations are shared out exactly, and the rules of the whole test (stop on a lost rule, stop the test on an error) are kept in one place. `testpion load --workers <n>` chooses the number (`1`: one thread). Flows, gRPC and LLM targets run in one thread. Numbers: [Benchmarks](/performance/benchmarks#the-load-generator).
 
+### A request rate, and a schedule of rates
+
+**Max req/sec** (`--rps`) holds the whole test to so many requests a second, however many users there are. Give a schedule instead of a number and the limit moves over time, in the same words as the stages:
+
+```bash
+testpion load https://staging.example.com/api/pets -u 50 --duration 210 --rps "30s:10, 2m:100, 1m:100"
+```
+
+That ramps the limit to 10 requests a second over 30 seconds, to 100 over two minutes, and holds it (`1m:100!` jumps instead of ramping; the last rate stays to the end of the test). The users must be able to reach the rate: with too few, the test sends what they can. For a rate of *iterations started* whatever the server does, use the arrivals model above.
+
+In a flow, one step can have its own rate and users can be held to go together (see [What a step does under load](#what-a-step-does-under-load)).
+
 ## Data: a row for each iteration or user
 
 A load test that sends the same request again and again measures a cache. Give it a **data feed**: a dataset of the workspace (a CSV, JSON or JSONL file in `datasets/`, a spreadsheet, or a query of a database), and every iteration runs with a row of it. The row's fields are variables: with a column `email`, write `{{email}}` in the URL, a header or the body.
@@ -104,7 +116,8 @@ Import a JMeter test plan (`.jmx`) like any other file: drop it on the window, *
 | Regular Expression, JSON and Boundary extractors | a test script that sets the variable (`tp.variables.set`) |
 | Assertions and extractors under a thread group or controller | the test script of that folder: it runs after every request inside |
 | Constant, Uniform, Gaussian and Poisson timers | the load test's think time (`500`, `uniform:300-700`, `gaussian:500/100`, `poisson:500`) |
-| Constant Throughput Timer | the load test's request rate |
+| Constant Throughput Timer, Throughput Shaping Timer | the load test's request rate, or its [schedule of rates](#a-request-rate-and-a-schedule-of-rates); for one step, `load: { rate: 5 }` |
+| Synchronizing Timer | `load: { together: 10, within: 5s }` on the step |
 | Aggregate Report, Summary Report, the HTML dashboard (APDEX, response times over time, the distribution) | [the report](#the-report): `--report load.html`, also from a `.jtl` |
 | View Results Tree, Save Responses to a file | [the sample log](#the-sample-log): failures and one request in N, with request and response |
 | Cookie Manager, listeners | nothing to do: every virtual user keeps its own cookies, and results are always collected |
@@ -199,6 +212,8 @@ tests:
 | `oneOf: <group>` | Of the steps naming the group, one runs each run, at random; `weight:` makes one more likely than the others. |
 | `inTurn: <group>` | Of the steps naming the group, one runs each run, in turn: the first, the second, … for each user. |
 | `lock: <name>` | One user at a time goes through the steps naming the lock. The wait is not part of the step's time. |
+| `rate: 5` | At most 5 of this step a second, across all the users (`5/s`, `300/m`): a user that comes too soon waits its turn. The wait is not part of the step's time. |
+| `together: 10` | Users wait at the step until 10 are waiting, then all go at once: a spike on one request (a sale opening, everybody paying at once). `within: 5s` is the longest a user waits for the others (10 s unless set); then whoever waits goes. |
 | `transaction: <name>` | The steps naming the transaction are timed together: a row of its own in **Per step** (its count is the runs it was in, its time the sum of its steps), and rules can name it: `p95[Checkout]<800`. Give a pause step the same transaction to count the pause in. |
 
 A step that waits (`dependsOn`) for a step a run leaves out by `share`, `oneOf` or `inTurn` is left out with it, so a branch stays whole. Loops, conditions and branches are the flow's own blocks (`repeat`, `forEach`, `if`, a condition step, `until`).

@@ -4,6 +4,7 @@
 
 ### Load testing
 
+- **A schedule of rates, a rate for one step, and users going together.** `--rps "30s:10, 2m:100"` (the **Max req/sec** field) moves the request limit over time like the stages. In a flow, `load: { rate: 5 }` holds one step to 5 a second across the users, and `load: { together: 10, within: 5s }` holds users at a step until 10 are waiting, then lets them go at once: a spike on one request.
 - **The sample log.** A load test keeps its first 100 failed requests with what was sent and what came back (secrets masked), and one request in N when asked (**Keep one request in**, `--sample-every`): under the results, in `--json`, and as a file with `--samples failures.jsonl` (or `.jtl` for JMeter's columns). It costs nothing while nothing fails.
 - **A report of a load test.** `testpion load … --report load.html` (and **Report (HTML)** under the results' down arrow) writes one self-contained page: the verdict with each rule, throughput, p95 response time, errors and users over time, the response time distribution, a row per request, the errors by cause. It can be built later from saved numbers (`--from load.json`) or from a JMeter results file (`--jtl results.jtl`).
 - **APDEX.** Every load test has an APDEX score (satisfied within a target time, 500 ms unless set with **Satisfied within** or `--apdex`; failed requests never count), shown in the results and usable as a rule: `apdex>=0.85`.

@@ -11,7 +11,7 @@ import { isInside } from '../storage/fsutil.js';
 import type { ExecServices } from '../runner/execute.js';
 import { loadFlowSteps, runFlowOnce } from '../runner/flow-data-run.js';
 import { CookieJar } from '../cookies/cookie-jar.js';
-import { hasLoadChoices, iterationSteps, newUserLoadState, stepLocks, transactionsOf, type UserLoadState } from '../runner/load-keys.js';
+import { hasLoadChoices, iterationSteps, newUserLoadState, stepLocks, stepWaits, transactionsOf, type UserLoadState } from '../runner/load-keys.js';
 
 export interface FlowLoadStepResult {
   name: string;
@@ -52,7 +52,7 @@ function urlOf(t: TestCase): string | undefined {
 }
 
 /** A flow file as a load scenario with the services' variables (each iteration starts from a copy of them). */
-export async function flowLoadScenario(o: { file: string; services: ExecServices; stepConcurrency?: number }): Promise<FlowLoadScenario> {
+export async function flowLoadScenario(o: { file: string; services: ExecServices; stepConcurrency?: number; generators?: number }): Promise<FlowLoadScenario> {
   const tests = await loadFlowSteps(o.file);
   // the output: is not needed under load (nobody reads it): never read the file per iteration
   const output = null;
@@ -68,7 +68,7 @@ export async function flowLoadScenario(o: { file: string; services: ExecServices
   const choices = hasLoadChoices(tests);
   const once = tests.filter((t) => t.load?.once).map((t) => t.name);
   const users = new Map<number, UserLoadState & { carry?: Record<string, unknown> }>();
-  const services: ExecServices = tests.some((t) => t.load?.lock) ? { ...o.services, stepLock: stepLocks() } : o.services;
+  const services: ExecServices = { ...o.services, ...(tests.some((t) => t.load?.lock) ? { stepLock: stepLocks() } : {}), ...(tests.some((t) => t.load?.rate || t.load?.together) ? { stepWait: stepWaits(o.generators) } : {}) };
   const transactions = transactionsOf(tests);
   return {
     steps: names,

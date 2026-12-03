@@ -226,9 +226,9 @@ One thing JMeter does not have and TestPion should keep: one model. A flow alrea
 - [x] **JM-102 Open model** (M). Arrivals per second with a cap on concurrent users; says when the cap was hit (the server is slower than the arrival rate).
 - [x] **JM-103 Stop rules** (S). Iterations per user, total iterations, start delay, and stop early when a threshold is already lost (abort on fail).
 - [x] **JM-104 Random think time and pacing** (S). Fixed, uniform, Gaussian and Poisson pauses; pacing as a fixed time per iteration; per scenario and per step.
-- [ ] **JM-105 Rate targets** (M). A requests-per-second target per scenario and per step, and a schedule of rates.
+- [x] **JM-105 Rate targets** (M). A requests-per-second target per scenario and per step, and a schedule of rates.
 - [x] **JM-106 On error** (S). Per scenario and per step: continue, start the next iteration, stop this user, stop the test.
-- [ ] **JM-107 Rendezvous** (S). Hold N users at a step and release them together, with a timeout.
+- [x] **JM-107 Rendezvous** (S). Hold N users at a step and release them together, with a timeout.
 
 ### Phase 2: scenarios and data
 

@@ -35,6 +35,8 @@ export interface LoadTestConfig {
   rampDownSec?: number;
   /** Global cap on request starts per second (0/undefined = unlimited). */
   requestsPerSecond?: number;
+  /** The most requests a second over time, like stages (the last rate stays to the end); wins over requestsPerSecond. */
+  rateStages?: LoadStage[];
   thinkTimeMs?: number;
   /**
    * The shape over time (load/profile.ts): with stages, they decide how many users (or arrivals per second) there are
@@ -155,19 +157,23 @@ export interface LoadSnapshot {
 class TokenBucket {
   private tokens: number;
   private last = performance.now();
-  constructor(private rate: number) {
-    this.tokens = Math.min(rate, 1);
+  /** `rate`: requests a second, or what it is now (a schedule of rates). */
+  constructor(private readonly rate: number | (() => number)) {
+    this.tokens = Math.min(typeof rate === 'number' ? rate : rate(), 1);
   }
   async take(signal: AbortSignal): Promise<void> {
     for (;;) {
       const now = performance.now();
-      this.tokens = Math.min(this.rate, this.tokens + ((now - this.last) / 1000) * this.rate);
+      const rate = typeof this.rate === 'number' ? this.rate : this.rate();
+      this.tokens = Math.min(Math.max(rate, 1), this.tokens + ((now - this.last) / 1000) * rate);
       this.last = now;
       if (this.tokens >= 1) {
         this.tokens -= 1;
         return;
       }
-      await sleep(Math.max(1, ((1 - this.tokens) / this.rate) * 1000), signal);
+      // a schedule may raise the rate while this waits: never sleep through more than a quarter second of it
+      const wait = rate > 0 ? ((1 - this.tokens) / rate) * 1000 : 250;
+      await sleep(Math.max(1, typeof this.rate === 'number' ? wait : Math.min(250, wait)), signal);
     }
   }
 }
@@ -362,7 +368,7 @@ export interface PreparedLoadTest {
  * ready to run). A host awaits this before it reports the test as started, so a refused test is an error on Start
  * rather than an event after it; runLoadTest calls it when it isn't given the result.
  */
-export async function prepareLoadTest(cfg: LoadTestConfig, deps: Pick<LoadTestDeps, 'providers' | 'services' | 'testsDir' | 'flow'> = {}): Promise<PreparedLoadTest> {
+export async function prepareLoadTest(cfg: LoadTestConfig, deps: Pick<LoadTestDeps, 'providers' | 'services' | 'testsDir' | 'flow' | 'shard'> = {}): Promise<PreparedLoadTest> {
   // with a data feed the request as written still has the row's variables in it: the first row's stands for it
   const first = (r: { request: HttpRequestSpec; variants?: HttpRequestSpec[] }) => (cfg.feed && r.variants?.[0]) || r.request;
   const urlOf = (r: HttpRequestSpec) => buildUrl(r.url, r.params, r.pathVariables).toString();
@@ -399,7 +405,7 @@ export async function prepareLoadTest(cfg: LoadTestConfig, deps: Pick<LoadTestDe
   let flow: FlowLoadScenario | undefined;
   if (cfg.target.kind === 'flow') {
     if (!deps.flow && !deps.services) throw new ApsError('ConfigurationError', 'A flow load test needs the engine services (variables, providers)');
-    flow = deps.flow ?? (await flowLoadScenario({ file: flowLoadFile(cfg.target.file, deps.testsDir ?? process.cwd()), services: deps.services! }));
+    flow = deps.flow ?? (await flowLoadScenario({ file: flowLoadFile(cfg.target.file, deps.testsDir ?? process.cwd()), services: deps.services!, generators: deps.shard?.count }));
     for (const u of flow.urls) {
       if (!/\{\{/.test(u)) {
         try {
@@ -604,7 +610,8 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
   let stopped: LoadSnapshot['stopped'];
   const nextThink = thinkSampler(cfg.think ?? (cfg.thinkTimeMs || undefined));
   const onError = cfg.onError ?? 'continue';
-  const bucket = cfg.requestsPerSecond ? new TokenBucket(cfg.requestsPerSecond * share) : undefined;
+  const rateProfile = cfg.rateStages?.length ? loadProfile(cfg.rateStages) : undefined;
+  const bucket = rateProfile ? new TokenBucket(() => rateProfile.at((performance.now() - start) / 1000) * share) : cfg.requestsPerSecond ? new TokenBucket(cfg.requestsPerSecond * share) : undefined;
 
   const per = cfg.target.kind === 'sequence' ? cfg.target.requests.map((r) => ({ name: r.name, requests: 0, errors: 0, latency: new LatencyRecorder(LIVE_RECORDER) })) : (flow?.steps ?? []).map((name) => ({ name, requests: 0, errors: 0, latency: new LatencyRecorder(LIVE_RECORDER) }));
   const stepRow = new Map<string, number>();
