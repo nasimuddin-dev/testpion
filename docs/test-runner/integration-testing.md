@@ -131,6 +131,28 @@ Dynamic values (`{{$randomFirstName}}`, `{{$randomInt}}`, `{{$guid}}`) keep reco
 
 The same flow can live in a **collection** (requests with pre-request and post-response scripts, `tp.variables.set` to pass values along) and run with `testpion run-collection`; the collection runner in the app runs it with a data file for many iterations.
 
+### Take a value from any response
+
+`extract` reads JSON with a JSONPath (`patientId: $.id`; `$status` is the status and `$text` the whole body). For a page, an XML answer, a header or a cookie, give a map that says how and from where:
+
+```yaml
+extract:
+  csrf:   { regex: 'name="csrf" value="([^"]+)"' }      # the first group; group: 2 or a group's name for another
+  order:  { between: ['orderId=', '&'] }               # the text between two boundaries
+  title:  { css: 'h1.title' }                           # an element's text; attr: href for an attribute
+  price:  { xpath: '//order[1]/price' }                 # XML: a node's text, an attribute (@id), count(…)
+  first:  { jmespath: 'items[0].name' }
+  ids:    { jsonpath: '$.items[*].id', match: all }     # every match, as a list
+  next:   { header: Location, regex: '(\d+)$' }         # from a response header (alone: the header's value)
+  sid:    { cookie: sid }
+  code:   { from: status }                              # from: body (default), headers, status or url
+  maybe:  { regex: 'promo=(\w+)', default: none }       # the value when nothing matches
+```
+
+`match` picks which of several matches: `1` (the default), `2`, …, `all` (a list) or `random`. Without a `default`, a variable whose extractor finds nothing is left as it was. A wrong extractor (two selectors, a regular expression that does not compile) is named when the file is checked, before anything runs.
+
+The same selectors are checks: `{ type: css, path: h1.title, expected: Welcome }`, `{ type: xpath, path: 'count(//order)', expected: 2 }`, `{ type: jmespath, path: 'items[0].name', expected: Rex }` (without `expected`, the value must be there), `{ type: size, max: 100000 }` (the body in bytes) and `{ type: is-xml }`.
+
 ## Group flows into a suite
 
 A suite names the files that belong together and how to run them:

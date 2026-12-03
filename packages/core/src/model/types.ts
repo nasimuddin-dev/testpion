@@ -256,7 +256,7 @@ export interface TestBase {
   /** For requests run from a collection: collection, folder and request names (tp.execution.location). */
   location?: string[];
   /** Extract values from the result body into runtime variables: `{ token: "$.access_token" }`. */
-  extract?: Record<string, string>;
+  extract?: Record<string, string | import('../util/extractors.js').ExtractSpec>;
   assertions?: CheckConfig[];
   evaluators?: CheckConfig[];
   /** Source file this test was loaded from (set by the loader). */

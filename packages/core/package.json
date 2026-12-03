@@ -26,6 +26,7 @@
     "handlebars": "node scripts/make-handlebars.cjs"
   },
   "devDependencies": {
+    "@types/jmespath": "^0.15.2",
     "handlebars": "^4.7.10"
   },
   "dependencies": {
@@ -35,11 +36,13 @@
     "@modelcontextprotocol/client": "^2.4.0",
     "@modelcontextprotocol/server": "^2.4.0",
     "@testpion/shared": "0.58.1",
+    "@xmldom/xmldom": "^0.8.15",
     "acorn": "^8.19.0",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "fast-xml-parser": "^5.11.2",
     "graphql": "^16.11.0",
+    "jmespath": "^0.16.0",
     "js-yaml": "^4.3.2",
     "jsonpath-plus": "^11.1.0",
     "kafkajs": "^2.2.4",
@@ -54,6 +57,7 @@
     "quickjs-emscripten-core": "^0.32.0",
     "socket.io-client": "^4.8.4",
     "undici": "^8.12.3",
+    "xpath": "^0.0.34",
     "yaml": "^2.9.1"
   }
 }

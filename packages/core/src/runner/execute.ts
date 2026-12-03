@@ -53,6 +53,7 @@ import { hostOfUrl } from '../storage/trust.js';
 import type { ScriptTrust } from '../scripts/script-trust.js';
 import { applyScriptOutput, scriptRequestSender, scriptScopes, type PersistVariable } from '../scripts/bridge.js';
 import { query, tryParseJson } from '../util/jsonpath.js';
+import { extractValue } from '../util/extractors.js';
 import { sleep, withTimeout } from '../util/concurrency.js';
 import { applyCookieJarOps, type CookieJar } from '../cookies/cookie-jar.js';
 import { realtimeModeFor, runRealtimeExchange } from '../protocols/realtime.js';
@@ -354,7 +355,7 @@ async function executeTestIn(testIn: TestCase, svc: ExecServices, opts: { tracer
 
   // extraction into runtime variables (visible to later/dependent tests)
   for (const [name, path] of Object.entries(test.extract ?? {})) {
-    const v = path === '$status' ? ctx.status : path === '$text' ? ctx.text : query(ctx.body, path);
+    const v = extractValue(path, { status: ctx.status, headers: ctx.headers, body: ctx.body, text: ctx.text, cookies: ctx.cookies, url: ctx.request?.url });
     if (v !== undefined) {
       svc.vars.set(name, v, 'runtime');
       if (svc.redactor.isSensitiveKey(name) && typeof v === 'string') svc.redactor.addSecret(v);

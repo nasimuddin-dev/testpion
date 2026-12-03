@@ -8,6 +8,7 @@ import { aliasCheck, documentCheck, registerCheck, resolveCheck, checkTypes, res
 import { runJudge, judgeFailed } from './check-judge.js';
 import './legacy-rag-checks.js';
 import { compileUserRegex, safeTest } from '../util/safe-regex.js';
+import { selectAll, xmlProblem } from '../util/extractors.js';
 
 // the registry is in check-registry.ts; this file is its public face
 export { registerCheck, overrideCheck, unregisterCheck, checkFn, setCheckResolver, documentCheck, checkAliases, checkDocs, checkTypes, validateSchema } from './check-registry.js';
@@ -268,6 +269,33 @@ registerCheck('header', (cfg, ctx) => {
   return res(cfg, ok, ok ? `header ${name} matches` : `header ${name} = ${h?.[1] ?? 'missing'}`, { expected: cfg.expected, actual: h?.[1] });
 });
 
+/** A check over what a selector finds: it is there (no `expected`), or its first match equals `expected`. */
+const selectorCheck =
+  (kind: 'jmespath' | 'xpath' | 'css'): CheckFn =>
+  (cfg, ctx) => {
+    const expr = String(cfg.path ?? cfg[kind] ?? cfg.selector ?? cfg.query ?? '');
+    if (!expr) return res(cfg, false, `the ${kind} check needs a path`);
+    let found: unknown[];
+    try {
+      found = selectAll({ [kind]: expr, ...(cfg.attr ? { attr: String(cfg.attr) } : {}), ...(cfg.namespaces ? { namespaces: cfg.namespaces as Record<string, string> } : {}) }, ctx.text, ctx.body);
+    } catch (e) {
+      return res(cfg, false, `${kind} ${expr}: ${(e as Error).message}`);
+    }
+    if (cfg.expected === undefined) return res(cfg, found.length > 0, found.length ? `${expr} is there (${short(found[0], 80)})` : `${expr} not found`, { actual: short(found[0], 500) });
+    if (!found.length) return res(cfg, false, `${expr} not found`, { expected: cfg.expected });
+    const actual = typeof cfg.expected === 'number' && typeof found[0] === 'string' && found[0].trim() !== '' && Number.isFinite(Number(found[0])) ? Number(found[0]) : found[0];
+    const ok = deepEqual(normalizeForCompare(actual, cfg), normalizeForCompare(cfg.expected, cfg));
+    return res(cfg, ok, ok ? `equals ${short(cfg.expected, 80)}` : `expected ${short(cfg.expected, 80)}, got ${short(actual, 80)}`, { expected: cfg.expected, actual: short(actual, 500), score: ok ? 1 : 0 });
+  };
+registerCheck('jmespath', selectorCheck('jmespath'));
+registerCheck('xpath', selectorCheck('xpath'));
+registerCheck('css', selectorCheck('css'));
+registerCheck('size', (cfg, ctx) => numericCheck({ ...cfg, ...(cfg.expected !== undefined && cfg.min === undefined && cfg.max === undefined ? { min: cfg.expected, max: cfg.expected } : {}) }, Buffer.byteLength(ctx.text ?? '', 'utf8'), 'size (bytes)'));
+registerCheck('is-xml', (cfg, ctx) => {
+  const problem = xmlProblem(ctx.text ?? '');
+  return res(cfg, !problem, problem ?? 'well-formed XML');
+});
+
 // the checks of a response (status, headers, body): what each reads, for models writing checks and for lint hints
 for (const [type, fields, example] of [
   ['status', 'expected: 201, a list [200, 204] or a class "2xx"', { type: 'status', expected: 201 }],
@@ -284,6 +312,11 @@ for (const [type, fields, example] of [
   ['latency', 'max: milliseconds', { type: 'latency', max: 2000 }],
   ['header', 'header, expected (optional: text it contains)', { type: 'header', header: 'content-type', expected: 'json' }],
   ['is-json', 'nothing: the body is JSON', { type: 'is-json' }],
+  ['jmespath', 'path (a JMESPath into the JSON body), expected (optional: without it the value must be there)', { type: 'jmespath', path: 'items[?price > `10`] | length(@)', expected: 2 }],
+  ['xpath', 'path (an XPath into the XML body), expected (optional); namespaces: { prefix: URI }', { type: 'xpath', path: '//order/@status', expected: 'paid' }],
+  ['css', 'path (a CSS selector into the HTML body), expected (optional), attr (an attribute instead of the text)', { type: 'css', path: 'h1.title', expected: 'Welcome' }],
+  ['size', 'max and / or min, or expected: the size of the body in bytes', { type: 'size', max: 100000 }],
+  ['is-xml', 'nothing: the body is well-formed XML', { type: 'is-xml' }],
   ['json-schema', 'schema: a JSON Schema (or a file path)', { type: 'json-schema', schema: { type: 'object', required: ['id'] } }],
 ] as Array<[string, string, CheckConfig]>)
   documentCheck(type, { fields, example });

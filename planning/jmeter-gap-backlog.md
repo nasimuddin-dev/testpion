@@ -237,8 +237,8 @@ One thing JMeter does not have and TestPion should keep: one model. A flow alrea
 - [x] **JM-203 Data feed** (M). A dataset as a feed under load: next row per user or per iteration, shared or per user, recycle or stop at the end, random order. Database rows too.
 - [x] **JM-204 Flow blocks for load** (M). Once per user, while (several steps), random one of, random order, in turn (interleave), switch, run for N% of iterations, run for N seconds, one user at a time.
 - [x] **JM-205 Transactions** (S). A group of steps timed and reported as one row, with or without its pauses; thresholds can name it.
-- [ ] **JM-206 Extractors** (M). Declared extractors beside JSONPath: regular expression, between two boundaries, XPath, CSS selector, JMESPath; from body, headers, cookies, status or URL; match number or all; default value.
-- [ ] **JM-207 Checks to match** (S). JMESPath, XPath, XML Schema and size checks where missing.
+- [x] **JM-206 Extractors** (M). Declared extractors beside JSONPath: regular expression, between two boundaries, XPath, CSS selector, JMESPath; from body, headers, cookies, status or URL; match number or all; default value.
+- [x] **JM-207 Checks to match** (S). JMESPath, XPath, XML Schema and size checks where missing. *(Built: jmespath, xpath, css, size, is-xml. Not built: XML Schema (XSD) validation, which needs a libxml build in WebAssembly; say if it is wanted.)*
 - [x] **JM-208 User and iteration variables** (S). The user's number, the iteration's number, the scenario's name and the generator's name as variables.
 - [ ] **JM-209 Scripts under load for collections** (M). Run a collection's scripts for each user with a measured cost shown in the results, instead of skipping them.
 - [ ] **JM-210 Browser-like HTTP** (M). Fetch a page's embedded resources with a pool per user, a cache per user (conditional requests), a choice to clear cookies and cache each iteration.

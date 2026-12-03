@@ -113,7 +113,7 @@ Import a JMeter test plan (`.jmx`) like any other file: drop it on the window, *
 | User Defined Variables, `${__P(name,default)}` | an environment (*plan name* variables) |
 | `${name}`, `${__UUID()}`, `${__time()}`, `${__Random(a,b)}` | `{{name}}`, `{{$guid}}`, `{{$timestampMs}}`, `{{$randomInt(a,b)}}`; a function with no equal stays as text and is named |
 | Response Assertion, JSON Assertion, Duration Assertion | a check (status, a JSON value) or a generated test |
-| Regular Expression, JSON and Boundary extractors | a test script that sets the variable (`tp.variables.set`) |
+| Regular Expression, JSON and Boundary extractors | a test script that sets the variable (`tp.variables.set`); in a flow, the same as declared [extractors](/test-runner/integration-testing#take-a-value-from-any-response) (regex, between, css, xpath, jmespath; from headers, cookies, status, URL; match number, default) |
 | Assertions and extractors under a thread group or controller | the test script of that folder: it runs after every request inside |
 | Constant, Uniform, Gaussian and Poisson timers | the load test's think time (`500`, `uniform:300-700`, `gaussian:500/100`, `poisson:500`) |
 | Constant Throughput Timer, Throughput Shaping Timer | the load test's request rate, or its [schedule of rates](#a-request-rate-and-a-schedule-of-rates); for one step, `load: { rate: 5 }` |

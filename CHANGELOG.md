@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Tests and flows
+
+- **Extract from any response.** `extract` takes a map beside a JSONPath: `{ regex: … }`, `{ between: [left, right] }`, `{ css: …, attr: href }`, `{ xpath: … }`, `{ jmespath: … }`; from the body, a header, a cookie, the status or the URL; `match: 2 | all | random` and a `default`. A wrong extractor is named when the file is checked.
+- **New checks:** `jmespath`, `xpath`, `css` (the value is there, or equals `expected`), `size` (the body in bytes) and `is-xml`.
+
 ### Load testing
 
 - **A schedule of rates, a rate for one step, and users going together.** `--rps "30s:10, 2m:100"` (the **Max req/sec** field) moves the request limit over time like the stages. In a flow, `load: { rate: 5 }` holds one step to 5 a second across the users, and `load: { together: 10, within: 5s }` holds users at a step until 10 are waiting, then lets them go at once: a spike on one request.

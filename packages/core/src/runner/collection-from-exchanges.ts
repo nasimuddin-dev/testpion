@@ -77,7 +77,7 @@ export function collectionFromExchanges(exchanges: FlowSourceExchange[], o: Coll
     const headers: KeyValue[] = Object.entries((s.headers as Record<string, unknown> | undefined) ?? {}).map(([key, value]) => ({ key, value: String(value), enabled: true }));
     // what this response gives later requests: kept in the collection's variables, as a script any send runs
     const lines = [
-      ...Object.entries((s.extract as Record<string, string> | undefined) ?? {}).map(([name, path]) => `tp.collectionVariables.set('${name}', ${jsAccess(path)});`),
+      ...Object.entries((s.extract as Record<string, unknown> | undefined) ?? {}).flatMap(([name, path]) => (typeof path === 'string' ? [`tp.collectionVariables.set('${name}', ${jsAccess(path)});`] : [])),
       ...String(s.testScript ?? '')
         .split('\n')
         .filter(Boolean)

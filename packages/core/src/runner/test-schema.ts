@@ -39,7 +39,7 @@ const COMMON: TestKeyDoc[] = [
   { key: 'retries', description: 'How often a failing test is tried again.', shape: 'number' },
   { key: 'dependsOn', description: 'The id (or a list of ids) of tests that run first; this one is skipped when they fail. Values they extract are available here.', shape: 'list' },
   { key: 'vars', description: 'Variables for this test only: { key: value }.', shape: 'map' },
-  { key: 'extract', description: 'Values taken from the response into variables for later tests: { token: "$.access_token" }.', shape: 'map' },
+  { key: 'extract', description: 'Values taken from the response into variables for later tests: { token: "$.access_token" } (a JSONPath; $status, $text), or a map saying how and from where: { regex: \'id=(\\d+)\' } · { between: [\'orderId=\', \'&\'] } · { css: \'h1\', attr: href } · { xpath: \'//price\' } · { jmespath: \'items[0].name\' } · { header: Location } · { cookie: sid } · { from: status | url | headers }; with match: 1 | 2 | all | random and default: a value when nothing matches.', shape: 'map' },
   { key: 'assertions', description: 'The checks: a list of { type, … } (see the check types; checks works too).', shape: 'list' },
   { key: 'evaluators', description: 'For AI tests: scorers such as similarity, groundedness, llm-judge: a list of { type, … }.', shape: 'list' },
   { key: 'preRequestScript', description: 'A tp.* script that runs before the request (pre_request_script works too).', shape: 'text' },
