@@ -107,6 +107,33 @@ export class LatencyRecorder {
     return this;
   }
 
+  /** How many samples are at or below each bound (bounds ascending): exact, or within a histogram bucket once approximate. */
+  countsBelow(bounds: readonly number[]): number[] {
+    if (!this.n) return bounds.map(() => 0);
+    if (!this.hist) {
+      this.exactPercentile();
+      const sorted = this.sortedBuf!;
+      return bounds.map((bound) => {
+        let lo = 0;
+        let hi = sorted.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (sorted[mid]! <= bound) lo = mid + 1;
+          else hi = mid;
+        }
+        return lo;
+      });
+    }
+    const out: number[] = [];
+    let seen = 0;
+    let b = 0;
+    for (const bound of bounds) {
+      for (; b < this.hist.length && bucketMid(b) <= bound; b++) seen += this.hist[b]!;
+      out.push(bound >= this.maxV ? this.n : seen);
+    }
+    return out;
+  }
+
   /** True once the recorder holds a histogram instead of exact samples. */
   get approximate(): boolean {
     return !!this.hist;

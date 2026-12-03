@@ -17,7 +17,7 @@ Every finished load test is kept in the workspace (`runs/load/history.jsonl`, th
 
 LLM targets also report tokens per second, input and output tokens, estimated cost, time to first token, time between tokens and total generation time.
 
-**Save the results.** The down arrow at the right end of the results' bar saves them as JSON (the configuration, the pass rules and every number); its **▾** has CSV tables (per request, or per step for a flow, status codes, per second), one self-contained HTML page with all the tables, and Markdown. See [Save and export results](/getting-started/save-and-export-results).
+**Save the results.** The down arrow at the right end of the results' bar saves them as JSON (the configuration, the pass rules and every number); its **▾** has CSV tables (per request, or per step for a flow, status codes, per second), the [report](#the-report) (one self-contained HTML page), and Markdown. See [Save and export results](/getting-started/save-and-export-results).
 
 **Environment:** the **Environment** field picks what a load test runs against ([the same picker everywhere](/getting-started/finding-your-way#the-environment-the-same-way-everywhere), **PRODUCTION** in red); it starts on the active environment. The result's header shows the environment the run used as a badge, and `testpion load --json` / `load_test` name the `environment`.
 
@@ -105,6 +105,7 @@ Import a JMeter test plan (`.jmx`) like any other file: drop it on the window, *
 | Assertions and extractors under a thread group or controller | the test script of that folder: it runs after every request inside |
 | Constant, Uniform, Gaussian and Poisson timers | the load test's think time (`500`, `uniform:300-700`, `gaussian:500/100`, `poisson:500`) |
 | Constant Throughput Timer | the load test's request rate |
+| Aggregate Report, Summary Report, the HTML dashboard (APDEX, response times over time, the distribution) | [the report](#the-report): `--report load.html`, also from a `.jtl` |
 | Cookie Manager, listeners | nothing to do: every virtual user keeps its own cookies, and results are always collected |
 | CSV Data Set | the load test's [data feed](#data-a-row-for-each-iteration-or-user): the dataset of that file name, a row for each iteration (recycle, or stop at the end of the file); put the file in `datasets/` (the report says so, and which header line it needs) |
 | JSR223 / BeanShell elements, JDBC, JMS and other samplers, plugin thread groups' shapes | not imported: each is named in the report with its place in the plan |
@@ -202,6 +203,20 @@ tests:
 A step that waits (`dependsOn`) for a step a run leaves out by `share`, `oneOf` or `inTurn` is left out with it, so a branch stays whole. Loops, conditions and branches are the flow's own blocks (`repeat`, `forEach`, `if`, a condition step, `until`).
 
 AI agents use `load_test` with `test_file`. See also [Run a flow at scale](/test-runner/integration-testing#run-a-flow-at-scale).
+
+## The report
+
+**Report (HTML)** under the results' down arrow, or `--report` in the CLI, writes one page you can mail or attach to a build: no scripts, nothing loaded from the network, light and dark.
+
+```bash
+testpion load https://staging.example.com/api/pets -u 50 --duration 120 --threshold "p95<500" "apdex>=0.85" --report load.html --json load.json
+testpion load --from load.json --report load.html          # later, from the saved numbers
+testpion load --jtl results.jtl --report jmeter.html       # from a JMeter results file
+```
+
+It holds the verdict with every rule and what was measured, the headline numbers, four charts over time (throughput, p95 response time, errors, users; hover a point for its value), the response time distribution, percentiles for every request and the server's first byte, a row per request or step, the errors by cause and the status codes, and the set-up of the test.
+
+**APDEX** is one number between 0 and 1 for "were users satisfied": a request answered within the target time counts 1, within four times the target a half, and a slower or failed one nothing. The target is 500 ms unless you set **Satisfied within (ms)** on the load test (`--apdex 300` in the CLI). 0.94 and up reads as excellent, 0.85 good, 0.7 fair, 0.5 poor. A rule can ask for it: `apdex>=0.85`.
 
 ## Errors by cause
 

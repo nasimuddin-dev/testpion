@@ -25,7 +25,7 @@ import type { NormalizedError } from '../api';
 import { useCollectionTree } from '../lib/collections-store';
 import { useDatasets } from '../lib/use-datasets';
 import { EnvBadge, EnvSelect } from '../components/EnvSelect';
-import { htmlDocument, jsonPretty, markdownTable, outputFileName, toCsv, type HtmlSection } from '@testpion/shared';
+import { apdexRating, jsonPretty, loadReportHtml, markdownTable, outputFileName, toCsv } from '@testpion/shared';
 import { OutputActions } from '../components/output/OutputFrame';
 import type { OutputSpec } from '../components/output/output-core';
 
@@ -54,6 +54,8 @@ interface Snapshot {
   generators?: number;
   perRequest?: Array<{ name: string; requests: number; errors: number; latency: LatencyStats; transaction?: true }>;
   errorCauses?: Array<{ step?: string; cause: string; count: number }>;
+  apdex?: { t: number; score: number; satisfied: number; tolerating: number; frustrated: number };
+  distribution?: Array<{ upTo: number; count: number }>;
   iterations?: number;
   /** A flow target: its runs (how many, failed, how long a run took). */
   iteration?: { count: number; failed: number; latency: LatencyStats };
@@ -117,6 +119,8 @@ const drafts = persisted('load', {
   folderId: '',
   warmUp: true,
   thresholds: '',
+  /** APDEX: the response time (ms) a user is satisfied with; empty = 500. */
+  apdex: '',
   method: 'GET',
   url: '{{baseUrl}}/health',
   headers: [] as KeyValue[],
@@ -378,6 +382,7 @@ export function LoadView() {
         config: {
           target,
           virtualUsers: d.vus,
+          ...(Number(d.apdex) > 0 ? { apdexMs: Number(d.apdex) } : {}),
           durationSec: d.duration,
           rampUpSec: d.rampUp,
           rampDownSec: d.rampDown,
@@ -424,15 +429,8 @@ export function LoadView() {
         ...(s?.errorCauses?.length ? [{ key: 'csv-errors', format: 'csv' as const, label: 'Errors by cause (CSV)', build: () => { const t = tables().errors!; return toCsv([t.columns, ...t.rows]); } }] : []),
         { key: 'csv-codes', format: 'csv', label: 'Status codes (CSV)', build: () => { const t = tables().codes; return toCsv([t.columns, ...t.rows]); } },
         { key: 'csv-series', format: 'csv', label: 'Per second (CSV)', build: () => { const t = tables().series; return toCsv([t.columns, ...t.rows]); } },
-        { format: 'html', build: () => {
-          const t = tables();
-          const sections: HtmlSection[] = [{ title: 'Summary', table: t.summary }];
-          if (t.checks) sections.push({ title: 'Pass if', table: t.checks });
-          if (t.perRequest) sections.push({ title: s?.iteration ? 'Per step' : 'Per request', table: t.perRequest });
-          if (t.errors) sections.push({ title: 'Errors by cause', table: t.errors });
-          sections.push({ title: 'Status codes', table: t.codes }, { title: 'Per second', table: t.series });
-          return htmlDocument(title, sections, { subtitle: ranIn?.name ? `environment ${ranIn.name}` : undefined, generatedAt: new Date().toISOString() });
-        } },
+        // the report: the verdict, charts over time, the distribution, APDEX, the tables (the same page as testpion load --report)
+        { format: 'html', label: 'Report (HTML)', build: () => loadReportHtml({ title, snapshot: s!, environment: ranIn?.name, thresholds: checked, config: [['Users', d.vus], ['Duration', `${d.duration} s`], ['Ramp up', d.rampUp ? `${d.rampUp} s` : ''], ['Ramp down', d.rampDown ? `${d.rampDown} s` : ''], ['Plan', preview?.text ?? '']], generatedAt: new Date().toISOString() }) },
         { format: 'md', build: () => {
           const t = tables();
           const part = (h: string, x: { columns: string[]; rows: unknown[][] }) => `## ${h}\n\n${markdownTable(x.columns, x.rows)}`;
@@ -779,6 +777,9 @@ export function LoadView() {
         <Field label="Pass if" hint="Rules checked at the end, comma separated: p95<500, errors<1%, rps>=50, p99[Get pet]<800 (the same as testpion load --threshold)">
           <Input className="mono" value={d.thresholds ?? ''} placeholder="p95<500, errors<1%" onChange={(e) => set({ thresholds: e.target.value })} />
         </Field>
+        <Field label="Satisfied within (ms)" hint="APDEX: a request answered within this time satisfies its user, within four times it is tolerated, a slower or failed one is not. Empty: 500 ms. A rule can ask for a score: apdex>=0.85">
+          <Input className="mono" data-testid="load-apdex" value={d.apdex ?? ''} placeholder="500" onChange={(e) => set({ apdex: e.target.value.replace(/[^0-9]/g, '') })} />
+        </Field>
         {rules.length > 0 && <Toggle checked={!!d.abortOnFail} onChange={(abortOnFail) => set({ abortOnFail })} label="Stop the test as soon as a rule is lost" />}
         <Callout tone="warn" block className="rounded-md p-3 text-sm flex flex-col gap-2">
           <div className="flex items-center gap-2 font-medium text-warn">
@@ -838,6 +839,7 @@ export function LoadView() {
               <Metric label="Throughput" value={`${s.throughput}/s`} />
               {s.model === 'arrivals' && <Metric label="Dropped arrivals" value={(s.dropped ?? 0).toLocaleString()} tone={s.dropped ? 'bad' : 'ok'} sub="every user was busy" />}
               <Metric label="Error rate" value={`${(s.errorRate * 100).toFixed(2)}%`} tone={s.errorRate > 0.01 ? 'bad' : 'ok'} sub={`${s.connectionFailures} connection failures`} />
+              {s.apdex && <Metric label="APDEX" value={s.apdex.score.toFixed(2)} tone={s.apdex.score >= 0.85 ? 'ok' : s.apdex.score < 0.7 ? 'bad' : undefined} sub={`${apdexRating(s.apdex.score)}, satisfied within ${formatMs(s.apdex.t)}`} />}
               <Metric label="p50" value={formatMs(s.latency.p50)} />
               <Metric label="p90" value={formatMs(s.latency.p90)} />
               <Metric label="p95" value={formatMs(s.latency.p95)} />

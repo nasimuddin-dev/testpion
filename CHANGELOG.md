@@ -4,6 +4,8 @@
 
 ### Load testing
 
+- **A report of a load test.** `testpion load … --report load.html` (and **Report (HTML)** under the results' down arrow) writes one self-contained page: the verdict with each rule, throughput, p95 response time, errors and users over time, the response time distribution, a row per request, the errors by cause. It can be built later from saved numbers (`--from load.json`) or from a JMeter results file (`--jtl results.jtl`).
+- **APDEX.** Every load test has an APDEX score (satisfied within a target time, 500 ms unless set with **Satisfied within** or `--apdex`; failed requests never count), shown in the results and usable as a rule: `apdex>=0.85`.
 - **JMeter results (.jtl) in the load history.** `testpion load --jtl results.jtl -w .` (or **Import JMeter results** on the Load view) reads a JMeter results file, CSV or XML, as a finished load test: the same numbers, per label rows, errors by cause and pass/fail rules as a test run here, kept in the history so an old baseline compares with new runs.
 - **Errors by cause.** A load test's results say why requests failed, not only how many: the errors grouped by status, network error, gRPC code or (in a flow) the failing check, with the request or step each came from, most frequent first. In the results, the exports and `testpion load`.
 - **Before and after the test.** A load test can run a flow once before the load and one once after it (**Load ▸ Before the test / After the test**, `testpion load --setup seed.yaml --teardown clean.yaml`). What the set-up extracts (a token, an id) reaches the requests, every run of a flow and the tear-down; a set-up that fails stops the test before a request is sent, and the tear-down runs whatever happened.

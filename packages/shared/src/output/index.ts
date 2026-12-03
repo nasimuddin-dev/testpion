@@ -3,4 +3,5 @@ export * from './csv-write.js';
 export * from './filename.js';
 export * from './formats.js';
 export * from './grid-sources.js';
+export * from './load-report.js';
 export * from './surfaces.js';

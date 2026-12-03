@@ -59,6 +59,7 @@ export function mergeLoadRaw(raws: LoadRaw[], names?: string[]): LoadTally {
     for (const [k, v] of Object.entries(r.status)) t.status[k] = (t.status[k] ?? 0) + v;
     for (const [k, v] of Object.entries(r.errKinds)) t.errKinds[k] = (t.errKinds[k] ?? 0) + v;
     for (const [k, v] of Object.entries(r.causes ?? {})) (t.causes ??= {})[k] = (t.causes[k] ?? 0) + v;
+    if (r.errLat) (t.errLatency ??= new LatencyRecorder(LIVE_RECORDER)).absorb(r.errLat);
     t.latency.absorb(r.latency);
     t.ttfb.absorb(r.ttfb);
     t.newConns += r.newConns;
@@ -156,7 +157,7 @@ export async function runLoad(cfg: LoadTestConfig, deps: LoadTestDeps, opts: { w
       const raws = latest.filter((r): r is LoadRaw => !!r);
       const t = performance.now() - start;
       const activeVUs = arrivals ? raws.reduce((n, r) => n + r.active, 0) : Math.ceil(planTarget(cfg, profile, Math.min(t, totalMs), totalMs));
-      return { ...composeSnapshot(mergeLoadRaw(raws, names), { elapsed: t / 1000, done: isDone, activeVUs, series, profile, model: cfg.model, stopped }), generators: count };
+      return { ...composeSnapshot(mergeLoadRaw(raws, names), { elapsed: t / 1000, done: isDone, activeVUs, series, profile, model: cfg.model, stopped, apdexMs: cfg.apdexMs }), generators: count };
     };
     // the rules of the whole test stay here: each generator sees only its share
     const shardCfg: LoadTestConfig = { ...cfg, startDelaySec: 0, abortOn: undefined };

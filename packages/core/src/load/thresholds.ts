@@ -3,7 +3,7 @@ import type { LoadSnapshot } from './load.js';
 
 /**
  * Pass/fail rules for a load test, like k6 thresholds: "p95<500", "errors<1%", "rps>=50",
- * "p99[Get pet]<800" (one request of a collection). Latencies are in ms.
+ * "p99[Get pet]<800" (one request of a collection), "apdex>=0.85". Latencies are in ms.
  */
 export interface LoadThreshold {
   expr: string;
@@ -20,7 +20,7 @@ export interface ThresholdResult extends LoadThreshold {
   passed: boolean;
 }
 
-const METRICS = ['p50', 'p90', 'p95', 'p99', 'avg', 'mean', 'min', 'max', 'errors', 'error_rate', 'rps', 'requests', 'ttft_p95', 'tokens_per_sec'];
+const METRICS = ['p50', 'p90', 'p95', 'p99', 'avg', 'mean', 'min', 'max', 'errors', 'error_rate', 'rps', 'requests', 'ttft_p95', 'tokens_per_sec', 'apdex'];
 
 export function parseThreshold(expr: string): LoadThreshold {
   const m = /^\s*([a-z_0-9]+)\s*(?:\[([^\]]+)\])?\s*(<=|>=|<|>)\s*([\d.]+)\s*(%|ms|s)?\s*$/i.exec(expr);
@@ -67,6 +67,8 @@ function actualOf(t: LoadThreshold, s: LoadSnapshot): number | undefined {
       return s.ai?.ttft.p95;
     case 'tokens_per_sec':
       return s.ai?.tokensPerSec;
+    case 'apdex':
+      return scope ? undefined : s.apdex?.score;
     default:
       return undefined;
   }

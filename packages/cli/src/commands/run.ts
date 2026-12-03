@@ -1,6 +1,6 @@
 /** Commands that run things: test files, suites, collections and load tests; re-generating reports. */
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Command, Option } from 'commander';
 import {
   isSuiteFile,
@@ -29,6 +29,7 @@ import {
   runLoad,
   applyLoadPlan,
   recordLoadRun,
+  type LoadSnapshot,
   loadRunRecord,
   Redactor,
   writeReports,
@@ -38,7 +39,7 @@ import {
   type LoadTarget,
   removeScratchDir,
 } from '@testpion/core';
-import { hasTemplate } from '@testpion/shared';
+import { hasTemplate, loadReportHtml } from '@testpion/shared';
 import { EXIT, green, red, yellow, dim, bold, CliError, printJson, respond, collectVar, withWorkspace, cliContext, requireCollection, readResults, printLoad, openWorkspace, WORKSPACE_OPTION } from '../shared.js';
 import { addOutputOptions } from '../output-save.js';
 import { runWatching, watchTargets } from '../watch.js';
@@ -198,11 +199,15 @@ export function registerRunCommands(program: Command): void {
     .option('--ramp-down <sec>', 'ramp-down seconds', '0')
     .option('--allow-remote', 'allow non-local hosts (only systems you are authorised to test)')
     .option('--json <file>', 'write final metrics as JSON')
-    .option('-t, --threshold <rule...>', 'pass/fail rules for CI, e.g. "p95<500" "errors<1%" "rps>=50" "p99[Get pet]<800"; exit 1 when one fails')
+    .option('--from <results.json>', 'read the results a test wrote with --json instead of running one: prints them, checks --threshold rules again, writes --report')
+    .option('--report <file.html>', 'write the report as one HTML page: the verdict, charts over time, the response time distribution, APDEX, a row per request, errors by cause (also with --jtl)')
+    .option('--apdex <ms>', 'APDEX: the response time a user is satisfied with (default 500); four times it is tolerated')
+    .option('-t, --threshold <rule...>', 'pass/fail rules for CI, e.g. "p95<500" "errors<1%" "rps>=50" "p99[Get pet]<800" "apdex>=0.85"; exit 1 when one fails')
     .option('--jtl <file>', 'read a JMeter results file (.jtl: CSV with a header line, or XML) instead of running a test: prints its numbers, checks --threshold rules, writes --json, and with -w keeps it in the load history')
     .option('--saved <name>', 'a load test saved in the app (Load ▸ Save): its target, users, duration, ramps, rate and pass/fail rules; options given here win')
     .action(async (urlArg: string | undefined, o, cmd: Command) => {
       if (o.jtl) return void (process.exitCode = await loadFromJtl(String(o.jtl), o));
+      if (o.from) return void (process.exitCode = loadFromResults(String(o.from), o));
       let url = urlArg;
       if (o.saved) url = await applySavedLoadTest(o, cmd, url);
       if (!url && !o.collection && !o.testFile) throw new CliError('Give a URL, --collection, --test-file or --saved <name>', EXIT.CONFIG_ERROR);
@@ -303,6 +308,7 @@ export function registerRunCommands(program: Command): void {
           environmentIsProduction: isProduction,
           allowProduction: productionAllowed(), // --allow-production
           virtualUsers: Number(o.vus),
+          ...(Number(o.apdex) > 0 ? { apdexMs: Number(o.apdex) } : {}),
           durationSec: Number(o.duration),
           rampUpSec: Number(o.rampUp),
           rampDownSec: Number(o.rampDown),
@@ -328,22 +334,36 @@ export function registerRunCommands(program: Command): void {
         console.log(bold('\nThresholds'));
         for (const t of checked) console.log(`  ${t.passed ? green('✓') : red('✗')} ${t.expr} ${dim(`(actual ${t.actual ?? 'n/a'}${t.percent ? '%' : ''})`)}`);
       }
-      if (o.json) writeFileSync(o.json, JSON.stringify({ environment: o.environment ?? null, ...snap, ...(checked ? { thresholds: checked } : {}) }, null, 2));
+      const targetText =
+          target.kind === 'http'
+            ? `${target.request.method} ${new Redactor(settings.redactFields).redactUrl(target.request.url)}`
+            : target.kind === 'grpc'
+              ? `gRPC ${target.request.target} ${target.request.method}`
+              : target.kind === 'sequence'
+                ? `collection ${String(o.collection)}${o.folder ? ` / ${String(o.folder)}` : ''}`
+                : target.kind === 'flow'
+                  ? `test file ${target.file}`
+                  : 'load test';
+      if (o.report)
+        writeFileSync(
+          String(o.report),
+          loadReportHtml({
+            title: (o._savedName as string | undefined) ?? 'Load test',
+            snapshot: snap,
+            target: targetText,
+            environment: o.environment,
+            startedAt,
+            thresholds: checked,
+            config: [['Users', shape.virtualUsers], ['Duration', `${shape.durationSec} s`], ['Ramp up', Number(o.rampUp) ? `${o.rampUp} s` : ''], ['Ramp down', Number(o.rampDown) ? `${o.rampDown} s` : ''], ['Rate limit', o.rps ? `${o.rps} requests a second` : ''], ['Data', o.feed ? String(o.feed) : '']],
+            generatedAt: new Date().toISOString(),
+          }),
+        );
+      if (o.json) writeFileSync(o.json, JSON.stringify({ environment: o.environment ?? null, startedAt, source: targetText, ...snap, ...(checked ? { thresholds: checked } : {}) }, null, 2));
       // in a workspace, the run joins its load test history (the app's Load view and the load_history MCP tool)
       if ((o.workspace || o.saved || o.collection || o.testFile) && snap.requests) {
         try {
           await withWorkspace(o.workspace, (store, ephemeral) => {
             if (ephemeral) return;
-            const targetText =
-                target.kind === 'http'
-                  ? `${target.request.method} ${new Redactor(settings.redactFields).redactUrl(target.request.url)}`
-                  : target.kind === 'grpc'
-                    ? `gRPC ${target.request.target} ${target.request.method}`
-                    : target.kind === 'sequence'
-                      ? `collection ${String(o.collection)}${o.folder ? ` / ${String(o.folder)}` : ''}`
-                      : target.kind === 'flow'
-                        ? `test file ${target.file}`
-                        : 'load test';
               recordLoadRun(
                 store,
                 loadRunRecord(snap, {
@@ -435,6 +455,7 @@ interface SavedLoadTest {
   feedPer?: string;
   feedOrder?: string;
   feedEnd?: string;
+  apdex?: number | string;
   /** Flows (files of tests/) that run once before and once after the load. */
   setup?: string;
   teardown?: string;
@@ -492,9 +513,33 @@ async function applySavedLoadTest(o: Record<string, unknown>, cmd: Command, url:
   setIfUnset('onError', d.onError);
   if (!fromCli('abortOnFail') && d.abortOnFail) o.abortOnFail = true;
   for (const k of ['feed', 'feedQuery', 'feedPer', 'feedOrder', 'feedEnd', 'setup', 'teardown'] as const) setIfUnset(k, d[k]);
+  if (Number(d.apdex) > 0) setIfUnset('apdex', String(d.apdex));
   if (!fromCli('threshold') && d.thresholds?.trim()) o.threshold = d.thresholds.split(/[,\n]/).map((r) => r.trim()).filter(Boolean);
   console.log(dim(`Saved load test "${item.name}"`));
   return url;
+}
+
+/** `--from`: the results a test wrote with `--json`, printed and checked again, and as a report. */
+function loadFromResults(file: string, o: Record<string, unknown>): number {
+  const rules = (o.threshold as string[] | undefined) ?? [];
+  let saved: LoadSnapshot & { environment?: string | null; startedAt?: string; source?: string; thresholds?: Array<{ expr: string }> };
+  try {
+    rules.forEach(parseThreshold);
+    saved = JSON.parse(readFileSync(resolve(file), 'utf8'));
+    if (typeof saved?.requests !== 'number' || !saved.latency || !Array.isArray(saved.series)) throw new Error('it has no requests, latency and series');
+  } catch (e) {
+    throw new CliError(`${file} is not the results of a load test (write them with testpion load … --json <file>): ${(e as Error).message}`, EXIT.CONFIG_ERROR);
+  }
+  // the rules given now, or the ones the test was run with
+  const exprs = rules.length ? rules : (saved.thresholds ?? []).map((t) => t.expr);
+  const checked = exprs.length ? evaluateThresholds(exprs, saved) : undefined;
+  printLoad(saved);
+  if (checked) {
+    console.log(bold('\nThresholds'));
+    for (const t of checked) console.log(`  ${t.passed ? green('✓') : red('✗')} ${t.expr} ${dim(`(actual ${t.actual ?? 'n/a'}${t.percent ? '%' : ''})`)}`);
+  }
+  if (o.report) writeFileSync(String(o.report), loadReportHtml({ title: `Load test ${basename(file)}`, snapshot: saved, target: saved.source, environment: saved.environment ?? undefined, startedAt: saved.startedAt, thresholds: checked, generatedAt: new Date().toISOString() }));
+  return checked?.some((t) => !t.passed) ? EXIT.TEST_FAILURE : EXIT.SUCCESS;
 }
 
 /** `--jtl`: a JMeter results file as a finished load test (printed, checked, and with a workspace kept in the history). */
@@ -503,7 +548,8 @@ async function loadFromJtl(file: string, o: Record<string, unknown>): Promise<nu
   try {
     rules.forEach(parseThreshold);
     const path = resolve(file);
-    const r = o.workspace ? await withWorkspace(o.workspace as string, (store) => importJtl(store, path, { thresholds: rules })) : await readJtl(path);
+    const apdexMs = Number(o.apdex) > 0 ? Number(o.apdex) : undefined;
+    const r = o.workspace ? await withWorkspace(o.workspace as string, (store) => importJtl(store, path, { thresholds: rules, apdexMs })) : await readJtl(path, { apdexMs });
     const checked = rules.length ? evaluateThresholds(rules, r.snapshot) : undefined;
     console.log(dim(`${file}: ${r.samples.toLocaleString('en-US')} samples from ${r.startedAt}${r.threads ? `, up to ${r.threads} threads` : ''}${o.workspace ? ' (kept in the load history)' : ''}`));
     printLoad(r.snapshot);
@@ -511,6 +557,7 @@ async function loadFromJtl(file: string, o: Record<string, unknown>): Promise<nu
       console.log(bold('\nThresholds'));
       for (const t of checked) console.log(`  ${t.passed ? green('✓') : red('✗')} ${t.expr} ${dim(`(actual ${t.actual ?? 'n/a'}${t.percent ? '%' : ''})`)}`);
     }
+    if (o.report) writeFileSync(String(o.report), loadReportHtml({ title: `JMeter results ${basename(path)}`, snapshot: r.snapshot, target: file, startedAt: r.startedAt, thresholds: checked, config: [['Samples', r.samples], ['Threads', r.threads || '']], generatedAt: new Date().toISOString() }));
     if (o.json) writeFileSync(String(o.json), JSON.stringify({ source: file, startedAt: r.startedAt, ...r.snapshot, ...(checked ? { thresholds: checked } : {}) }, null, 2));
     return checked?.some((t) => !t.passed) ? EXIT.TEST_FAILURE : EXIT.SUCCESS;
   } catch (e) {

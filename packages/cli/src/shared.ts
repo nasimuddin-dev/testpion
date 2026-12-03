@@ -2,6 +2,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { apdexRating } from '@testpion/shared';
 import {
   ApsError,
   ChainSecretStore,
@@ -245,6 +246,7 @@ export function printLoad(s: LoadSnapshot): void {
   console.log(`  requests      ${s.requests} (${s.throughput}/s)`);
   console.log(`  errors        ${s.errors} (${(s.errorRate * 100).toFixed(2)}%) · connection failures ${s.connectionFailures}`);
   console.log(`  latency       p50 ${s.latency.p50}ms · p90 ${s.latency.p90}ms · p95 ${s.latency.p95}ms · p99 ${s.latency.p99}ms · max ${s.latency.max}ms`);
+  if (s.apdex) console.log(`  APDEX         ${s.apdex.score.toFixed(2)} (${apdexRating(s.apdex.score)}) · ${s.apdex.satisfied} within ${s.apdex.t}ms · ${s.apdex.tolerating} within ${s.apdex.t * 4}ms · ${s.apdex.frustrated} slower or failed`);
   console.log(`  status codes  ${Object.entries(s.statusCodes).map(([k, v]) => `${k}:${v}`).join(' ')}`);
   console.log(`  transferred   ${formatBytes(s.bytes)}`);
   if (s.http) {

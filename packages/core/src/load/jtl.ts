@@ -69,10 +69,11 @@ export interface JtlResult {
 }
 
 /** Read a JMeter results file as the last snapshot of a load test. */
-export async function readJtl(path: string): Promise<JtlResult> {
+export async function readJtl(path: string, o: { apdexMs?: number } = {}): Promise<JtlResult> {
   if (!existsSync(path)) throw new ApsError('ValidationError', `No such results file: ${path}`);
   const latency = new LatencyRecorder(LIVE_RECORDER);
   const ttfb = new LatencyRecorder(LIVE_RECORDER);
+  const errLatency = new LatencyRecorder(LIVE_RECORDER);
   const status: Record<string, number> = {};
   const causes: Record<string, number> = {};
   const per = new Map<string, { name: string; requests: number; errors: number; latency: LatencyRecorder }>();
@@ -107,6 +108,7 @@ export async function readJtl(path: string): Promise<JtlResult> {
     if (!s.success) {
       errors++;
       row.errors++;
+      errLatency.record(s.elapsed);
       countLoadError(causes, s.failure || (/^\d+$/.test(code) ? `HTTP ${code}` : code) + (s.message && !/^\d+$/.test(code) ? `: ${s.message}` : ''), s.label);
     }
     first = Math.min(first, s.ts);
@@ -203,14 +205,14 @@ export async function readJtl(path: string): Promise<JtlResult> {
     series.push({ t: from + width, rps: Math.round((n / width) * 100) / 100, p95: lat.length ? lat[Math.min(lat.length - 1, Math.floor(lat.length * 0.95))]! : 0, errors: err, vus });
   }
 
-  const tally: LoadTally = { requests, errors, connFail: 0, bytes, status, errKinds: {}, causes, latency, ttfb, newConns: connects, reused: ttfb.stats().count ? Math.max(0, requests - connects) : 0, setupSum: connectSum, per: [...per.values()], iterations: 0, dropped: 0 };
-  const snapshot = composeSnapshot(tally, { elapsed: Math.max(0.001, (last - first) / 1000), done: true, activeVUs: 0, series });
+  const tally: LoadTally = { requests, errors, connFail: 0, bytes, status, errKinds: {}, causes, errLatency, latency, ttfb, newConns: connects, reused: ttfb.stats().count ? Math.max(0, requests - connects) : 0, setupSum: connectSum, per: [...per.values()], iterations: 0, dropped: 0 };
+  const snapshot = composeSnapshot(tally, { elapsed: Math.max(0.001, (last - first) / 1000), done: true, activeVUs: 0, series, apdexMs: o.apdexMs });
   return { snapshot, startedAt: new Date(first).toISOString(), samples: requests, threads, format: format ?? 'csv' };
 }
 
 /** Read a results file and keep it in the workspace's load history (with the rules asked of it, when given). */
-export async function importJtl(store: Pick<WorkspaceStore, 'path'>, path: string, o: { name?: string; thresholds?: string[] } = {}): Promise<JtlResult & { record: LoadRunRecord; thresholds?: ReturnType<typeof evaluateThresholds> }> {
-  const r = await readJtl(path);
+export async function importJtl(store: Pick<WorkspaceStore, 'path'>, path: string, o: { name?: string; thresholds?: string[]; apdexMs?: number } = {}): Promise<JtlResult & { record: LoadRunRecord; thresholds?: ReturnType<typeof evaluateThresholds> }> {
+  const r = await readJtl(path, o);
   const checked = o.thresholds?.length ? evaluateThresholds(o.thresholds, r.snapshot) : undefined;
   const file = basename(path);
   const record = loadRunRecord(r.snapshot, {
