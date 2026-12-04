@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { LoadSample } from '@testpion/shared';
-import { formatBytes, formatMs } from '../lib/format';
+import { formatBytes, formatMs, plural } from '../lib/format';
 import { Badge, SectionTitle, statusTone } from './ui';
 
 const clock = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
@@ -26,7 +26,7 @@ export function LoadSamples({ samples }: { samples: LoadSample[] }) {
     <div data-testid="load-samples">
       <SectionTitle>Sample log</SectionTitle>
       <div className="text-xs text-muted mb-1">
-        {failed ? `The first ${failed.toLocaleString()} failed ${failed === 1 ? 'request' : 'requests'}` : 'No failed requests'}
+        {failed ? `The first ${plural(failed, 'failed request')}` : 'No failed requests'}
         {samples.length > failed ? `, and ${(samples.length - failed).toLocaleString()} sampled ones` : ''}. Choose a row to read what was sent and what came back; secrets are masked.
       </div>
       <table className="w-full text-sm">

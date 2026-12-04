@@ -10,6 +10,7 @@
  *   db_pool_connections{state="idle"}  only the series with these labels
  *   "Pool = db_pool_connections"       with a title
  */
+import { netFetch } from '../net/proxy.js';
 import { ApsError } from '../errors.js';
 
 export interface PromSample {
@@ -129,7 +130,7 @@ export function scrapeServerMetrics(o: { url: string; metrics?: string[]; everyM
   }
   const named = (o.metrics ?? []).filter((m) => m.trim()).map(parseServerMetric);
   const every = Math.max(500, o.everyMs ?? 2000);
-  const get = o.fetchFn ?? fetch;
+  const get = o.fetchFn ?? (netFetch as typeof fetch);
   const now = o.now ?? (() => performance.now());
   const t0 = now();
   const out: ServerMetrics = { from: `${u.origin}${u.pathname}`, series: [] };

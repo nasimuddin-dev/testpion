@@ -1,3 +1,4 @@
+import { plural } from '../lib/format';
 import { PointLine, ChartCard } from './charts';
 import { Field, Input } from './ui';
 import { VarInput } from './VarInput';
@@ -80,7 +81,7 @@ export function LoadObserved({ server, metricsOut, done }: { server?: ServerMetr
             {server.error && (
               <span className="text-warn font-normal">
                 {' '}
-                · {server.failed} {server.failed === 1 ? 'reading' : 'readings'} failed: {server.error}
+                · {plural(server.failed ?? 0, 'reading')} failed: {server.error}
               </span>
             )}
           </div>
@@ -127,7 +128,7 @@ export function LoadObserved({ server, metricsOut, done }: { server?: ServerMetr
       )}
       {metricsOut && done && (
         <div className="text-xs text-muted" data-testid="load-metrics-out-result">
-          Live numbers: {metricsOut.sent.toLocaleString()} {metricsOut.sent === 1 ? 'second' : 'seconds'} sent to {metricsOut.to} ({metricsOut.kind})
+          Live numbers: {plural(metricsOut.sent, 'second')} sent to {metricsOut.to} ({metricsOut.kind})
           {metricsOut.failed ? (
             <span className="text-warn">
               ; {metricsOut.failed.toLocaleString()} not sent: {metricsOut.error}

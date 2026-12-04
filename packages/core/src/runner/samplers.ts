@@ -44,7 +44,7 @@ export interface Sampler<T extends TestBase = TestBase> {
   targets?(test: T, resolve: (text: string) => string): string[];
 }
 
-const samplers = new Map<string, Sampler>();
+const samplers = new Map<string, Sampler>(); // registry: the step types on the sampler contract, registered when the module loads
 
 /** Add a sampler (a second one of the same type or alias is refused). */
 export function registerSampler(s: Sampler<never>): void {

@@ -41,6 +41,7 @@ const LONG_RUNNING = new Set([
   'mqtt',
   'kafka',
   'load',
+  'load agent',
   'git sync',
   'git push',
   'git pull',

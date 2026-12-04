@@ -340,7 +340,7 @@ export function parseLoadAgents(input: string[] | string | undefined): LoadAgent
 const nameOf = (a: LoadAgentRef) => `${a.host}:${a.port}`;
 
 const pin = (text: string | undefined) => (text ?? '').replace(/:/g, '').toLowerCase();
-const certificates = new Map<string, Promise<string>>();
+const certificates = new Map<string, Promise<string>>(); // bounded: the oldest goes above 100 agents; a failed one is dropped
 
 /**
  * The agent's certificate, when it is the one of the pairing code (nothing but the TLS greeting is exchanged to learn

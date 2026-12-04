@@ -9,6 +9,7 @@
  * Sending never slows the test: a write that fails or takes too long is dropped and counted, and the results say so.
  * Nothing here needs a library: remote write is a few protobuf fields in a Snappy block made of literals.
  */
+import { netFetch } from '../net/proxy.js';
 import { ApsError } from '../errors.js';
 import type { LoadSnapshot } from './load.js';
 
@@ -198,7 +199,7 @@ const SEND_TIMEOUT_MS = 3000;
  */
 export function metricsSink(target: MetricsOutTarget, o: { labels?: Record<string, string>; headers?: Record<string, string>; fetchFn?: typeof fetch; now?: () => number } = {}): MetricsSink {
   const labels = o.labels ?? {};
-  const send = o.fetchFn ?? fetch;
+  const send = o.fetchFn ?? (netFetch as typeof fetch);
   const now = o.now ?? Date.now;
   const startedAt = now();
   const u = new URL(target.url);
