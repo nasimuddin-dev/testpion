@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Dependencies:** `ws` 8.23.1 and `cross-spawn` 7.1.2, which close a high and a critical advisory (a server that floods pings could use up memory; arguments of a program started on Windows).
+- The reference the AI gets for the test file format says the fields of the checks added in 0.59 in fewer words.
+
 ## 0.59.1 — 2026-12-04
 
 A review of everything new in 0.59.0, and its fixes.
