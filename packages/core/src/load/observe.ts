@@ -76,6 +76,8 @@ export async function runLoadObserved(cfg: LoadTestConfig, deps: LoadTestDeps, o
       },
       opts,
     );
+    // the last second of the test is only in the last snapshot: it goes out before the sink is closed (the sink sends what it has not sent yet)
+    sink?.push(snap);
     const done = await finish(snap);
     deps.onSnapshot?.(done);
     return done;

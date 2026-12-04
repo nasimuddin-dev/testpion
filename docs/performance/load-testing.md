@@ -305,7 +305,7 @@ What can run on agents is a URL or a collection without its scripts, with data r
 
 - **TLS, and a pairing code.** An agent answers only over TLS, with a certificate it makes itself. The pairing code is a token and the certificate's fingerprint: the controller checks the fingerprint before it sends anything, the agent checks the token before it does anything. Give the code to the controller in `--agent`, or in the environment variable `TESTPION_LOAD_AGENTS` (several separated by commas) so it is not in the command line.
 - **HTTP requests only.** No scripts, no programs, no flows, and no request that reads a file of the agent's machine.
-- **Its own limits.** `--allow-host api.staging.example.com *.test.example.com` names the only hosts it will send to; `--max-vus` (1000) and `--max-duration` (3600 s) cap what it accepts; the test's safeguards and the machine's network policy are checked again on the agent. One test at a time.
+- **Its own limits.** `--allow-host api.staging.example.com *.test.example.com` names the only hosts it will send to (redirects are then not followed, and an OAuth 2.0 token address must be one of them); a request with a proxy of its own is never run; `--max-vus` (1000) and `--max-duration` (3600 s) cap what it accepts; the test's safeguards and the machine's network policy are checked again on the agent. One test at a time.
 - A new start makes a new code. `--identity agent.pem --token <secret>` keeps certificate and token, so the code stays the same across starts (for CI); the identity file holds the private key and stays on the agent's machine.
 
 ### From CI, with several runners

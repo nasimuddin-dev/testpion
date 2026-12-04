@@ -13,11 +13,15 @@
  *
  * It is off until you allow it. A flow comes from git, an import or a teammate, so a program it names runs only when
  * this exact program and arguments (as written, before variables) were allowed for the workspace on this computer
- * (`testpion trust command …`), or the run says TESTPION_TRUST_COMMANDS=1 (CI). No shell is involved:
- * the program gets its arguments as they are. The body the checks see: `{ exitCode, stdout, stderr }`; a non-zero
+ * (`testpion trust command …`), or the run says TESTPION_TRUST_COMMANDS=1 (CI). A step that sets `cwd:` or `env:` is
+ * allowed together with them (`testpion trust command --cwd scripts --env API_URL={{baseUrl}} -- node …`): an approval
+ * of the line alone does not cover it. No shell is involved: the program gets its arguments as they are. On Windows a
+ * program named without a folder is looked for on PATH only, never in the step's folder. The body the checks see: `{ exitCode, stdout, stderr }`; a non-zero
  * exit fails the step unless a check of its own looks at `$.exitCode`.
  */
-import { isAbsolute, resolve as resolvePath } from 'node:path';
+import { statSync } from 'node:fs';
+import { delimiter, extname, isAbsolute, join, resolve as resolvePath } from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import { ApsError } from '../errors.js';
 import { killProcessTree, spawnChecked } from '../net/process.js';
 import { isInside } from '../storage/fsutil.js';
@@ -40,10 +44,41 @@ const MAX_OUTPUT = 1_000_000;
 /** What a headless run (CI) sets instead of allowing each program: every command step of the run may start its program. */
 export const TRUST_COMMANDS_ENV = 'TESTPION_TRUST_COMMANDS';
 
-/** How to allow a command step, for the refusal. */
-export function commandRefusal(command: string, args: string[]): string {
-  const line = [command, ...args].map((a) => (/[\s"']/.test(a) ? JSON.stringify(a) : a)).join(' ');
-  return `The command step is not allowed to run "${line}" for this workspace on this computer. Allow exactly this program and arguments with: testpion trust command -- ${line}   (in CI, where the flows are your own: ${TRUST_COMMANDS_ENV}=1)`;
+/** How to allow a command step, for the refusal. `setting`: the folder and the environment variables the step sets, as written. */
+export function commandRefusal(command: string, args: string[], setting: { cwd?: string; env?: Record<string, string> } = {}): string {
+  const quoted = (a: string) => (/[\s"']/.test(a) ? JSON.stringify(a) : a);
+  const line = [command, ...args].map(quoted).join(' ');
+  const names = Object.keys(setting.env ?? {}).sort();
+  if (!setting.cwd && !names.length) return `The command step is not allowed to run "${line}" for this workspace on this computer. Allow exactly this program and arguments with: testpion trust command -- ${line}   (in CI, where the flows are your own: ${TRUST_COMMANDS_ENV}=1)`;
+  // a folder or environment variables change what the same line runs (NODE_OPTIONS, PATH, another folder's files): they are part of the decision
+  const sets = [names.length ? `sets the environment variable${names.length === 1 ? '' : 's'} ${names.join(', ')}` : '', setting.cwd ? `runs in the folder ${setting.cwd}` : ''].filter(Boolean).join(' and ');
+  const options = [...(setting.cwd ? [`--cwd ${quoted(setting.cwd)}`] : []), ...names.map((k) => `--env ${quoted(`${k}=${setting.env![k]}`)}`)].join(' ');
+  return `The command step is not allowed to run "${line}" for this workspace on this computer: the step ${sets}, which an approval of the program and arguments alone does not cover. Allow exactly this program, arguments, ${[setting.cwd ? 'folder' : '', names.length ? 'environment variables' : ''].filter(Boolean).join(' and ')} with: testpion trust command ${options} -- ${line}   (in CI, where the flows are your own: ${TRUST_COMMANDS_ENV}=1)`;
+}
+
+/**
+ * Where a program named without a folder is, looked for in the folders of PATH only (Windows would look in the folder the
+ * program is started in first, so a `node.exe` that came with the workspace would run instead of the one that was allowed).
+ * `skip`: folders never looked in (the step's folder, the workspace). Undefined when it is in none of them.
+ */
+export function findOnPath(name: string, pathEnv: string, skip: string[] = [], extensions: string[] = ['.com', '.exe']): string | undefined {
+  const same = (a: string, b: string) => resolvePath(a).toLowerCase() === resolvePath(b).toLowerCase();
+  // the name as written when it has an extension, then with each extension added (what Windows itself tries)
+  const names = [...(extname(name) ? [name] : []), ...extensions.map((x) => name + x)];
+  for (const raw of pathEnv.split(delimiter)) {
+    const dir = raw.trim().replace(/^"(.*)"$/, '$1');
+    // (an empty or relative entry means "the current folder")
+    if (!dir || !isAbsolute(dir) || skip.some((s) => same(s, dir))) continue;
+    for (const n of names) {
+      const file = join(dir, n);
+      try {
+        if (statSync(file).isFile()) return file;
+      } catch {
+        // not here
+      }
+    }
+  }
+  return undefined;
 }
 
 export const commandSampler: Sampler<CommandTest> = {
@@ -65,17 +100,27 @@ export const commandSampler: Sampler<CommandTest> = {
   },
   async run(test, scope, svc, span, signal) {
     const written = test.args ?? [];
-    // the decision is about what the file says: the same step with other variable values needs no new one
-    if (!svc.commandAllowed?.(test.command, written)) {
-      svc.onCommandBlocked?.(test.command, written);
-      throw new ApsError('ConfigurationError', commandRefusal(test.command, written), { why: 'A flow can come from git, an import or a teammate: a program it names runs only after you allowed it on this computer.' });
+    // the decision is about what the file says: the same step with other variable values needs no new one. The folder and the
+    // environment variables are part of it: with NODE_OPTIONS, PATH or another folder the same line runs other code.
+    const setting = { ...(test.cwd ? { cwd: test.cwd } : {}), ...(test.env && Object.keys(test.env).length ? { env: test.env } : {}) };
+    if (!svc.commandAllowed?.(test.command, written, setting)) {
+      svc.onCommandBlocked?.(test.command, written, setting);
+      throw new ApsError('ConfigurationError', commandRefusal(test.command, written, setting), { why: 'A flow can come from git, an import or a teammate: a program it names runs only after you allowed it, with its folder and environment variables, on this computer.' });
     }
     const root = svc.workspaceRoot ?? process.cwd();
     const cwd = test.cwd ? (isAbsolute(test.cwd) ? test.cwd : resolvePath(root, scope.resolve(test.cwd))) : root;
     if (svc.workspaceRoot && !isInside(svc.workspaceRoot, cwd, { orSame: true })) throw new ApsError('ValidationError', `cwd: of the command step "${test.name}" must be a folder inside the workspace`);
-    const command = scope.resolve(test.command);
+    let command = scope.resolve(test.command);
     const args = written.map((a) => scope.resolve(a));
     const env = test.env ? Object.fromEntries(Object.entries(test.env).map(([k, v]) => [k, scope.resolve(v)])) : undefined;
+    // Windows looks for a program named without a folder in the folder it is started in before PATH: a node.exe that came
+    // with the workspace would run in place of the program that was allowed. So the name is looked up here, on this computer's
+    // own PATH (not the step's), never in the step's folder or the workspace, and the program is started by its full path.
+    if (process.platform === 'win32' && !/[\\/]/.test(command)) {
+      const found = findOnPath(command, process.env.PATH ?? process.env.Path ?? '', [cwd, root, process.cwd()]);
+      if (!found) throw new ApsError('ConfigurationError', `The program "${command}" was not found on PATH (the command step "${test.name}"). A program in the workspace is not started by its bare name: write its path (for example .\\${command})`);
+      command = found;
+    }
     const timeoutMs = test.timeoutMs ?? svc.defaultTimeoutMs;
     const max = Math.min(test.maxOutput ?? 100_000, MAX_OUTPUT);
     const s = span.child(`command ${test.command}`, 'internal', { attributes: { args: written.length } });
@@ -91,14 +136,18 @@ export const commandSampler: Sampler<CommandTest> = {
         let stdout = '';
         let stderr = '';
         let cut = false;
-        const keep = (into: 'out' | 'err') => (d: Buffer) => {
+        // one decoder for each output: a character whose bytes come in two pieces is put together, not turned into two marks
+        const decoders = { out: new StringDecoder('utf8'), err: new StringDecoder('utf8') };
+        const add = (into: 'out' | 'err', text: string) => {
+          if (!text) return;
           const have = into === 'out' ? stdout : stderr;
           if (have.length >= max) return void (cut = true);
-          const next = have + d.toString('utf8');
+          const next = have + text;
           if (next.length > max) cut = true;
           if (into === 'out') stdout = next.slice(0, max);
           else stderr = next.slice(0, max);
         };
+        const keep = (into: 'out' | 'err') => (d: Buffer) => add(into, decoders[into].write(d));
         child.stdout?.on('data', keep('out'));
         child.stderr?.on('data', keep('err'));
         let done = false;
@@ -106,6 +155,7 @@ export const commandSampler: Sampler<CommandTest> = {
           if (done) return;
           done = true;
           clearTimeout(timer);
+          signal.removeEventListener('abort', onAbort);
           killProcessTree(child.pid);
           child.kill();
           fail(err);
@@ -119,6 +169,9 @@ export const commandSampler: Sampler<CommandTest> = {
           done = true;
           clearTimeout(timer);
           signal.removeEventListener('abort', onAbort);
+          // (what is left of a character the output ended in the middle of)
+          add('out', decoders.out.end());
+          add('err', decoders.err.end());
           ok({ exitCode: code, signal: sig, stdout, stderr, cut });
         });
         child.stdin?.on('error', () => undefined);

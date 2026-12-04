@@ -20,7 +20,7 @@ import { getNetworkPolicy } from '../net/policy.js';
 import { getProxySettings, getTlsTrust } from '../net/proxy.js';
 import { LatencyRecorder, round } from '../util/stats.js';
 import { sleep } from '../util/concurrency.js';
-import { composeSnapshot, LIVE_RECORDER, peakUsers, planTarget, prepareLoadTest, runLoadTest, type LoadRaw, type LoadSnapshot, type LoadTally, type LoadTestConfig, type LoadTestDeps } from './load.js';
+import { composeSnapshot, feedRowCount, LIVE_RECORDER, peakUsers, planTarget, prepareLoadTest, runLoadTest, type LoadRaw, type LoadSnapshot, type LoadTally, type LoadTestConfig, type LoadTestDeps } from './load.js';
 import { loadProfile } from './profile.js';
 import { evaluateThresholds } from './thresholds.js';
 
@@ -134,6 +134,25 @@ export function threadGenerator(file: string): LoadGenerator {
   };
 }
 
+/**
+ * A data feed for `count` generators. Generator k takes the rows whose number is k modulo the count (runLoadTest), so
+ * with fewer rows than generators some would have no row and send nothing. When the feed starts again at its end, its
+ * rows are then written out several times over (the same rows, again and again) until every generator has some: all of
+ * them, each starting at another one, while that stays a short list; else one each. A feed that stops at its end is
+ * left as it is: each row is used once, and a generator without a row has nothing to send. A row for each user is not
+ * dealt out at all.
+ */
+export function spreadFeed(cfg: LoadTestConfig, count: number): LoadTestConfig {
+  const feed = cfg.feed;
+  const rows = feedRowCount(cfg);
+  if (!feed || feed.per === 'user' || feed.atEnd === 'stop' || count < 2 || !rows || rows >= count) return cfg;
+  const times = rows * count <= 4096 ? count : Math.ceil(count / rows);
+  const again = <T>(list: T[] | undefined): T[] | undefined => (list?.length === rows ? Array.from({ length: rows * times }, (_, i) => list[((i % count) + Math.floor(i / count)) % rows]!) : list);
+  const t = cfg.target;
+  const target = t.kind === 'http' ? { ...t, variants: again(t.variants) } : t.kind === 'sequence' ? { ...t, requests: t.requests.map((r) => ({ ...r, variants: again(r.variants) })) } : t;
+  return { ...cfg, target, feed: feed.rows ? { ...feed, rows: again(feed.rows) } : feed };
+}
+
 /** Run a test on these generators (each takes the users whose number is its index modulo their count) and add up what they count. */
 export async function runLoadOn(workers: LoadGenerator[], cfg: LoadTestConfig, deps: LoadTestDeps, more: { agents?: number } = {}): Promise<LoadSnapshot> {
   const count = workers.length;
@@ -202,7 +221,8 @@ export async function runLoadOn(workers: LoadGenerator[], cfg: LoadTestConfig, d
       return { ...composeSnapshot(mergeLoadRaw(raws, names), { elapsed: t / 1000, done: isDone, activeVUs, series, profile, model: cfg.model, stopped, apdexMs: cfg.apdexMs, sampleLog: cfg.sampleLog }), generators: count, ...(more.agents ? { agents: more.agents } : {}) };
     };
     // the rules of the whole test stay here: each generator sees only its share
-    const shardCfg: LoadTestConfig = { ...cfg, startDelaySec: 0, abortOn: undefined };
+    // (a data feed with fewer rows than generators: no generator is left without a row)
+    const shardCfg: LoadTestConfig = { ...spreadFeed(cfg, count), startDelaySec: 0, abortOn: undefined };
     if (!signal.aborted) workers.forEach((w, index) => w.run(shardCfg, { index, count }));
     else finish();
     const ticker = setInterval(() => {

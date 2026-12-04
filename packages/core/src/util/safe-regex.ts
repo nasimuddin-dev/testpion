@@ -195,6 +195,50 @@ export function safeTest(re: RegExp, text: string, ms = 100): { matched: boolean
   }
 }
 
+// (a function, so its names are its own: the script runs many times in one context)
+const matchAllScript = new Script(`(() => {
+  const out = [];
+  re.lastIndex = 0;
+  for (let m; out.length < max && (m = re.exec(text)) !== null; ) {
+    out.push(m);
+    if (m[0] === '') re.lastIndex++;
+  }
+  return out;
+})()`);
+
+/**
+ * Every match of a global (`g`) expression with its groups, at most `max` of them, with a deadline for the whole search; throws
+ * an ApsError when the pattern runs too long. Only the first MAX_REGEX_INPUT characters are looked at: `cut` says the text was longer.
+ */
+export function safeMatchAll(re: RegExp, text: string, max = 10_000, ms = 500): { matches: RegExpExecArray[]; cut: boolean } {
+  const cut = text.length > MAX_REGEX_INPUT;
+  const t = cut ? text.slice(0, MAX_REGEX_INPUT) : text;
+  if (!re.global) throw new ApsError('InternalError', 'safeMatchAll needs an expression with the g flag');
+  const plain = watched.get(re);
+  if (plain === undefined || t.length <= plain) {
+    // the common shapes cannot blow up (compileUserRegex refused the others)
+    const matches: RegExpExecArray[] = [];
+    re.lastIndex = 0;
+    for (let m: RegExpExecArray | null; matches.length < max && (m = re.exec(t)) !== null; ) {
+      matches.push(m);
+      if (m[0] === '') re.lastIndex++;
+    }
+    return { matches, cut };
+  }
+  const s = sandbox as { re?: RegExp; text: string; max?: number };
+  s.re = re;
+  s.text = t;
+  s.max = max;
+  try {
+    return { matches: [...(matchAllScript.runInContext(sandbox, { timeout: ms }) as RegExpExecArray[])], cut };
+  } catch {
+    throw new ApsError('ValidationError', `The pattern took longer than ${ms} ms on a text of ${t.length} characters`, { suggestions: ['Make the pattern more specific.'] });
+  } finally {
+    s.re = undefined;
+    s.text = '';
+  }
+}
+
 /** `text.replace(re, replacement)` with a deadline; throws an ApsError when the pattern runs too long. */
 export function safeReplace(re: RegExp, text: string, replacement: string, ms = 500): string {
   if (!watched.has(re)) return text.replace(re, replacement);

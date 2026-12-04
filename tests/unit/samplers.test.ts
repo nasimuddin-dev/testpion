@@ -258,7 +258,9 @@ describe('command steps', () => {
     const r = await run(step(), { onCommandBlocked: (c) => void blocked.push(c) }, { value: 'v', who: 'w' });
     expect(r.say!.status).not.toBe('passed');
     expect(problem(r.say!)).toMatch(/not allowed to run "node -e/);
-    expect(problem(r.say!)).toMatch(/testpion trust command -- node/);
+    // the step sets an environment variable: the approval names it too
+    expect(problem(r.say!)).toMatch(/sets the environment variable WHO/);
+    expect(problem(r.say!)).toMatch(/testpion trust command --env WHO=\{\{who\}\} -- node/);
     expect(blocked).toEqual(['node']);
   });
 

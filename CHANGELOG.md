@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased
+
+A review of everything new in 0.59.0, and its fixes.
+
+### Safer
+
+- **A SQL step that only reads cannot change data.** Its text is now read the way the database reads it (texts, comments, several statements), it is one statement, and it runs inside a read-only transaction. A connection URL that names another host, port or socket in its query is refused, and passwords in a URL's query are masked wherever the URL is shown.
+- **An allowed command covers its settings too.** A command step's `env` and `cwd` are part of what you allow (`testpion trust command --cwd … --env NAME=value -- …`), so a pulled flow cannot reuse an approval with other settings. On Windows a program is looked up on PATH only, never in the workspace.
+- **A load agent keeps to its allowed hosts.** With `--allow-host` it follows no redirects, an OAuth 2.0 token address must be an allowed host, and a request with a proxy of its own is never run. `--max-vus` counts what the agent will really run, bad numbers are refused, a stalled or departed controller frees the agent, and calls to an agent time out.
+- **A metrics address with a password works and stays private.** The name and password go in the Authorization header, and no address is kept in the results with its password or query.
+- Patterns you write (regex extractors, `same-as` ignore, page resources `only`) run with the same time limit as every other pattern.
+
+### Load testing
+
+- A saved load test opens with its own settings, not with those of another open tab.
+- `testpion load --saved` runs what the app runs: the test file shown as chosen, the data feed as the app uses it, `{{variables}}` and the saved authorization of the metrics addresses.
+- **Ctrl+C on `testpion load` stops the test**, runs `--teardown` and still writes the report and the results.
+- The test ends at its duration: a long pacing or a low request rate no longer holds the end back.
+- Arrivals: the users take their turn, so several scenarios, a row for each user and source addresses reach all of them; a dropped arrival no longer counts as an iteration.
+- A data feed with fewer rows than generators (threads or agents) no longer leaves a generator sending nothing.
+- A stop while the test is being prepared is not lost; Start cannot be pressed twice; a request still waiting for a connection is cancelled by Stop.
+- The app's report and exports say what the run was started with, and the sample log's times are the run's.
+- The last second of a test reaches your dashboard; InfluxDB tags with a line break or a closing backslash no longer fail the write; exemplars on a Prometheus page are ignored.
+- **JMeter results (.jtl):** dates as times, rows without a time, and sub-samples in the XML form are read correctly.
+- **JMeter plans (.jmx):** `${__P(threads,50)}` for users, ramp-up, duration and loops; throughput timers (per minute, and Precise per its period); line breaks in bodies; escaped commas and nested functions; assertions on the request are reported instead of failing every time; the scheduler switch; an extractor's match number.
+
+### Checks
+
+- `hash` and `size` use the body's real size; `hash` says so when only a cut or binary preview of the body is kept, instead of failing on the wrong bytes.
+- `jmespath` compares the whole result (a list with a list); `xpath` without `expected` no longer passes for `count(…)` of 0 or `false`.
+- A 304 with `no-cache` keeps being revalidated in page resources; a TCP step with TLS sends the server name for every host name; a command's output keeps its non-English characters whole.
+
 ## 0.59.0 — 2026-12-03
 
 What JMeter does, in TestPion's own shape: databases, sockets and programs as steps, load from several machines, scenarios, data feeds, rate schedules, reports and live metrics, with `.jmx` and `.jtl` import. A new page says where each JMeter element is here: [TestPion for JMeter users](https://nasimuddin-dev.github.io/testpion/performance/jmeter).

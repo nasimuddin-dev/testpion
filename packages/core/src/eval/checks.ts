@@ -7,8 +7,8 @@ import { normalizeError } from '../errors.js';
 import { aliasCheck, documentCheck, registerCheck, resolveCheck, checkTypes, res, target, asText, short, threshold, validateSchema, type CheckContext, type CheckFn } from './check-registry.js';
 import { runJudge, judgeFailed } from './check-judge.js';
 import './legacy-rag-checks.js';
-import { compileUserRegex, safeTest } from '../util/safe-regex.js';
-import { selectAll, xmlProblem } from '../util/extractors.js';
+import { compileUserRegex, safeReplace, safeTest } from '../util/safe-regex.js';
+import { jmespathValue, selectAll, xmlProblem, xpathResult } from '../util/extractors.js';
 import { htmlProblems } from '../util/html-check.js';
 import { createHash } from 'node:crypto';
 
@@ -271,19 +271,43 @@ registerCheck('header', (cfg, ctx) => {
   return res(cfg, ok, ok ? `header ${name} matches` : `header ${name} = ${h?.[1] ?? 'missing'}`, { expected: cfg.expected, actual: h?.[1] });
 });
 
-/** A check over what a selector finds: it is there (no `expected`), or its first match equals `expected`. */
+/**
+ * A check over what a selector finds: it is there (no `expected`), or it equals `expected`. xpath and css compare their first
+ * match; jmespath compares its whole answer (a list is one value: `items[*].id` against `[1, 2, 3]`).
+ */
 const selectorCheck =
   (kind: 'jmespath' | 'xpath' | 'css'): CheckFn =>
   (cfg, ctx) => {
     const expr = String(cfg.path ?? cfg[kind] ?? cfg.selector ?? cfg.query ?? '');
     if (!expr) return res(cfg, false, `the ${kind} check needs a path`);
     let found: unknown[];
+    let scalar: string | number | boolean | undefined;
     try {
-      found = selectAll({ [kind]: expr, ...(cfg.attr ? { attr: String(cfg.attr) } : {}), ...(cfg.namespaces ? { namespaces: cfg.namespaces as Record<string, string> } : {}) }, ctx.text, ctx.body);
+      if (kind === 'jmespath') {
+        // the whole answer, as the extractor takes it: a list is not flattened into its items
+        const whole = jmespathValue(ctx.body, expr);
+        found = whole === undefined ? [] : [whole];
+      } else if (kind === 'xpath') {
+        const r = xpathResult(ctx.text, expr, cfg.namespaces ? (cfg.namespaces as Record<string, string>) : undefined);
+        found = r.values;
+        scalar = r.scalar;
+      } else found = selectAll({ [kind]: expr, ...(cfg.attr ? { attr: String(cfg.attr) } : {}) }, ctx.text, ctx.body);
     } catch (e) {
       return res(cfg, false, `${kind} ${expr}: ${(e as Error).message}`);
     }
-    if (cfg.expected === undefined) return res(cfg, found.length > 0, found.length ? `${expr} is there (${short(found[0], 80)})` : `${expr} not found`, { actual: short(found[0], 500) });
+    if (cfg.expected === undefined) {
+      // an XPath that gives one value, not nodes: count(//error) is 0 and boolean(//x) is false when there is nothing, so
+      // "a value came back" says nothing. true passes, false does not; a number passes when it is more than 0 (a count of
+      // what was found); a text passes when it is not empty.
+      if (scalar !== undefined) {
+        const ok = typeof scalar === 'boolean' ? scalar : typeof scalar === 'number' ? scalar > 0 : scalar !== '';
+        const why = typeof scalar === 'boolean' ? `${expr} is ${scalar}` : typeof scalar === 'number' ? `${expr} is ${scalar}${ok ? '' : ' (a number passes when it is more than 0; say expected: to compare it)'}` : ok ? `${expr} is there (${short(scalar, 80)})` : `${expr} is an empty text`;
+        return res(cfg, ok, why, { actual: typeof scalar === 'string' ? short(scalar, 500) : scalar });
+      }
+      // (a JMESPath answer that is an empty list found nothing)
+      const there = found.length > 0 && !(kind === 'jmespath' && Array.isArray(found[0]) && !found[0].length);
+      return res(cfg, there, there ? `${expr} is there (${short(found[0], 80)})` : `${expr} not found`, { actual: short(found[0], 500) });
+    }
     if (!found.length) return res(cfg, false, `${expr} not found`, { expected: cfg.expected });
     const actual = typeof cfg.expected === 'number' && typeof found[0] === 'string' && found[0].trim() !== '' && Number.isFinite(Number(found[0])) ? Number(found[0]) : found[0];
     const ok = deepEqual(normalizeForCompare(actual, cfg), normalizeForCompare(cfg.expected, cfg));
@@ -292,7 +316,26 @@ const selectorCheck =
 registerCheck('jmespath', selectorCheck('jmespath'));
 registerCheck('xpath', selectorCheck('xpath'));
 registerCheck('css', selectorCheck('css'));
-registerCheck('size', (cfg, ctx) => numericCheck({ ...cfg, ...(cfg.expected !== undefined && cfg.min === undefined && cfg.max === undefined ? { min: cfg.expected, max: cfg.expected } : {}) }, Buffer.byteLength(ctx.text ?? '', 'utf8'), 'size (bytes)'));
+// the bytes the body really had when the response says (HTTP: `text` is decoded, cut at the preview limit, and a sentence for a
+// binary body); else the bytes of the text
+registerCheck('size', (cfg, ctx) =>
+  numericCheck({ ...cfg, ...(cfg.expected !== undefined && cfg.min === undefined && cfg.max === undefined ? { min: cfg.expected, max: cfg.expected } : {}) }, ctx.bodyBytes ?? Buffer.byteLength(ctx.text ?? '', 'utf8'), 'size (bytes)'),
+);
+
+/**
+ * Why `ctx.text` is not the bytes the server sent, or undefined when it is. The text of an HTTP response is a preview: cut at
+ * the preview limit, a sentence in place of a binary body, and decoded from the charset the response names. A hash of that is
+ * the hash of something else, so the hash check says so instead of comparing it.
+ */
+function textIsNotTheBody(ctx: CheckContext): string | undefined {
+  if (ctx.bodyTruncated) return `the body (${ctx.bodyBytes ?? 'more'} bytes) is larger than the kept preview, so its hash cannot be checked here`;
+  const text = ctx.text ?? '';
+  if (ctx.bodyBytes !== undefined && Buffer.byteLength(text, 'utf8') !== ctx.bodyBytes) return `the body is binary or not UTF-8 text (${ctx.bodyBytes} bytes), and only its decoded preview is kept, so its hash cannot be checked here`;
+  // another charset whose text happens to be as long in UTF-8: still other bytes (plain ASCII is the same bytes in all of them)
+  const charset = /charset\s*=\s*"?([^;"\s]+)/i.exec(ctx.headers?.find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? '')?.[1]?.toLowerCase();
+  if (charset && !/^(utf-?8|us-ascii|ascii)$/.test(charset) && Buffer.byteLength(text, 'utf8') !== text.length) return `the body is ${charset} text, and only its decoded preview is kept, so its hash cannot be checked here`;
+  return undefined;
+}
 registerCheck('is-xml', (cfg, ctx) => {
   const problem = xmlProblem(ctx.text ?? '');
   return res(cfg, !problem, problem ?? 'well-formed XML');
@@ -314,7 +357,10 @@ registerCheck('hash', (cfg, ctx) => {
   const algorithm = HASHES[String(cfg.algorithm ?? 'md5').toLowerCase()];
   if (!algorithm) return res(cfg, false, `the hash check knows md5, sha1, sha256 and sha512, not ${String(cfg.algorithm)}`);
   if (typeof cfg.expected !== 'string' || !/^[0-9a-fA-F]+$/.test(cfg.expected.trim())) return res(cfg, false, 'the hash check needs expected: the hash of the body as hex digits');
-  const actual = createHash(algorithm).update(cfg.path ? asText(target(cfg, ctx)) : (ctx.text ?? ''), 'utf8').digest('hex');
+  // the whole body: only when the text kept is the bytes that came (a part of the body, at `path`, is a value read from it)
+  const notTheBody = cfg.path ? undefined : textIsNotTheBody(ctx);
+  if (notTheBody) return res(cfg, false, notTheBody, { expected: cfg.expected });
+  const actual = createHash(algorithm).update(cfg.path ? asText(target(cfg, ctx).value) : (ctx.text ?? ''), 'utf8').digest('hex');
   const ok = actual === cfg.expected.trim().toLowerCase();
   return res(cfg, ok, ok ? `the ${algorithm} of the body is as expected` : `the ${algorithm} of the body is ${actual}, not ${cfg.expected.trim().toLowerCase()}`, { expected: cfg.expected, actual });
 });
@@ -324,12 +370,19 @@ registerCheck('same-as', (cfg, ctx) => {
   let clean = (text: string) => text;
   try {
     const patterns = (Array.isArray(cfg.ignore) ? cfg.ignore : cfg.ignore ? [cfg.ignore] : []).map((p) => compileUserRegex(String(p), 'g'));
-    if (patterns.length) clean = (text) => patterns.reduce((t, p) => t.replace(p, ''), text);
+    // (with the deadline every user expression runs under: a slow pattern fails the check, it does not hold the run)
+    if (patterns.length) clean = (text) => patterns.reduce((t, p) => safeReplace(p, t, ''), text);
   } catch (e) {
     return res(cfg, false, `ignore: ${(e as Error).message}`);
   }
-  const mine = clean(cfg.path ? asText(target(cfg, ctx)) : (ctx.text ?? '')).split(/\r?\n/);
-  const other = clean(cfg.expected).split(/\r?\n/);
+  let mine: string[];
+  let other: string[];
+  try {
+    mine = clean(cfg.path ? asText(target(cfg, ctx).value) : (ctx.text ?? '')).split(/\r?\n/);
+    other = clean(cfg.expected).split(/\r?\n/);
+  } catch (e) {
+    return res(cfg, false, `ignore: ${(e as Error).message}`);
+  }
   let i = 0;
   while (i < mine.length && i < other.length && mine[i] === other[i]) i++;
   const ok = i === mine.length && i === other.length;

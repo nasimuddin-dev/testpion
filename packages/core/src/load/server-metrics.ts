@@ -12,6 +12,7 @@
  */
 import { netFetch } from '../net/proxy.js';
 import { ApsError } from '../errors.js';
+import { hasAuthorization, redactUrls, splitUrlCredentials } from './metrics-out.js';
 
 export interface PromSample {
   name: string;
@@ -19,12 +20,30 @@ export interface PromSample {
   value: number;
 }
 
+/** A sample line without its exemplar (OpenMetrics: `… 5 # {trace_id="abc"} 0.67`): cut at the # that is outside the labels and their quotes. */
+function withoutExemplar(line: string): string {
+  let quoted = false;
+  let depth = 0;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quoted) {
+      if (c === '\\') i++;
+      else if (c === '"') quoted = false;
+    } else if (c === '"') quoted = true;
+    else if (c === '{') depth++;
+    else if (c === '}') depth--;
+    else if (c === '#' && depth <= 0 && i > 0 && /\s/.test(line[i - 1]!)) return line.slice(0, i).trimEnd();
+  }
+  return line;
+}
+
 /** The samples of a Prometheus text exposition (comments, timestamps and exemplars are skipped). */
 export function parsePrometheusText(text: string): PromSample[] {
   const out: PromSample[] = [];
   for (const raw of text.split('\n')) {
-    const line = raw.trim();
-    if (!line || line.startsWith('#')) continue;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const line = withoutExemplar(trimmed);
     const m = /^([a-zA-Z_:][a-zA-Z0-9_:]*)(\{(.*)\})?\s+(\S+)/.exec(line);
     if (!m) continue;
     const value = m[4] === '+Inf' ? Infinity : m[4] === '-Inf' ? -Infinity : Number(m[4]);
@@ -134,6 +153,9 @@ export function scrapeServerMetrics(o: { url: string; metrics?: string[]; everyM
   const now = o.now ?? (() => performance.now());
   const t0 = now();
   const out: ServerMetrics = { from: `${u.origin}${u.pathname}`, series: [] };
+  // a user and password in the address go as a Basic authorization (unless one is given), never in the address read
+  const from = splitUrlCredentials(o.url);
+  const basic = from.authorization && !hasAuthorization(o.headers) ? { authorization: from.authorization } : {};
   let readings: Array<{ name: string; unit: string; read: Reading }> | undefined = named.length
     ? named.map((s) => ({ name: s.title, unit: s.rate ? 'a second' : '', read: s.rate ? perSecond(s.metric, s.labels) : (n: PromSample[]) => sum(n, s.metric, s.labels) }))
     : undefined;
@@ -143,7 +165,7 @@ export function scrapeServerMetrics(o: { url: string; metrics?: string[]; everyM
 
   const read = async (): Promise<void> => {
     try {
-      const res = await get(o.url, { headers: { accept: 'text/plain', ...o.headers }, signal: AbortSignal.timeout(5000) });
+      const res = await get(from.url, { headers: { accept: 'text/plain', ...basic, ...o.headers }, signal: AbortSignal.timeout(5000) });
       const text = await res.text();
       if (res.status >= 400) throw new Error(`HTTP ${res.status}`);
       const at = now();
@@ -163,7 +185,8 @@ export function scrapeServerMetrics(o: { url: string; metrics?: string[]; everyM
     } catch (e) {
       if (stopped) return;
       out.failed = (out.failed ?? 0) + 1;
-      out.error = (e as Error).name === 'TimeoutError' ? 'no answer in time' : ((e as Error).cause as Error | undefined)?.message || (e as Error).message;
+      // (the reason may quote the address: its user, password and query are never kept)
+      out.error = (e as Error).name === 'TimeoutError' ? 'no answer in time' : redactUrls(((e as Error).cause as Error | undefined)?.message || (e as Error).message, from.secrets);
     }
   };
   const tick = () => {

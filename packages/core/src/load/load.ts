@@ -421,7 +421,7 @@ export async function prepareLoadTest(cfg: LoadTestConfig, deps: Pick<LoadTestDe
     }
   }
   if (cfg.stages?.length) loadProfile(cfg.stages); // a stage that cannot run is refused before anything is sent
-  else if (cfg.virtualUsers < 1 || cfg.durationSec <= 0) throw new ApsError('ConfigurationError', 'virtualUsers and durationSec must be positive');
+  else if (!(cfg.virtualUsers >= 1) || !(cfg.durationSec > 0) || !Number.isFinite(cfg.virtualUsers) || !Number.isFinite(cfg.durationSec)) throw new ApsError('ConfigurationError', 'virtualUsers and durationSec must be positive numbers'); // (a text that is not a number is NaN: it must not pass)
   if (cfg.model === 'arrivals' && !cfg.stages?.length) throw new ApsError('ConfigurationError', 'The arrivals model needs stages: how many iterations start each second, and for how long');
   for (const rule of cfg.abortOn ?? []) evaluateThresholds([rule], EMPTY_SNAPSHOT); // a typo fails before the test runs
   // gRPC: the same host safeguards, then one prepared caller for the whole test
@@ -514,6 +514,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
   const ctrl = new AbortController();
   const onAbort = () => ctrl.abort();
   deps.signal?.addEventListener('abort', onAbort, { once: true });
+  if (deps.signal?.aborted) ctrl.abort(); // a stop that came while the test was being prepared
   const signal = ctrl.signal;
   /**
    * The users this generator has: all of them, or (one of several generators) those whose number is its index modulo
@@ -905,7 +906,10 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
    */
   const feed = cfg.feed;
   const END = -1;
-  const feedRows = feed ? Array.from({ length: feedRowCount(cfg) }, (_, r) => r).filter((r) => !shard || feed.per === 'user' || r % shard.count === shard.index) : [];
+  const allRows = feed ? Array.from({ length: feedRowCount(cfg) }, (_, r) => r) : [];
+  const myRows = allRows.filter((r) => !shard || feed!.per === 'user' || r % shard.count === shard.index);
+  // fewer rows than generators: a feed that goes round gives this generator all the rows (it would send nothing); one that ends at its last row uses each row once, so this generator has none
+  const feedRows = !myRows.length && allRows.length && feed!.atEnd !== 'stop' ? allRows.map((_, k) => allRows[(k + (shard?.index ?? 0)) % allRows.length]!) : myRows;
   if (feed?.order === 'random' && feed.atEnd === 'stop') for (let k = feedRows.length - 1; k > 0; k--) {
     const j = Math.floor(Math.random() * (k + 1));
     [feedRows[k], feedRows[j]] = [feedRows[j]!, feedRows[k]!];
@@ -939,9 +943,14 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
     if (!ok && onError === 'stopTest') return stopTest({ reason: 'error' }), false;
     if (!ok && onError === 'stopUser') return false;
     const pause = Math.max(nextThink(), cfg.pacingMs ? cfg.pacingMs - (performance.now() - t0) : 0);
-    if (pause > 0) await sleep(pause, signal).catch(() => undefined);
+    // (a pause never outlives the test: a long pacing would hold the end back, with nothing sent)
+    if (pause > 0) await sleep(Math.min(pause, Math.max(0, endAt - performance.now())), signal).catch(() => undefined);
     return true;
   };
+
+  /** Stop, or the end of the test: what a wait for the request rate listens to (a low rate must not hold the end back). */
+  let ending: AbortSignal | undefined;
+  const untilEnd = () => (ending ??= AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, Math.ceil(endAt - performance.now())))]));
 
   const vu = async (i: number) => {
     // a collection: every virtual user keeps its own cookies, like a real session (log in, then use it)
@@ -953,7 +962,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
         await sleep(100, signal).catch(() => undefined);
         continue;
       }
-      if (bucket) await bucket.take(signal).catch(() => undefined);
+      if (bucket) await bucket.take(untilEnd()).catch(() => undefined);
       if (signal.aborted || performance.now() >= endAt) break;
       const row = nextRow(i);
       if (row === END || !mayStart()) break;
@@ -973,7 +982,9 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
    */
   const arrive = async () => {
     const jars = cfg.target.kind === 'sequence' ? Array.from({ length: slots }, () => new CookieJar()) : undefined;
-    const free = Array.from({ length: userIds.length }, (_, i) => userIds.length - 1 - i);
+    // the users in turn, the one free the longest first: every user (its scenario, its row, its address) takes part, whatever the rate
+    const free = Array.from({ length: userIds.length }, (_, i) => i);
+    let freeAt = 0;
     const inFlight = new Set<Promise<void>>();
     let due = 0;
     let last = performance.now();
@@ -985,16 +996,20 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
       last = now;
       while (due >= 1 && !signal.aborted) {
         due--;
-        if (!mayStart()) return void (await Promise.allSettled(inFlight));
-        const i = free.pop();
-        if (i === undefined) {
-          dropped++;
+        if (freeAt >= free.length) {
+          dropped++; // every user is busy (a dropped arrival is not an iteration: it does not count towards the stop rule)
           continue;
+        }
+        if (!mayStart()) return void (await Promise.allSettled(inFlight));
+        const i = free[freeAt++]!;
+        if (freeAt > 1024 && freeAt * 2 > free.length) {
+          free.splice(0, freeAt);
+          freeAt = 0;
         }
         const row = nextRow(userIds[i] ?? i);
         if (row === END) return void (free.push(i), await Promise.allSettled(inFlight));
         active++;
-        const p: Promise<void> = once(jars?.[i], i, row)
+        const p: Promise<void> = once(jars?.[i], userIds[i] ?? i, row)
           .then((ok) => {
             if (!ok && onError === 'stopTest') stopTest({ reason: 'error' });
           })

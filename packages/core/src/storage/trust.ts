@@ -17,8 +17,17 @@ import type { WorkspaceStore } from './workspace.js';
 interface TrustedCommand {
   command: string;
   args: string[];
+  /** A command step: the folder it runs in and the environment variables it sets, as the step writes them. Part of what was allowed. */
+  cwd?: string;
+  env?: Record<string, string>;
   /** When the user allowed it. */
   at: string;
+}
+
+/** What a command step sets beside the program and its arguments: allowed together with them, never on their own. */
+export interface CommandSetting {
+  cwd?: string;
+  env?: Record<string, string>;
 }
 
 interface TrustFile {
@@ -62,17 +71,28 @@ export function commandLine(command: string, args: string[] = []): string {
   return [command, ...args].map((a) => (/[\s"']/.test(a) ? JSON.stringify(a) : a)).join(' ');
 }
 
-/** Whether this exact program and arguments were allowed for the workspace on this computer. */
-export function isCommandTrusted(store: Store, command: string, args: string[] = []): boolean {
-  const line = commandLine(command, args);
-  return load(store).commands.some((c) => commandLine(c.command, c.args) === line);
+/**
+ * What one decision is about: the program and arguments, and the folder and environment variables when there are any (names in
+ * order, with their values). A decision without them is not one for a step with them: NODE_OPTIONS, PATH or another folder make
+ * the same line run other code.
+ */
+function commandKey(command: string, args: string[] = [], setting: CommandSetting = {}): string {
+  const env = Object.entries(setting.env ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return JSON.stringify([commandLine(command, args), ...(setting.cwd ? [`cwd ${setting.cwd}`] : []), ...env.map(([k, v]) => `env ${k}=${v}`)]);
 }
 
-/** Remember that the user allowed this program and arguments for the workspace on this computer. */
-export function trustCommand(store: Store, command: string, args: string[] = []): void {
-  if (isCommandTrusted(store, command, args)) return;
+/** Whether this exact program and arguments (and, for a command step, its folder and environment variables) were allowed for the workspace on this computer. */
+export function isCommandTrusted(store: Store, command: string, args: string[] = [], setting?: CommandSetting): boolean {
+  const key = commandKey(command, args, setting);
+  return load(store).commands.some((c) => commandKey(c.command, c.args, c) === key);
+}
+
+/** Remember that the user allowed this program and arguments (with this folder and these environment variables, when given) for the workspace on this computer. */
+export function trustCommand(store: Store, command: string, args: string[] = [], setting?: CommandSetting): void {
+  if (isCommandTrusted(store, command, args, setting)) return;
   const t = load(store);
-  t.commands.push({ command, args, at: new Date().toISOString() });
+  const env = Object.keys(setting?.env ?? {}).length ? setting!.env : undefined;
+  t.commands.push({ command, args, ...(setting?.cwd ? { cwd: setting.cwd } : {}), ...(env ? { env } : {}), at: new Date().toISOString() });
   save(store, t);
 }
 

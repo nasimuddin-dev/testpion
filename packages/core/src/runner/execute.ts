@@ -126,9 +126,9 @@ export interface ExecServices {
   ragJudge?: RagJudgeHost;
   /** The SQL connections of this run (sql steps); without it a shared set that closes itself when idle. */
   sqlPools?: import('../samplers/sql.js').SqlPools;
-  /** Whether a command step may run this program with these arguments (as written): the workspace's approvals on this computer. Without it: never. */
-  commandAllowed?: (command: string, args: string[]) => boolean;
-  onCommandBlocked?: (command: string, args: string[]) => void;
+  /** Whether a command step may run this program with these arguments, in this folder and with these environment variables (all as written): the workspace's approvals on this computer. Without it: never. */
+  commandAllowed?: (command: string, args: string[], setting?: { cwd?: string; env?: Record<string, string> }) => boolean;
+  onCommandBlocked?: (command: string, args: string[], setting?: { cwd?: string; env?: Record<string, string> }) => void;
 }
 
 export interface ExecutionOutcome {
@@ -368,8 +368,9 @@ async function executeTestIn(testIn: TestCase, svc: ExecServices, opts: { tracer
   evalSpan?.end({ status: checks.every((c) => c.passed) ? 'ok' : 'error', output: checks.map((c) => ({ name: c.name, passed: c.passed, score: c.score, source: c.source })) });
 
   // extraction into runtime variables (visible to later/dependent tests)
+  const extractNotes: string[] = [];
   for (const [name, path] of Object.entries(test.extract ?? {})) {
-    const v = extractValue(path, { status: ctx.status, headers: ctx.headers, body: ctx.body, text: ctx.text, cookies: ctx.cookies, url: ctx.request?.url });
+    const v = extractValue(path, { status: ctx.status, headers: ctx.headers, body: ctx.body, text: ctx.text, cookies: ctx.cookies, url: ctx.request?.url }, undefined, extractNotes);
     if (v !== undefined) {
       svc.vars.set(name, v, 'runtime');
       if (svc.redactor.isSensitiveKey(name) && typeof v === 'string') svc.redactor.addSecret(v);
@@ -381,6 +382,8 @@ async function executeTestIn(testIn: TestCase, svc: ExecServices, opts: { tracer
   const status: TestStatus = ctx.error ? 'error' : failed ? 'failed' : 'passed';
 
   if (scope.unresolved.size) metadata.unresolvedVariables = [...scope.unresolved];
+  // (an extractor that searched only the first part of a long text, or whose expression was stopped)
+  if (extractNotes.length) metadata.extractNotes = extractNotes.slice(0, 10);
   root.setAttributes({ status });
   root.end({ status: status === 'passed' ? 'ok' : 'error', error: ctx.error?.message });
 
@@ -499,6 +502,8 @@ async function runHttp(test: HttpTest, scope: VariableScope, svc: ExecServices, 
         headers: response.headers,
         body: response.json ?? response.bodyPreview,
         text: response.bodyPreview,
+        bodyBytes: response.size,
+        bodyTruncated: response.truncated,
         latencyMs: response.durationMs + (page?.ms ?? 0),
         cookies: responseCookies(response.cookies, svc.cookieJar, response.url),
         request: { method: prepared.method, url: prepared.url },
@@ -578,6 +583,8 @@ async function runGraphQL(test: GraphQLTest, scope: VariableScope, svc: ExecServ
         headers: out.response.headers,
         body: out.response.json ?? out.response.bodyPreview,
         text: out.response.bodyPreview,
+        bodyBytes: out.response.size,
+        bodyTruncated: out.response.truncated,
         latencyMs: out.response.durationMs,
         graphqlErrors: out.errors,
       },

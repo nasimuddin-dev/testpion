@@ -47,7 +47,9 @@ type Raw = Record<string, unknown>;
 
 const tagOf = (o: Raw): string => Object.keys(o).find((k) => k !== ':@') ?? '';
 const attrs = (o: Raw): Record<string, string> => (o[':@'] as Record<string, string> | undefined) ?? {};
-const textOf = (kids: Raw[]): string => kids.map((k) => (k['#text'] !== undefined ? String(k['#text']) : '')).join('');
+/** Stands for a carriage return written as &#xd; while the XML is parsed (a private-use character no plan has): see `decodeNumericRefs`. */
+const CR_MARK = '';
+const textOf = (kids: Raw[]): string => kids.map((k) => (k['#text'] !== undefined ? String(k['#text']) : '')).join('').replaceAll(CR_MARK, '\r');
 
 function element(o: Raw): El {
   const tag = tagOf(o);
@@ -56,8 +58,16 @@ function element(o: Raw): El {
   for (const kid of (o[tag] as Raw[]) ?? []) {
     const t = tagOf(kid);
     if (!t || t === '#text') continue;
-    const key = attrs(kid)['@_name'] ?? t;
     const inner = (kid[t] as Raw[]) ?? [];
+    const named = attrs(kid)['@_name'];
+    // a property may carry its name and value as children: <doubleProp><name>throughput</name><value>600.0</value></doubleProp>
+    const nameKid = named === undefined && /Prop$/.test(t) ? inner.find((x) => tagOf(x) === 'name') : undefined;
+    if (nameKid) {
+      const valueKid = inner.find((x) => tagOf(x) === 'value');
+      el.props[textOf((nameKid.name as Raw[]) ?? []).trim()] = valueKid ? textOf((valueKid.value as Raw[]) ?? []) : '';
+      continue;
+    }
+    const key = named ?? t;
     if (t === 'elementProp') el.props[key] = element(kid);
     else if (t === 'collectionProp') el.props[key] = inner.filter((x) => tagOf(x) && tagOf(x) !== '#text').map((x) => (tagOf(x) === 'elementProp' ? element(x) : textOf((x[tagOf(x)] as Raw[]) ?? [])));
     else el.props[key] = textOf(inner);
@@ -92,10 +102,61 @@ const QUIET = /^(ResultCollector|CookieManager|CacheManager|DNSCacheManager|Keys
 const TIMERS = /Timer$/;
 const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH']);
 
+/**
+ * Character references by number (&#xd; &#10;: JMeter writes the line breaks of a body this way) as the characters
+ * they stand for. The parser reads only the five named ones (&amp; …), so this is done before it; a `<` or `&` written
+ * this way becomes its named form, and what is inside CDATA stays as it is. `cr` is what a carriage return becomes: an
+ * XML parser reads a real one as a line feed (which is why JMeter writes &#xd;), so the import passes a mark and puts
+ * the carriage returns back in the values it reads (`CR_MARK`).
+ */
+export function decodeNumericRefs(text: string, cr = '\r'): string {
+  return text.replace(/<!\[CDATA\[[\s\S]*?\]\]>|&#(x[0-9a-fA-F]+|\d+);/g, (all, ref: string | undefined) => {
+    if (ref === undefined) return all;
+    const code = ref[0] === 'x' ? parseInt(ref.slice(1), 16) : Number(ref);
+    // (only what XML allows: a tab, a line break, and the characters from the space on)
+    if (!(code === 9 || code === 10 || code === 13 || (code >= 32 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff)))) return all;
+    if (code === 13) return cr;
+    return code === 60 ? '&lt;' : code === 38 ? '&amp;' : code === 62 ? '&gt;' : code === 34 ? '&quot;' : code === 39 ? '&apos;' : String.fromCodePoint(code);
+  });
+}
+
+/** The arguments of a JMeter function: split at the commas, where `\,` is a comma of the argument itself and a comma inside ${…} belongs to what is inside. */
+function functionArgs(text: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let depth = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (c === '\\' && text[i + 1] === ',') {
+      cur += ',';
+      i++;
+    } else if (c === ',' && depth === 0) {
+      out.push(cur.trim());
+      cur = '';
+    } else {
+      if (c === '{') depth++;
+      else if (c === '}' && depth > 0) depth--;
+      cur += c;
+    }
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+/** Where the ${…} that opens at `from` closes (braces inside it are counted), or -1 when it never does. */
+function closingBrace(s: string, from: number): number {
+  let depth = 0;
+  for (let i = from + 1; i < s.length; i++) {
+    if (s[i] === '{') depth++;
+    else if (s[i] === '}' && --depth === 0) return i;
+  }
+  return -1;
+}
+
 export function parseJmx(text: string): ImportDocument {
   let parsed: Raw[];
   try {
-    parsed = new (xml().XMLParser)({ preserveOrder: true, ignoreAttributes: false, attributeNamePrefix: '@_', parseTagValue: false, trimValues: false, processEntities: true }).parse(text) as Raw[];
+    parsed = new (xml().XMLParser)({ preserveOrder: true, ignoreAttributes: false, attributeNamePrefix: '@_', parseTagValue: false, trimValues: false, processEntities: true }).parse(decodeNumericRefs(text, text.includes(CR_MARK) ? '\r' : CR_MARK)) as Raw[];
   } catch (e) {
     throw new ApsError('ValidationError', `The JMeter plan is not valid XML: ${(e as Error).message}`);
   }
@@ -111,28 +172,94 @@ export function parseJmx(text: string): ImportDocument {
   // ---- variables: ${name} → {{name}}, the functions that have an equal here; the others stay as written and are named
   const variables = new Map<string, string>();
   const unknownFns = new Set<string>();
-  const v = (raw: string, where: string[] = []): string =>
-    raw.replace(/\$\{([^{}]+)\}/g, (all, inner: string) => {
-      const fn = /^__(\w+)(?:\((.*)\))?$/s.exec(inner.trim());
-      if (!fn) return `{{${inner.trim()}}}`;
-      const [, name, argText = ''] = fn;
-      const args = argText.split(',').map((a) => a.trim());
-      if (name === 'P' || name === 'property') {
-        if (args[0] && !variables.has(args[0])) variables.set(args[0], args[1] ?? '');
-        return `{{${args[0]}}}`;
+  const nestedSeen = new Set<string>();
+  /** A ${…} with a variable or function inside it that cannot be written here: it stays as text, and is named. */
+  const nested = (all: string, where: string[]): string => {
+    if (!nestedSeen.has(all)) {
+      nestedSeen.add(all);
+      findings.add({ code: 'TEMPLATE_TAG_UNSUPPORTED', severity: 'changed', where, message: `${all} has a variable or function inside it, which has no equal here: it stays as text`, suggestion: 'Write it as one variable, or build the value in a pre-request script.', original: all });
+    }
+    return all;
+  };
+  /** One ${…} (`inner` is what is between its braces). */
+  const one = (all: string, inner: string, where: string[]): string => {
+    const fn = /^__(\w+)(?:\((.*)\))?$/s.exec(inner.trim());
+    if (!fn) return inner.includes('${') ? nested(all, where) : /[{}]/.test(inner) ? all : `{{${inner.trim()}}}`;
+    const [, name, argText = ''] = fn;
+    const args = functionArgs(argText);
+    if ((name === 'P' || name === 'property') && args[0]) {
+      // the name must be plain; the default may itself be a variable or a function
+      if (args[0].includes('${')) return nested(all, where);
+      if (!variables.has(args[0])) variables.set(args[0], args[1] === undefined ? '' : v(args[1], where));
+      return `{{${args[0]}}}`;
+    }
+    if (args.some((a) => a.includes('${'))) return nested(all, where);
+    if (name === 'V') return `{{${args[0]}}}`;
+    if (name === 'UUID') return '{{$guid}}';
+    if (name === 'time' && (!args[0] || args[0] === '/1000')) return args[0] ? '{{$timestamp}}' : '{{$timestampMs}}';
+    if (name === 'Random' && /^-?\d+$/.test(args[0] ?? '') && /^-?\d+$/.test(args[1] ?? '')) return `{{$randomInt(${args[0]},${args[1]})}}`;
+    if (!unknownFns.has(name!)) {
+      unknownFns.add(name!);
+      findings.add({ code: 'TEMPLATE_TAG_UNSUPPORTED', severity: 'changed', where, message: `The JMeter function ${all} has no equal here: it stays as text`, suggestion: 'Replace it with a variable, a dynamic variable ({{$guid}}, {{$timestamp}}, {{$randomInt}}) or a pre-request script.', original: all });
+    }
+    return all;
+  };
+  function v(raw: string, where: string[] = []): string {
+    let out = '';
+    let i = 0;
+    while (i < raw.length) {
+      const at = raw.indexOf('${', i);
+      if (at < 0) break;
+      const end = closingBrace(raw, at);
+      if (end < 0) {
+        // (never closed: the two characters are text, what follows is read on)
+        out += raw.slice(i, at + 2);
+        i = at + 2;
+        continue;
       }
-      if (name === 'V') return `{{${args[0]}}}`;
-      if (name === 'UUID') return '{{$guid}}';
-      if (name === 'time' && (!args[0] || args[0] === '/1000')) return args[0] ? '{{$timestamp}}' : '{{$timestampMs}}';
-      if (name === 'Random' && /^-?\d+$/.test(args[0] ?? '') && /^-?\d+$/.test(args[1] ?? '')) return `{{$randomInt(${args[0]},${args[1]})}}`;
-      if (!unknownFns.has(name!)) {
-        unknownFns.add(name!);
-        findings.add({ code: 'TEMPLATE_TAG_UNSUPPORTED', severity: 'changed', where, message: `The JMeter function ${all} has no equal here: it stays as text`, suggestion: 'Replace it with a variable, a dynamic variable ({{$guid}}, {{$timestamp}}, {{$randomInt}}) or a pre-request script.', original: all });
-      }
-      return all;
+      out += raw.slice(i, at) + one(raw.slice(at, end + 1), raw.slice(at + 2, end), where);
+      i = end + 1;
+    }
+    return out + raw.slice(i);
+  }
+  /** A variable of the plan. `threads = ${__P(threads,50)}` (a variable named as its own property) keeps the property's default. */
+  const define = (name: string, value: string) => {
+    const said = v(value);
+    if (said !== `{{${name}}}` || !variables.has(name)) variables.set(name, said);
+  };
+  /**
+   * A number of the plan (users, seconds, loops, a rate). One written as a property or a variable (${__P(threads,50)},
+   * ${threads}) is read as the number the plan gives it, and the import says so; NaN when the plan gives it none
+   * (`assumed` says what the load test has then).
+   */
+  const number = (raw: string, where: string[], what: string, field: string, assumed: string): number => {
+    const t = raw.trim();
+    if (!t.includes('${')) return Number(t);
+    let value: string | undefined = v(t, where);
+    for (let hop = 0; hop < 5 && value !== undefined; hop++) {
+      const name = /^\{\{([^{}]+)\}\}$/.exec(value.trim())?.[1];
+      if (name === undefined) break;
+      value = variables.get(name);
+    }
+    // (JMeter's __P without a default is 1)
+    const unset = /^\$\{\s*__P\(/.test(t) && value === '';
+    const n = unset ? 1 : value !== undefined && value.trim() !== '' ? Number(value) : NaN;
+    const at = where[where.length - 1] ?? planName;
+    findings.add({
+      code: 'VALUE_NEEDED',
+      severity: 'changed',
+      where,
+      field,
+      message: Number.isFinite(n)
+        ? `"${at}": the ${what} is ${t} in the plan, not a number: the load test has ${n}, ${unset ? 'what JMeter uses when the property is not given' : 'the value the plan gives it'}`
+        : `"${at}": the ${what} is ${t} in the plan, not a number, and the plan gives it no value: ${assumed}`,
+      suggestion: 'Set the number on the load test.',
+      original: t,
     });
+    return Number.isFinite(n) ? n : NaN;
+  };
   const args = (e: El | undefined): Array<{ name: string; value: string; el: El }> => list(e, 'Arguments.arguments').map((a) => ({ name: str(a, 'Argument.name'), value: str(a, 'Argument.value'), el: a }));
-  for (const a of args(child(plan, 'TestPlan.user_defined_variables'))) if (a.name) variables.set(a.name, v(a.value));
+  for (const a of args(child(plan, 'TestPlan.user_defined_variables'))) if (a.name) define(a.name, a.value);
 
   // ---- what applies to every sampler below the element it sits in
   interface Scope {
@@ -159,6 +286,9 @@ export function parseJmx(text: string): ImportDocument {
       const any = !!(type & 32);
       const patterns = texts(a, 'Asserion.test_strings').concat(texts(a, 'Assertion.test_strings'));
       if (!patterns.length) return;
+      // what was sent (the URL, the request's headers or its data) is not the answer: a check of the response body would fail on every request
+      const sent = /sample_label$/.test(field) ? 'the URL' : /request_headers$/.test(field) ? "the request's headers" : /request_data$/.test(field) ? "the request's data" : '';
+      if (sent) return notImported(a, where, `the assertion on ${sent} (${patterns.join(', ')})`, 'An assertion here looks at the response. Check what is sent in a pre-request script, or leave it out.');
       if (/response_code$/.test(field) && type & 8 && !not && patterns.length === 1 && /^\d{3}$/.test(patterns[0]!)) return void checks.push({ type: 'status', expected: Number(patterns[0]) });
       const subject = /response_code$/.test(field) ? 'String(tp.response.code)' : /response_headers$/.test(field) ? 'JSON.stringify(tp.response.headers)' : /response_message$/.test(field) ? 'String(tp.response.status)' : 'tp.response.text()';
       const one = (p: string) => (type & 16 ? `s.includes(${js(v(p))})` : type & 8 ? `s === ${js(v(p))}` : type & 1 ? `new RegExp(${js('^(?:' + p + ')$')}, 's').test(s)` : `new RegExp(${js(p)}, 's').test(s)`);
@@ -191,7 +321,17 @@ export function parseJmx(text: string): ImportDocument {
       const group = Number(/\$(\d+)\$/.exec(template)?.[1] ?? 1);
       const source = str(x, 'RegexExtractor.useHeaders') === 'true' ? 'JSON.stringify(tp.response.headers)' : 'tp.response.text()';
       const fallback = str(x, 'RegexExtractor.default');
-      script.push(`{ const m = new RegExp(${js(str(x, 'RegexExtractor.regex'))}).exec(${source}); tp.variables.set(${js(name)}, m ? m[${group}] : ${js(fallback)}); }`);
+      const regex = js(str(x, 'RegexExtractor.regex'));
+      // which match: 1 (or nothing said) is the first, a higher number that one, 0 one at random; below 0 JMeter keeps them all as name_1, name_2 …
+      const nthText = str(x, 'RegexExtractor.match_number').trim();
+      let nth = nthText === '' ? 1 : Number(nthText);
+      if (!Number.isInteger(nth) || nth < 0) {
+        findings.add({ code: 'JMETER_LOGIC', severity: 'changed', where: [...where, x.name], field: 'script:test', message: `"${x.name}" (RegexExtractor${where.length ? `, in ${where.join(' › ')}` : ''}): its match number is ${nthText}${nth < 0 ? ' (every match, as ' + name + '_1, ' + name + '_2 …)' : ''}; here "${name}" is the first match only`, suggestion: 'Set the other variables in the test script: tp.variables.set(name, …).' });
+        nth = 1;
+      }
+      const set = `tp.variables.set(${js(name)}, m ? m[${group}] : ${js(fallback)});`;
+      if (nth === 1) script.push(`{ const m = new RegExp(${regex}).exec(${source}); ${set} }`);
+      else script.push(`{ const all = [...${source}.matchAll(new RegExp(${regex}, 'g'))]; const m = all[${nth === 0 ? 'Math.floor(Math.random() * all.length)' : nth - 1}]; ${set} }`);
       return;
     }
     if (x.tag === 'JSONPostProcessor') {
@@ -281,8 +421,16 @@ export function parseJmx(text: string): ImportDocument {
     for (const t of timers) {
       const delay = Number(str(t, 'ConstantTimer.delay')) || 0;
       const range = Number(str(t, 'RandomTimer.range')) || 0;
-      if (t.tag === 'ConstantThroughputTimer' || t.tag === 'PreciseThroughputTimer') out.rps ??= Math.round(((Number(str(t, 'throughput')) || 0) / (t.tag === 'PreciseThroughputTimer' ? 1 : 60)) * 100) / 100 || undefined;
-      else if (out.think) continue;
+      if (t.tag === 'ConstantThroughputTimer' || t.tag === 'PreciseThroughputTimer') {
+        if (out.rps !== undefined) continue;
+        // a Constant Throughput Timer counts samples a minute; a Precise one counts them in its period (seconds, an hour unless said)
+        const amount = number(str(t, 'throughput'), [...where, t.name], 'request rate', 'rps', 'the load test has no request rate') || 0;
+        const period = t.tag === 'ConstantThroughputTimer' ? 60 : number(str(t, 'throughputPeriod'), [...where, t.name], 'period of the request rate', 'rps', 'an hour is taken, as JMeter does') || 3600;
+        const perSecond = amount > 0 && period > 0 ? amount / period : 0;
+        // (two decimals, as the Load view shows a rate; a slower one keeps its first digit rather than becoming none)
+        if (perSecond > 0) out.rps = perSecond >= 0.01 ? Math.round(perSecond * 100) / 100 : Number(perSecond.toPrecision(1));
+        else if (!str(t, 'throughput').includes('${')) notImported(t, where, `the ${t.tag} (it names no rate)`, 'Set the request rate on the load test.');
+      } else if (out.think) continue;
       else if (t.tag === 'ConstantTimer') out.think = String(delay);
       else if (t.tag === 'UniformRandomTimer') out.think = `uniform:${delay}-${delay + range}`;
       else if (t.tag === 'GaussianRandomTimer') out.think = `gaussian:${delay}/${range}`;
@@ -301,7 +449,7 @@ export function parseJmx(text: string): ImportDocument {
       if (!e.enabled) continue;
       if (e.tag === 'ConfigTestElement' && /HttpDefaults/.test(e.gui)) mine.defaults.push(e);
       else if (e.tag === 'HeaderManager') headers.push(...headersOf(e));
-      else if (e.tag === 'Arguments') for (const a of args(e)) a.name && variables.set(a.name, v(a.value));
+      else if (e.tag === 'Arguments') for (const a of args(e)) a.name && define(a.name, a.value);
       else if (isAssertion(e)) assertion(e, scope.path, mine.checks, script);
       else if (isExtractor(e)) extractor(e, scope.path, script);
       else if (TIMERS.test(e.tag)) mine.timers.push(e);
@@ -352,13 +500,18 @@ export function parseJmx(text: string): ImportDocument {
   };
 
   const threadGroup = (g: El, path: string[], timers: El[]) => {
-    const loopsText = str(child(g, 'ThreadGroup.main_controller') ?? g, 'LoopController.loops');
-    const loops = Number(loopsText);
-    const forever = loopsText === '-1' || str(child(g, 'ThreadGroup.main_controller') ?? g, 'LoopController.continue_forever') === 'true';
-    const scheduled = str(g, 'ThreadGroup.scheduler') === 'true' || !!Number(str(g, 'ThreadGroup.duration'));
-    const duration = Number(str(g, 'ThreadGroup.duration')) || Number(str(g, 'Hold')) || 0;
-    const users = Number(str(g, 'ThreadGroup.num_threads')) || Number(str(g, 'TargetLevel')) || 1;
-    const ramp = Number(str(g, 'ThreadGroup.ramp_time')) || Number(str(g, 'RampUp')) || 0;
+    const main = child(g, 'ThreadGroup.main_controller') ?? g;
+    // a number may be a property or a variable (${__P(threads,50)}): `number` reads what the plan gives it, and says so
+    const read = (keys: string[], what: string, field: string, assumed: string): number => number(keys.map((k) => str(g, k)).find((s) => s.trim()) ?? '', path, what, field, assumed);
+    const loops = number(str(main, 'LoopController.loops'), path, 'loop count', 'iterations', 'the load test has no count of iterations');
+    const forever = loops === -1 || str(main, 'LoopController.continue_forever') === 'true';
+    // JMeter's own thread groups stop after the duration only when "Specify Thread lifetime" is ticked (ThreadGroup.scheduler):
+    // without it a duration left in the file is not used, and the loop count ends the test. A plugin thread group has its hold time.
+    const own = g.tag === 'ThreadGroup' || /^(Setup|Post)ThreadGroup$/.test(g.tag);
+    const scheduled = own ? str(g, 'ThreadGroup.scheduler') === 'true' : true;
+    const duration = scheduled ? read(['ThreadGroup.duration', 'Hold'], 'duration', 'duration', 'the load test has no duration from the plan') || 0 : 0;
+    const users = read(['ThreadGroup.num_threads', 'TargetLevel'], 'number of users', 'vus', 'the load test has 1 user') || 1;
+    const ramp = read(['ThreadGroup.ramp_time', 'RampUp'], 'ramp-up', 'rampUp', 'the load test has no ramp-up') || 0;
     const { think, rps } = pauses(timers, path);
     const timed = scheduled && duration > 0;
     if (!timed && forever) findings.add({ code: 'VALUE_NEEDED', severity: 'changed', where: path, field: 'duration', message: `"${g.name}" loops for ever with no duration: its load test runs 60 seconds`, suggestion: 'Set the duration on the load test.' });

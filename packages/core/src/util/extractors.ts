@@ -17,7 +17,7 @@
  */
 import { queryAll } from './jsonpath.js';
 import { nodeRequire } from './lazy-require.js';
-import { unsafeRegexReason } from './safe-regex.js';
+import { compileUserRegex, MAX_REGEX_INPUT, safeMatchAll, unsafeRegexReason } from './safe-regex.js';
 
 export interface ExtractSpec {
   jsonpath?: string;
@@ -148,9 +148,10 @@ export function xmlProblem(text: string): string | undefined {
 
 const silent = { warning: () => undefined, error: () => undefined, fatalError: () => undefined };
 
-function xpathMatches(text: string, expr: string, namespaces?: Record<string, string>): unknown[] {
-  const doc = new (xmldom().DOMParser)({ errorHandler: silent }).parseFromString(text, 'text/xml');
-  if (!doc?.documentElement) return [];
+/** What an XPath expression gives: the nodes it selects (their texts, in `values`), or one text, number or true / false (`scalar`). */
+export function xpathResult(text: string, expr: string, namespaces?: Record<string, string>): { values: unknown[]; scalar?: string | number | boolean } {
+  const doc = new (xmldom().DOMParser)({ errorHandler: silent }).parseFromString(text.length > MAX_TEXT ? text.slice(0, MAX_TEXT) : text, 'text/xml');
+  if (!doc?.documentElement) return { values: [] };
   const select = namespaces ? xpathLib().useNamespaces(namespaces) : xpathLib().select;
   const found = select(expr, doc);
   const valueOf = (n: unknown): unknown => {
@@ -158,17 +159,33 @@ function xpathMatches(text: string, expr: string, namespaces?: Record<string, st
     const node = n as { nodeType?: number; value?: string; textContent?: string | null };
     return node.nodeType === 2 ? node.value : (node.textContent ?? '').trim();
   };
-  return Array.isArray(found) ? found.slice(0, MAX_MATCHES).map(valueOf) : found === undefined || found === null ? [] : [valueOf(found)];
+  if (Array.isArray(found)) return { values: found.slice(0, MAX_MATCHES).map(valueOf) };
+  if (found === undefined || found === null) return { values: [] };
+  const one = valueOf(found);
+  return typeof found === 'string' || typeof found === 'number' || typeof found === 'boolean' ? { values: [one], scalar: found } : { values: [one] };
 }
 
-function regexMatches(text: string, pattern: string, group: number | string | undefined): string[] {
-  const re = new RegExp(pattern, 'g');
+const xpathMatches = (text: string, expr: string, namespaces?: Record<string, string>): unknown[] => xpathResult(text, expr, namespaces).values;
+
+/** The whole answer of a JMESPath expression (a list stays one value); undefined when there is none. */
+export function jmespathValue(body: unknown, expr: string): unknown {
+  const v: unknown = jmes().search(body as never, expr);
+  return v === null ? undefined : v;
+}
+
+/**
+ * The matches of a regular expression, through the guard every user expression goes through: the shapes that can take minutes
+ * are refused, the others run with a deadline, on at most the first MAX_REGEX_INPUT characters (`notes` is told when the text
+ * was longer).
+ */
+function regexMatches(text: string, pattern: string, group: number | string | undefined, notes?: string[]): string[] {
+  const re = compileUserRegex(pattern, 'g', 'The regular expression');
+  const { matches, cut } = safeMatchAll(re, text, MAX_MATCHES);
+  if (cut) notes?.push(`the regular expression /${pattern}/ looked at the first ${MAX_REGEX_INPUT} characters of a text of ${text.length}: the rest was not searched`);
   const out: string[] = [];
-  for (const m of text.matchAll(re)) {
+  for (const m of matches) {
     const v = typeof group === 'string' && !/^\d+$/.test(group) ? m.groups?.[group] : m[group === undefined ? (m.length > 1 ? 1 : 0) : Number(group)];
     if (v !== undefined) out.push(v);
-    if (out.length >= MAX_MATCHES) break;
-    if (m[0] === '') re.lastIndex++;
   }
   return out;
 }
@@ -185,15 +202,15 @@ function betweenMatches(text: string, [left, right]: [string, string]): string[]
   return out;
 }
 
-/** Every match of a selector in a text (or, for jsonpath / jmespath, in the parsed body). */
-export function selectAll(s: Pick<ExtractSpec, (typeof SELECTORS)[number] | 'group' | 'attr' | 'namespaces'>, text: string, body: unknown): unknown[] {
+/** Every match of a selector in a text (or, for jsonpath / jmespath, in the parsed body). `notes` collects what the reader should know (a text that was only partly searched). */
+export function selectAll(s: Pick<ExtractSpec, (typeof SELECTORS)[number] | 'group' | 'attr' | 'namespaces'>, text: string, body: unknown, notes?: string[]): unknown[] {
   const t = text.length > MAX_TEXT ? text.slice(0, MAX_TEXT) : text;
   if (s.jsonpath !== undefined) return queryAll(body, s.jsonpath);
   if (s.jmespath !== undefined) {
     const v: unknown = jmes().search(body as never, s.jmespath);
     return v === null || v === undefined ? [] : Array.isArray(v) ? v : [v];
   }
-  if (s.regex !== undefined) return regexMatches(t, s.regex, s.group);
+  if (s.regex !== undefined) return regexMatches(text, s.regex, s.group, notes);
   if (s.between !== undefined) return betweenMatches(t, s.between);
   if (s.css !== undefined)
     return htmlParser()
@@ -213,8 +230,11 @@ const tryJson = (text: string): unknown => {
   }
 };
 
-/** The value an extractor takes from a response; undefined when nothing matches and it has no default. */
-export function extractValue(value: unknown, src: ExtractSource, random: () => number = Math.random): unknown {
+/**
+ * The value an extractor takes from a response; undefined when nothing matches and it has no default. `notes` collects what
+ * the reader should know: a text that was only partly searched, an expression that was stopped.
+ */
+export function extractValue(value: unknown, src: ExtractSource, random: () => number = Math.random, notes?: string[]): unknown {
   const s = extractSpecOf(value);
   if (s === undefined) return undefined;
   if (typeof s === 'string') return s === '$status' ? src.status : s === '$text' ? src.text : queryAll(src.body, s)[0];
@@ -237,11 +257,13 @@ export function extractValue(value: unknown, src: ExtractSource, random: () => n
     else if (s.from === 'headers') body = text = (src.headers ?? []).map(([k, v]) => `${k}: ${v}`).join('\n');
     // a JMESPath answer that is a list is one value unless every match is asked for
     const whole = s.jmespath !== undefined && s.match === undefined;
-    const all = whole ? [jmes().search(body as never, s.jmespath!) as unknown].filter((v) => v !== null && v !== undefined) : selectAll(s, text, body);
+    const all = whole ? [jmes().search(body as never, s.jmespath!) as unknown].filter((v) => v !== null && v !== undefined) : selectAll(s, text, body, notes);
     const picked = s.match === 'all' ? (all.length ? all : undefined) : s.match === 'random' ? all[Math.floor(random() * all.length)] : all[(s.match === undefined ? 1 : Number(s.match)) - 1];
     if (picked === undefined) return s.default;
     return s.from === 'status' && SELECTORS.every((k) => s[k] === undefined) ? Number(picked) : picked;
-  } catch {
+  } catch (e) {
+    // (a regular expression that was stopped by its deadline: the variable gets its default, and the reader is told why)
+    if (s.regex !== undefined && e instanceof Error && /took longer than/.test(e.message)) notes?.push(`the regular expression /${s.regex}/ was stopped: ${e.message}`);
     return s.default;
   }
 }

@@ -20,6 +20,10 @@ export interface CheckContext {
   body: unknown;
   /** Raw text output (response body, LLM text, tool text). */
   text: string;
+  /** HTTP: the bytes the body really had (`text` is decoded, and cut at the preview limit): what `size` reads, and how `hash` knows the text is the whole body. */
+  bodyBytes?: number;
+  /** HTTP: `text` holds only the first part of the body (it was larger than the kept preview). */
+  bodyTruncated?: boolean;
   latencyMs?: number;
   /** LLM: until the first token arrived (streamed answers). */
   firstTokenMs?: number;

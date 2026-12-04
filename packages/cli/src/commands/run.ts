@@ -337,10 +337,23 @@ export function registerRunCommands(program: Command): void {
       }
       let last = 0;
       const startedAt = new Date().toISOString();
+      // their addresses and the authorization may hold {{variables}} (a token kept in the environment), as in the app
+      const observeTexts = { metricsOut: o.metricsOut as string | undefined, serverMetrics: o.serverMetrics as string | undefined, auth: ((o.metricsHeader as string[] | undefined) ?? (o._savedMetricsAuth ? [String(o._savedMetricsAuth)] : undefined)) };
+      if (hasTemplate(JSON.stringify(observeTexts))) {
+        await withWorkspace(o.workspace, async (store) => {
+          const ctx = cliContext(store, o.environment);
+          try {
+            applyLoadHookVars(hookVars, ctx.vars);
+            Object.assign(observeTexts, ctx.vars.resolveDeep(observeTexts));
+          } finally {
+            await ctx.dispose();
+          }
+        });
+      }
       const observe: LoadObserve = {
-        metricsOut: o.metricsOut as string | undefined,
-        metricsHeaders: headerMap((o.metricsHeader as string[] | undefined) ?? process.env.TESTPION_METRICS_AUTH),
-        serverMetrics: o.serverMetrics as string | undefined,
+        metricsOut: observeTexts.metricsOut,
+        metricsHeaders: headerMap(observeTexts.auth ?? process.env.TESTPION_METRICS_AUTH),
+        serverMetrics: observeTexts.serverMetrics,
         serverMetricNames: o.serverMetric as string[] | undefined,
         labels: { test: String(o._savedName ?? o.collection ?? o.testFile ?? url ?? 'load test'), ...(o.environment ? { environment: String(o.environment) } : {}) },
       };
@@ -352,6 +365,14 @@ export function registerRunCommands(program: Command): void {
         await Promise.all([flowRun?.dispose(), scriptRun?.dispose()]);
         throw new CliError((e as Error).message, EXIT.CONFIG_ERROR);
       }
+      // Ctrl+C stops the test like Stop in the app: the tear-down still runs and what was measured is still written (a second Ctrl+C leaves at once)
+      const stopper = new AbortController();
+      const onSigint = () => {
+        if (stopper.signal.aborted) process.exit(130);
+        console.error(dim('Stopping the load test… (Ctrl+C again to leave at once)'));
+        stopper.abort();
+      };
+      process.on('SIGINT', onSigint);
       const snap = await runLoadObserved(
         planned({
           target,
@@ -372,6 +393,7 @@ export function registerRunCommands(program: Command): void {
         {
           ...(flowRun ? { services: flowRun.services, testsDir: flowRun.testsDir } : {}),
           ...(scriptRun ? { services: scriptRun.services, flow: scriptRun.flow } : {}),
+          signal: stopper.signal,
           onSnapshot: (s) => {
             if (s.done || Date.now() - last < 1000) return;
             last = Date.now();
@@ -380,7 +402,7 @@ export function registerRunCommands(program: Command): void {
         },
         { workers: o.workers === 'auto' ? 'auto' : Number(o.workers) || 1, agents, agentWaitSec: Number(o.agentWait) || 0 },
         observe,
-      ).finally(() => Promise.all([flowRun?.dispose(), scriptRun?.dispose()]));
+      ).finally(() => (process.off('SIGINT', onSigint), Promise.all([flowRun?.dispose(), scriptRun?.dispose()])));
       await tearDown();
       tornDown = true;
       printLoad(snap);
@@ -474,7 +496,7 @@ export function registerRunCommands(program: Command): void {
     .option('--host <address>', 'the address to listen on (default: every address of this machine)')
     .option('--token <secret>', 'the secret of the pairing code (default: one made at each start; or the environment variable TESTPION_LOAD_AGENT_TOKEN)')
     .option('--identity <file>', 'keep the agent’s certificate and key in this file (made at the first start), so its pairing code stays the same across starts when --token is given too')
-    .option('--allow-host <hosts...>', 'the hosts this agent may send to (api.example.com, *.example.com); default: any host its network policy allows')
+    .option('--allow-host <hosts...>', 'the hosts this agent may send to (api.example.com, *.example.com), redirects are then not followed; default: any host its network policy allows')
     .option('--max-vus <n>', 'the most virtual users this agent takes', '1000')
     .option('--max-duration <seconds>', 'the longest test this agent runs', '3600')
     .option('--once', 'end after one test (a CI job)')
@@ -545,6 +567,7 @@ interface SavedLoadTest {
   freshUsers?: boolean;
   sourceAddresses?: string;
   metricsOut?: string;
+  metricsAuth?: string;
   serverMetrics?: string;
   serverMetricNames?: string;
   grpcTarget?: string;
@@ -618,6 +641,7 @@ async function applySavedLoadTest(o: Record<string, unknown>, cmd: Command, url:
     if (!fromCli('testFile') && !fromCli('scenario')) {
       if (more.length) o.scenario = [`${d.testFile}:${Number(d.scenarioWeight) > 0 ? Number(d.scenarioWeight) : 1}`, ...more.map((s) => `${s.file}:${Number(s.weight) > 0 ? Number(s.weight) : 1}`)];
       else o.testFile = d.testFile;
+      if (!d.testFile) throw new CliError(`"${item.name}" names no test file (it was saved by an older version): open it in the app and save it again, or give --test-file`, EXIT.CONFIG_ERROR);
     }
     setIfUnset('scenarioOrder', d.scenarioOrder);
     if (!fromCli('freshUsers') && d.freshUsers) o.freshUsers = true;
@@ -646,7 +670,11 @@ async function applySavedLoadTest(o: Record<string, unknown>, cmd: Command, url:
   setIfUnset('iterations', d.iterations);
   setIfUnset('onError', d.onError);
   if (!fromCli('abortOnFail') && d.abortOnFail) o.abortOnFail = true;
-  for (const k of ['feed', 'feedQuery', 'feedPer', 'feedOrder', 'feedEnd', 'setup', 'teardown', 'metricsOut', 'serverMetrics'] as const) setIfUnset(k, d[k]);
+  // a data feed is for a URL, a collection or a flow (the app does not send one for the others), and a row for each user has no end
+  if (d.kind !== 'grpc') for (const k of ['feed', 'feedQuery', 'feedPer', 'feedOrder'] as const) setIfUnset(k, d[k]);
+  if (d.kind !== 'grpc' && d.feedPer !== 'user') setIfUnset('feedEnd', d.feedEnd);
+  for (const k of ['setup', 'teardown', 'metricsOut', 'serverMetrics'] as const) setIfUnset(k, d[k]);
+  if (!fromCli('metricsHeader') && d.metricsAuth?.trim()) o._savedMetricsAuth = d.metricsAuth.trim();
   if (!fromCli('serverMetric') && d.serverMetricNames?.trim()) o.serverMetric = d.serverMetricNames.split(/[\n,]/).map((m) => m.trim()).filter(Boolean);
   if (Number(d.apdex) > 0) setIfUnset('apdex', String(d.apdex));
   if (Number(d.sampleEvery) > 0) setIfUnset('sampleEvery', String(d.sampleEvery));

@@ -59,7 +59,10 @@ export async function startLoad(be: Backend, p: { config: LoadTestConfig; enviro
   let scripted: ReturnType<typeof collectionScriptScenario> | undefined;
   if (p.collection) {
     const col = be.ws.getCollection(p.collection.collectionId);
-    if (!col) throw new ApsError('ConfigurationError', 'Collection not found');
+    if (!col) {
+      await abandon(); // the set-up already ran: its tear-down runs and the run is let go
+      throw new ApsError('ConfigurationError', 'Collection not found');
+    }
     try {
       if (p.collection.scripts) {
         // its scripts run for every user: the collection runs like the Collection Runner, again and again

@@ -15,21 +15,33 @@ export function registerTrustCommands(program: Command): void {
         const s = trustSummary(store);
         if (o.json) return printJson(s);
         if (!s.commands.length && !s.hosts.length && !s.secretReads) return console.log(dim('Nothing is allowed for this workspace.'));
-        for (const c of s.commands) console.log(`${bold('program')}  ${[c.command, ...c.args].join(' ')}  ${dim(c.at)}`);
+        for (const c of s.commands)
+          console.log(`${bold('program')}  ${[c.command, ...c.args].join(' ')}${c.cwd ? `  in ${c.cwd}` : ''}${c.env && Object.keys(c.env).length ? `  with ${Object.entries(c.env).map(([k, v]) => `${k}=${v}`).join(' ')}` : ''}  ${dim(c.at)}`);
         for (const h of s.hosts) console.log(`${bold('host')}     ${h.host === '*' ? 'any host' : h.host}  ${dim(h.at)}`);
         if (s.secretReads) console.log(`${bold('secrets')}  scripts may read secret variables  ${dim(s.secretReads.at)}`);
       }),
     );
   trust
     .command('command <program> [args...]')
-    .description('allow a command step (type: command) of the workspace to run exactly this program with these arguments, as the step writes them ({{variables}} unfilled); put -- before a program with options: trust command -- node seed.js --count 3')
+    .description(
+      'allow a command step (type: command) of the workspace to run exactly this program with these arguments, as the step writes them ({{variables}} unfilled); a step that sets cwd: or env: is allowed with them (--cwd, --env); put -- before a program with options: trust command -- node seed.js --count 3',
+    )
+    .option('--cwd <folder>', "the step's cwd:, as the step writes it")
+    .option('--env <NAME=value>', "an environment variable of the step's env:, as the step writes it (repeat for each)", (v: string, all: string[]) => [...all, v], [] as string[])
     .option(...WORKSPACE_OPTION)
     .option(...JSON_RESULT_OPTION)
-    .action((command: string, args: string[], o: { workspace?: string; json?: boolean }) =>
+    .action((command: string, args: string[], o: { workspace?: string; json?: boolean; cwd?: string; env?: string[] }) =>
       withWorkspace(o.workspace, (store) => {
-        trustCommand(store, command, args);
+        const env: Record<string, string> = {};
+        for (const pair of o.env ?? []) {
+          const at = pair.indexOf('=');
+          if (at < 1) throw new Error(`--env takes NAME=value, not ${pair}`);
+          env[pair.slice(0, at)] = pair.slice(at + 1);
+        }
+        const setting = { ...(o.cwd ? { cwd: o.cwd } : {}), ...(Object.keys(env).length ? { env } : {}) };
+        trustCommand(store, command, args, setting);
         if (o.json) return printJson(trustSummary(store));
-        console.log(`Allowed for this workspace on this computer: ${bold([command, ...args].join(' '))}`);
+        console.log(`Allowed for this workspace on this computer: ${bold([command, ...args].join(' '))}${setting.cwd ? ` in ${setting.cwd}` : ''}${setting.env ? ` with ${Object.keys(setting.env).join(', ')}` : ''}`);
       }),
     );
   trust

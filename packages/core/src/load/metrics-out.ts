@@ -44,6 +44,53 @@ export interface LoadPoint {
 
 const KINDS: readonly MetricsOutKind[] = ['influxdb', 'prometheus', 'otlp'];
 
+/**
+ * An address with a user and a password in it (http://user:pass@host/…) as the address without them and the Basic
+ * authorization they stand for: a request to an address with a user in it is refused before it is sent.
+ */
+export function splitUrlCredentials(url: string): { url: string; authorization?: string; secrets: string[] } {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return { url, secrets: [] };
+  }
+  if (!u.username && !u.password) return { url, secrets: [] };
+  const plain = (s: string) => {
+    try {
+      return decodeURIComponent(s);
+    } catch {
+      return s;
+    }
+  };
+  const authorization = `Basic ${Buffer.from(`${plain(u.username)}:${plain(u.password)}`, 'utf8').toString('base64')}`;
+  // (the password, as written and as it reads, and the header made of it: never to be shown)
+  const secrets = [...new Set([u.password, plain(u.password), authorization.slice(6)])].filter(Boolean);
+  u.username = '';
+  u.password = '';
+  return { url: u.href, authorization, secrets };
+}
+
+/** Whether the headers given name an authorization of their own (it wins over a user and password in the address). */
+export const hasAuthorization = (headers: Record<string, string> | undefined): boolean => Object.keys(headers ?? {}).some((k) => k.toLowerCase() === 'authorization');
+
+/**
+ * A text that may be shown (the reason a write or a read failed) without what an address in it may hold: no user and
+ * password, no query (a token). `secrets` are taken out wherever they stand (the password of the address itself).
+ */
+export function redactUrls(text: string, secrets: string[] = []): string {
+  let out = text.replace(/\bhttps?:\/\/[^\s"'<>]+/gi, (found) => {
+    try {
+      const u = new URL(found);
+      return `${u.origin}${u.pathname}`;
+    } catch {
+      return found.replace(/\/\/[^/@]*@/, '//').replace(/[?#].*$/, '');
+    }
+  });
+  for (const s of secrets) if (s.length >= 3) out = out.split(s).join('***');
+  return out;
+}
+
 /** `kind:url`, or a URL whose path says what it is (/api/v1/write, /v1/metrics, /write). */
 export function parseMetricsOut(text: string): MetricsOutTarget {
   const t = text.trim();
@@ -58,7 +105,7 @@ export function parseMetricsOut(text: string): MetricsOutTarget {
     throw new ApsError('ValidationError', `Live metrics go to influxdb:<url>, prometheus:<url> or otlp:<url> (an http or https address), not "${text}"`);
   }
   kind ??= /\/api\/v1\/write\/?$/.test(url.pathname) ? 'prometheus' : /\/v1\/metrics\/?$/.test(url.pathname) ? 'otlp' : /\/write\/?$/.test(url.pathname) ? 'influxdb' : undefined;
-  if (!kind) throw new ApsError('ValidationError', `Say what receives the metrics: influxdb:${raw}, prometheus:${raw} or otlp:${raw}`);
+  if (!kind) throw new ApsError('ValidationError', `Say what receives the metrics: influxdb:${redactUrls(raw)}, prometheus:${redactUrls(raw)} or otlp:${redactUrls(raw)}`);
   if (kind === 'otlp' && (url.pathname === '/' || url.pathname === '')) url.pathname = '/v1/metrics';
   return { kind, url: url.href };
 }
@@ -72,13 +119,24 @@ export function loadPoint(s: Pick<LoadSnapshot, 'series' | 'requests' | 'errors'
 
 /* ------------------------------------------------------------------ InfluxDB */
 
-const tag = (v: string) => v.replace(/[,= ]/g, '\\$&').replace(/\n/g, ' ');
+/**
+ * A tag key or value in line protocol: a comma, an equals sign and a space are written with a backslash before them.
+ * A line break would end the line, so it becomes a space first (and is then written as one). The protocol has no way
+ * to write a backslash itself, and one at the end of a value would be read with the separator after it (the next tag
+ * or the fields would join this value): backslashes at the end are dropped.
+ */
+const tag = (v: string) =>
+  v
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\\+$/, '')
+    .replace(/[,= ]/g, '\\$&');
 
 export function influxLines(points: LoadPoint[], labels: Record<string, string>): string {
   const tags = Object.entries(labels)
-    .filter(([, v]) => v)
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([k, v]) => `,${tag(k)}=${tag(v)}`)
+    .map(([k, v]) => [tag(k), tag(v ?? '')] as const)
+    .filter(([k, v]) => k && v)
+    .map(([k, v]) => `,${k}=${v}`)
     .join('');
   return points.map((p) => `testpion_load${tags} rps=${p.rps},errors_per_second=${p.errorsPerSec},p95_ms=${p.p95Ms},users=${Math.round(p.users)}i,requests_total=${p.requestsTotal}i,errors_total=${p.errorsTotal}i ${p.at}000000`).join('\n');
 }
@@ -184,7 +242,7 @@ export function otlpMetrics(points: LoadPoint[], labels: Record<string, string>,
 /* ------------------------------------------------------------------ the sink */
 
 export interface MetricsSink {
-  /** A live snapshot: its last second is queued and sent. */
+  /** A live snapshot: its last second is queued and sent. The last snapshot of a test (`done`): what was counted after the last second sent. */
   push(s: LoadSnapshot): void;
   /** Send what is left (a short wait), and say how it went. */
   close(): Promise<MetricsOutStats>;
@@ -204,9 +262,16 @@ export function metricsSink(target: MetricsOutTarget, o: { labels?: Record<strin
   const startedAt = now();
   const u = new URL(target.url);
   const stats: MetricsOutStats = { kind: target.kind, to: `${u.origin}${u.pathname}`, sent: 0, failed: 0 };
+  // a user and password in the address go as a Basic authorization (unless one is given), never in the address sent
+  const to = splitUrlCredentials(target.url);
+  const basic = to.authorization && !hasAuthorization(o.headers) ? { authorization: to.authorization } : {};
   let queue: LoadPoint[] = [];
   let flight: Promise<void> | undefined;
   let lastT = -1;
+  /** The totals of the last point queued and when it was: what the end of a test still has to send is counted from them. */
+  let sentRequests = 0;
+  let sentErrors = 0;
+  let sentAt = startedAt;
 
   const body = (points: LoadPoint[]): { body: string | Uint8Array; headers: Record<string, string> } =>
     target.kind === 'influxdb'
@@ -220,7 +285,7 @@ export function metricsSink(target: MetricsOutTarget, o: { labels?: Record<strin
     const points = queue;
     queue = [];
     const b = body(points);
-    flight = send(target.url, { method: 'POST', headers: { ...b.headers, ...o.headers }, body: b.body as NonNullable<RequestInit['body']>, signal: AbortSignal.timeout(SEND_TIMEOUT_MS) })
+    flight = send(to.url, { method: 'POST', headers: { ...b.headers, ...basic, ...o.headers }, body: b.body as NonNullable<RequestInit['body']>, signal: AbortSignal.timeout(SEND_TIMEOUT_MS) })
       .then(async (res) => {
         await res.arrayBuffer().catch(() => undefined);
         if (res.status >= 400) throw new Error(`HTTP ${res.status}`);
@@ -228,7 +293,8 @@ export function metricsSink(target: MetricsOutTarget, o: { labels?: Record<strin
       })
       .catch((e: Error) => {
         stats.failed += points.length;
-        stats.error = e.name === 'TimeoutError' ? `no answer within ${SEND_TIMEOUT_MS / 1000} s` : (e.cause as Error | undefined)?.message || e.message;
+        // (the reason may quote the address: its user, password and query are never kept)
+        stats.error = e.name === 'TimeoutError' ? `no answer within ${SEND_TIMEOUT_MS / 1000} s` : redactUrls((e.cause as Error | undefined)?.message || e.message, to.secrets);
       })
       .finally(() => {
         flight = undefined;
@@ -239,11 +305,22 @@ export function metricsSink(target: MetricsOutTarget, o: { labels?: Record<strin
   return {
     push: (s) => {
       const last = s.series[s.series.length - 1];
-      // (a snapshot may come more than once a second: each second goes out once)
-      if (!last || last.t === lastT) return;
-      lastT = last.t;
-      const p = loadPoint(s, now());
+      const at = now();
+      let p: LoadPoint | undefined;
+      if (last && last.t !== lastT) {
+        // (a snapshot may come more than once a second: each second goes out once)
+        lastT = last.t;
+        p = loadPoint(s, at);
+      } else if (s.done && (s.requests !== sentRequests || s.errors !== sentErrors)) {
+        // the end of a test: its last, unfinished second has no point of its own. What was counted since the last
+        // point goes out as one more, so the totals the store has are the totals of the test
+        const sec = Math.max(1, (at - sentAt) / 1000);
+        p = { at, rps: Math.round(((s.requests - sentRequests) / sec) * 100) / 100, errorsPerSec: Math.round(((s.errors - sentErrors) / sec) * 100) / 100, p95Ms: last?.p95 ?? 0, users: last?.vus ?? s.activeVUs, requestsTotal: s.requests, errorsTotal: s.errors };
+      }
       if (!p) return;
+      sentRequests = s.requests;
+      sentErrors = s.errors;
+      sentAt = at;
       queue.push(p);
       if (queue.length > MAX_QUEUE) {
         stats.failed += queue.length - MAX_QUEUE;

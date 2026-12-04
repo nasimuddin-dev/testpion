@@ -84,6 +84,7 @@ export async function fastHttpSender(spec: HttpRequestSpec, opts: { poolConnecti
   const base = { origin: url.origin, path: url.pathname + url.search, method: p.method, body, headersTimeout: timeout, bodyTimeout: timeout } as const;
   const idempotent = IDEMPOTENT.has(p.method);
   const live = new Set<Controller>();
+  let stoppedWith: Error | undefined;
 
   const attempt = (jar: CookieJar | undefined, retried: boolean): Promise<FastResult> =>
     new Promise<FastResult>((resolve, reject) => {
@@ -101,6 +102,7 @@ export async function fastHttpSender(spec: HttpRequestSpec, opts: { poolConnecti
       dispatcher.dispatch({ ...base, headers: h } as unknown as Dispatcher.DispatchOptions, {
         onRequestStart(controller: Controller) {
           ctl = controller;
+          if (stoppedWith) return void controller.abort(stoppedWith); // it was still waiting for a connection when the test stopped
           live.add(controller);
         },
         onResponseStart(_c: Controller, statusCode: number, resHeaders: Record<string, string | string[] | undefined>) {
@@ -134,6 +136,7 @@ export async function fastHttpSender(spec: HttpRequestSpec, opts: { poolConnecti
     send: (jar) => attempt(jar, false),
     abort(reason) {
       const err = reason instanceof Error ? reason : Object.assign(new Error('Request cancelled'), { name: 'AbortError' });
+      stoppedWith = err;
       for (const c of [...live]) c.abort(err);
       live.clear();
     },

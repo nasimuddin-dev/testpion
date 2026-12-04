@@ -58,11 +58,32 @@ export function jtlCsvCells(line: string, sep = ','): string[] | undefined {
 const XML_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 const unXml = (s: string) => s.replace(/&(#x?[0-9a-fA-F]+|\w+);/g, (m, e: string) => (e[0] === '#' ? String.fromCodePoint(e[1] === 'x' ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : (XML_ENTITIES[e] ?? m)));
 
+/**
+ * When a sample started, in ms: JMeter writes a number of milliseconds, or a date in the form its
+ * jmeter.save.saveservice.timestamp_format names (`2026/11/30 10:15:02.123`, `2026-11-30 10:15:02`: the computer's own
+ * time unless a zone is written). NaN when it is neither.
+ */
+export function jtlTime(text: string): number {
+  const t = text.trim();
+  if (!t) return NaN;
+  if (/^\d+(\.\d+)?$/.test(t)) return Number(t);
+  const m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,3})\d*)?)?\s*(Z|[+-]\d{2}(?::?\d{2})?)?$/.exec(t);
+  if (!m) return Date.parse(t);
+  const [, y, mo, d, h, mi, s = '0', frac = '', zone] = m;
+  const pad = (x: string, n = 2) => x.padStart(n, '0');
+  if (zone) return Date.parse(`${y}-${pad(mo!)}-${pad(d!)}T${pad(h!)}:${mi}:${pad(s)}.${frac.padEnd(3, '0')}${zone === 'Z' ? 'Z' : /^[+-]\d{2}$/.test(zone) ? `${zone}:00` : zone.includes(':') ? zone : `${zone.slice(0, 3)}:${zone.slice(3)}`}`);
+  return new Date(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s), Number(frac.padEnd(3, '0'))).getTime();
+}
+
 export interface JtlResult {
   snapshot: LoadSnapshot;
   /** When the first sample started. */
   startedAt: string;
   samples: number;
+  /** Rows left out because their time or their duration could not be read (an empty timeStamp, a broken line). */
+  skipped?: number;
+  /** What a reader should know about how the file was read. */
+  notes?: string[];
   /** The most threads the file names at once. */
   threads: number;
   format: 'csv' | 'xml';
@@ -88,9 +109,21 @@ export async function readJtl(path: string, o: { apdexMs?: number } = {}): Promi
   let threads = 0;
   let connectSum = 0;
   let connects = 0;
+  /** Rows whose time (or duration) could not be read, and the first such time as it was written. */
+  let skipped = 0;
+  let unreadTime: string | undefined;
+  const time = (text: string): number => {
+    const ms = jtlTime(text);
+    if (!(Number.isFinite(ms) && ms > 0)) unreadTime ??= text;
+    return ms;
+  };
 
   const add = (s: JtlSample) => {
-    if (!Number.isFinite(s.ts) || !Number.isFinite(s.elapsed)) return;
+    // a row with no time (an empty timeStamp would be the year 1970) or no duration is left out, and counted
+    if (!Number.isFinite(s.ts) || s.ts <= 0 || !Number.isFinite(s.elapsed)) {
+      skipped++;
+      return;
+    }
     requests++;
     latency.record(s.elapsed);
     if (s.latency !== undefined && s.latency > 0) ttfb.record(s.latency);
@@ -128,6 +161,7 @@ export async function readJtl(path: string, o: { apdexMs?: number } = {}): Promi
   let cols: Record<string, number> | undefined;
   let sep = ',';
   let pending = '';
+  let xmlDepth = 0;
   const rl = createInterface({ input: createReadStream(path, 'utf8'), crlfDelay: Infinity });
   for await (const raw of rl) {
     const line = pending ? `${pending}\n${raw}` : raw;
@@ -149,11 +183,20 @@ export async function readJtl(path: string, o: { apdexMs?: number } = {}): Promi
       }
     }
     if (format === 'xml') {
-      for (const m of line.matchAll(/<(?:httpSample|sample)\s+([^>]*?)\/?>/g)) {
+      // a sample inside a sample (a redirect, an embedded resource) is part of its parent, which has the whole time:
+      // only the samples at the top are counted, so the depth is kept from line to line
+      for (const m of line.matchAll(/<(\/?)(?:httpSample|sample)(?=[\s/>])([^>]*?)(\/?)>/g)) {
+        if (m[1]) {
+          xmlDepth = Math.max(0, xmlDepth - 1);
+          continue;
+        }
+        const top = xmlDepth === 0;
+        if (!m[3]) xmlDepth++;
+        if (!top) continue;
         const a: Record<string, string> = {};
-        for (const kv of m[1]!.matchAll(/([\w:]+)="([^"]*)"/g)) a[kv[1]!] = unXml(kv[2]!);
+        for (const kv of m[2]!.matchAll(/([\w:]+)="([^"]*)"/g)) a[kv[1]!] = unXml(kv[2]!);
         if (a.t === undefined || a.ts === undefined) continue;
-        add({ ts: Number(a.ts), elapsed: Number(a.t), label: a.lb ?? '', code: a.rc ?? '', message: a.rm ?? '', success: a.s !== 'false', failure: '', bytes: Number(a.by) || 0, threads: Number(a.na) || 0, latency: a.lt === undefined ? undefined : Number(a.lt), connect: a.ct === undefined ? undefined : Number(a.ct) });
+        add({ ts: time(a.ts), elapsed: Number(a.t), label: a.lb ?? '', code: a.rc ?? '', message: a.rm ?? '', success: a.s !== 'false', failure: '', bytes: Number(a.by) || 0, threads: Number(a.na) || 0, latency: a.lt === undefined ? undefined : Number(a.lt), connect: a.ct === undefined ? undefined : Number(a.ct) });
       }
       continue;
     }
@@ -168,7 +211,7 @@ export async function readJtl(path: string, o: { apdexMs?: number } = {}): Promi
     const c = cols!;
     const at = (name: string) => (c[name] === undefined ? '' : (cells[c[name]] ?? ''));
     add({
-      ts: Number(at('timeStamp')),
+      ts: time(at('timeStamp')),
       elapsed: Number(at('elapsed')),
       label: at('label'),
       code: at('responseCode'),
@@ -181,33 +224,36 @@ export async function readJtl(path: string, o: { apdexMs?: number } = {}): Promi
       connect: c.Connect === undefined ? undefined : Number(at('Connect')),
     });
   }
+  if (!requests && unreadTime !== undefined)
+    throw new ApsError('ValidationError', `The times of the samples could not be read (${unreadTime.trim() ? `the first is "${unreadTime.trim().slice(0, 60)}"` : 'the timeStamp is empty'}), so there is nothing to count`, {
+      suggestions: ['A timeStamp is a number of milliseconds (JMeter\'s default), or a date such as 2026-11-30 10:15:02.123.', 'Save the results with jmeter.save.saveservice.timestamp_format=ms, or with a format of year, month, day and time.'],
+    });
   if (!requests) throw new ApsError('ValidationError', 'The results file has no samples', { suggestions: ['A JMeter results file is CSV with a header line (timeStamp,elapsed,label,…) or XML with <httpSample> elements.'] });
 
-  // per-second points; a long test gets wider buckets so that there are at most 600
+  // per-second points; a long test gets wider buckets so that there are at most 600. The seconds that have samples
+  // are put in their bucket (never a walk over every second from the first to the last: a file may span years)
   const firstSec = Math.floor(first / 1000);
   const span = Math.max(1, Math.floor(lastStart / 1000) - firstSec + 1);
   const width = Math.ceil(span / 600);
-  const series: LoadSnapshot['series'] = [];
-  for (let from = 0; from < span; from += width) {
-    let n = 0;
-    let err = 0;
-    let vus = 0;
-    const lat: number[] = [];
-    for (let s = from; s < from + width; s++) {
-      const b = seconds.get(firstSec + s);
-      if (!b) continue;
-      n += b.n;
-      err += b.err;
-      vus = Math.max(vus, b.vus);
-      for (const v of b.lat) if (lat.length < 4000) lat.push(v);
-    }
-    lat.sort((a, b) => a - b);
-    series.push({ t: from + width, rps: Math.round((n / width) * 100) / 100, p95: lat.length ? lat[Math.min(lat.length - 1, Math.floor(lat.length * 0.95))]! : 0, errors: err, vus });
+  const buckets = Array.from({ length: Math.ceil(span / width) }, () => ({ n: 0, err: 0, vus: 0, lat: [] as number[] }));
+  for (const sec of [...seconds.keys()].sort((a, b) => a - b)) {
+    const b = seconds.get(sec)!;
+    const into = buckets[Math.floor((sec - firstSec) / width)];
+    if (!into) continue;
+    into.n += b.n;
+    into.err += b.err;
+    into.vus = Math.max(into.vus, b.vus);
+    for (const v of b.lat) if (into.lat.length < 4000) into.lat.push(v);
   }
+  const series: LoadSnapshot['series'] = buckets.map(({ n, err, vus, lat }, i) => {
+    lat.sort((a, b) => a - b);
+    return { t: (i + 1) * width, rps: Math.round((n / width) * 100) / 100, p95: lat.length ? lat[Math.min(lat.length - 1, Math.floor(lat.length * 0.95))]! : 0, errors: err, vus };
+  });
+  const notes = skipped ? [`${skipped} ${skipped === 1 ? 'row was' : 'rows were'} left out: ${unreadTime !== undefined ? `the time could not be read (${unreadTime.trim() ? `"${unreadTime.trim().slice(0, 60)}"` : 'an empty timeStamp'})` : 'the duration could not be read'}`] : [];
 
   const tally: LoadTally = { requests, errors, connFail: 0, bytes, status, errKinds: {}, causes, errLatency, latency, ttfb, newConns: connects, reused: ttfb.stats().count ? Math.max(0, requests - connects) : 0, setupSum: connectSum, per: [...per.values()], iterations: 0, dropped: 0 };
   const snapshot = composeSnapshot(tally, { elapsed: Math.max(0.001, (last - first) / 1000), done: true, activeVUs: 0, series, apdexMs: o.apdexMs });
-  return { snapshot, startedAt: new Date(first).toISOString(), samples: requests, threads, format: format ?? 'csv' };
+  return { snapshot, startedAt: new Date(first).toISOString(), samples: requests, threads, format: format ?? 'csv', ...(skipped ? { skipped, notes } : {}) };
 }
 
 /** Read a results file and keep it in the workspace's load history (with the rules asked of it, when given). */

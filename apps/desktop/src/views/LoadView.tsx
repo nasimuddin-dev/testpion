@@ -230,6 +230,9 @@ export function LoadView() {
   const [prep, setPrep] = useState<{ requests?: string[]; unresolved: string[]; warmUp?: { passed: number; failed: number }; feed?: { rows: number; truncated: boolean; text: string }; setup?: HookResult }>();
   const [tornDown, setTornDown] = useState<HookResult>();
   const lastId = useRef<string | undefined>(undefined);
+  const starting = useRef(false);
+  /** What the shown results were run with, and when: the exports say this, not what the form holds now. */
+  const ran = useRef<{ at: number; vus: unknown; duration: unknown; rampUp: unknown; rampDown: unknown; plan?: string; model?: string; staged: boolean } | undefined>(undefined);
   const datasets = useDatasets();
   /** Targets that take a data feed (a row's fields as variables). */
   const feedable = d.kind === 'http' || d.kind === 'collection' || d.kind === 'flow';
@@ -315,21 +318,25 @@ export function LoadView() {
   const openSaved = async (savedItem: string, thenRun = false, preview = false) => {
     const it = await saved.find(savedItem);
     if (!it) return;
-    tabs.open(savedItem, { ...drafts.load(), ...it.data }, { preview: preview && !thenRun });
+    tabs.open(savedItem, { ...drafts.defaults, ...it.data }, { preview: preview && !thenRun });
     if (thenRun) setStartWhenReady(true);
   };
   // the Collections explorer / search open a saved load test
   useIntent('load', (p) => p?.savedId && void openSaved(p.savedId));
   const saveLoad = async (asNew = false, folder?: string) => {
+    // what is saved is what this view would run: the test file or collection shown as chosen is written down (testpion load --saved reads it as it is)
+    const chosen = { ...(d.kind === 'flow' && !d.testFile && testFiles[0] ? { testFile: testFiles[0] } : {}), ...(d.kind === 'collection' && !d.collectionId && collections[0] ? { collectionId: collections[0].id } : {}) };
+    const data = { ...d, ...chosen };
+    if (Object.keys(chosen).length) set(chosen);
     if (current && !asNew) {
-      await saved.put({ ...current, data: d });
+      await saved.put({ ...current, data });
       useApp.getState().toast(`Saved "${current.name}"`, 'success');
       return;
     }
     const target = d.kind === 'http' ? `${d.method} ${d.url}` : d.kind === 'grpc' ? d.grpcMethod : d.kind === 'llm' ? d.model || 'LLM' : d.kind === 'flow' ? d.testFile || 'Test file' : 'Collection';
     const name = await promptText('Save load test', { message: 'Name', value: `${target} · ${d.vus} users`.slice(0, 60), okLabel: 'Save' });
     if (!name) return;
-    tabs.setSaved(await saved.put({ name, folder, data: d }));
+    tabs.setSaved(await saved.put({ name, folder, data }));
   };
   useEffect(() => {
     void call<ProviderConfig[]>('ai.providers').then(setProviders);
@@ -366,12 +373,22 @@ export function LoadView() {
       setChecked(undefined);
       setPrep(undefined);
       setRanIn(undefined);
+      ran.current = undefined;
       setSnap(r.snapshot);
     } catch (e) {
       toastError(e, 'Could not read the results file');
     }
   };
   const start = async () => {
+    if (starting.current || idRef.current) return; // a second click while the first is still preparing
+    starting.current = true;
+    try {
+      await startOnce();
+    } finally {
+      starting.current = false;
+    }
+  };
+  const startOnce = async () => {
     setError(undefined);
     setSnap(undefined);
     setChecked(undefined);
@@ -391,7 +408,7 @@ export function LoadView() {
     const testFile = d.testFile || testFiles[0];
     const moreScenarios = (d.scenarios ?? []).filter((x) => x.file);
     if (d.kind === 'flow' && !testFile) return setError({ kind: 'ValidationError', message: 'There is no test file to load-test: add a flow under Tests first' } as NormalizedError);
-    setPreparing(d.kind === 'collection' || !!d.setup);
+    setPreparing(true);
     try {
       const target =
         d.kind === 'grpc'
@@ -429,6 +446,7 @@ export function LoadView() {
         feed: feedable && d.feed ? { dataset: d.feed, per: d.feedPer, order: d.feedOrder, atEnd: d.feedPer === 'user' ? 'recycle' : d.feedEnd } : undefined,
       });
       lastId.current = r.id;
+      ran.current = { at: Date.now(), vus: d.vus, duration: d.duration, rampUp: d.rampUp, rampDown: d.rampDown, plan: preview?.text, model: d.loadModel, staged: d.shape !== 'classic' };
       setId(r.id);
       setRanIn({ name: env });
       if (r.requests || r.feed || r.setup || r.unresolved?.length) setPrep({ requests: r.requests, unresolved: r.unresolved ?? [], warmUp: r.warmUp, feed: r.feed, setup: r.setup });
@@ -458,14 +476,14 @@ export function LoadView() {
       name: outputFileName({ name: `load-${title}`, status: verdict, ext: '' }),
       environment: ranIn?.name,
       formats: [
-        { format: 'json', build: () => jsonPretty({ name: title, environment: ranIn?.name, target: d.kind, config: { virtualUsers: d.vus, durationSec: d.duration, rampUpSec: d.rampUp, rampDownSec: d.rampDown, plan: preview?.text, model: d.loadModel }, thresholds: checked, results: s }) },
+        { format: 'json', build: () => jsonPretty({ name: title, environment: ranIn?.name, target: d.kind, config: ran.current ? { ...(ran.current.staged ? {} : { virtualUsers: ran.current.vus, durationSec: ran.current.duration, rampUpSec: ran.current.rampUp, rampDownSec: ran.current.rampDown }), plan: ran.current.plan, model: ran.current.model } : {}, thresholds: checked, results: s }) },
         ...(s?.perRequest?.length ? [{ key: 'csv', format: 'csv' as const, label: s.iteration ? 'Per step (CSV)' : 'Per request (CSV)', build: () => { const t = tables().perRequest!; return toCsv([t.columns, ...t.rows]); } }] : []),
         ...(s?.errorCauses?.length ? [{ key: 'csv-errors', format: 'csv' as const, label: 'Errors by cause (CSV)', build: () => { const t = tables().errors!; return toCsv([t.columns, ...t.rows]); } }] : []),
-        ...(s?.samples?.length ? [{ key: 'samples', format: 'jsonl' as const, label: 'Samples (JSON Lines)', build: () => samplesJsonl(s.samples!) }, { key: 'samples-jtl', format: 'csv' as const, label: 'Samples (JMeter .jtl columns)', build: () => samplesJtl(s.samples!, Date.now() - s.elapsedSec * 1000) }] : []),
+        ...(s?.samples?.length ? [{ key: 'samples', format: 'jsonl' as const, label: 'Samples (JSON Lines)', build: () => samplesJsonl(s.samples!) }, { key: 'samples-jtl', format: 'csv' as const, label: 'Samples (JMeter .jtl columns)', build: () => samplesJtl(s.samples!, ran.current?.at ?? Date.now() - s.elapsedSec * 1000) }] : []),
         { key: 'csv-codes', format: 'csv', label: 'Status codes (CSV)', build: () => { const t = tables().codes; return toCsv([t.columns, ...t.rows]); } },
         { key: 'csv-series', format: 'csv', label: 'Per second (CSV)', build: () => { const t = tables().series; return toCsv([t.columns, ...t.rows]); } },
         // the report: the verdict, charts over time, the distribution, APDEX, the tables (the same page as testpion load --report)
-        { format: 'html', label: 'Report (HTML)', build: () => loadReportHtml({ title, snapshot: s!, environment: ranIn?.name, thresholds: checked, config: [['Users', d.vus], ['Duration', `${d.duration} s`], ['Ramp up', d.rampUp ? `${d.rampUp} s` : ''], ['Ramp down', d.rampDown ? `${d.rampDown} s` : ''], ['Plan', preview?.text ?? '']], generatedAt: new Date().toISOString() }) },
+        { format: 'html', label: 'Report (HTML)', build: () => loadReportHtml({ title, snapshot: s!, environment: ranIn?.name, thresholds: checked, config: ran.current ? [...(ran.current.staged ? [] : ([['Users', String(ran.current.vus)], ['Duration', `${ran.current.duration} s`], ['Ramp up', ran.current.rampUp ? `${ran.current.rampUp} s` : ''], ['Ramp down', ran.current.rampDown ? `${ran.current.rampDown} s` : '']] as Array<[string, string]>)), ['Plan', ran.current.plan ?? '']] : [], generatedAt: new Date().toISOString() }) },
         { format: 'md', build: () => {
           const t = tables();
           const part = (h: string, x: { columns: string[]; rows: unknown[][] }) => `## ${h}\n\n${markdownTable(x.columns, x.rows)}`;

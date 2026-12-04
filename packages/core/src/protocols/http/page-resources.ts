@@ -9,6 +9,7 @@
  */
 import { createRequire } from 'node:module';
 import type { HttpRequestSpec } from '../../model/types.js';
+import { compileUserRegex, safeTest } from '../../util/safe-regex.js';
 
 const nodeRequire = createRequire(import.meta.url);
 let htmlMod: typeof import('node-html-parser') | undefined;
@@ -50,7 +51,8 @@ export function resourcesOf(v: unknown): PageResourcesOptions | string | undefin
   }
   if (s.only !== undefined) {
     try {
-      new RegExp(String(s.only));
+      // through the guard every user expression goes through: a shape that can take minutes on a short address is refused
+      compileUserRegex(String(s.only), '', 'resources.only');
     } catch (e) {
       return `resources.only is a regular expression: ${(e as Error).message}`;
     }
@@ -93,7 +95,7 @@ export function pageResourceUrls(html: string, pageUrl: string, opts: { only?: s
       // a broken <base>: the page's own address
     }
   }
-  const only = opts.only ? new RegExp(opts.only) : undefined;
+  const only = opts.only ? compileUserRegex(opts.only, '', 'resources.only') : undefined;
   const max = opts.max ?? 100;
   const seen = new Set<string>();
   // in page order: every element once, with the attribute its tag keeps the address in
@@ -111,7 +113,8 @@ export function pageResourceUrls(html: string, pageUrl: string, opts: { only?: s
       }
       if (abs.protocol !== 'http:' && abs.protocol !== 'https:') continue;
       abs.hash = '';
-      if (only && !only.test(abs.href)) continue;
+      // (with a deadline: an address the pattern is slow on counts as not matching)
+      if (only && !safeTest(only, abs.href).matched) continue;
       seen.add(abs.href);
       if (seen.size >= max) return [...seen];
     }
@@ -162,8 +165,9 @@ export class ResourceCache {
     const cc = (h('cache-control') ?? '').toLowerCase();
     const old = this.entries.get(url);
     if (status === 304 && old) {
-      // still the same: fresh again for as long as the answer says
-      old.freshUntil = this.freshUntil(cc, h('expires'), h('date'));
+      // still the same: fresh again for as long as the answer says, by the rules of a 200 (no-store: forgotten; no-cache: asked for again every time)
+      if (/no-store/.test(cc)) return void this.entries.delete(url);
+      old.freshUntil = /no-cache/.test(cc) ? 0 : this.freshUntil(cc, h('expires'), h('date'));
       if (h('etag')) old.etag = h('etag');
       return;
     }

@@ -165,7 +165,7 @@ export function createEngineContext(opts: ContextOptions): EngineContext {
     vars,
     sqlPools,
     // a command step: this exact program and arguments were allowed for the workspace on this computer (or the run's own switch)
-    commandAllowed: (command, args) => process.env[TRUST_COMMANDS_ENV] === '1' || isCommandTrusted(store, command, args),
+    commandAllowed: (command, args, setting) => process.env[TRUST_COMMANDS_ENV] === '1' || isCommandTrusted(store, command, args, setting),
     onCommandBlocked: (command) => logger.warn(`A command step tried to run "${command}", which is not allowed for this workspace on this computer (testpion trust command, or ${TRUST_COMMANDS_ENV}=1)`),
     providers,
     mcp,

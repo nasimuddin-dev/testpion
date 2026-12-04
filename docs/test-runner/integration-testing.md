@@ -355,7 +355,7 @@ Three step types reach what an API test usually has to take on trust. They are s
 
 The checks see `{ rows, rowCount }`. PostgreSQL takes `$1, $2 …`, MySQL and MariaDB `?` (or a map for `:name`). Up to 1000 rows are kept (`maxRows`).
 
-A step **only reads** unless it says `write: true`: without it only `SELECT`, `WITH`, `VALUES`, `SHOW`, `TABLE` and `EXPLAIN` are sent, one statement, on a session the server itself holds read-only. A step with `write: true` is a data-changing step: on a production environment it asks first, like a POST. Connections are pooled for the run, so a load test does not connect for every query, and the password of the connection never appears in results or traces.
+A step **only reads** unless it says `write: true`: without it only `SELECT`, `WITH`, `VALUES`, `SHOW`, `TABLE`, `EXPLAIN` and `DESCRIBE` are sent, one statement, inside a transaction the server itself holds read-only (a column named like a changing word, such as `commit` or `lock`, needs quotes). The host and port go in the connection URL itself, not in its query. A step with `write: true` is a data-changing step: on a production environment it asks first, like a POST. Connections are pooled for the run, so a load test does not connect for every query, and the password of the connection never appears in results or traces.
 
 ### A TCP exchange
 
@@ -390,6 +390,8 @@ The checks see `{ exitCode, stdout, stderr }`, and `json` when the program print
 testpion trust command -w . -- node scripts/seed.js --count "{{orders}}"
 testpion trust list -w .
 ```
+
+A step that sets `env` or `cwd` needs them allowed with it, since they change what the program does: `testpion trust command -w . --cwd scripts --env MODE=seed -- node seed.js`. On Windows a program named without a folder is looked up on PATH only, never in the workspace.
 
 The decision is kept outside the workspace, so it never travels with the files. In CI, where the flows are your own, `TESTPION_TRUST_COMMANDS=1` allows the command steps of the run. On a production environment a command step always asks first.
 

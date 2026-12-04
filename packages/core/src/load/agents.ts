@@ -14,17 +14,22 @@
  *     programs, and no request that reads a file of the agent's machine.
  *   - Its own limits hold whatever the controller asks: the most users, the longest test, the hosts it may send to
  *     (--allow-host), and its network policy. The test's safeguards are checked again on the agent.
+ *   - With --allow-host nothing leaves for another host: redirects are not followed (a redirect is counted as the
+ *     answer it is), and a sign-in that calls a URL of its own (OAuth 2.0) must name an allowed host too. A request
+ *     never brings a proxy of its own: an agent sends through its own network settings.
  *   - One test at a time; when the controller goes away, the test stops.
  */
 import { createServer, request as httpsRequest, type Server } from 'node:https';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { connect as tlsConnect } from 'node:tls';
 import { createHash, randomBytes, timingSafeEqual, X509Certificate } from 'node:crypto';
-import { availableParallelism } from 'node:os';
+import { availableParallelism, hostname } from 'node:os';
 import { ApsError, normalizeError } from '../errors.js';
 import { ENGINE_VERSION } from '../version.js';
 import { nodeRequire } from '../util/lazy-require.js';
-import { peakUsers, prepareLoadTest, runLoadTest, isLocalHost, type LoadSnapshot, type LoadTestConfig, type LoadTestDeps } from './load.js';
+import { localAddresses } from '../net/source-address.js';
+import { buildUrl } from '../protocols/http/client.js';
+import { peakUsers, prepareLoadTest, runLoadTest, type LoadSnapshot, type LoadTestConfig, type LoadTestDeps } from './load.js';
 import { findLoadWorkerFile, runLoad, runLoadOn, threadGenerator, type GeneratorMessage, type LoadGenerator } from './parallel.js';
 import type { HttpRequestSpec } from '../model/types.js';
 
@@ -34,6 +39,14 @@ const MAX_BODY = 64 * 1024 * 1024;
 const USERS_PER_GENERATOR = 50;
 /** An agent says its counts every second: one that says nothing for this long is gone. */
 const AGENT_SILENCE_MS = 15_000;
+/** A question to an agent (/info, /stop) is answered at once: one that is not within this long has failed. */
+const AGENT_ANSWER_MS = 10_000;
+/** A controller sends its test in one go: an agent that gets no more of it for this long gives up on it. */
+const BODY_IDLE_MS = 30_000;
+/** The most generators a test is cut into, all agents together (a share's arithmetic, and its list of users, stay small). */
+const MAX_SHARD_COUNT = 1024;
+/** What a token is made of (the controller reads the pairing code with the same letters: parseLoadAgent). */
+const TOKEN = /^[A-Za-z0-9_-]{16,}$/;
 
 export interface LoadAgentOptions {
   port?: number;
@@ -49,6 +62,8 @@ export interface LoadAgentOptions {
   /** The agent's certificate and key as PEM text (one after the other), to keep its pairing code across starts; default: made at each start. */
   identity?: string;
   workerFile?: string;
+  /** How long the agent waits for more of a test that is being sent to it (default 30 s). */
+  bodyTimeoutMs?: number;
   /** What happens, for the agent's console. */
   onEvent?: (e: { type: 'run'; users: number; durationSec: number; generators: number; target: string } | { type: 'done'; requests: number; errors: number; stopped: boolean } | { type: 'refused'; why: string }) => void;
 }
@@ -124,7 +139,49 @@ const sameText = (a: string, b: string): boolean => {
   return timingSafeEqual(x, y);
 };
 
-const hostAllowed = (host: string, list: string[]): boolean => list.some((p) => (p.startsWith('*.') ? host.toLowerCase().endsWith(p.slice(1).toLowerCase()) : host.toLowerCase() === p.toLowerCase()));
+/** A host as it is compared: lower case, an IPv6 address without its brackets. */
+const bare = (host: string): string => host.replace(/^\[|\]$/g, '').toLowerCase();
+const hostAllowed = (host: string, list: string[]): boolean => list.some((p) => (p.startsWith('*.') ? bare(host).endsWith(p.slice(1).toLowerCase()) : bare(host) === bare(p)));
+
+/**
+ * Is this host this very computer: a loopback name or address, the computer's own name, or an address of one of its
+ * network cards. (Not "a private address": 192.168.1.20 is usually another machine.)
+ */
+export function isThisMachine(host: string, mine: string[] = localAddresses()): boolean {
+  const h = bare(host.trim());
+  if (h === 'localhost' || h.endsWith('.localhost') || h === '::1' || /^127(\.\d{1,3}){3}$/.test(h) || h === hostname().toLowerCase()) return true;
+  return mine.some((a) => a.toLowerCase() === h);
+}
+
+/** How many of a test's `total` users the generators with these shares run: user i is generator (i modulo the count)'s, as in runLoadTest. */
+export function agentShareOfUsers(total: number, shards: Array<{ index: number; count: number }>): number {
+  return shards.reduce((n, s) => n + Math.floor(total / s.count) + (s.index < total % s.count ? 1 : 0), 0);
+}
+
+/** A number of a test as an agent takes it: finite and not negative, whole where it counts things; refused otherwise. */
+function checkNumber(v: unknown, what: string, o: { whole?: boolean; min?: number; needed?: boolean } = {}): void {
+  if ((v === undefined || v === null) && !o.needed) return;
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < (o.min ?? 0) || (o.whole && !Number.isInteger(v)))
+    throw new ApsError('ValidationError', `The agent was given a test whose ${what} is not a ${o.whole ? 'whole ' : ''}number of ${o.min ?? 0} or more (${String(v).slice(0, 40)})`);
+}
+
+/** Stages as an agent takes them: a list of lengths and targets that are numbers. */
+function checkStages(list: unknown, what: string): void {
+  if (list === undefined || list === null) return;
+  if (!Array.isArray(list) || list.length > 1000) throw new ApsError('ValidationError', `The agent was given a test whose ${what} are not a list of at most 1000 stages`);
+  for (const s of list as Array<{ durationSec?: unknown; target?: unknown } | null>) {
+    checkNumber(s?.durationSec, `${what}’ length`, { needed: true });
+    checkNumber(s?.target, `${what}’ target`, { needed: true });
+  }
+}
+
+/** A test with each of its requests (those of its data rows too) changed by `fn`. */
+function withRequests(cfg: LoadTestConfig, fn: (r: HttpRequestSpec) => HttpRequestSpec): LoadTestConfig {
+  const t = cfg.target;
+  if (t.kind === 'http') return { ...cfg, target: { ...t, request: fn(t.request), ...(t.variants ? { variants: t.variants.map(fn) } : {}) } };
+  if (t.kind === 'sequence') return { ...cfg, target: { ...t, requests: t.requests.map((r) => ({ ...r, request: fn(r.request), ...(r.variants ? { variants: r.variants.map(fn) } : {}) })) } };
+  return cfg;
+}
 
 /** The requests a test sends (its target's, with the rows of a data feed). */
 function requestsOf(cfg: LoadTestConfig): HttpRequestSpec[] {
@@ -144,43 +201,115 @@ const readsFile = (r: HttpRequestSpec): boolean => r.body?.type === 'binary' || 
 export function checkAgentRun(cfg: LoadTestConfig, shards: Array<{ index: number; count: number }>, o: Pick<LoadAgentOptions, 'allowHosts' | 'maxVus' | 'maxDurationSec'> = {}): LoadTestConfig {
   if (!cfg || typeof cfg !== 'object' || !cfg.target) throw new ApsError('ValidationError', 'The agent was asked to run nothing');
   if (cfg.target.kind !== 'http' && cfg.target.kind !== 'sequence') throw new ApsError('ValidationError', `An agent sends HTTP requests (a URL, a collection): a ${cfg.target.kind} test runs on the machine that has the workspace`);
-  if (!Array.isArray(shards) || !shards.length || shards.length > 64 || shards.some((s) => !Number.isInteger(s?.index) || !Number.isInteger(s?.count) || s.index < 0 || s.count < 1 || s.index >= s.count))
+  // its shares: generators of one cut of the test (the same count), each another one of them
+  if (
+    !Array.isArray(shards) ||
+    !shards.length ||
+    shards.length > 64 ||
+    shards.some((s) => !Number.isInteger(s?.index) || !Number.isInteger(s?.count) || s.index < 0 || s.count < 1 || s.count > MAX_SHARD_COUNT || s.index >= s.count || s.count !== shards[0]!.count) ||
+    new Set(shards.map((s) => s.index)).size !== shards.length
+  )
     throw new ApsError('ValidationError', 'The agent was given no valid share of the test');
+  const t = cfg.target as { request?: unknown; variants?: unknown; requests?: unknown };
+  const isRequest = (r: unknown): boolean => !!r && typeof r === 'object' && typeof (r as HttpRequestSpec).url === 'string';
+  const areRequests = (v: unknown): boolean => v === undefined || v === null || (Array.isArray(v) && v.every(isRequest));
+  const whole = cfg.target.kind === 'http' ? isRequest(t.request) && areRequests(t.variants) : Array.isArray(t.requests) && t.requests.length > 0 && t.requests.every((r: { request?: unknown; variants?: unknown } | null) => isRequest(r?.request) && areRequests(r?.variants));
+  if (!whole) throw new ApsError('ValidationError', 'The agent was given a test without its requests');
   const all = requestsOf(cfg);
   if (all.some(readsFile)) throw new ApsError('ValidationError', 'A request that sends a file or uses a client certificate file cannot run on an agent: the file is on the controller’s machine');
+  const allow = o.allowHosts?.length ? o.allowHosts : undefined;
   for (const r of all) {
     let host: string;
     try {
-      host = new URL(r.url).hostname;
+      if (!/^https?:$/.test(new URL(r.url).protocol)) throw new Error('not http');
+      // the host the engine sends to (the URL as it builds it)
+      host = buildUrl(r.url, r.params, r.pathVariables).hostname;
     } catch {
       throw new ApsError('ValidationError', `The agent got a request without a full URL: ${String(r.url).slice(0, 80)}`);
     }
-    if (o.allowHosts?.length && !hostAllowed(host, o.allowHosts)) throw new ApsError('ValidationError', `This agent does not send to ${host}: it was started with --allow-host ${o.allowHosts.join(' ')}`);
+    if (allow && !hostAllowed(host, allow)) throw new ApsError('ValidationError', `This agent does not send to ${host}: it was started with --allow-host ${allow.join(' ')}`);
+    // a proxy is another host everything would go to, and it would be the controller's choice
+    if (r.settings?.proxy) throw new ApsError('ValidationError', 'A request with a proxy of its own cannot run on an agent: an agent sends through its own network settings, not through a proxy the controller names');
+    // a sign-in that calls a URL of its own (OAuth 2.0 asks its token URL): that host is checked like the request's
+    if (allow && r.auth?.type === 'oauth2') {
+      for (const u of [r.auth.tokenUrl, ...(r.auth.grantType === 'authorization_code' ? [r.auth.authUrl] : [])]) {
+        let asked = '';
+        try {
+          const p = new URL(String(u ?? ''));
+          if (/^https?:$/.test(p.protocol)) asked = p.hostname;
+        } catch {
+          /* not a URL: refused below */
+        }
+        if (!asked || !hostAllowed(asked, allow)) throw new ApsError('ValidationError', `This agent does not ask ${asked || 'an address it cannot read'} for an OAuth 2.0 token: it was started with --allow-host ${allow.join(' ')}`);
+      }
+    }
   }
-  const users = Math.ceil((peakUsers(cfg) * shards.length) / shards[0]!.count);
+  // every number of the plan is a number (a huge or broken one would be the agent's memory, or a limit that does not hold)
+  checkStages(cfg.stages, 'stages');
+  checkStages(cfg.rateStages, 'rate stages');
+  const staged = !!cfg.stages?.length;
+  checkNumber(cfg.virtualUsers, 'number of users', staged ? {} : { whole: true, min: 1, needed: true });
+  checkNumber(cfg.durationSec, 'length', staged ? {} : { needed: true });
+  checkNumber(cfg.maxUsers, 'most users at once', { whole: true, min: 1 });
+  checkNumber(cfg.iterationsPerUser, 'iterations for each user', { whole: true });
+  checkNumber(cfg.maxIterations, 'iterations in all', { whole: true });
+  checkNumber(cfg.rampUpSec, 'ramp-up');
+  checkNumber(cfg.rampDownSec, 'ramp-down');
+  checkNumber(cfg.requestsPerSecond, 'request rate');
+  checkNumber(cfg.thinkTimeMs, 'pause');
+  checkNumber(cfg.pacingMs, 'pacing');
+  checkNumber(cfg.apdexMs, 'APDEX time');
+  if (typeof cfg.think === 'number') checkNumber(cfg.think, 'pause');
+  else if (cfg.think && typeof cfg.think === 'object') for (const [k, v] of Object.entries(cfg.think)) if (k !== 'kind') checkNumber(v, `pause (${k})`, { needed: true });
+  // the controller's own addresses, start delay and whole-test rules mean nothing here; nor does its limit on users: the agent has its own
+  const { sourceAddresses: _s, abortOn: _a, startDelaySec: _d, maxVirtualUsers: theirs, ...rest } = cfg;
+  // the users of the whole test, as the controller counts them (its limit can only make them fewer), then this agent's share of them
+  const total = peakUsers({ ...rest, ...(typeof theirs === 'number' && theirs >= 1 ? { maxVirtualUsers: theirs } : {}) });
+  if (!Number.isSafeInteger(total) || total < 1) throw new ApsError('ValidationError', 'The agent was given a test without a number of users it can count');
+  const users = agentShareOfUsers(total, shards);
   const maxVus = o.maxVus ?? 1000;
   if (users > maxVus) throw new ApsError('ValidationError', `This agent takes at most ${maxVus} virtual users (--max-vus); its share of the test is ${users}`);
-  const seconds = cfg.stages?.length ? cfg.stages.reduce((n, s) => n + s.durationSec, 0) : cfg.durationSec;
+  const seconds = staged ? cfg.stages!.reduce((n, s) => n + s.durationSec, 0) : cfg.durationSec;
   const maxSec = o.maxDurationSec ?? 3600;
   if (!(seconds > 0) || seconds > maxSec) throw new ApsError('ValidationError', `This agent runs a test for at most ${maxSec} s (--max-duration), not ${seconds} s`);
-  // the controller's own addresses, start delay and whole-test rules mean nothing here
-  const { sourceAddresses: _s, abortOn: _a, startDelaySec: _d, ...rest } = cfg;
-  return rest;
+  // (arrivals: the users in all are written down, so they do not hang on a limit the agent does not keep)
+  const run: LoadTestConfig = { ...rest, ...(staged && rest.model === 'arrivals' ? { maxUsers: total } : {}) };
+  // with a list of hosts, a redirect is not followed: it could lead anywhere, and the answer would come back in the sample log
+  return allow ? withRequests(run, (r) => ({ ...r, settings: { ...r.settings, followRedirects: false } })) : run;
 }
 
-const readBody = (req: IncomingMessage): Promise<string> =>
+/**
+ * The body of a request to the agent. It fails when it is too large, when nothing more of it comes for `idleMs`
+ * (`status` 408 on the error), and when `signal` says the test was stopped or its controller left (`status` 409).
+ */
+const readBody = (req: IncomingMessage, o: { idleMs?: number; signal?: AbortSignal } = {}): Promise<string> =>
   new Promise((ok, fail) => {
     const chunks: Buffer[] = [];
     let size = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const over = () => {
+      clearTimeout(timer);
+      o.signal?.removeEventListener('abort', stopped);
+    };
+    const failed = (e: Error, status?: number) => (over(), fail(status ? Object.assign(e, { status }) : e));
+    const stopped = () => failed(new ApsError('ConflictError', 'The test was stopped while it was being sent to the agent'), 409);
+    const wait = () => {
+      clearTimeout(timer);
+      if (o.idleMs) timer = setTimeout(() => failed(new ApsError('NetworkError', `The agent got no more of the test for ${Math.round(o.idleMs! / 1000)} s: it gave up on it`), 408), o.idleMs);
+    };
+    if (o.signal?.aborted) return stopped();
+    o.signal?.addEventListener('abort', stopped, { once: true });
+    wait();
     req.on('data', (d: Buffer) => {
       size += d.length;
+      wait();
       if (size > MAX_BODY) {
-        fail(new ApsError('ValidationError', 'The test is too large for an agent (64 MB)'));
+        failed(new ApsError('ValidationError', 'The test is too large for an agent (64 MB)'));
         req.destroy();
       } else chunks.push(d);
     });
-    req.on('end', () => ok(Buffer.concat(chunks).toString('utf8')));
-    req.on('error', fail);
+    req.on('end', () => (over(), ok(Buffer.concat(chunks).toString('utf8'))));
+    req.on('error', (e) => failed(e));
   });
 
 /** Start an agent. It runs until `close()`. */
@@ -188,18 +317,23 @@ export async function startLoadAgent(o: LoadAgentOptions = {}): Promise<LoadAgen
   const token = o.token?.trim() || randomBytes(24).toString('base64url');
   if (token.length < 16) throw new ApsError('ValidationError', 'An agent’s token has at least 16 characters (leave it out and one is made)');
   if (token.includes('.')) throw new ApsError('ValidationError', 'An agent’s token has no dot in it (the pairing code is token.fingerprint)');
+  // (a base64 token with + / = would start an agent whose pairing code no controller can read)
+  if (!TOKEN.test(token)) throw new ApsError('ValidationError', 'An agent’s token is made of letters, digits, - and _ only (A-Z a-z 0-9 - _): leave it out and one is made');
   const tls = o.identity ? readIdentity(o.identity) : agentCertificate();
   const cores = availableParallelism();
-  const capacity = Math.max(1, Math.floor(cores / 2));
+  // a generator is a thread of its own: without the worker file there is one, this thread (two shares in one thread would count each other's connections)
+  const workerFile = findLoadWorkerFile(o.workerFile);
+  const capacity = workerFile ? Math.max(1, Math.floor(cores / 2)) : 1;
   let stopCurrent: (() => void) | undefined;
   let running = false;
 
-  const json = (res: ServerResponse, status: number, body: unknown) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+  const json = (res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) => res.writeHead(status, { 'content-type': 'application/json', ...headers }).end(JSON.stringify(body));
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const auth = String(req.headers.authorization ?? '');
     if (!auth.startsWith('Bearer ') || !sameText(auth.slice(7), token)) return void json(res, 401, { error: { kind: 'AuthenticationError', message: 'This load agent does not know you: the pairing code is wrong or from an earlier start of the agent' } });
     const path = (req.url ?? '').split('?')[0];
-    if (req.method === 'GET' && path === '/info') return void json(res, 200, { version: ENGINE_VERSION, generators: capacity, busy: running, maxVus: o.maxVus ?? 1000 });
+    // (redirects: false with --allow-host, where a redirect is not followed but counted as the answer it is)
+    if (req.method === 'GET' && path === '/info') return void json(res, 200, { version: ENGINE_VERSION, generators: capacity, busy: running, maxVus: o.maxVus ?? 1000, redirects: !o.allowHosts?.length });
     if (req.method === 'POST' && path === '/stop') {
       stopCurrent?.();
       return void json(res, 200, { stopped: true });
@@ -208,21 +342,28 @@ export async function startLoadAgent(o: LoadAgentOptions = {}): Promise<LoadAgen
     if (running) return void json(res, 409, { error: { kind: 'ConflictError', message: 'This agent is running a test already' } });
     running = true;
     let released = false;
+    // from the first moment: /stop stops this test, also while it is still being sent or prepared, and so does a controller that goes away
+    const ctrl = new AbortController();
+    let gone = false;
+    stopCurrent = () => ctrl.abort();
+    res.on('close', () => {
+      if (!res.writableFinished) gone = true;
+      ctrl.abort();
+    });
     try {
-      const asked = JSON.parse(await readBody(req)) as { version?: string; cfg: LoadTestConfig; shards: Array<{ index: number; count: number }> };
+      const asked = JSON.parse(await readBody(req, { idleMs: o.bodyTimeoutMs ?? BODY_IDLE_MS, signal: ctrl.signal })) as { version?: string; cfg: LoadTestConfig; shards: Array<{ index: number; count: number }> };
       if (asked.version !== ENGINE_VERSION) throw new ApsError('ValidationError', `The agent is TestPion ${ENGINE_VERSION}, the controller ${asked.version ?? 'unknown'}: both must be the same version to add their numbers up`);
       const cfg = checkAgentRun(asked.cfg, asked.shards, o);
       const shards = asked.shards;
       if (shards.length > capacity) throw new ApsError('ValidationError', `This agent has ${capacity} generator${capacity === 1 ? '' : 's'}, not ${shards.length}`);
       await prepareLoadTest(cfg, {}); // the test's safeguards, as this machine sees them
-      const file = shards.length > 1 ? findLoadWorkerFile(o.workerFile) : undefined;
-      const ctrl = new AbortController();
-      stopCurrent = () => ctrl.abort();
+      // the controller left while the test was being prepared: there is nobody to send for
+      if (gone) throw new ApsError('NetworkError', 'The controller went away before the test started');
+      // (a stop that came meanwhile: no thread is started; each share ends at once in this thread and says its empty counts, so the controller's numbers still add up)
+      const file = shards.length > 1 && !ctrl.signal.aborted ? workerFile : undefined;
       res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' });
       const say = (k: number, m: GeneratorMessage) => void (res.writableEnded || res.write(toWire({ k, m }) + '\n'));
-      // the controller went away: the test stops
-      res.on('close', () => ctrl.abort());
-      o.onEvent?.({ type: 'run', users: Math.ceil((peakUsers(cfg) * shards.length) / shards[0]!.count), durationSec: cfg.durationSec, generators: shards.length, target: (() => { const u = new URL(requestsOf(cfg)[0]!.url); return `${u.protocol}//${u.host}`; })() });
+      o.onEvent?.({ type: 'run', users: agentShareOfUsers(peakUsers(cfg), shards), durationSec: cfg.durationSec, generators: shards.length, target: (() => { const u = new URL(requestsOf(cfg)[0]!.url); return `${u.protocol}//${u.host}`; })() });
       let requests = 0;
       let errors = 0;
       const each = shards.map((shard, k) => {
@@ -272,8 +413,17 @@ export async function startLoadAgent(o: LoadAgentOptions = {}): Promise<LoadAgen
     } catch (e) {
       const err = normalizeError(e);
       o.onEvent?.({ type: 'refused', why: err.message });
+      if (res.destroyed) return; // nobody is there to hear it
       if (res.headersSent) res.end(JSON.stringify({ k: 0, m: { type: 'error', error: err } }) + '\n');
-      else json(res, err.kind === 'ValidationError' || err.kind === 'ConfigurationError' ? 400 : 500, { error: { kind: err.kind, message: err.message } });
+      else {
+        // a test that was not read to its end (it stalled, or was stopped): the connection ends with the answer
+        const half = !req.complete;
+        json(res, (e as { status?: number }).status ?? (err.kind === 'ValidationError' || err.kind === 'ConfigurationError' ? 400 : 500), { error: { kind: err.kind, message: err.message } }, half ? { connection: 'close' } : {});
+        if (half) {
+          res.once('finish', () => req.destroy());
+          setTimeout(() => req.destroy(), 1000).unref();
+        }
+      }
     } finally {
       if (!released) {
         running = false;
@@ -368,13 +518,33 @@ function agentCertificateOf(a: LoadAgentRef, timeoutMs = 10_000): Promise<string
   return known;
 }
 
-/** One request to an agent; the answer's stream when it is 200, else its error. */
-async function agentCall(a: LoadAgentRef, method: string, path: string, body?: string): Promise<IncomingMessage> {
+/**
+ * One request to an agent; the answer's stream when it is 200, else its error. `timeoutMs`: the whole answer is there
+ * within this long, or the request ends. `signal`: the request (and the answer's stream, once it came) ends when it
+ * says so, with its reason when that is an error.
+ */
+async function agentCall(a: LoadAgentRef, method: string, path: string, body?: string, o: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<IncomingMessage> {
+  const stopped = (): Error => (o.signal?.reason instanceof ApsError ? o.signal.reason : new ApsError('CancelledError', `Stopped before the load agent at ${nameOf(a)} answered`));
+  if (o.signal?.aborted) throw stopped();
   const ca = await agentCertificateOf(a);
+  if (o.signal?.aborted) throw stopped();
   return new Promise((ok, fail) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const over = () => {
+      clearTimeout(timer);
+      o.signal?.removeEventListener('abort', onAbort);
+    };
+    // the request itself is ended, whether or not the answer's headers came: nothing is left open
+    const end = (e: Error) => {
+      over();
+      fail(e);
+      req.destroy(e);
+    };
+    const onAbort = () => end(stopped());
     // the certificate is the agent's identity (its name is not): the fingerprint is compared once more on this very connection
     const checkServerIdentity = (_host: string, cert: { fingerprint256?: string }) => (pin(cert.fingerprint256) === a.fingerprint ? undefined : new Error('another certificate than the pairing code’s'));
     const req = httpsRequest({ agent: false, ca: [ca], rejectUnauthorized: true, checkServerIdentity, host: a.host, port: a.port, method, path, headers: { authorization: `Bearer ${a.token}`, ...(body !== undefined ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } : {}) } }, (res) => {
+      res.once('close', over);
       if (res.statusCode === 200) return ok(res);
       const chunks: Buffer[] = [];
       res.on('data', (d: Buffer) => chunks.push(d));
@@ -388,7 +558,9 @@ async function agentCall(a: LoadAgentRef, method: string, path: string, body?: s
         fail(new ApsError((said.error?.kind as 'ValidationError') ?? 'NetworkError', `The load agent at ${nameOf(a)}: ${said.error?.message ?? `answered ${res.statusCode}`}`));
       });
     });
-    req.once('error', (e) => fail(new ApsError('NetworkError', `The load agent at ${nameOf(a)}: ${e.message}`)));
+    req.on('error', (e) => (over(), fail(e instanceof ApsError ? e : new ApsError('NetworkError', `The load agent at ${nameOf(a)}: ${e.message}`))));
+    if (o.timeoutMs) timer = setTimeout(() => end(new ApsError('NetworkError', `The load agent at ${nameOf(a)} did not answer within ${o.timeoutMs! / 1000} s`)), o.timeoutMs);
+    o.signal?.addEventListener('abort', onAbort, { once: true });
     req.end(body);
   });
 }
@@ -399,13 +571,22 @@ const readJson = async (res: IncomingMessage): Promise<unknown> => {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 };
 
-/** What an agent says about itself. */
-export async function loadAgentInfo(a: LoadAgentRef): Promise<{ version: string; generators: number; busy: boolean; maxVus: number }> {
-  return (await readJson(await agentCall(a, 'GET', '/info'))) as { version: string; generators: number; busy: boolean; maxVus: number };
+/** What an agent says about itself (`redirects: false`: it has a list of hosts and does not follow redirects). Within 10 s, or it fails; `signal` ends the wait. */
+export async function loadAgentInfo(a: LoadAgentRef, o: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<{ version: string; generators: number; busy: boolean; maxVus: number; redirects?: boolean }> {
+  const timeoutMs = o.timeoutMs ?? AGENT_ANSWER_MS;
+  const res = await agentCall(a, 'GET', '/info', undefined, { timeoutMs, signal: o.signal });
+  try {
+    return (await readJson(res)) as { version: string; generators: number; busy: boolean; maxVus: number; redirects?: boolean };
+  } catch (e) {
+    // the answer began and did not end (the request was ended by its time limit or by a stop), or it is not an agent's
+    if (e instanceof ApsError) throw e;
+    if (o.signal?.aborted) throw new ApsError('CancelledError', `Stopped before the load agent at ${nameOf(a)} answered`);
+    throw new ApsError('NetworkError', `The load agent at ${nameOf(a)} did not answer in full within ${timeoutMs / 1000} s`);
+  }
 }
 
 /** The generators one agent gives: they share one connection, opened when the first is told to run. */
-function agentGenerators(a: LoadAgentRef, n: number): LoadGenerator[] {
+function agentGenerators(a: LoadAgentRef, n: number, silenceMs = AGENT_SILENCE_MS): LoadGenerator[] {
   const on: Array<Parameters<LoadGenerator['open']>[0] | undefined> = [];
   const asked: Array<{ index: number; count: number }> = [];
   const finished: boolean[] = [];
@@ -415,8 +596,13 @@ function agentGenerators(a: LoadAgentRef, n: number): LoadGenerator[] {
   let closed = false;
   let heard = 0;
   let watch: ReturnType<typeof setInterval> | undefined;
+  let lost = false;
+  // ends the request to the agent, whether its answer has begun or not
+  const hangUp = new AbortController();
   const lostAll = (e: Error) => {
     clearInterval(watch);
+    if (lost) return;
+    lost = true;
     on.forEach((h, k) => void (finished[k] || h?.lost(e)));
   };
   const send = () => {
@@ -425,13 +611,14 @@ function agentGenerators(a: LoadAgentRef, n: number): LoadGenerator[] {
     heard = Date.now();
     watch = setInterval(() => {
       if (finished.filter(Boolean).length === n) return clearInterval(watch);
-      if (Date.now() - heard > AGENT_SILENCE_MS) {
-        stream?.destroy();
-        lostAll(new ApsError('NetworkError', `The load agent at ${nameOf(a)} has said nothing for ${AGENT_SILENCE_MS / 1000} s: it is gone, or the network between you is`));
+      if (Date.now() - heard > silenceMs) {
+        const e = new ApsError('NetworkError', `The load agent at ${nameOf(a)} has said nothing for ${silenceMs / 1000} s: it is gone, or the network between you is`);
+        lostAll(e);
+        hangUp.abort(e);
       }
-    }, 1000);
+    }, Math.min(1000, silenceMs));
     watch.unref();
-    agentCall(a, 'POST', '/run', JSON.stringify({ version: ENGINE_VERSION, cfg, shards: asked })).then((res) => {
+    agentCall(a, 'POST', '/run', JSON.stringify({ version: ENGINE_VERSION, cfg, shards: asked }), { signal: hangUp.signal }).then((res) => {
       stream = res;
       if (closed) return void res.destroy();
       let rest = '';
@@ -449,7 +636,7 @@ function agentGenerators(a: LoadAgentRef, n: number): LoadGenerator[] {
       });
       res.on('close', () => void (closed || lostAll(new ApsError('NetworkError', `The load agent at ${nameOf(a)} went away during the test`))));
       res.on('error', () => undefined);
-    }, lostAll);
+    }, (e: Error) => void (closed || lostAll(e)));
   };
   return Array.from({ length: n }, (_, k) => ({
     open: async (handlers) => void (on[k] = handlers),
@@ -460,12 +647,13 @@ function agentGenerators(a: LoadAgentRef, n: number): LoadGenerator[] {
       if (asked.filter(Boolean).length === n) send();
     },
     stop: () => {
-      if (k === 0 && sent && !closed) void agentCall(a, 'POST', '/stop').then((r) => r.resume(), () => undefined);
+      if (k === 0 && sent && !closed) void agentCall(a, 'POST', '/stop', undefined, { timeoutMs: AGENT_ANSWER_MS }).then((r) => r.resume(), () => undefined);
     },
     close: async () => {
       closed = true;
       clearInterval(watch);
       stream?.destroy();
+      hangUp.abort(); // a request whose answer has not begun ends too
     },
   }));
 }
@@ -474,14 +662,17 @@ function agentGenerators(a: LoadAgentRef, n: number): LoadGenerator[] {
  * Run a test on agents: each is asked what it has, the users are shared out (a generator for each 50 users, as many
  * as the agents have between them), and the results come back as one. HTTP targets only.
  */
-export async function runLoadOnAgents(cfg: LoadTestConfig, deps: LoadTestDeps, agents: LoadAgentRef[], o: { waitSec?: number } = {}): Promise<LoadSnapshot> {
+export async function runLoadOnAgents(cfg: LoadTestConfig, deps: LoadTestDeps, agents: LoadAgentRef[], o: { waitSec?: number; silenceSec?: number } = {}): Promise<LoadSnapshot> {
   if (!agents.length) throw new ApsError('ValidationError', 'No load agent was given');
+  // (said here, before this computer's own checks: they would compare the addresses with its network cards, and the agents would then leave them out without a word)
+  if (cfg.sourceAddresses?.length)
+    throw new ApsError('ConfigurationError', 'Send from is for this computer’s own addresses; with agents each agent sends from its own address', { suggestions: ['Leave out the source addresses (--source-address) when the test runs on agents, or run it without --agent.'] });
   if (cfg.target.kind !== 'http' && cfg.target.kind !== 'sequence')
     throw new ApsError('ValidationError', `Agents send HTTP requests (a URL or a collection without its scripts): a ${cfg.target.kind} test runs on the machine that has the workspace`, { suggestions: ['Run it without --agent, or put the requests in a collection.'] });
   const all = requestsOf(cfg);
   if (all.some(readsFile)) throw new ApsError('ValidationError', 'A request that sends a file or uses a client certificate file cannot run on agents: the file is on this machine');
   // "localhost" would be each agent's own machine
-  const far = agents.filter((a) => !isLocalHost(a.host));
+  const far = agents.filter((a) => !isThisMachine(a.host));
   const local = all.map((r) => new URL(r.url).hostname).find((h) => /^(localhost|127\.|\[?::1\]?$)/i.test(h));
   if (far.length && local) throw new ApsError('ValidationError', `The test sends to ${local}, which on an agent is the agent’s own machine: give the server an address the agents can reach`);
   if (!deps.prepared) await prepareLoadTest(cfg, deps); // every check here, before an agent is asked
@@ -490,7 +681,7 @@ export async function runLoadOnAgents(cfg: LoadTestConfig, deps: LoadTestDeps, a
   const ask = async (a: LoadAgentRef): Promise<Awaited<ReturnType<typeof loadAgentInfo>>> => {
     for (;;) {
       try {
-        return await loadAgentInfo(a);
+        return await loadAgentInfo(a, { signal: deps.signal });
       } catch (e) {
         if (!(e instanceof ApsError) || e.kind !== 'NetworkError' || Date.now() >= until || deps.signal?.aborted) throw e;
         await new Promise((r) => setTimeout(r, 1000));
@@ -516,7 +707,7 @@ export async function runLoadOnAgents(cfg: LoadTestConfig, deps: LoadTestDeps, a
       }
   }
   if (users < agents.length) throw new ApsError('ValidationError', `${users} virtual user${users === 1 ? '' : 's'} cannot be shared out over ${agents.length} agents`);
-  const generators = agents.flatMap((a, i) => agentGenerators(a, each[i]!));
+  const generators = agents.flatMap((a, i) => agentGenerators(a, each[i]!, o.silenceSec ? o.silenceSec * 1000 : undefined));
   return runLoadOn(generators, cfg, deps, { agents: agents.length });
 }
 

@@ -39,14 +39,19 @@ export function dbKindOf(urlOrPath: string | undefined): DbKind | undefined {
   return /^postgres/i.test(m[1]!) ? 'postgres' : 'mysql';
 }
 
-/** The URL with the password hidden, for messages and logs. */
+/** The settings of a connection URL's query that hold a secret: a password, a key, a pass file. */
+const SECRET_PARAM = /pass|pwd|secret|token|sslkey/i;
+
+/** The URL with the password hidden, for messages and logs: the one before the host, and the ones a query can carry (?password=, sslpassword, sslkey, passfile). */
 export function redactDbUrl(url: string): string {
   try {
     const u = new URL(url);
     if (u.password) u.password = '***';
+    // (the key stays, the value goes; a query without such a key is left as written)
+    for (const key of new Set(u.searchParams.keys())) if (SECRET_PARAM.test(key)) u.searchParams.set(key, '***');
     return u.toString();
   } catch {
-    return url.replace(/(\/\/[^:/@]+:)[^@]+@/, '$1***@');
+    return url.replace(/(\/\/[^:/@]+:)[^@]+@/, '$1***@').replace(/([?&][^=&#]*(?:pass|pwd|secret|token|sslkey)[^=&#]*=)[^&#]*/gi, '$1***');
   }
 }
 

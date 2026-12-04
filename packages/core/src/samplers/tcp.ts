@@ -12,7 +12,7 @@
  * The body the checks see: `{ text, hex, bytes }`. The step's time is from connecting to the last byte read;
  * `connectMs` and `firstByteMs` are in its metadata.
  */
-import { connect as netConnect, type Socket } from 'node:net';
+import { connect as netConnect, isIP, type Socket } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
 import { ApsError } from '../errors.js';
 import { assertUrlAllowed } from '../net/policy.js';
@@ -47,6 +47,9 @@ export function parseTcpAddress(text: string): { host: string; port: number; tls
   if (port < 1 || port > 65535) return undefined;
   return { host: m[2]!.replace(/^\[|\]$/g, ''), port, tls: !!m[1] && m[1].toLowerCase() !== 'tcp' };
 }
+
+/** The server name a TLS connection names (SNI): the host when it is a name, nothing when it is an IPv4 or IPv6 address. */
+export const tlsServerName = (host: string): string | undefined => (isIP(host) !== 0 ? undefined : host);
 
 /** The escapes a YAML plain or single-quoted text keeps as written: \r \n \t \0 \xNN \\ . */
 const unescape = (s: string) => s.replace(/\\(r|n|t|0|\\|x[0-9a-fA-F]{2})/g, (_m, c: string) => (c === 'r' ? '\r' : c === 'n' ? '\n' : c === 't' ? '\t' : c === '0' ? '\0' : c === '\\' ? '\\' : String.fromCharCode(parseInt(c.slice(1), 16))));
@@ -105,7 +108,8 @@ export const tcpSampler: Sampler<TcpTest> = {
         let size = 0;
         let settled = false;
         const from = currentSourceAddress(); // under load: this user's own address
-        const socket: Socket = secure ? tlsConnect({ host: where.host, port: where.port, ...(from ? { localAddress: from } : {}), servername: /^[\d.:a-f]+$/i.test(where.host) ? undefined : where.host, rejectUnauthorized: !test.insecure }) : netConnect({ host: where.host, port: where.port, ...(from ? { localAddress: from } : {}) });
+        // (the server name goes with a host name, never with an address: `db`, `feed.de` and `cafe.cc` are names)
+        const socket: Socket = secure ? tlsConnect({ host: where.host, port: where.port, ...(from ? { localAddress: from } : {}), servername: tlsServerName(where.host), rejectUnauthorized: !test.insecure }) : netConnect({ host: where.host, port: where.port, ...(from ? { localAddress: from } : {}) });
         const finish = (ended: 'mark' | 'bytes' | 'closed' | 'limit', err?: Error) => {
           if (settled) return;
           settled = true;
