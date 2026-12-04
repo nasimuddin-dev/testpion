@@ -273,7 +273,7 @@ One thing JMeter does not have and TestPion should keep: one model. A flow alrea
 - [ ] **JM-601 FTP**, **JM-602 LDAP**, **JM-603 Mail (SMTP, POP3, IMAP)** (M each).
 - [ ] **JM-604 Replay a server access log** (M).
 - [ ] **JM-605 Recording into transactions with think times** (M): group captured exchanges by page and keep the pauses.
-- [ ] **JM-606 Rare assertions** (S): MD5, compare two responses, HTML validity.
+- [x] **JM-606 Rare assertions** (S): MD5, compare two responses, HTML validity. *Built: the checks `hash`, `same-as`, `is-html` (structure, not the whole HTML standard).*
 - [ ] **JM-607 Export a load plan as .jmx** (L): only if people need to go back.
 
 ## 8. Order and first step

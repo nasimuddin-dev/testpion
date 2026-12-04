@@ -9,6 +9,8 @@ import { runJudge, judgeFailed } from './check-judge.js';
 import './legacy-rag-checks.js';
 import { compileUserRegex, safeTest } from '../util/safe-regex.js';
 import { selectAll, xmlProblem } from '../util/extractors.js';
+import { htmlProblems } from '../util/html-check.js';
+import { createHash } from 'node:crypto';
 
 // the registry is in check-registry.ts; this file is its public face
 export { registerCheck, overrideCheck, unregisterCheck, checkFn, setCheckResolver, documentCheck, checkAliases, checkDocs, checkTypes, validateSchema } from './check-registry.js';
@@ -296,6 +298,44 @@ registerCheck('is-xml', (cfg, ctx) => {
   return res(cfg, !problem, problem ?? 'well-formed XML');
 });
 
+registerCheck('is-html', (cfg, ctx) => {
+  const found = htmlProblems(ctx.text ?? '');
+  // `max`: how many problems a page may have (an old page being cleaned up)
+  const allowed = Number(cfg.max ?? 0) || 0;
+  const ok = found.length <= allowed;
+  const first = found[0];
+  return res(cfg, ok, !found.length ? 'the HTML is put together properly' : `${found.length === 20 ? '20 or more' : found.length} problem${found.length === 1 ? '' : 's'} in the HTML${allowed ? ` (${allowed} allowed)` : ''}: line ${first!.line}: ${first!.message}`, {
+    actual: found.length,
+    ...(found.length ? { details: { problems: found } } : {}),
+  });
+});
+const HASHES: Record<string, string> = { md5: 'md5', sha1: 'sha1', 'sha-1': 'sha1', sha256: 'sha256', 'sha-256': 'sha256', sha512: 'sha512', 'sha-512': 'sha512' };
+registerCheck('hash', (cfg, ctx) => {
+  const algorithm = HASHES[String(cfg.algorithm ?? 'md5').toLowerCase()];
+  if (!algorithm) return res(cfg, false, `the hash check knows md5, sha1, sha256 and sha512, not ${String(cfg.algorithm)}`);
+  if (typeof cfg.expected !== 'string' || !/^[0-9a-fA-F]+$/.test(cfg.expected.trim())) return res(cfg, false, 'the hash check needs expected: the hash of the body as hex digits');
+  const actual = createHash(algorithm).update(cfg.path ? asText(target(cfg, ctx)) : (ctx.text ?? ''), 'utf8').digest('hex');
+  const ok = actual === cfg.expected.trim().toLowerCase();
+  return res(cfg, ok, ok ? `the ${algorithm} of the body is as expected` : `the ${algorithm} of the body is ${actual}, not ${cfg.expected.trim().toLowerCase()}`, { expected: cfg.expected, actual });
+});
+/** Two responses say the same: this body against another (a variable an earlier step extracted with $text), what `ignore` matches left out of both. */
+registerCheck('same-as', (cfg, ctx) => {
+  if (typeof cfg.expected !== 'string') return res(cfg, false, 'the same-as check needs expected: the other response, e.g. "{{firstBody}}" (kept by an earlier step with extract: { firstBody: $text })');
+  let clean = (text: string) => text;
+  try {
+    const patterns = (Array.isArray(cfg.ignore) ? cfg.ignore : cfg.ignore ? [cfg.ignore] : []).map((p) => compileUserRegex(String(p), 'g'));
+    if (patterns.length) clean = (text) => patterns.reduce((t, p) => t.replace(p, ''), text);
+  } catch (e) {
+    return res(cfg, false, `ignore: ${(e as Error).message}`);
+  }
+  const mine = clean(cfg.path ? asText(target(cfg, ctx)) : (ctx.text ?? '')).split(/\r?\n/);
+  const other = clean(cfg.expected).split(/\r?\n/);
+  let i = 0;
+  while (i < mine.length && i < other.length && mine[i] === other[i]) i++;
+  const ok = i === mine.length && i === other.length;
+  return res(cfg, ok, ok ? 'the two responses are the same' : `the responses differ at line ${i + 1}: ${short(mine[i] ?? '(nothing)', 80)} / ${short(other[i] ?? '(nothing)', 80)}`, { expected: short(other[i], 500), actual: short(mine[i], 500) });
+});
+
 // the checks of a response (status, headers, body): what each reads, for models writing checks and for lint hints
 for (const [type, fields, example] of [
   ['status', 'expected: 201, a list [200, 204] or a class "2xx"', { type: 'status', expected: 201 }],
@@ -317,6 +357,9 @@ for (const [type, fields, example] of [
   ['css', 'path (a CSS selector into the HTML body), expected (optional), attr (an attribute instead of the text)', { type: 'css', path: 'h1.title', expected: 'Welcome' }],
   ['size', 'max and / or min, or expected: the size of the body in bytes', { type: 'size', max: 100000 }],
   ['is-xml', 'nothing: the body is well-formed XML', { type: 'is-xml' }],
+  ['is-html', 'nothing: every element of the HTML body is closed, in the right order; max: problems allowed', { type: 'is-html' }],
+  ['hash', 'expected (hex), algorithm: md5 (default) | sha1 | sha256 | sha512; path optional', { type: 'hash', algorithm: 'sha256', expected: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855' }],
+  ['same-as', 'expected: another response (a variable kept with extract: { first: $text }); ignore: patterns left out of both', { type: 'same-as', expected: '{{first}}', ignore: ['\\d{4}-\\d{2}-\\d{2}T[\\d:.]+Z'] }],
   ['json-schema', 'schema: a JSON Schema (or a file path)', { type: 'json-schema', schema: { type: 'object', required: ['id'] } }],
 ] as Array<[string, string, CheckConfig]>)
   documentCheck(type, { fields, example });

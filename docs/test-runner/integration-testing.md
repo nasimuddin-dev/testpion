@@ -153,6 +153,8 @@ extract:
 
 The same selectors are checks: `{ type: css, path: h1.title, expected: Welcome }`, `{ type: xpath, path: 'count(//order)', expected: 2 }`, `{ type: jmespath, path: 'items[0].name', expected: Rex }` (without `expected`, the value must be there), `{ type: size, max: 100000 }` (the body in bytes) and `{ type: is-xml }`.
 
+Three more checks for what a body is as a whole: `{ type: is-html }` (every element is closed, in the right order; the message names the line; `max: 3` allows that many problems on a page being cleaned up), `{ type: hash, algorithm: sha256, expected: "9f86d0…" }` (md5 by default; a download that must be byte for byte what it was) and `{ type: same-as, expected: "{{firstBody}}", ignore: ['"at":"[^"]*"'] }` (this response says the same as another one, kept by an earlier step with `extract: { firstBody: $text }`; what `ignore` matches is left out of both, and a difference names its line).
+
 ### A page with what it embeds
 
 `resources: true` on an HTTP step fetches what an HTML answer embeds (style sheets, scripts, images, frames), like a browser: the step's time is the whole page, and a resource that fails fails the step. See [A page like a browser loads it](/performance/load-testing#a-page-like-a-browser-loads-it).

@@ -161,6 +161,50 @@ describe('checks to match', () => {
     expect(await run({ type: 'is-xml' }, XML)).toMatchObject({ passed: true });
     expect(await run({ type: 'is-xml' }, '<a>')).toMatchObject({ passed: false });
   });
+
+  it('is-html: every element is closed, in the right order', async () => {
+    const page = `<!doctype html><html><head><title>a < b</title><script>if (a < b) { x = "</div>"; }</script><style>p > a { }</style></head>
+<body><!-- <div> in a comment -->
+<p>one<p>two <br> <img src="a.png" alt="1 > 0"> <input disabled>
+<ul><li>a<li>b</ul><table><tr><td>1<td>2<tr><td>3</table>
+<svg viewBox="0 0 1 1"><path d="M0 0"/><g><circle r="1"/></g></svg>
+<div class="a"><span>x</span></div></body></html>`;
+    expect(await run({ type: 'is-html' }, page)).toMatchObject({ passed: true });
+    expect(await run({ type: 'is-html' }, HTML)).toMatchObject({ passed: true });
+    const unclosed = await run({ type: 'is-html' }, '<html><body>\n<div><span>x</div>\n</body></html>');
+    expect(unclosed).toMatchObject({ passed: false });
+    expect(unclosed.message).toMatch(/line 2: <\/div> comes while <span> \(line 2\) is still open/);
+    expect((await run({ type: 'is-html' }, '<div>\n<section>text')).message).toMatch(/2 problems.*line 1: <div> is never closed/);
+    expect((await run({ type: 'is-html' }, '<p>x</p></div>')).message).toMatch(/<\/div> closes nothing/);
+    expect((await run({ type: 'is-html' }, '<div><!-- never')).message).toMatch(/comment is never closed/);
+    expect(await run({ type: 'is-html' }, '{"json":true}')).toMatchObject({ passed: false, message: expect.stringMatching(/no HTML element/) });
+    expect(await run({ type: 'is-html' }, '')).toMatchObject({ passed: false });
+    // an old page being cleaned up: so many problems are allowed
+    expect(await run({ type: 'is-html', max: 1 }, '<p>x</p></div>')).toMatchObject({ passed: true, actual: 1 });
+  });
+
+  it('hash: the body, or a part of it, by md5 / sha1 / sha256 / sha512', async () => {
+    expect(await run({ type: 'hash', expected: '5D41402ABC4B2A76B9719D911017C592' }, 'hello')).toMatchObject({ passed: true });
+    expect(await run({ type: 'hash', algorithm: 'SHA-256', expected: '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824' }, 'hello')).toMatchObject({ passed: true });
+    const off = await run({ type: 'hash', algorithm: 'sha1', expected: '00' }, 'hello');
+    expect(off).toMatchObject({ passed: false, actual: 'aaf4c61ddcc5e8a2dabede0f3b482cd9aea9434d' });
+    expect((await run({ type: 'hash', algorithm: 'crc32', expected: '00' }, 'hello')).message).toMatch(/knows md5, sha1, sha256 and sha512/);
+    expect((await run({ type: 'hash' }, 'hello')).message).toMatch(/needs expected/);
+    expect(await run({ type: 'hash', path: '$.items[0].name', expected: '2fb99e3d70d3f38a9ba22b5e0a4b3b0e' }, JSON.stringify(JSON_BODY))).toMatchObject({ passed: false });
+  });
+
+  it('same-as: two responses say the same, what changes every time left out', async () => {
+    expect(await run({ type: 'same-as', expected: 'a\nb' }, 'a\r\nb')).toMatchObject({ passed: true });
+    const diff = await run({ type: 'same-as', expected: 'a\nb\nc' }, 'a\nB\nc');
+    expect(diff).toMatchObject({ passed: false });
+    expect(diff.message).toMatch(/differ at line 2: B \/ b/);
+    expect((await run({ type: 'same-as', expected: 'a' }, 'a\nb')).message).toMatch(/line 2: b \/ \(nothing\)/);
+    const stamped = (t: string) => `{"id":7,"at":"${t}","items":[1,2]}`;
+    expect(await run({ type: 'same-as', expected: stamped('2026-01-01T00:00:00Z') }, stamped('2026-12-03T10:11:12Z'))).toMatchObject({ passed: false });
+    expect(await run({ type: 'same-as', expected: stamped('2026-01-01T00:00:00Z'), ignore: ['"at":"[^"]*"'] }, stamped('2026-12-03T10:11:12Z'))).toMatchObject({ passed: true });
+    expect((await run({ type: 'same-as' }, 'a')).message).toMatch(/needs expected/);
+    expect((await run({ type: 'same-as', expected: 'a', ignore: '(a+)+$' }, 'a')).passed).toBe(false);
+  });
 });
 
 describe('in a flow', () => {

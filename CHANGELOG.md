@@ -7,7 +7,7 @@
 - **Databases, sockets and programs as steps.** Three new step types, usable in any flow and so under load: `type: sql` (a query on PostgreSQL or MySQL; it only reads unless the step says `write: true`, and a writing step asks first on production), `type: tcp` (send text or bytes, read to a mark, a length or the end; TLS optional) and `type: command` (run a program on this computer without a shell). A command step is off until you allow exactly that program and arguments for the workspace on this computer (`testpion trust command -- …`, or `TESTPION_TRUST_COMMANDS=1` in CI).
 - **Realtime steps say what they measured.** A WebSocket, Socket.IO, MQTT or Kafka step records connection time and the time to the first message; `events: 3` ends the step as soon as three messages arrived and fails it when fewer came. A load test reports both apart from the step's time.
 - **Extract from any response.** `extract` takes a map beside a JSONPath: `{ regex: … }`, `{ between: [left, right] }`, `{ css: …, attr: href }`, `{ xpath: … }`, `{ jmespath: … }`; from the body, a header, a cookie, the status or the URL; `match: 2 | all | random` and a `default`. A wrong extractor is named when the file is checked.
-- **New checks:** `jmespath`, `xpath`, `css` (the value is there, or equals `expected`), `size` (the body in bytes) and `is-xml`.
+- **New checks:** `jmespath`, `xpath`, `css` (the value is there, or equals `expected`), `size` (the body in bytes) and `is-xml`; `is-html` (every element closed, in the right order), `hash` (md5, sha1, sha256 or sha512 of the body) and `same-as` (two responses say the same, with what changes every time left out).
 
 ### Load testing
 
