@@ -34,7 +34,7 @@ const steps = [
      if (!(await start())) return 'NO START';
      const out = await finished();
      if (!out) return 'NOT FINISHED: ' + (vis('main [role=alert]')[0]?.innerText ?? '');
-     return metric(out, 'Requests') + ' | ' + metric(out, 'Errors').replace(/\\(.*/, '').trim();`,
+     return metric(out, 'Requests') + ' | ' + metric(out, 'Error rate').replace(/\\(.*/, '').trim();`,
   ),
   step(
     'an-address-that-is-not-this-computers-is-refused-in-place',
@@ -55,7 +55,7 @@ const steps = [
 ];
 
 module.exports = withExpect(steps, {
-  'the-users-send-from-two-addresses-of-this-computer': /^Requests 6 \| Errors 0/,
+  'the-users-send-from-two-addresses-of-this-computer': /^Requests 6 \| Error rate 0\.00%/,
   'an-address-that-is-not-this-computers-is-refused-in-place': /^refused: true$/,
   'clean-up': /^done$/,
 });

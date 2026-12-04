@@ -184,6 +184,7 @@ const docsSidebar = [
     text: 'Performance',
     items: [
       { text: 'Load Testing', link: '/performance/load-testing' },
+      { text: 'For JMeter users', link: '/performance/jmeter' },
       { text: 'Benchmarks', link: '/performance/benchmarks' },
     ],
   },

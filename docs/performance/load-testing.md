@@ -100,6 +100,8 @@ It works for every kind of target. (For a login *per user*, use a flow as the sc
 
 ## Coming from JMeter
 
+Where each JMeter element is here, on one page: [TestPion for JMeter users](/performance/jmeter).
+
 Import a JMeter test plan (`.jmx`) like any other file: drop it on the window, **Import** ▸ choose, or `testpion import plan.jmx -w <workspace>`. The plan becomes things you already know here, and the import report says what had no place:
 
 | In the plan | Here |

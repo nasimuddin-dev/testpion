@@ -161,7 +161,7 @@ function overview(): string {
     `|${head.map(() => '---').join('|')}|`,
     rows.map((r) => `| ${r.join(' | ')} |`).join('\n'),
     '',
-    'Other formats import too: OpenAPI and Swagger, AsyncAPI, WSDL, HAR, `.http` files, `.env` files, GraphQL schemas, Arazzo workflows, JMeter test plans (`.jmx`: see [Load testing](/performance/load-testing#coming-from-jmeter)), and a copied cURL, fetch, PowerShell or HTTPie command. See [Export and import](/getting-started/export-import) and [Import fidelity](/getting-started/import-fidelity).',
+    'Other formats import too: OpenAPI and Swagger, AsyncAPI, WSDL, HAR, `.http` files, `.env` files, GraphQL schemas, Arazzo workflows, JMeter test plans (`.jmx`: see [TestPion for JMeter users](/performance/jmeter)), and a copied cURL, fetch, PowerShell or HTTPie command. See [Export and import](/getting-started/export-import) and [Import fidelity](/getting-started/import-fidelity).',
     '',
   ].join('\n');
 }

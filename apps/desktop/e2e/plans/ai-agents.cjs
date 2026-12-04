@@ -21,8 +21,12 @@ const steps = [
     `(async () => {
       const sw = [...document.querySelectorAll('main [data-agent-targets] label')].find((l) => /Also CLAUDE\\.md/.test(l.textContent))?.querySelector('[role=switch]');
       if (!sw) return 'NO SWITCH';
+      // a long workspace path wraps the setup above and pushes these below the fold: a real click needs them in view
+      sw.scrollIntoView({ block: 'center' }); await __t.sleep(200);
       await __t.real.click(sw); await __t.sleep(300);
-      await __t.real.click(${btn('Update AGENTS.md')} ?? ${btn('Write AGENTS.md')});
+      const write = ${btn('Update AGENTS.md')} ?? ${btn('Write AGENTS.md')};
+      write?.scrollIntoView({ block: 'center' }); await __t.sleep(200);
+      await __t.real.click(write);
       const files = await __t.waitFor(() => { const l = [...document.querySelectorAll('main [data-agent-file]')]; return l.length === 2 ? l : null; }, 5000);
       return files ? files.map((f) => f.dataset.agentFile + '=' + f.dataset.status).join(' ') : 'NO FILES';
     })()`,
