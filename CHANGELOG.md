@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Dependencies:** `ws` 8.23.1 and `cross-spawn` 7.1.2, which close a high and a critical advisory (a server that floods pings could use up memory; arguments of a program started on Windows).
+- Load: a pacing or think time cut short by the end of the test could let one more request start; it is the user's last pause now.
 - The reference the AI gets for the test file format says the fields of the checks added in 0.59 in fewer words.
 
 ## 0.59.1 — 2026-12-04

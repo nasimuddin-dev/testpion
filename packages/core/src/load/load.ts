@@ -944,8 +944,10 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
     if (!ok && onError === 'stopUser') return false;
     const pause = Math.max(nextThink(), cfg.pacingMs ? cfg.pacingMs - (performance.now() - t0) : 0);
     // (a pause never outlives the test: a long pacing would hold the end back, with nothing sent)
-    if (pause > 0) await sleep(Math.min(pause, Math.max(0, endAt - performance.now())), signal).catch(() => undefined);
-    return true;
+    const left = Math.max(0, endAt - performance.now());
+    if (pause > 0) await sleep(Math.min(pause, left), signal).catch(() => undefined);
+    // a pause cut short by the end is the user's last: a timer that fires a moment early must not let one more iteration start
+    return pause <= left;
   };
 
   /** Stop, or the end of the test: what a wait for the request rate listens to (a low rate must not hold the end back). */

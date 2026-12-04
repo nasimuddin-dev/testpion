@@ -11,6 +11,8 @@ import { checkSourceAddresses, currentSourceAddress, parseSourceAddresses, runLo
 // Every 127.x.x.x is this computer (Windows and Linux): two "clients" without touching the network settings.
 const A = '127.0.0.1';
 const B = '127.0.0.2';
+// macOS has 127.0.0.1 alone on its loopback (127.0.0.2 needs an alias made by an administrator), so nothing can send from B there
+const noSecondLoopback = process.platform === 'darwin';
 let server: Server;
 let tcp: TcpServer;
 let base: string;
@@ -73,7 +75,7 @@ describe('source addresses', () => {
     expect(withSourceAddress(undefined, () => currentSourceAddress())).toBeUndefined();
   });
 
-  it('one request: the users send from the addresses in turn (the fast way too)', async () => {
+  it.skipIf(noSecondLoopback)('one request: the users send from the addresses in turn (the fast way too)', async () => {
     reset();
     const snap = await runLoadTest({ target: { kind: 'http', request: { method: 'GET', url: `${base}/one` } }, virtualUsers: 4, durationSec: 30, iterationsPerUser: 5, sourceAddresses: [A, B] });
     expect(snap.errors).toBe(0);
@@ -87,7 +89,7 @@ describe('source addresses', () => {
     expect(Object.keys(seen)).toEqual([A]);
   });
 
-  it('a sequence, and a request that cannot go the fast way', async () => {
+  it.skipIf(noSecondLoopback)('a sequence, and a request that cannot go the fast way', async () => {
     reset();
     const requests = [
       { name: 'a', request: { method: 'GET', url: `${base}/a` } },
@@ -100,7 +102,7 @@ describe('source addresses', () => {
     expect([...seenPath['/b']!].sort()).toEqual([A, B]);
   });
 
-  it('a flow: its HTTP and TCP steps leave from the user’s address', async () => {
+  it.skipIf(noSecondLoopback)('a flow: its HTTP and TCP steps leave from the user’s address', async () => {
     reset();
     writeFileSync(join(dir, 'flow.yaml'), `tests:\n  - name: get\n    type: http\n    method: GET\n    url: ${base}/flow\n  - name: socket\n    type: tcp\n    address: 127.0.0.1:${tcpPort}\n    assertions: [{ type: contains, expected: hi }]\n`);
     const snap = await runLoadTest({ target: { kind: 'flow', file: 'flow.yaml' }, virtualUsers: 2, durationSec: 30, iterationsPerUser: 2, sourceAddresses: [A, B] }, { services: fakeServices({ timeoutMs: 5000 }), testsDir: dir });
