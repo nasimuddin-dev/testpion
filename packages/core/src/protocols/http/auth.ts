@@ -229,7 +229,10 @@ async function requestToken(auth: Extract<AuthConfig, { type: 'oauth2' }>, form:
     headers,
     body: form.toString(),
     signal: ctx.signal,
+    redirect: 'manual', // the client's secret goes to the address that was given, and nowhere else
   });
+  if (res.status >= 300 && res.status < 400)
+    throw new ApsError('AuthenticationError', `The token address answered with a redirect (${res.status}${res.headers.get('location') ? ` to ${redirectHost(res.headers.get('location')!, auth.tokenUrl)}` : ''}): give the address it leads to as the token URL`);
   const text = await res.text();
   if (!res.ok)
     throw new ApsError('AuthenticationError', `OAuth 2.0 token request failed with HTTP ${res.status}`, {
@@ -361,4 +364,13 @@ async function authorizationCodeFlow(
         ),
       );
   });
+}
+
+/** Where a redirect leads, as its host only (an address may carry a token in its path or query). */
+function redirectHost(location: string, base: string): string {
+  try {
+    return new URL(location, base).host;
+  } catch {
+    return 'another address';
+  }
 }

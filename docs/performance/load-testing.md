@@ -66,7 +66,7 @@ testpion load http://127.0.0.1:4010/health --vus 10 --iterations 100 --think "50
 
 ### A request rate, and a schedule of rates
 
-**Max req/sec** (`--rps`) holds the whole test to so many requests a second, however many users there are. Give a schedule instead of a number and the limit moves over time, in the same words as the stages:
+**Max req/sec** (`--rps`) holds the whole test to so many requests a second, however many users there are (for a flow, or a collection with its scripts, it is so many runs started a second: hold one step of a flow with `load: { rate: 5 }`). Give a schedule instead of a number and the limit moves over time, in the same words as the stages:
 
 ```bash
 testpion load https://staging.example.com/api/pets -u 50 --duration 210 --rps "30s:10, 2m:100, 1m:100"

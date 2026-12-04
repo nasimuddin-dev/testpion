@@ -158,6 +158,9 @@ export async function* dbRecords(url: string, query: string | undefined, params?
   } catch {
     throw new ApsError('ConfigurationError', `Not a valid connection URL: ${redactDbUrl(url)}`);
   }
+  // the drivers connect to ?host= / ?hostaddr= / ?socketPath= when the query has them, not to the host checked here
+  const refused = [...new Set([...host.searchParams.keys()].filter((k) => ['host', 'hostaddr', 'port', 'socketpath', 'socket', 'multiplestatements'].includes(k.toLowerCase())))];
+  if (refused.length) throw new ApsError('ConfigurationError', `The connection URL sets ${refused.join(', ')} after its ?, which is refused: put the host and port in the URL itself (postgres://user:password@host:5432/db)`);
   await assertUrlAllowed(host);
   let rows: DbRow[];
   try {

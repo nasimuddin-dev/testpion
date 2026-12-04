@@ -3,8 +3,9 @@ import { ApsError, reflectServer, parseGrpcTarget, normalizeError, runLoadObserv
 import type { Backend } from './backend.js';
 import { linkedController } from './request-context.js';
 
-export async function startLoad(be: Backend, p: { config: LoadTestConfig; environment?: string; collection?: { collectionId: string; selection?: string[]; warmUp?: boolean; scripts?: boolean }; name?: string; savedId?: string; thresholds?: string[]; plan?: LoadPlanInput; feed?: WorkspaceFeedInput; setup?: string; teardown?: string; observe?: { metricsOut?: string; metricsAuth?: string; serverMetrics?: string; serverMetricNames?: string[] } }) {
-  const id = shortId('load-');
+export async function startLoad(be: Backend, p: { config: LoadTestConfig; environment?: string; collection?: { collectionId: string; selection?: string[]; warmUp?: boolean; scripts?: boolean }; name?: string; savedId?: string; startId?: string; thresholds?: string[]; plan?: LoadPlanInput; feed?: WorkspaceFeedInput; setup?: string; teardown?: string; observe?: { metricsOut?: string; metricsAuth?: string; serverMetrics?: string; serverMetricNames?: string[] } }) {
+  // the view may name the run before it starts, so that Stop works while the test is still being prepared (a set-up flow, a warm-up, a large data feed)
+  const id = p.startId && /^load-[a-z0-9-]{6,40}$/.test(p.startId) && !be.controllers.has(p.startId) ? p.startId : shortId('load-');
   const ctrl = linkedController();
   be.controllers.set(id, ctrl);
   const ctx = be.context({ environment: p.environment, collectionId: p.collection?.collectionId });

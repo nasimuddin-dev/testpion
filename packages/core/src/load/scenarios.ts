@@ -95,6 +95,7 @@ export function combineScenarios(parts: Array<{ name: string; weight: number; sc
     begin: (totalSec) => {
       startedAt = performance.now();
       totalMs = totalSec * 1000;
+      for (const p of parts) p.scenario.begin?.(totalSec);
     },
     iterate: async (vu, signal, row) => {
       const i = order === 'sequence' ? now() : of(vu);

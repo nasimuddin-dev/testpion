@@ -120,6 +120,8 @@ export async function httpSend(be: Backend, p: HttpSendParams) {
       headers: response.headers,
       body: response.json ?? response.bodyPreview,
       text: response.bodyPreview,
+      bodyBytes: response.size,
+      bodyTruncated: response.truncated,
       latencyMs: response.durationMs,
       request: { method: prepared.method, url: prepared.url },
       readFile: ctx.services.readFile,

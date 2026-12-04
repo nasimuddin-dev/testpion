@@ -350,7 +350,14 @@ export function parseJmx(text: string): ImportDocument {
     }
     if (x.tag === 'BoundaryExtractor') {
       const [l, r] = [str(x, 'BoundaryExtractor.lboundary'), str(x, 'BoundaryExtractor.rboundary')];
-      script.push(`{ const s = tp.response.text(); const a = s.indexOf(${js(l)}); const b = a < 0 ? -1 : s.indexOf(${js(r)}, a + ${l.length}); tp.variables.set(${js(str(x, 'BoundaryExtractor.refname'))}, b < 0 ? ${js(str(x, 'BoundaryExtractor.default'))} : s.slice(a + ${l.length}, b)); }`);
+      // which match: 1 (or nothing said) is the first, a higher number that one; 0 (one at random) and below 0 (every match) take the first, and the report says so
+      const nthText = str(x, 'BoundaryExtractor.match_number').trim();
+      let nth = nthText === '' ? 1 : Number(nthText);
+      if (!Number.isInteger(nth) || nth < 1) {
+        findings.add({ code: 'JMETER_LOGIC', severity: 'changed', where: [...where, x.name], field: 'script:test', message: `"${x.name}" (BoundaryExtractor${where.length ? `, in ${where.join(' › ')}` : ''}): its match number is ${nthText}; here the first match is taken.` });
+        nth = 1;
+      }
+      script.push(`{ const s = tp.response.text(); let a = -1; let b = -1; let from = 0; for (let n = 0; n < ${nth}; n++) { a = s.indexOf(${js(l)}, from); b = a < 0 ? -1 : s.indexOf(${js(r)}, a + ${l.length}); if (b < 0) break; from = b + ${Math.max(1, r.length)}; } tp.variables.set(${js(str(x, 'BoundaryExtractor.refname'))}, b < 0 ? ${js(str(x, 'BoundaryExtractor.default'))} : s.slice(a + ${l.length}, b)); }`);
       return;
     }
     notImported(x, where, /JSR223|BeanShell/.test(x.tag) ? 'the scripted post-processor (Groovy / BeanShell does not run here)' : `the ${x.tag}`, 'Set the variable in a JavaScript test script: tp.variables.set(name, …).');
@@ -429,6 +436,9 @@ export function parseJmx(text: string): ImportDocument {
         const perSecond = amount > 0 && period > 0 ? amount / period : 0;
         // (two decimals, as the Load view shows a rate; a slower one keeps its first digit rather than becoming none)
         if (perSecond > 0) out.rps = perSecond >= 0.01 ? Math.round(perSecond * 100) / 100 : Number(perSecond.toPrecision(1));
+        // "this thread only" (JMeter's first choice): each thread sends at this rate, while the load test's rate is for all the users together
+        if (perSecond > 0 && t.tag === 'ConstantThroughputTimer' && ['', '0'].includes(str(t, 'calcMode').trim()))
+          findings.add({ code: 'JMETER_LOGIC', severity: 'changed', where: [...where, t.name], field: 'rps', message: `"${t.name}" (ConstantThroughputTimer${where.length ? `, in ${where.join(' › ')}` : ''}) sets its rate for each thread; here ${out.rps} requests a second is the limit of the whole load test. Multiply it by the number of users if every thread sent at that rate.` });
         else if (!str(t, 'throughput').includes('${')) notImported(t, where, `the ${t.tag} (it names no rate)`, 'Set the request rate on the load test.');
       } else if (out.think) continue;
       else if (t.tag === 'ConstantTimer') out.think = String(delay);

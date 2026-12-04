@@ -231,6 +231,7 @@ export function LoadView() {
   const [tornDown, setTornDown] = useState<HookResult>();
   const lastId = useRef<string | undefined>(undefined);
   const starting = useRef(false);
+  const [preparingId, setPreparingId] = useState<string>();
   /** What the shown results were run with, and when: the exports say this, not what the form holds now. */
   const ran = useRef<{ at: number; vus: unknown; duration: unknown; rampUp: unknown; rampDown: unknown; plan?: string; model?: string; staged: boolean } | undefined>(undefined);
   const datasets = useDatasets();
@@ -408,6 +409,9 @@ export function LoadView() {
     const testFile = d.testFile || testFiles[0];
     const moreScenarios = (d.scenarios ?? []).filter((x) => x.file);
     if (d.kind === 'flow' && !testFile) return setError({ kind: 'ValidationError', message: 'There is no test file to load-test: add a flow under Tests first' } as NormalizedError);
+    // the run is named here, so Stop can end it while it is still being prepared
+    const startId = `load-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    setPreparingId(startId);
     setPreparing(true);
     try {
       const target =
@@ -422,6 +426,7 @@ export function LoadView() {
               : { kind: 'sequence', requests: [] };
       const r = await call<{ id: string; requests?: string[]; unresolved?: string[]; warmUp?: { passed: number; failed: number }; feed?: { rows: number; truncated: boolean; text: string }; setup?: HookResult }>('load.start', {
         environment: env,
+        startId,
         // for the history: which saved load test, and its pass/fail rules
         savedId: current ? savedId : undefined,
         name: current?.name,
@@ -455,6 +460,7 @@ export function LoadView() {
       setError(asError(e));
     } finally {
       setPreparing(false);
+      setPreparingId(undefined);
     }
   };
   useEffect(() => {
@@ -897,6 +903,10 @@ export function LoadView() {
         {id ? (
           <Button variant="danger" icon={<Square size={12} />} onClick={() => void call('load.stop', { id }).catch(toastError)}>
             Stop
+          </Button>
+        ) : preparing && preparingId ? (
+          <Button variant="danger" icon={<Square size={12} />} data-testid="load-stop-preparing" onClick={() => void call('load.stop', { id: preparingId }).catch(toastError)}>
+            {d.setup ? 'Stop (setting up…)' : d.warmUp ? 'Stop (warming up…)' : 'Stop (preparing…)'}
           </Button>
         ) : (
           <Button variant="primary" icon={<Play size={13} />} loading={preparing} onClick={start}>

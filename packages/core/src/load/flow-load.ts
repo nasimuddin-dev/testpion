@@ -87,12 +87,15 @@ export async function flowLoadScenario(o: { file: string; services: ExecServices
   const choices = hasLoadChoices(tests);
   const once = tests.filter((t) => t.load?.once).map((t) => t.name);
   const users = new Map<number, UserLoadState & { carry?: Record<string, unknown> }>();
-  const services: ExecServices = { ...o.services, ...(tests.some((t) => t.load?.lock) ? { stepLock: stepLocks() } : {}), ...(tests.some((t) => t.load?.rate || t.load?.together) ? { stepWait: stepWaits(o.generators) } : {}) };
+  /** When the test ends (performance clock), once it began: the steps' waits stop there. */
+  let endsAt: number | undefined;
+  const services: ExecServices = { ...o.services, ...(tests.some((t) => t.load?.lock) ? { stepLock: stepLocks() } : {}), ...(tests.some((t) => t.load?.rate || t.load?.together) ? { stepWait: stepWaits(o.generators, () => endsAt) } : {}) };
   const transactions = transactionsOf(tests);
   return {
     steps: names,
     ...(transactions.length ? { transactions } : {}),
     urls,
+    begin: (totalSec) => void (endsAt = performance.now() + totalSec * 1000),
     iterate: async (vu, signal, row) => {
       let jar = jars.get(vu);
       // a new visitor each run: no cookies, nothing cached

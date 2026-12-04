@@ -176,7 +176,12 @@ export const TOGETHER_WAIT_MS = 10_000;
  * What users wait for before a step, across the users of a load test: its turn under the step's `rate`, and the others
  * at a `together` step. `generators`: how many threads run the test, each with its share of the rate and of the group.
  */
-export function stepWaits(generators = 1): (step: string, load: StepLoad, signal?: AbortSignal) => Promise<void> {
+export function stepWaits(generators = 1, endsAt?: () => number | undefined): (step: string, load: StepLoad, signal?: AbortSignal) => Promise<void> {
+  /** How long the test still runs (`endsAt`: its end on the performance clock): no wait here is longer, or it would hold the end back with nothing sent. */
+  const left = () => {
+    const end = endsAt?.();
+    return end === undefined ? Infinity : Math.max(0, end - performance.now());
+  };
   const nextAt = new Map<string, number>();
   const groups = new Map<string, { waiting: Array<() => void>; timer?: ReturnType<typeof setTimeout> }>();
   const pause = (ms: number, signal?: AbortSignal) =>
@@ -204,7 +209,7 @@ export function stepWaits(generators = 1): (step: string, load: StepLoad, signal
         await new Promise<void>((resolve) => {
           group.waiting.push(resolve);
           if (group.waiting.length >= size) return release();
-          group.timer ??= setTimeout(release, load.withinMs ?? TOGETHER_WAIT_MS);
+          group.timer ??= setTimeout(release, Math.min(load.withinMs ?? TOGETHER_WAIT_MS, left()));
           // a test that stops lets everybody go
           signal?.addEventListener('abort', release, { once: true });
         });
@@ -214,7 +219,7 @@ export function stepWaits(generators = 1): (step: string, load: StepLoad, signal
       const now = performance.now();
       const at = Math.max(now, nextAt.get(step) ?? 0);
       nextAt.set(step, at + gap);
-      if (at > now) await pause(at - now, signal);
+      if (at > now) await pause(Math.min(at - now, left()), signal);
     }
   };
 }
