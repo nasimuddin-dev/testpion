@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.59.0 — 2026-12-03
+
+What JMeter does, in TestPion's own shape: databases, sockets and programs as steps, load from several machines, scenarios, data feeds, rate schedules, reports and live metrics, with `.jmx` and `.jtl` import. A new page says where each JMeter element is here: [TestPion for JMeter users](https://nasimuddin-dev.github.io/testpion/performance/jmeter).
 
 ### Tests and flows
 
