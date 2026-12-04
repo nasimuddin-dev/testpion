@@ -398,6 +398,8 @@ testpion doctor -w my-workspace          # Node.js, SQLite, secrets, proxy, cert
 testpion runs prune --dry-run --json    # delete runs beyond the retention (newest 500, none older than 90 days; --keep, --days)
 testpion diagnostics --json              # for a bug report: versions, settings without secrets, the last 500 log records, workspace size (masked)
 testpion storage -w my-workspace --delete-runs-older-than 30   # disk use; clean up old runs
+testpion load agent                            # this machine sends a share of a load test for a controller (prints the pairing code)
+testpion load <url> --agent host:7411=<code>   # run the test through load agents on your other machines
 testpion load-history -w my-workspace          # earlier load tests: req/s, p95 (and server p95), errors, pass rules
 testpion variable-flow "Veterinary API"  # who sets and uses each variable; exit 1 on used-before-set / never-set
 testpion attention -w my-workspace --markdown    # what needs attention (exit 1 on a high-severity item); --markdown to post it

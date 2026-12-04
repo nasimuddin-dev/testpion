@@ -79,7 +79,6 @@ export function mergeLoadRaw(raws: LoadRaw[], names?: string[]): LoadTally {
   return t;
 }
 
-type FromWorker = { type: 'ready' } | { type: 'raw'; raw: LoadRaw; done: boolean } | { type: 'error'; error: { kind?: string; message: string } };
 
 /**
  * Run a load test, in several worker threads when `workers` says so and the target allows it (see loadWorkerCount);
@@ -90,15 +89,60 @@ export async function runLoad(cfg: LoadTestConfig, deps: LoadTestDeps, opts: { w
   const file = count > 1 ? findLoadWorkerFile(opts.workerFile) : undefined;
   if (count < 2 || !file) return runLoadTest(cfg, deps);
   if (!deps.prepared) await prepareLoadTest(cfg, deps); // every check, before a thread is started
+  return runLoadOn(Array.from({ length: count }, () => threadGenerator(file)), cfg, deps);
+}
 
+/** What a generator says: it can run, its counts (each second, and `done` with the last), or that it failed. */
+export type GeneratorMessage = { type: 'ready' } | { type: 'raw'; raw: LoadRaw; done: boolean } | { type: 'error'; error: { kind?: string; message: string } };
+
+/**
+ * One sender of a share of a test: a worker thread of this process, or a thread on another machine (load/agents.ts).
+ * It is told its share once (`run`), posts its counts, and can be told to stop.
+ */
+export interface LoadGenerator {
+  /** Start it: where its counts and its loss go. Resolves when it can run. */
+  open(on: { message(m: GeneratorMessage): void; lost(e: Error): void }): Promise<void>;
+  run(cfg: LoadTestConfig, shard: { index: number; count: number }): void;
+  stop(): void;
+  close(): Promise<unknown>;
+}
+
+/** A generator in a worker thread of this process, with this thread's network settings. */
+export function threadGenerator(file: string): LoadGenerator {
+  let w: Worker | undefined;
+  let finished = false;
+  return {
+    open: (on) =>
+      new Promise<void>((resolve, reject) => {
+        const net = { policy: getNetworkPolicy(), proxy: getProxySettings(), trust: (({ systemCa, extraCa }) => ({ systemCa, extraCa }))(getTlsTrust()) };
+        w = new Worker(file, { workerData: { net } });
+        w.on('error', (e) => (reject(e), on.lost(e)));
+        // a generator that ends without its last counts (it crashed, or ran out of memory)
+        w.on('exit', (code) => void (finished || on.lost(new ApsError('InternalError', `A load generator thread ended early (exit code ${code})`))));
+        w.on('message', (m: GeneratorMessage) => {
+          if (m.type === 'ready') return resolve();
+          if (m.type === 'raw' && m.done) finished = true;
+          on.message(m);
+        });
+      }),
+    run: (cfg, shard) => w?.postMessage({ type: 'run', cfg, shard }),
+    stop: () => w?.postMessage({ type: 'stop' }),
+    close: async () => {
+      finished = true; // ended by us: not a loss
+      await w?.terminate();
+    },
+  };
+}
+
+/** Run a test on these generators (each takes the users whose number is its index modulo their count) and add up what they count. */
+export async function runLoadOn(workers: LoadGenerator[], cfg: LoadTestConfig, deps: LoadTestDeps, more: { agents?: number } = {}): Promise<LoadSnapshot> {
+  const count = workers.length;
   const ctrl = new AbortController();
   const onAbort = () => ctrl.abort();
   if (deps.signal?.aborted) ctrl.abort();
   deps.signal?.addEventListener('abort', onAbort, { once: true });
   const signal = ctrl.signal;
-  const net = { policy: getNetworkPolicy(), proxy: getProxySettings(), trust: (({ systemCa, extraCa }) => ({ systemCa, extraCa }))(getTlsTrust()) };
-  const workers = Array.from({ length: count }, () => new Worker(file, { workerData: { net } }));
-  const close = () => Promise.allSettled(workers.map((w) => w.terminate()));
+  const close = () => Promise.allSettled(workers.map((w) => w.close()));
   let failed: Error | undefined;
   let finish: () => void = () => undefined;
   const allDone = new Promise<void>((resolve) => (finish = resolve));
@@ -127,30 +171,27 @@ export async function runLoad(cfg: LoadTestConfig, deps: LoadTestDeps, opts: { w
   };
 
   try {
-    await new Promise<void>((resolve, reject) => {
-      let ready = 0;
-      workers.forEach((w, k) => {
-        w.on('error', (e) => (reject(e), fail(e)));
-        w.on('exit', (code) => {
-          // a generator that ends without its last counts (it crashed, or ran out of memory)
-          if (!failed && !finished[k]) fail(new ApsError('InternalError', `A load generator thread ended early (exit code ${code})`));
-        });
-        w.on('message', (m: FromWorker) => {
-          if (m.type === 'ready') return void (++ready === workers.length && resolve());
-          if (m.type === 'error') return fail(new ApsError((m.error.kind as 'InternalError') ?? 'InternalError', m.error.message));
-          latest[k] = m.raw;
-          secReq += m.raw.sec.req;
-          secErr += m.raw.sec.err;
-          secLat.absorb(m.raw.sec.lat);
-          if (m.raw.stopped?.reason === 'error') stopTest({ reason: 'error' });
-          if (m.done) {
-            finished[k] = true;
-            if (++done === workers.length) finish();
-          }
-        });
-      });
-    });
-    signal.addEventListener('abort', () => workers.forEach((w) => w.postMessage({ type: 'stop' })), { once: true });
+    await Promise.all(
+      workers.map((w, k) =>
+        w.open({
+          lost: (e) => void (failed || finished[k] || fail(e)),
+          message: (m) => {
+            if (m.type === 'ready') return;
+            if (m.type === 'error') return fail(new ApsError((m.error.kind as 'InternalError') ?? 'InternalError', m.error.message));
+            latest[k] = m.raw;
+            secReq += m.raw.sec.req;
+            secErr += m.raw.sec.err;
+            secLat.absorb(m.raw.sec.lat);
+            if (m.raw.stopped?.reason === 'error') stopTest({ reason: 'error' });
+            if (m.done && !finished[k]) {
+              finished[k] = true;
+              if (++done === workers.length) finish();
+            }
+          },
+        }),
+      ),
+    );
+    signal.addEventListener('abort', () => workers.forEach((w) => w.stop()), { once: true });
     const delayMs = Math.max(0, cfg.startDelaySec ?? 0) * 1000;
     if (delayMs) await sleep(delayMs, signal).catch(() => undefined);
     start = performance.now();
@@ -158,11 +199,11 @@ export async function runLoad(cfg: LoadTestConfig, deps: LoadTestDeps, opts: { w
       const raws = latest.filter((r): r is LoadRaw => !!r);
       const t = performance.now() - start;
       const activeVUs = arrivals ? raws.reduce((n, r) => n + r.active, 0) : Math.ceil(planTarget(cfg, profile, Math.min(t, totalMs), totalMs));
-      return { ...composeSnapshot(mergeLoadRaw(raws, names), { elapsed: t / 1000, done: isDone, activeVUs, series, profile, model: cfg.model, stopped, apdexMs: cfg.apdexMs, sampleLog: cfg.sampleLog }), generators: count };
+      return { ...composeSnapshot(mergeLoadRaw(raws, names), { elapsed: t / 1000, done: isDone, activeVUs, series, profile, model: cfg.model, stopped, apdexMs: cfg.apdexMs, sampleLog: cfg.sampleLog }), generators: count, ...(more.agents ? { agents: more.agents } : {}) };
     };
     // the rules of the whole test stay here: each generator sees only its share
     const shardCfg: LoadTestConfig = { ...cfg, startDelaySec: 0, abortOn: undefined };
-    if (!signal.aborted) workers.forEach((w, index) => w.postMessage({ type: 'run', cfg: shardCfg, shard: { index, count } }));
+    if (!signal.aborted) workers.forEach((w, index) => w.run(shardCfg, { index, count }));
     else finish();
     const ticker = setInterval(() => {
       const live = view(false);

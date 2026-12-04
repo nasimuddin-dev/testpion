@@ -172,6 +172,8 @@ export interface LoadSnapshot {
   dropped?: number;
   /** How many generator threads sent it, when more than one (load/parallel.ts). */
   generators?: number;
+  /** How many load agents on other machines sent it (load/agents.ts). */
+  agents?: number;
   /** Why it ended before its time: a lost rule, a failed iteration with onError stopTest, or every iteration done. */
   stopped?: { reason: 'threshold' | 'error' | 'iterations' | 'data'; rule?: string };
 }

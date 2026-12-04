@@ -310,6 +310,7 @@ export * from './load/scenarios.js';
 export * from './load/metrics-out.js';
 export * from './load/server-metrics.js';
 export * from './load/observe.js';
+export * from './load/agents.js';
 export * from './protocols/http/page-resources.js';
 export * from './report/workspace-report.js';
 export * from './runner/test-from.js';

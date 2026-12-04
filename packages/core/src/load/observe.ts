@@ -4,7 +4,7 @@
  * the results say how each went.
  */
 import type { LoadSnapshot, LoadTestConfig, LoadTestDeps } from './load.js';
-import { runLoad } from './parallel.js';
+import { runLoadAnywhere as runLoad } from './agents.js';
 import { metricsSink, parseMetricsOut } from './metrics-out.js';
 import { parseServerMetric, scrapeServerMetrics } from './server-metrics.js';
 import { ApsError } from '../errors.js';

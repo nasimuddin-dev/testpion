@@ -276,6 +276,76 @@ A step that waits (`dependsOn`) for a step a run leaves out by `share`, `oneOf` 
 
 AI agents use `load_test` with `test_file`. See also [Run a flow at scale](/test-runner/integration-testing#run-a-flow-at-scale).
 
+## Load from several machines
+
+One machine sends as much as its cores and its network allow. For more, or to send from several places, start **load agents** on your other computers or CI runners and let one machine (the controller) run the test through them. Nothing is hosted and nothing goes through a service: the machines are yours and they talk to each other directly.
+
+On each machine that sends:
+
+```bash
+testpion load agent
+# Load agent on port 7411 (TLS). It sends HTTP requests only, for whoever has this pairing code:
+# pV3…Qk.6f1c…e2
+```
+
+On the controller, the same `testpion load` as always, with the agents:
+
+```bash
+testpion load --collection Shop -w . --vus 400 --duration 120 --allow-remote \
+  --agent 10.0.0.21:7411=pV3…Qk.6f1c…e2 10.0.0.22:7411=Zr8…1b.90aa…7c
+```
+
+The controller checks the test once (safeguards, production question), asks each agent what it has, shares the users out (a generator thread for each 50 users, as many as the agents' cores allow), reads their counts every second and adds them up, latencies included, into one result: the same live numbers, thresholds, report and history as a test from one machine. `Ctrl+C` on the controller, or a lost threshold with **Stop the test as soon as a rule is lost**, stops every agent; an agent whose controller goes away stops by itself.
+
+What can run on agents is a URL or a collection without its scripts, with data rows. A flow, scripts, gRPC and requests that send a file run on the machine that has the workspace. The server under test needs an address the agents can reach (`localhost` would be each agent's own machine, and is refused).
+
+### What keeps an agent yours
+
+- **TLS, and a pairing code.** An agent answers only over TLS, with a certificate it makes itself. The pairing code is a token and the certificate's fingerprint: the controller checks the fingerprint before it sends anything, the agent checks the token before it does anything. Give the code to the controller in `--agent`, or in the environment variable `TESTPION_LOAD_AGENTS` (several separated by commas) so it is not in the command line.
+- **HTTP requests only.** No scripts, no programs, no flows, and no request that reads a file of the agent's machine.
+- **Its own limits.** `--allow-host api.staging.example.com *.test.example.com` names the only hosts it will send to; `--max-vus` (1000) and `--max-duration` (3600 s) cap what it accepts; the test's safeguards and the machine's network policy are checked again on the agent. One test at a time.
+- A new start makes a new code. `--identity agent.pem --token <secret>` keeps certificate and token, so the code stays the same across starts (for CI); the identity file holds the private key and stays on the agent's machine.
+
+### From CI, with several runners
+
+Agents are jobs like any other, on runners that can reach each other and the server under test (self-hosted runners in one network; hosted runners of separate jobs cannot reach each other). Make the identity once (`testpion load agent --identity agent.pem --token <secret> --once`, note the code it prints, stop it) and keep three secrets: the identity file's text, the token, and the pairing code.
+
+```yaml
+# .github/workflows/load.yml
+name: Load test
+on: workflow_dispatch
+jobs:
+  agent:
+    strategy:
+      matrix:
+        runner: [load-a, load-b, load-c]          # labels of your self-hosted runners
+    runs-on: [self-hosted, "${{ matrix.runner }}"]
+    steps:
+      - run: npm install -g testpion
+      - run: printf '%s' "$IDENTITY" > agent.pem
+        env: { IDENTITY: "${{ secrets.LOAD_AGENT_IDENTITY }}" }
+      # one test, then the job ends; only the staging API may be sent to
+      - run: testpion load agent --once --identity agent.pem --allow-host api.staging.example.com
+        env: { TESTPION_LOAD_AGENT_TOKEN: "${{ secrets.LOAD_AGENT_TOKEN }}" }
+        timeout-minutes: 30
+  controller:
+    runs-on: [self-hosted, load-controller]
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install -g testpion
+      - run: >
+          testpion load --collection Shop -w . --vus 600 --duration 300 --allow-remote
+          --agent-wait 120 --threshold "p95<800" "errors<1%" --report load.html
+        env:
+          # load-a:7411=<code>,load-b:7411=<code>,load-c:7411=<code> (one identity: the same code on each)
+          TESTPION_LOAD_AGENTS: "${{ secrets.LOAD_AGENTS }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: load-report, path: load.html }
+```
+
+`--agent-wait 120` lets the controller start with the agents: it asks again until they answer. The job fails when a threshold is lost, like any load test in CI.
+
 ## Users with addresses of their own
 
 A server, a load balancer or a rate limit that looks at the client address sees one client when every user sends from the same address. Give the test a list of this computer's addresses (IP aliases on a network card, or several cards) and the users send from them in turn: user 1 from the first, user 2 from the second, and round again.

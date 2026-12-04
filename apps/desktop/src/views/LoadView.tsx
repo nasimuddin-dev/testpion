@@ -58,6 +58,7 @@ interface Snapshot {
   scenarios?: Array<{ name: string; share: number; iterations: number; failed: number; requests: number; errors: number; latency: LatencyStats }>;
   scenarioOrder?: 'together' | 'sequence';
   pageResources?: { fetched: number; notModified: number; fromCache: number; failed: number; bytes: number };
+  agents?: number;
   realtime?: { connect: { p50: number; p95: number }; message: { p50: number; p95: number }; sent: number; received: number };
   server?: ServerMetricsView;
   metricsOut?: MetricsOutView;

@@ -47,9 +47,13 @@ import {
   type LoadTarget,
   removeScratchDir,
   parseSourceAddresses,
+  parseLoadAgents,
+  startLoadAgent,
+  newLoadAgentIdentity,
+  LOAD_AGENT_PORT,
 } from '@testpion/core';
 import { hasTemplate, loadReportHtml, samplesJsonl, samplesJtl } from '@testpion/shared';
-import { EXIT, green, red, yellow, dim, bold, CliError, printJson, respond, collectVar, withWorkspace, cliContext, requireCollection, readResults, printLoad, openWorkspace, WORKSPACE_OPTION } from '../shared.js';
+import { EXIT, green, red, yellow, dim, bold, CliError, printJson, JSON_RESULT_OPTION, respond, collectVar, withWorkspace, cliContext, requireCollection, readResults, printLoad, openWorkspace, WORKSPACE_OPTION } from '../shared.js';
 import { addOutputOptions } from '../output-save.js';
 import { runWatching, watchTargets } from '../watch.js';
 import { executeScaleRun, isScaleRun, type ScaleCliOptions } from './flow-scale.js';
@@ -167,7 +171,7 @@ export function registerRunCommands(program: Command): void {
       const dataFile = o.iterationData && !/^https?:/i.test(o.iterationData) ? [o.iterationData] : [];
       process.exitCode = o.watch ? await runWatching(watchTargets(o.workspace, [ref, ...dataFile]), () => executeCollectionRun(ref, o)) : await executeCollectionRun(ref, o);
     });
-  program
+  const load = program
     .command('load')
     .description('run a load test against a URL, a collection or a flow file (safeguarded: local hosts only unless --allow-remote)')
     .argument('[url]', 'target URL (or use --collection); with --grpc, the gRPC server address (host:port, grpcs://host:port for TLS)')
@@ -177,6 +181,8 @@ export function registerRunCommands(program: Command): void {
     .option('--stages <list>', 'the shape over time as duration:target pairs: "30s:50, 2m:50, 10s:0" (ramp to 50, hold, ramp down); "1m:20!" is a step. Replaces --vus/--duration/--ramp-*')
     .option('--shape <name>', 'a ready shape for --vus at the peak over --duration: ramp, steps, spike, soak, stress')
     .option('--arrivals', 'read the stages as iterations STARTED per second, whatever the server does (open model); needs --stages or --shape')
+    .option('--agent <host:port=code...>', 'send the load from load agents on your other machines (each started with: testpion load agent; the code is what it printed); or the environment variable TESTPION_LOAD_AGENTS. A URL or a collection without its scripts')
+    .option('--agent-wait <seconds>', 'with --agent: wait this long for agents that are still starting (CI jobs started together)', '0')
     .option('--workers <n>', 'generator threads for an HTTP or collection target: a number, or auto (default: one per 50 users, up to half the cores); 1 keeps it in one thread', 'auto')
     .option('--scenario <file[:weight]...>', 'several flows in one test: "rest/browse.yaml:70" "buy=rest/checkout.yaml:30" (name=file:weight); every user belongs to one, the users shared out by weight; results per scenario')
     .option('--metrics-out <target>', 'send the numbers of each second while the test runs: influxdb:<url>, prometheus:<url> (remote write) or otlp:<url>; a write that fails never slows the test')
@@ -338,8 +344,10 @@ export function registerRunCommands(program: Command): void {
         serverMetricNames: o.serverMetric as string[] | undefined,
         labels: { test: String(o._savedName ?? o.collection ?? o.testFile ?? url ?? 'load test'), ...(o.environment ? { environment: String(o.environment) } : {}) },
       };
+      let agents: ReturnType<typeof parseLoadAgents> = [];
       try {
         checkLoadObserve(observe);
+        agents = parseLoadAgents((o.agent as string[] | undefined) ?? process.env.TESTPION_LOAD_AGENTS);
       } catch (e) {
         await Promise.all([flowRun?.dispose(), scriptRun?.dispose()]);
         throw new CliError((e as Error).message, EXIT.CONFIG_ERROR);
@@ -370,7 +378,7 @@ export function registerRunCommands(program: Command): void {
             console.log(dim(`[${s.elapsedSec}s] vus=${s.activeVUs} rps=${s.currentRps} total=${s.requests} errors=${s.errors} p95=${s.latency.p95}ms`));
           },
         },
-        { workers: o.workers === 'auto' ? 'auto' : Number(o.workers) || 1 },
+        { workers: o.workers === 'auto' ? 'auto' : Number(o.workers) || 1, agents, agentWaitSec: Number(o.agentWait) || 0 },
         observe,
       ).finally(() => Promise.all([flowRun?.dispose(), scriptRun?.dispose()]));
       await tearDown();
@@ -458,6 +466,58 @@ export function registerRunCommands(program: Command): void {
   ).action(async (target: string, o: { workspace?: string; environment?: string; method: string; header?: string[]; data?: string; include?: boolean; fail?: boolean; json?: boolean; out?: string; format?: string }) => {
     process.exitCode = await executeSend(target, o);
   });
+
+  load
+    .command('agent')
+    .description('wait here for a controller and send a share of its load test from this machine (your own computer or CI runner; nothing is hosted). Prints the pairing code the controller is given: testpion load <url> --agent <this host>:<port>=<code>')
+    .option('--port <n>', 'the port to listen on', String(LOAD_AGENT_PORT))
+    .option('--host <address>', 'the address to listen on (default: every address of this machine)')
+    .option('--token <secret>', 'the secret of the pairing code (default: one made at each start; or the environment variable TESTPION_LOAD_AGENT_TOKEN)')
+    .option('--identity <file>', 'keep the agent’s certificate and key in this file (made at the first start), so its pairing code stays the same across starts when --token is given too')
+    .option('--allow-host <hosts...>', 'the hosts this agent may send to (api.example.com, *.example.com); default: any host its network policy allows')
+    .option('--max-vus <n>', 'the most virtual users this agent takes', '1000')
+    .option('--max-duration <seconds>', 'the longest test this agent runs', '3600')
+    .option('--once', 'end after one test (a CI job)')
+    .option(...JSON_RESULT_OPTION)
+    .action(async (o: { port: string; host?: string; token?: string; allowHost?: string[]; maxVus: string; maxDuration: string; once?: boolean; json?: boolean; identity?: string }) => {
+      let identity: string | undefined;
+      if (o.identity) {
+        if (!existsSync(o.identity)) writeFileSync(o.identity, newLoadAgentIdentity(), { mode: 0o600 });
+        identity = readFileSync(o.identity, 'utf8');
+      }
+      let finished: () => void = () => undefined;
+      const over = new Promise<void>((ok) => (finished = ok));
+      const agent = await startLoadAgent({
+        port: Number(o.port),
+        host: o.host,
+        token: o.token ?? process.env.TESTPION_LOAD_AGENT_TOKEN,
+        allowHosts: o.allowHost,
+        identity,
+        maxVus: Number(o.maxVus) || 1000,
+        maxDurationSec: Number(o.maxDuration) || 3600,
+        onEvent: (e) => {
+          if (e.type === 'run') console.error(dim(`[agent] a test: ${e.users} users for ${e.durationSec} s to ${e.target} (${e.generators} generator${e.generators === 1 ? '' : 's'})`));
+          else if (e.type === 'refused') console.error(dim(`[agent] refused: ${e.why}`));
+          else {
+            console.error(dim(`[agent] done: ${e.requests} requests, ${e.errors} errors${e.stopped ? ' (stopped)' : ''}`));
+            if (o.once) finished();
+          }
+        },
+      });
+      // the code is the only thing on standard output: a script can read it
+      if (o.json) printJson({ port: agent.port, code: agent.code, fingerprint: agent.fingerprint });
+      else {
+        console.error(`Load agent on port ${agent.port} (TLS). It sends HTTP requests only, for whoever has this pairing code:`);
+        console.log(agent.code);
+        console.error(dim(`On the controller: testpion load <url> --agent <this machine>:${agent.port}=<code>   (Ctrl+C ends the agent)`));
+      }
+      process.once('SIGINT', finished);
+      process.once('SIGTERM', finished);
+      await over;
+      await agent.close();
+      // (the connections to the server under test are kept alive for a while: the agent is over now)
+      process.exit(0);
+    });
   program
     .command('report')
     .description('generate reports from a results.jsonl file')

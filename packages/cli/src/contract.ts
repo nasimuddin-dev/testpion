@@ -105,7 +105,7 @@ export const WRITE_COMMANDS = new Set([
   'eval version-save',
   'eval version-use',
   'storage',
-  'workspace trust forget',
+  'workspace trust forget', 'workspace trust command',
   'agents-md',
   'history review',
   'rag metric example',
