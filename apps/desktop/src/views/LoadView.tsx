@@ -51,7 +51,7 @@ interface Snapshot {
   model?: 'users' | 'arrivals';
   dropped?: number;
   /** Why it ended before its time. */
-  stopped?: { reason: 'threshold' | 'error' | 'iterations' | 'data'; rule?: string };
+  stopped?: { reason: 'threshold' | 'error' | 'iterations' | 'data' | 'users'; rule?: string };
   /** How many threads sent it, when more than one. */
   generators?: number;
   perRequest?: Array<{ name: string; requests: number; errors: number; latency: LatencyStats; transaction?: true }>;
@@ -923,7 +923,7 @@ export function LoadView() {
               {ranIn && <EnvBadge name={ranIn.name} className="text-sm" />}
               {s.stopped && (
                 <Badge tone={s.stopped.reason === 'iterations' || s.stopped.reason === 'data' ? 'default' : 'bad'} title="Why it ended before its time">
-                  {s.stopped.reason === 'threshold' ? `stopped: ${s.stopped.rule ?? 'a rule'} was lost` : s.stopped.reason === 'error' ? 'stopped on an error' : s.stopped.reason === 'data' ? 'every row of the data was used' : 'every iteration was done'}
+                  {s.stopped.reason === 'threshold' ? `stopped: ${s.stopped.rule ?? 'a rule'} was lost` : s.stopped.reason === 'error' ? 'stopped on an error' : s.stopped.reason === 'data' ? 'every row of the data was used' : s.stopped.reason === 'users' ? 'every user stopped after an error' : 'every iteration was done'}
                 </Badge>
               )}
               <span className="text-sm text-muted">

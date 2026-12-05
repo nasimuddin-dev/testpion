@@ -77,6 +77,8 @@ export const tcpSampler: Sampler<TcpTest> = {
       if (bytes !== undefined && (!Number.isInteger(bytes) || bytes < 1 || bytes > MAX_BYTES)) throw new ApsError('ConfigurationError', `read.bytes is how many bytes to read (1 to ${MAX_BYTES}) ${where}`);
       read = { ...(r.until !== undefined ? { until: String(r.until) } : {}), ...(r.untilHex !== undefined ? { untilHex: String(r.untilHex) } : {}), ...(bytes ? { bytes } : {}) };
     }
+    const maxBytes = raw.maxBytes === undefined || raw.maxBytes === null ? undefined : Number(raw.maxBytes);
+    if (maxBytes !== undefined && (!Number.isInteger(maxBytes) || maxBytes < 1 || maxBytes > MAX_BYTES)) throw new ApsError('ConfigurationError', `maxBytes: is the most bytes kept of the answer (1 to ${MAX_BYTES}) ${where}`);
     return {
       address: address.trim(),
       ...(raw.tls === true || raw.tls === 'true' ? { tls: true } : {}),
@@ -85,6 +87,7 @@ export const tcpSampler: Sampler<TcpTest> = {
       ...(raw.sendHex !== undefined ? { sendHex: String(raw.sendHex) } : {}),
       ...(raw.sendBase64 !== undefined ? { sendBase64: String(raw.sendBase64) } : {}),
       ...(read ? { read } : {}),
+      ...(maxBytes ? { maxBytes } : {}),
     };
   },
   async run(test, scope, svc, span, signal) {

@@ -246,7 +246,7 @@ export async function runLoadOn(workers: LoadGenerator[], cfg: LoadTestConfig, d
       clearInterval(ticker);
     }
     if (failed) throw failed;
-    if (!signal.aborted && performance.now() - start < totalMs - 50) stopped ??= { reason: latest.some((r) => r?.stopped?.reason === 'data') ? 'data' : 'iterations' };
+    if (!signal.aborted && performance.now() - start < totalMs - 50) stopped ??= { reason: latest.some((r) => r?.stopped?.reason === 'data') ? 'data' : latest.length > 0 && latest.every((r) => r?.stopped?.reason === 'users') ? 'users' : 'iterations' };
     const final = view(true);
     deps.onSnapshot?.(final);
     return final;

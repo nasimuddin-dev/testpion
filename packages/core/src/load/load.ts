@@ -3,7 +3,7 @@ import type { HttpRequestSpec, LatencyStats, ModelRef, PriceEntry } from '../mod
 import { ApsError, normalizeError } from '../errors.js';
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { buildUrl, executeHttp, timingSummary } from '../protocols/http/client.js';
-import { fastHttpSender, type FastSender } from '../protocols/http/fast-send.js';
+import { afterRedirect, fastHttpSender, type FastSender } from '../protocols/http/fast-send.js';
 import { LatencyRecorder, round, type LatencyDump } from '../util/stats.js';
 import { sleep } from '../util/concurrency.js';
 import { checkSourceAddresses, currentSourceAddress, withSourceAddress } from '../net/source-address.js';
@@ -174,8 +174,8 @@ export interface LoadSnapshot {
   generators?: number;
   /** How many load agents on other machines sent it (load/agents.ts). */
   agents?: number;
-  /** Why it ended before its time: a lost rule, a failed iteration with onError stopTest, or every iteration done. */
-  stopped?: { reason: 'threshold' | 'error' | 'iterations' | 'data'; rule?: string };
+  /** Why it ended before its time: a lost rule, a failed iteration with onError stopTest, every iteration done, every row of the data used, or every user stopped after a failure (onError stopUser). */
+  stopped?: { reason: 'threshold' | 'error' | 'iterations' | 'data' | 'users'; rule?: string };
 }
 
 class TokenBucket {
@@ -612,6 +612,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
     const mine = sources ? fastFrom.get(currentSourceAddress() ?? '') : fast;
     // (rows with addresses: the full way, whose pools are the address's)
     const f = row === undefined ? mine?.[i] : noFast.has(i) || sources ? undefined : await rowSender(i, row, request);
+    let sent = request;
     if (f) {
       const r = await f.send(jar);
       if (!r.redirect) {
@@ -619,11 +620,13 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
         ttfbRec.record(r.ttfbMs);
         return r;
       }
-      // it redirects: this request is sent the full way from now on (which follows the redirect, cookies included)
+      // it redirects: this request is sent the full way from now on (which follows the redirect, cookies included);
+      // this one goes on from where the answer leads, so the server does not get the request a second time
       if (row === undefined) mine![i] = undefined;
       else noFast.add(i);
+      if (r.location) sent = afterRedirect(request, r.status, r.location, f.origin);
     }
-    const { response } = await executeHttp(request, { signal, discardBody: true, redactor: deps.redactor, cookieJar: jar, poolConnections: slots });
+    const { response } = await executeHttp(sent, { signal, discardBody: true, redactor: deps.redactor, cookieJar: jar, poolConnections: slots });
     recordHttp(response);
     return response;
   };
@@ -684,6 +687,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
     const t0 = performance.now();
     const mine = per[i]!;
     let ok = true;
+    let cutOff = false;
     try {
       const response = await sendHttp(i, request, cookieJar, row);
       const ms = performance.now() - t0;
@@ -702,7 +706,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
       }
       if (!ok || response.exchange) samples.record({ i, user, name: mine.name, request, status: response.status, t0, ms, failed: !ok, ...(ok ? {} : { cause: `HTTP ${response.status}` }), exchange: response.exchange });
     } catch (e) {
-      if (signal.aborted) return true;
+      if (signal.aborted) return (cutOff = true);
       ok = false;
       const err = normalizeError(e);
       errors++;
@@ -714,7 +718,8 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
       if (err.kind === 'NetworkError' || err.kind === 'TimeoutError') connFail++;
       status[err.kind] = (status[err.kind] ?? 0) + 1;
     } finally {
-      if (!signal.aborted) {
+      // (one the stop cut off was not answered and is not counted; one answered just before is)
+      if (!cutOff) {
         requests++;
         secReq++;
         mine.requests++;
@@ -828,6 +833,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
     }
     const t0 = performance.now();
     let ok = true;
+    let cutOff = false;
     try {
       if (grpcCaller) {
         const r = await grpcCaller.call(signal);
@@ -882,7 +888,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
         status['200'] = (status['200'] ?? 0) + 1;
       }
     } catch (e) {
-      if (signal.aborted) return true;
+      if (signal.aborted) return (cutOff = true);
       ok = false;
       const err = normalizeError(e);
       errors++;
@@ -894,8 +900,10 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
       const st = (err.details?.status as number | undefined) ?? err.kind;
       status[st] = (status[st] ?? 0) + 1;
     } finally {
-      requests++;
-      secReq++;
+      if (!cutOff) {
+        requests++;
+        secReq++;
+      }
     }
     return ok;
   };
@@ -938,10 +946,12 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
     started++;
     return true;
   };
+  /** Users that stopped after a failed iteration (onError stopUser). */
+  let gaveUp = 0;
   /** After an iteration: what a failure means for the user, then its pause (think time, and the rest of its pacing). */
   const after = async (ok: boolean, t0: number): Promise<boolean> => {
     if (!ok && onError === 'stopTest') return stopTest({ reason: 'error' }), false;
-    if (!ok && onError === 'stopUser') return false;
+    if (!ok && onError === 'stopUser') return gaveUp++, false;
     const pause = Math.max(nextThink(), cfg.pacingMs ? cfg.pacingMs - (performance.now() - t0) : 0);
     // (a pause never outlives the test: a long pacing would hold the end back, with nothing sent)
     const left = Math.max(0, endAt - performance.now());
@@ -1087,7 +1097,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
     if (arrivals) await arrive();
     else await Promise.all(userIds.map((i) => vu(i)));
     // every iteration the stop rules allow is done, before the plan's time was up
-    if (!signal.aborted && performance.now() < endAt - 50) stopped ??= { reason: feedEnded ? 'data' : 'iterations' };
+    if (!signal.aborted && performance.now() < endAt - 50) stopped ??= { reason: feedEnded ? 'data' : !arrivals && gaveUp >= userIds.length && gaveUp > 0 ? 'users' : 'iterations' };
   } finally {
     clearInterval(ticker);
     if (counted) {

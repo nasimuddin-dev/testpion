@@ -4,6 +4,11 @@
 
 - **Dependencies:** `ws` 8.23.1 and `cross-spawn` 7.1.2, which close a high and a critical advisory (a server that floods pings could use up memory; arguments of a program started on Windows).
 - Load: a pacing or think time cut short by the end of the test could let one more request start; it is the user's last pause now.
+- Load: when every user stopped after a failed request (`--on-error stopUser`) the results say so (`stopped.reason: users`), not that every iteration was done.
+- Load: a request that a stop cut off is not counted as a request; a POST that turns out to redirect is no longer sent twice the first time (the redirect is followed from its answer).
+- **A command step that runs out of time ends everything its program started**, not the program alone.
+- A connection URL whose `options=` changes whether the session reads only (or its role) is refused, for a sql step and a database dataset.
+- A tcp step's `maxBytes` is checked when the file is read, and it and a command step's `maxOutput` are in the editor's key list; the command step's description names `--cwd` and `--env` of `testpion trust command`.
 - The reference the AI gets for the test file format says the fields of the checks added in 0.59 in fewer words.
 
 ## 0.59.1 — 2026-12-04

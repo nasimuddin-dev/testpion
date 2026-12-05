@@ -129,7 +129,7 @@ export const commandSampler: Sampler<CommandTest> = {
       const r = await new Promise<{ exitCode: number | null; signal: string | null; stdout: string; stderr: string; cut: boolean }>((ok, fail) => {
         let child;
         try {
-          child = spawnChecked('command step', command, args, { cwd, env: env ? { ...process.env, ...env } : process.env, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+          child = spawnChecked('command step', command, args, { cwd, env: env ? { ...process.env, ...env } : process.env, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], ...(process.platform === 'win32' ? {} : { detached: true }) });
         } catch (e) {
           return fail(e);
         }
@@ -156,8 +156,11 @@ export const commandSampler: Sampler<CommandTest> = {
           done = true;
           clearTimeout(timer);
           signal.removeEventListener('abort', onAbort);
+          // the whole tree: elsewhere the program leads its own group (detached above), which is ended at once; on Windows taskkill
+          // walks the tree from the program, so the program itself is ended a moment later (ended first, its children would be left running)
           killProcessTree(child.pid);
-          child.kill();
+          if (process.platform === 'win32') setTimeout(() => child.exitCode === null && child.signalCode === null && child.kill(), 1500).unref();
+          else child.kill('SIGKILL');
           fail(err);
         };
         const timer = setTimeout(() => stop(new ApsError('TimeoutError', `The command "${test.command}" did not end within ${timeoutMs} ms and was stopped`)), timeoutMs);

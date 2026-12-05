@@ -28,6 +28,31 @@ export interface FastResult {
   totalMs: number;
   /** A redirect the request's settings say to follow: not followed here. */
   redirect?: boolean;
+  /** Where that redirect leads (a whole URL). */
+  location?: string;
+}
+
+/**
+ * The request that follows a redirect answer, by the rules executeHttp follows one with: 303 (and a POST answered 301 or 302)
+ * goes on as a GET without its body, and the authorization does not travel to another origin.
+ */
+export function afterRedirect(spec: HttpRequestSpec, status: number, location: string, from: string): HttpRequestSpec {
+  const method = spec.method.toUpperCase();
+  const asGet = status === 303 ? method !== 'HEAD' : (status === 301 || status === 302) && method === 'POST';
+  let elsewhere = true;
+  try {
+    elsewhere = new URL(location).origin !== from;
+  } catch {
+    /* not a URL: treated as another origin */
+  }
+  const dropped = new Set([...(asGet ? ['content-type', 'content-length'] : []), ...(elsewhere ? ['authorization'] : [])]);
+  const next: HttpRequestSpec = { ...spec, url: location, params: undefined, pathVariables: undefined, headers: spec.headers?.filter((h) => !dropped.has(h.key.toLowerCase())) };
+  if (asGet) {
+    next.method = 'GET';
+    next.body = undefined;
+  }
+  if (elsewhere && next.auth) next.auth = { type: 'none' } as HttpRequestSpec['auth'];
+  return next;
 }
 
 export interface FastSender {
@@ -98,6 +123,7 @@ export async function fastHttpSender(spec: HttpRequestSpec, opts: { poolConnecti
       let ttfbMs = 0;
       let size = 0;
       let redirect = false;
+      let location: string | undefined;
       let ctl: Controller | undefined;
       dispatcher.dispatch({ ...base, headers: h } as unknown as Dispatcher.DispatchOptions, {
         onRequestStart(controller: Controller) {
@@ -113,13 +139,20 @@ export async function fastHttpSender(spec: HttpRequestSpec, opts: { poolConnecti
             if (set) jar.storeFromResponse(url, Array.isArray(set) ? set : [set]);
           }
           redirect = follow && REDIRECTS.has(statusCode) && !!resHeaders.location;
+          if (redirect) {
+            try {
+              location = new URL(String(Array.isArray(resHeaders.location) ? resHeaders.location[0] : resHeaders.location), url).href;
+            } catch {
+              /* an address that cannot be read: the caller sends the request the full way */
+            }
+          }
         },
         onResponseData(_c: Controller, chunk: Buffer) {
           size += chunk.length;
         },
         onResponseEnd() {
           if (ctl) live.delete(ctl);
-          resolve({ status, size, ttfbMs, totalMs: performance.now() - t0, ...(redirect ? { redirect } : {}) });
+          resolve({ status, size, ttfbMs, totalMs: performance.now() - t0, ...(redirect ? { redirect, ...(location ? { location } : {}) } : {}) });
         },
         onResponseError(_c: Controller, error: Error) {
           if (ctl) live.delete(ctl);

@@ -147,6 +147,21 @@ export async function runDriverQuery(kind: DbKind, url: string, sql: string, opt
   }
 }
 
+/**
+ * Settings after the ? of a connection URL that are refused: the ones that send the connection somewhere else than the URL's host
+ * (the host the network safeguards check), let one query hold several statements, or (PostgreSQL's options=) change whether the
+ * session reads only.
+ */
+export function refusedConnectionParams(query: URLSearchParams): string[] {
+  const out = new Set<string>();
+  for (const [k, v] of query) {
+    const key = k.toLowerCase();
+    if (['host', 'hostaddr', 'port', 'socketpath', 'socket', 'multiplestatements'].includes(key)) out.add(k);
+    else if (key === 'options' && /read_only|session_authorization|\brole\b/i.test(v)) out.add('options (a read_only or role setting)');
+  }
+  return [...out];
+}
+
 /** The rows of a read-only query on a PostgreSQL or MySQL database, as dataset records. */
 export async function* dbRecords(url: string, query: string | undefined, params?: unknown[] | Record<string, unknown>): AsyncGenerator<DbRow> {
   const kind = dbKindOf(url);
@@ -159,7 +174,7 @@ export async function* dbRecords(url: string, query: string | undefined, params?
     throw new ApsError('ConfigurationError', `Not a valid connection URL: ${redactDbUrl(url)}`);
   }
   // the drivers connect to ?host= / ?hostaddr= / ?socketPath= when the query has them, not to the host checked here
-  const refused = [...new Set([...host.searchParams.keys()].filter((k) => ['host', 'hostaddr', 'port', 'socketpath', 'socket', 'multiplestatements'].includes(k.toLowerCase())))];
+  const refused = refusedConnectionParams(host.searchParams);
   if (refused.length) throw new ApsError('ConfigurationError', `The connection URL sets ${refused.join(', ')} after its ?, which is refused: put the host and port in the URL itself (postgres://user:password@host:5432/db)`);
   await assertUrlAllowed(host);
   let rows: DbRow[];

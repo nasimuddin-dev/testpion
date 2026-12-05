@@ -15,7 +15,7 @@
  */
 import { ApsError } from '../errors.js';
 import { assertUrlAllowed } from '../net/policy.js';
-import { dbKindOf, redactDbUrl, type DbKind } from '../runner/db-datasets.js';
+import { dbKindOf, redactDbUrl, refusedConnectionParams, type DbKind } from '../runner/db-datasets.js';
 import type { TestBase } from '../model/types.js';
 import type { Sampler } from '../runner/samplers.js';
 
@@ -92,6 +92,24 @@ const mysqlPool: SqlPoolFactory = async (url, o) => {
   const mysql = await import('mysql2/promise');
   const pool = mysql.createPool({ uri: url.replace(/^mariadb:/i, 'mysql:'), connectionLimit: o.max, connectTimeout: 15_000, namedPlaceholders: true, dateStrings: false });
   if (o.readOnly) (pool as unknown as { on(e: string, f: (c: { query(sql: string, cb?: () => void): void }) => void): void }).on('connection', (c) => c.query('SET SESSION TRANSACTION READ ONLY', () => undefined));
+  return mysqlPoolOver(pool as unknown as MysqlPoolLike, o.readOnly);
+};
+
+/** What the MySQL pool here needs of the driver's pool. */
+export interface MysqlConnLike {
+  query(sql: unknown, params?: unknown): Promise<unknown[]>;
+  release(): void;
+  destroy(): void;
+}
+export interface MysqlPoolLike {
+  query(sql: unknown, params?: unknown): Promise<unknown[]>;
+  getConnection(): Promise<MysqlConnLike>;
+  end(): Promise<unknown>;
+}
+
+/** The pool a sql step uses, over the driver's pool (apart from it, so the read-only path is tested without a server). */
+export function mysqlPoolOver(pool: MysqlPoolLike, readOnly: boolean): SqlPool {
+  const o = { readOnly };
   return {
     query: async (sql, params, timeoutMs) => {
       const result = (res: unknown): SqlResult => {
@@ -116,7 +134,7 @@ const mysqlPool: SqlPoolFactory = async (url, o) => {
         else conn.release();
       }
     },
-    end: () => pool.end().catch(() => undefined),
+    end: () => pool.end().then(() => undefined, () => undefined),
   };
 };
 
@@ -315,9 +333,6 @@ export function isReadOnlySql(sql: string, kind?: DbKind): boolean {
   return kind ? readsOnly(sql, kind) : readsOnly(sql, 'postgres') && readsOnly(sql, 'mysql');
 }
 
-/** Settings in a connection URL's query that send the connection somewhere else than the URL's host, or let one query hold several statements. */
-const REFUSED_PARAMS = ['host', 'hostaddr', 'port', 'socketpath', 'socket', 'multiplestatements'];
-
 function connectionOf(test: SqlTest, scope: { resolve(text: string): string }): { url: string; kind: DbKind } {
   const url = (test.connectionEnv ? process.env[test.connectionEnv] : undefined) ?? (test.connection ? scope.resolve(test.connection) : undefined);
   if (!url) throw new ApsError('ConfigurationError', test.connectionEnv ? `The environment variable ${test.connectionEnv} (the database connection of "${test.name}") is not set` : `The sql step "${test.name}" needs connection: a postgres:// or mysql:// URL`);
@@ -330,7 +345,7 @@ function connectionOf(test: SqlTest, scope: { resolve(text: string): string }): 
   } catch {
     throw new ApsError('ConfigurationError', `The connection of "${test.name}" is not a URL the database host can be read from: ${redactDbUrl(url).slice(0, 60)}`);
   }
-  const refused = [...new Set([...query.keys()].filter((k) => REFUSED_PARAMS.includes(k.toLowerCase())))];
+  const refused = refusedConnectionParams(query);
   if (refused.length)
     throw new ApsError('ConfigurationError', `The connection of "${test.name}" sets ${refused.join(', ')} after the ? of its URL, which is refused: put the host and port in the URL itself (postgres://user:password@host:5432/db)`, {
       why: 'The database driver would connect to the host, address or socket named there (or run several statements in one query), not to the host of the URL, which is the one the network safeguards check.',
