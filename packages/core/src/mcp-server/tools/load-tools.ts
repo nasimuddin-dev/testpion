@@ -5,6 +5,7 @@ import { parseScenario } from '../../load/scenarios.js';
 import { resolveLoadAgents } from '../../load/agents.js';
 import { feedVariants, workspaceLoadFeed } from '../../load/feed.js';
 import { loadHistory, loadRunRecord, recordLoadRun } from '../../load/history.js';
+import { baselineFromHistory, compareLoadRuns, loadNumbersOf, parseTolerance } from '../../load/baseline.js';
 import { applyLoadPlan, isLocalHost, type LoadTarget } from '../../load/load.js';
 import { checkLoadObserve, runLoadObserved, type LoadObserve } from '../../load/observe.js';
 import { parseMetricsOut } from '../../load/metrics-out.js';
@@ -90,7 +91,7 @@ export function loadTools(d: ModuleToolDeps): Tool[] {
             prep = { unresolved: [...missing] };
           } else target = { kind: 'http', request: { method: 'GET', url: ctx.vars.resolve(String(a.url)) } };
           const startedAt = new Date().toISOString();
-          const { abortOnFail, scenarios: _scenarios, order: _order, freshUsers, sourceAddresses, metricsOut, serverMetrics, serverMetricNames, agents: agentTexts, agentWaitSec, ...plan } = (a.plan ?? {}) as LoadPlanInput & { agents?: unknown; agentWaitSec?: unknown; abortOnFail?: boolean; scenarios?: unknown; order?: unknown; freshUsers?: unknown; sourceAddresses?: unknown; metricsOut?: unknown; serverMetrics?: unknown; serverMetricNames?: unknown };
+          const { abortOnFail, scenarios: _scenarios, order: _order, freshUsers, sourceAddresses, metricsOut, serverMetrics, serverMetricNames, agents: agentTexts, agentWaitSec, baseline, tolerance, ...plan } = (a.plan ?? {}) as LoadPlanInput & { agents?: unknown; agentWaitSec?: unknown; baseline?: unknown; tolerance?: unknown; abortOnFail?: boolean; scenarios?: unknown; order?: unknown; freshUsers?: unknown; sourceAddresses?: unknown; metricsOut?: unknown; serverMetrics?: unknown; serverMetricNames?: unknown };
           // around the test: both stay on this computer or its network, like the target
           const observe: LoadObserve = { ...(typeof metricsOut === 'string' ? { metricsOut: ctx.vars.resolve(metricsOut) } : {}), ...(typeof serverMetrics === 'string' ? { serverMetrics: ctx.vars.resolve(serverMetrics), serverMetricNames: Array.isArray(serverMetricNames) ? serverMetricNames.map(String) : undefined } : {}), labels: { test: c ? c.name : String(a.test_file ?? a.url ?? 'load test') } };
           checkLoadObserve(observe);
@@ -103,15 +104,22 @@ export function loadTools(d: ModuleToolDeps): Tool[] {
           const s = await runLoadObserved(cfg, { redactor: ctx.redactor, services: ctx.services, testsDir: store.path('tests'), ...(flow ? { flow } : {}) }, { workers: 1, agents, agentWaitSec: Math.min(Math.max(Number(agentWaitSec) || 0, 0), 60) }, observe);
           const { series: _series, ...summary } = s;
           const checked = thresholds.length ? evaluateThresholds(thresholds, s) : undefined;
+          const targetText = c ? `collection ${c.name}${a.folder ? ` / ${String(a.folder)}` : ''}${flow ? ' (with scripts)' : ''}` : g ? `gRPC ${String(g.target)} ${String(g.method)}` : a.test_file ? `test file ${target.kind === 'flow' ? target.file : ''}` : `GET ${redactor.redactUrl(String(a.url))}`;
+          // plan.baseline: "last" (the latest run of the same test in the load history) or a run id: the same numbers beside these
+          let compared: Record<string, unknown> | undefined;
+          if (typeof baseline === 'string' && baseline.trim()) {
+            const earlier = baselineFromHistory(loadHistory(store, { limit: 500 }), baseline.trim(), { name: targetText });
+            if (!earlier && baseline.trim() !== 'last') throw new ApsError('ValidationError', `plan.baseline: no run ${baseline.trim()} in the load history (load_history lists them); "last" is the latest run of the same test`);
+            compared = earlier ? { ...compareLoadRuns(loadNumbersOf(earlier), { ...loadNumbersOf(s), virtualUsers: cfg.virtualUsers, durationSec: cfg.durationSec }, tolerance === undefined ? 10 : parseTolerance(tolerance)) } : { note: 'no earlier run of this test to compare with yet' };
+          }
           // kept in the workspace's load history like the app's load tests (load_history reads it)
           if (s.requests) {
-            const targetText = c ? `collection ${c.name}${a.folder ? ` / ${String(a.folder)}` : ''}${flow ? ' (with scripts)' : ''}` : g ? `gRPC ${String(g.target)} ${String(g.method)}` : a.test_file ? `test file ${target.kind === 'flow' ? target.file : ''}` : `GET ${redactor.redactUrl(String(a.url))}`;
             recordLoadRun(
               store,
               loadRunRecord(s, { id: shortId('load-'), startedAt, name: targetText, target: targetText, environment, virtualUsers: cfg.virtualUsers, durationSec: cfg.durationSec, thresholds: checked?.map((t) => ({ expr: t.expr, passed: t.passed, actual: t.actual })) }),
             );
           }
-          return { ...prep, ...(feed ? { feed: feed.text } : {}), environment: environment ?? null, ...summary, ...(checked ? { thresholds: checked, passed: checked.every((t) => t.passed) } : {}) };
+          return { ...prep, ...(feed ? { feed: feed.text } : {}), environment: environment ?? null, ...summary, ...(checked ? { thresholds: checked, passed: checked.every((t) => t.passed) } : {}), ...(compared ? { baseline: compared } : {}) };
         });
       },
     },

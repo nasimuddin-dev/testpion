@@ -383,6 +383,11 @@ describe('example workspace (end-to-end)', () => {
       expect(load.requests).toBeGreaterThan(0);
       expect(load.perRequest.map((p: { name: string }) => p.name)).toContain('Patients / List patients');
       expect((await text('load_test', { url: 'https://example.com/', durationSec: 1 })).text).toMatch(/requires explicit opt-in/);
+      // beside the run before it: the same numbers with their change
+      const beside = JSON.parse((await text('load_test', { collection: 'Veterinary API', folder: 'Patients', environment: 'Development', virtualUsers: 2, durationSec: 1, warmUp: false, plan: { baseline: 'last', tolerance: 1000 } })).text);
+      expect(beside.baseline).toMatchObject({ tolerancePct: 1000, regressed: false });
+      expect(beside.baseline.rows.map((r: { metric: string }) => r.metric)).toContain('p95');
+      expect((await text('load_test', { url: 'http://127.0.0.1:9/', durationSec: 1, plan: { baseline: 'load-nosuchrun' } })).text).toMatch(/no run load-nosuchrun in the load history/);
       // the same from a load agent of the user's (here: on this machine); a code that is not one is refused before anything is sent
       const { startLoadAgent } = await import('../../packages/core/src/index.js');
       const loadAgent = await startLoadAgent({ port: 0, host: '127.0.0.1', maxVus: 10, maxDurationSec: 30 });

@@ -439,6 +439,18 @@ testpion load https://staging.example.com/api/pay -u 50 --duration 60 --sample-e
 - `--samples <file>` writes JSON Lines, or the columns of a JMeter results file when the name ends in `.jtl` or `.csv` (JMeter's listeners read it). The results' down arrow has both as **Samples**.
 - For a flow, a failed step is kept with its cause and time; to read its request, run the flow by itself.
 
+## Slower than the last build? (a baseline)
+
+A threshold is a fixed line. A baseline asks the other question: did this build get worse than the one before? Keep the results of a run, and give them to the next:
+
+```bash
+testpion load http://127.0.0.1:4010/health --vus 20 --duration 30 --json baseline.json
+# later, on the new build
+testpion load http://127.0.0.1:4010/health --vus 20 --duration 30 --baseline baseline.json --fail-on-regression
+```
+
+The run prints p50, p95, p99, throughput and the error rate beside the baseline's with their change, and `--fail-on-regression` ends with exit code 1 when one of them is worse than the tolerance allows. `--tolerance 10` is the default: latency may be 10% slower and throughput 10% lower, and the error rate may rise one point (a load test is never the same twice; a difference under a millisecond never counts). In a workspace, `--baseline last` takes the latest run of the same test from the load history, and a run id from `testpion load history` takes that one. In CI, keep `baseline.json` of the main branch as an artifact or in a cache and compare each pull request with it. A baseline that ran other users or another duration is said in a note. AI agents pass `plan: { baseline: "last" }` to `load_test`.
+
 ## Pass or fail (thresholds)
 
 

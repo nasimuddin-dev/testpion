@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Is this build slower than the last?** `testpion load … --baseline <results.json | last | run id>` shows p50, p95, p99, throughput and error rate beside an earlier run with their change, and `--fail-on-regression` fails the pipeline when one is worse than `--tolerance` (10%) allows. AI agents: `load_test` with `plan.baseline`.
 - **Shares of a suite for CI.** `testpion test --shard 2/4` runs the second of four shares of the test files; the shares of a matrix never overlap and leave nothing out.
 - **Only what a change touches.** `testpion test --changed [ref]` runs the test files that changed and the ones that name a changed collection, dataset or other file; a changed environment runs everything, and the output says why each file runs.
 - **CTRF report.** `-r ctrf` writes `ctrf-report.json` in the Common Test Report Format, for CI job summaries, pull request comments and chat messages.

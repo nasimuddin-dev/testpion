@@ -48,6 +48,13 @@ import {
   removeScratchDir,
   parseSourceAddresses,
   parseLoadAgents,
+  loadHistory,
+  baselineFromHistory,
+  compareLoadRuns,
+  loadNumbersOf,
+  parseTolerance,
+  type LoadComparison,
+  type LoadNumbers,
   startLoadAgent,
   newLoadAgentIdentity,
   LOAD_AGENT_PORT,
@@ -228,6 +235,9 @@ export function registerRunCommands(program: Command): void {
     .option('--from <results.json>', 'read the results a test wrote with --json instead of running one: prints them, checks --threshold rules again, writes --report')
     .option('--report <file.html>', 'write the report as one HTML page: the verdict, charts over time, the response time distribution, APDEX, a row per request, errors by cause (also with --jtl)')
     .option('--apdex <ms>', 'APDEX: the response time a user is satisfied with (default 500); four times it is tolerated')
+    .option('--baseline <file|last|runId>', 'compare with an earlier run: a results file written with --json, last (the latest run of the same test in the workspace\'s load history) or a run id of that history; prints each number with its change')
+    .option('--tolerance <percent>', 'with --baseline: a change within this much is not a regression (default 10; the error rate may rise one point for each 10)')
+    .option('--fail-on-regression', 'with --baseline: exit 1 when p50, p95 or p99 is slower, the throughput lower or the error rate higher than the tolerance allows')
     .option('-t, --threshold <rule...>', 'pass/fail rules for CI, e.g. "p95<500" "errors<1%" "rps>=50" "p99[Get pet]<800" "apdex>=0.85"; exit 1 when one fails')
     .option('--jtl <file>', 'read a JMeter results file (.jtl: CSV with a header line, or XML) instead of running a test: prints its numbers, checks --threshold rules, writes --json, and with -w keeps it in the load history')
     .option('--saved <name>', 'a load test saved in the app (Load ▸ Save): its target, users, duration, ramps, rate and pass/fail rules; options given here win')
@@ -242,6 +252,16 @@ export function registerRunCommands(program: Command): void {
       if (o.scenarioOrder && !['together', 'sequence'].includes(String(o.scenarioOrder))) throw new CliError('--scenario-order is together or sequence', EXIT.CONFIG_ERROR);
       if (scenarios.length) o.testFile = scenarios[0]!.file;
       if (!url && !o.collection && !o.testFile) throw new CliError('Give a URL, --collection, --test-file or --saved <name>', EXIT.CONFIG_ERROR);
+      // so is the baseline: a file that is not a load test's results, or a tolerance that is not a number, is said before anything is sent
+      let tolerance = 10;
+      let baseFromFile: LoadNumbers | undefined;
+      try {
+        if (o.tolerance !== undefined) tolerance = parseTolerance(o.tolerance);
+        if ((o.tolerance !== undefined || o.failOnRegression) && !o.baseline) throw new Error('--tolerance and --fail-on-regression compare with an earlier run: give it with --baseline <file|last|runId>');
+        if (typeof o.baseline === 'string' && existsSync(o.baseline)) baseFromFile = loadNumbersOf(JSON.parse(readFileSync(o.baseline, 'utf8')));
+      } catch (e) {
+        throw new CliError(e instanceof SyntaxError ? `--baseline ${String(o.baseline)} is not a JSON file: ${e.message}` : (e as Error).message, EXIT.CONFIG_ERROR);
+      }
       // thresholds are checked before the test runs, so a typo doesn't waste a run
       const rules = ((o.threshold as string[] | undefined) ?? []).map((r) => {
         try {
@@ -425,6 +445,23 @@ export function registerRunCommands(program: Command): void {
                       ? `${target.scenarios.length} scenarios${target.order === 'sequence' ? ' in sequence' : ''}: ${target.scenarios.map((x) => x.file).join(', ')}`
                       : `test file ${target.file}`
                   : 'load test';
+      // --baseline: the same numbers of an earlier run beside these
+      let comparison: LoadComparison | undefined;
+      if (o.baseline) {
+        let base = baseFromFile;
+        if (!base) {
+          const found = await withWorkspace(o.workspace, (store, ephemeral) => (ephemeral ? undefined : baselineFromHistory(loadHistory(store, { limit: 500 }), String(o.baseline), { savedId: o._savedId as string | undefined, name: (o._savedName as string | undefined) ?? targetText }))).catch(() => undefined);
+          if (found) base = loadNumbersOf(found);
+          else if (o.baseline !== 'last') throw new CliError(`--baseline ${String(o.baseline)}: no such file, and no run with this id in the workspace's load history (testpion load history lists them)`, EXIT.CONFIG_ERROR);
+          else console.log(dim('\nBaseline: no earlier run of this test to compare with yet (this run is the first)'));
+        }
+        if (base) {
+          comparison = compareLoadRuns(base, { ...loadNumbersOf(snap), virtualUsers: shape.virtualUsers, durationSec: shape.durationSec }, tolerance);
+          console.log(bold(`\nAgainst the baseline${comparison.baseline.startedAt ? ` of ${comparison.baseline.startedAt}` : ''} (tolerance ${tolerance}%)`));
+          for (const r of comparison.rows) console.log(`  ${r.regressed ? red('✗') : green('✓')} ${r.label.padEnd(20)} ${String(r.base).padStart(9)} → ${String(r.now).padStart(9)}  ${dim(`${r.change > 0 ? '+' : ''}${r.change}${r.unit === '%' ? '%' : ' points'}`)}`);
+          for (const n of comparison.notes) console.log(yellow(`  note: ${n}`));
+        }
+      }
       if (o.report)
         writeFileSync(
           String(o.report),
@@ -440,7 +477,7 @@ export function registerRunCommands(program: Command): void {
           }),
         );
       if (o.samples) writeFileSync(String(o.samples), /\.(jtl|csv)$/i.test(String(o.samples)) ? samplesJtl(snap.samples ?? [], startedAt) : samplesJsonl(snap.samples ?? []));
-      if (o.json) writeFileSync(o.json, JSON.stringify({ environment: o.environment ?? null, startedAt, source: targetText, ...snap, ...(checked ? { thresholds: checked } : {}) }, null, 2));
+      if (o.json) writeFileSync(o.json, JSON.stringify({ environment: o.environment ?? null, startedAt, source: targetText, ...snap, virtualUsers: shape.virtualUsers, durationSec: shape.durationSec, ...(checked ? { thresholds: checked } : {}), ...(comparison ? { baseline: comparison } : {}) }, null, 2));
       // in a workspace, the run joins its load test history (the app's Load view and the load_history MCP tool)
       if ((o.workspace || o.saved || o.collection || o.testFile) && snap.requests) {
         try {
@@ -466,7 +503,7 @@ export function registerRunCommands(program: Command): void {
         }
       }
       // with thresholds, they decide; without, more than 5% errors fails
-      process.exitCode = (checked ? checked.some((t) => !t.passed) : snap.errorRate > 0.05) ? EXIT.TEST_FAILURE : EXIT.SUCCESS;
+      process.exitCode = (checked ? checked.some((t) => !t.passed) : snap.errorRate > 0.05) || (o.failOnRegression && comparison?.regressed) ? EXIT.TEST_FAILURE : EXIT.SUCCESS;
       } finally {
         if (!tornDown) await tearDown();
       }
