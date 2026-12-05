@@ -81,6 +81,31 @@ A failing test fails the build. The file never contains secret values. Instead, 
 
 A pipeline that runs against an environment marked as [production](/api-testing/environments#production) runs its reads (GET, HEAD, OPTIONS, GraphQL queries, gRPC reads), but every data-changing step fails with *"… is a production environment: POST … needs confirmation"* unless the run line has `--allow-production` (`testpion test`, `run`, `run-collection`, `send`, `load`, `eval run`, `serve flows`, `monitor add / run / start` and `ai attempt-fix` take it). So a smoke run against production needs nothing. For a pipeline that has to write, tick **Allow data-changing requests to the production environment** in the CI dialog (it shows, for any suite, collection or test files, when the environment is marked production), run `testpion ci … --allow-production`, or pass `allowProduction: true` to `ci_config`; the GitHub Action takes `allow-production: true`.
 
+## Big suites: shares and changed-only runs
+
+Two options keep a pipeline short as the tests grow. Both choose whole test files, so the steps of a flow stay together.
+
+**A share for each runner.** `--shard 2/4` runs the second of four shares. Every machine puts the files in the same order and deals them out in turn, so a matrix of four jobs runs every file exactly once:
+
+```yaml
+strategy:
+  matrix:
+    shard: [1, 2, 3, 4]
+steps:
+  - run: testpion test --shard ${{ matrix.shard }}/4 -r junit ctrf
+```
+
+**Only what a change touches.** `--changed` runs the test files that changed and the ones that name a changed collection, dataset or other file of the workspace. A changed environment runs everything. In a pull request the base branch is found by itself; anywhere else it is `origin`'s main branch, or the branch, tag or commit you name:
+
+```sh
+testpion test --changed            # the pull request's base, or origin/main
+testpion test --changed release/2.4
+```
+
+The output lists each file with its reason (`it changed`, `it names datasets/users.csv, which changed`). When nothing is touched the command says so and ends with exit code 0. A shallow clone has no base to compare with: fetch it first (`fetch-depth: 0`, or `git fetch origin main`). Keep a full run on the main branch: changed-only finds what a change names, not what it affects through the server.
+
+**CTRF.** `-r ctrf` writes `ctrf-report.json` in the [Common Test Report Format](https://ctrf.io), which the CTRF tools turn into a job summary, a pull request comment or a chat message. The shares of a matrix each write their own; those tools merge them.
+
 ## Integration tests: start the system first
 
 `--start "<command>"` and `--wait-for <health URL>` make the pipeline start the system under test in the background and wait until it answers before the tests run; `testpion wait-for <url>` does the waiting in any pipeline. See [Integration testing](/test-runner/integration-testing) for the flow pattern, the suite and the reusable GitHub Action.

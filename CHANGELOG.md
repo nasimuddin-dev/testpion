@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Shares of a suite for CI.** `testpion test --shard 2/4` runs the second of four shares of the test files; the shares of a matrix never overlap and leave nothing out.
+- **Only what a change touches.** `testpion test --changed [ref]` runs the test files that changed and the ones that name a changed collection, dataset or other file; a changed environment runs everything, and the output says why each file runs.
+- **CTRF report.** `-r ctrf` writes `ctrf-report.json` in the Common Test Report Format, for CI job summaries, pull request comments and chat messages.
 - **A command step can be allowed from the app.** A run that meets a program not yet allowed says so with *Allow…*; the question shows the program, its arguments, folder and environment variables, and the same run passes afterwards. Until now only `testpion trust command` could allow one.
 - **Load agents in the app and for AI agents.** A load test has a *Load agents* field (`host:port=code`, the code best kept in a secret variable), and the `load_test` MCP tool takes `plan.agents`. Until now agents were for the command line only.
 - **Dependencies:** `ws` 8.23.1 and `cross-spawn` 7.1.2, which close a high and a critical advisory (a server that floods pings could use up memory; arguments of a program started on Windows).

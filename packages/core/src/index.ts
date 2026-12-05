@@ -191,6 +191,7 @@ export * from './scripts/aliases.js';
 export * from './runner/execute.js';
 export * from './runner/runner.js';
 export * from './runner/loader.js';
+export * from './runner/test-select.js';
 export * from './runner/exposed-flows.js';
 export * from './runner/test-schema.js';
 export * from './debugger/proxy.js';

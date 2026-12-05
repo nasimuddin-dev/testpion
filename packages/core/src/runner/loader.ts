@@ -388,7 +388,7 @@ async function* walk(dir: string): AsyncGenerator<string> {
 }
 
 /** Resolve a path/glob into test files (lazily). */
-async function* discoverFiles(pattern: string, cwd = process.cwd()): AsyncGenerator<string> {
+export async function* discoverFiles(pattern: string, cwd = process.cwd()): AsyncGenerator<string> {
   const abs = isAbsolute(pattern) ? pattern : resolve(cwd, pattern);
   if (!/[*?]/.test(pattern)) {
     const st = await stat(abs).catch(() => undefined);

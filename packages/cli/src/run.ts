@@ -31,6 +31,10 @@ import {
   streamTests,
   recordRun,
   loadTestsFromFile,
+  listTestFiles,
+  shardFiles,
+  parseShard,
+  changedTestFiles,
   isSuiteFile,
   DEFAULT_THRESHOLDS,
   type ReportFormat,
@@ -106,6 +110,10 @@ export interface RunCliOptions {
   otlp?: string;
   otlpHeader?: string[];
   rerunFailed?: string | boolean;
+  /** `2/4`: the second of four shares of the test files. */
+  shard?: string;
+  /** Only the test files a change touches (compared with this ref, or the pull request's base). */
+  changed?: string | boolean;
   /** Run a flow file from this step on (the steps before it seeded from --seed-run, or the file's latest run). */
   from?: string;
   /** Run a flow file's step with only the steps it waits for. */
@@ -179,6 +187,38 @@ export async function executeRun(paths: string[], o: RunCliOptions, label?: stri
     plan = await flowRunPlan(store, testFileRef(store, paths[0]!), { from: o.from, to: o.to, seedRunId: o.seedRun });
     if (!o.quiet) console.log(dim(plan.note));
   }
+  // --changed / --shard: whole test files, the ones a change touches and this runner's share of them
+  let chosen: string[] | undefined;
+  if (o.shard || (o.changed !== undefined && o.changed !== false)) {
+    if (plan) throw new CliError('--shard and --changed choose among test files: they do not go with --from, --to or --seed-run', EXIT.CONFIG_ERROR);
+    const shard = o.shard ? parseShard(o.shard) : undefined;
+    let files = await listTestFiles(patterns, cwd);
+    const all = files.length;
+    if (o.changed !== undefined && o.changed !== false) {
+      const sel = await changedTestFiles(ephemeral ? process.cwd() : store.root, files, typeof o.changed === 'string' ? o.changed : undefined);
+      files = sel.files.map((f) => f.file);
+      if (!o.quiet) {
+        if (sel.all) console.log(dim(`--changed: every test file runs: ${sel.all}`));
+        else {
+          console.log(dim(`--changed: ${files.length} of ${all} test file${all === 1 ? '' : 's'} (${sel.changed.length} changed file${sel.changed.length === 1 ? '' : 's'} since ${sel.ref})`));
+          for (const f of sel.files.slice(0, 50)) console.log(dim(`  ${relative(process.cwd(), f.file) || f.file}: ${f.why}`));
+        }
+      }
+    }
+    if (shard) {
+      const before = files.length;
+      files = shardFiles(files, shard);
+      if (!o.quiet) console.log(dim(`--shard ${shard.index}/${shard.count}: ${files.length} of ${before} test file${before === 1 ? '' : 's'}`));
+    }
+    if (!files.length) {
+      console.log(green(shard && all ? 'No test file in this share: nothing to run.' : 'No test file is touched by the change: nothing to run.'));
+      await ctx.dispose();
+      store.close();
+      if (ephemeral) removeScratchDir(ephemeral);
+      return EXIT.SUCCESS;
+    }
+    chosen = files;
+  }
   const concurrency = Number(o.concurrency ?? suite?.concurrency ?? 4);
   const ctrl = new AbortController();
   let interrupted = 0;
@@ -198,7 +238,7 @@ export async function executeRun(paths: string[], o: RunCliOptions, label?: stri
     summary = await runTests({
       name,
       runId,
-      tests: streamTests(patterns, cwd, { tags: o.tags?.split(',').map((t) => t.trim()).filter(Boolean), grep: o.grep, ...(rerun ? { ids: rerun.ids } : {}) }),
+      tests: streamTests(chosen ?? patterns, cwd, { tags: o.tags?.split(',').map((t) => t.trim()).filter(Boolean), grep: o.grep, ...(rerun ? { ids: rerun.ids } : {}) }),
       setup: await loadList(suite?.setup),
       teardown: await loadList(suite?.teardown),
       concurrency,
@@ -730,7 +770,7 @@ export function runOptions(cmd: Command): Command {
     .option('-c, --concurrency <n>', 'parallel workers')
     .option('--retries <n>', 'retries per failing test')
     .option('--timeout <ms>', 'per-test timeout in ms')
-    .addOption(new Option('-r, --reporter <formats...>', 'reporters: console, junit, json, html, markdown, and sarif (report.sarif for code scanning: every failed check, safety checks with their OWASP LLM Top 10 category; not written unless named)').default(['console', 'junit', 'json', 'html', 'markdown']))
+    .addOption(new Option('-r, --reporter <formats...>', 'reporters: console, junit, json, html, markdown, ctrf (ctrf-report.json, the Common Test Report Format that CI summaries and chat messages are made from) and sarif (report.sarif for code scanning: every failed check, safety checks with their OWASP LLM Top 10 category; not written unless named)').default(['console', 'junit', 'json', 'html', 'markdown']))
     .option('-o, --out <dir>', 'output directory for results and reports')
     .option('-t, --tags <tags>', 'only run tests with these tags (comma separated)')
     .option('-g, --grep <pattern>', 'only run tests whose name/id matches')
@@ -746,6 +786,8 @@ export function runOptions(cmd: Command): Command {
     .option('--log-level <level>', 'ERROR | WARN | INFO | DEBUG | TRACE (secrets are always redacted)')
     .option('--watch', 'run again whenever a test, collection, environment or data file changes (until Ctrl+C)')
     .option('--rerun-failed [runId]', 'only the tests that failed or errored in a run (default: the last one)')
+    .option('--shard <index/count>', "this runner's share of the test files, e.g. 2/4: the same files on every machine, so the shares of a CI matrix never overlap")
+    .option('--changed [ref]', "only the test files a change touches: the ones that changed and the ones that name a changed collection, dataset or other file; a changed environment runs everything. Compared with this branch, tag or commit (default: the pull request's base in CI, else origin's main branch)")
     .option('--triage', 'after a failed run: group the failures by likely cause and, with an AI model set up, explain them with verified fixes (triage.md, a "Triage (AI)" report section); never changes the exit code')
     .option('--from <step>', 'one flow file: run this step (id or name) and the steps after it, the steps before it taken from --seed-run (default: the latest run of the file)')
     .option('--to <step>', 'one flow file: run this step with only the steps it waits for')

@@ -4,10 +4,11 @@ import { dirname, join } from 'node:path';
 import { formatUsd } from '@testpion/shared';
 import type { RunSummary, TestResult } from '../model/types.js';
 import { formatDuration } from '../util/stats.js';
+import { ENGINE_VERSION } from '../version.js';
 import { endAndClose } from '../storage/fsutil.js';
 import { runBreakdown, type RunBreakdown } from '../runner/breakdown.js';
 
-export type ReportFormat = 'json' | 'junit' | 'html' | 'markdown' | 'sarif';
+export type ReportFormat = 'json' | 'junit' | 'html' | 'markdown' | 'sarif' | 'ctrf';
 
 const MAX_DETAILED = 5000;
 
@@ -294,6 +295,38 @@ ${breakdownHtml(breakdown.result())}
   });
 }
 
+/**
+ * The run as a CTRF report (Common Test Report Format, ctrf.io): one JSON file that the CTRF tools read (GitHub job summaries,
+ * pull request comments, Slack and Teams messages, test dashboards), whatever tool made it. A test that could not run counts as
+ * failed, with its error as the message.
+ */
+export async function writeCtrfReport(path: string, summary: RunSummary, results: AsyncIterable<TestResult>): Promise<void> {
+  await writeAll(path, async (w) => {
+    const s = { tests: summary.total, passed: summary.passed, failed: summary.failed + summary.errors, pending: 0, skipped: summary.skipped, other: 0, start: Date.parse(summary.startedAt) || 0, stop: Date.parse(summary.finishedAt) || 0 };
+    const environment = { reportName: summary.name, ...(summary.environment ? { testEnvironment: summary.environment } : {}), extra: { runId: summary.runId, ...(summary.cancelled ? { cancelled: true } : {}) } };
+    await w(`{"reportFormat":"CTRF","specVersion":"0.0.0","results":{"tool":{"name":"testpion","version":${JSON.stringify(ENGINE_VERSION)}},"summary":${JSON.stringify(s)},"environment":${JSON.stringify(environment)},"tests":[`);
+    let first = true;
+    for await (const r of results) {
+      const failed = r.status === 'failed' || r.status === 'error';
+      const message = r.status === 'error' ? `${r.error?.kind ?? 'Error'}: ${r.error?.message ?? 'error'}` : r.checks.filter((c) => !c.passed).map((c) => c.message).join('; ');
+      const t = {
+        name: r.name,
+        status: failed ? 'failed' : r.status === 'skipped' ? 'skipped' : r.status === 'passed' ? 'passed' : 'other',
+        duration: Math.round(r.durationMs),
+        ...(failed && message ? { message: message.slice(0, 2000), trace: failureText(r).slice(0, 8000) } : {}),
+        ...(r.status === 'error' ? { rawStatus: 'error' } : {}),
+        ...(r.file ? { suite: r.file, filePath: r.file } : {}),
+        type: r.type,
+        ...(r.tags?.length ? { tags: r.tags } : {}),
+        ...(r.attempts > 1 ? { retries: r.attempts - 1, flaky: r.status === 'passed' } : {}),
+      };
+      await w((first ? '\n' : ',\n') + JSON.stringify(t));
+      first = false;
+    }
+    await w('\n]}}\n');
+  });
+}
+
 /** Write the requested report formats by streaming the JSONL results file once per format. */
 export async function writeReports(
   dir: string,
@@ -303,12 +336,13 @@ export async function writeReports(
 ): Promise<Record<ReportFormat, string>> {
   const paths = {} as Record<ReportFormat, string>;
   for (const f of formats) {
-    const p = join(dir, { json: 'report.json', junit: 'junit.xml', html: 'report.html', markdown: 'report.md', sarif: 'report.sarif' }[f]);
+    const p = join(dir, { json: 'report.json', junit: 'junit.xml', html: 'report.html', markdown: 'report.md', sarif: 'report.sarif', ctrf: 'ctrf-report.json' }[f]);
     if (f === 'json') await writeJsonReport(p, summary, results());
     if (f === 'junit') await writeJUnitReport(p, summary, results());
     if (f === 'html') await writeHtmlReport(p, summary, results());
     if (f === 'markdown') await writeMarkdownReport(p, summary, results());
     if (f === 'sarif') await writeSarifReport(p, summary, results());
+    if (f === 'ctrf') await writeCtrfReport(p, summary, results());
     paths[f] = p;
   }
   return paths;
