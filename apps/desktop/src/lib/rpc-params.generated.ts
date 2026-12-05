@@ -259,7 +259,7 @@ export interface RpcParamTypes {
   'lib.save': RpcCommonParams & { kind: string; library: Record<string, unknown> };
   'load.importJtl': RpcCommonParams & { path?: string };
   'load.plan': RpcCommonParams & { plan: Record<string, unknown>; users?: number; durationSec?: number; rampUpSec?: number; rampDownSec?: number };
-  'load.start': RpcCommonParams & { config: Record<string, unknown>; collection?: Record<string, unknown>; plan?: Record<string, unknown>; feed?: Record<string, unknown>; setup?: string; teardown?: string; observe?: Record<string, unknown> };
+  'load.start': RpcCommonParams & { config: Record<string, unknown>; collection?: Record<string, unknown>; plan?: Record<string, unknown>; feed?: Record<string, unknown>; setup?: string; teardown?: string; observe?: Record<string, unknown>; agents?: string; agentWaitSec?: number };
   'load.thresholds': RpcCommonParams & { rules: string[]; snapshot: Record<string, unknown> };
   'mcp.approve': RpcCommonParams & { serverId: string };
   'mcp.check': RpcCommonParams & { serverId: string };

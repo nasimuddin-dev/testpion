@@ -301,6 +301,8 @@ The controller checks the test once (safeguards, production question), asks each
 
 What can run on agents is a URL or a collection without its scripts, with data rows. A flow, scripts, gRPC and requests that send a file run on the machine that has the workspace. The server under test needs an address the agents can reach (`localhost` would be each agent's own machine, and is refused).
 
+In the app the same is the **Load agents** field of a load test: `host:port=code` for each agent, separated by spaces. Keep the code in a secret variable and write `10.0.0.21:7411={{AGENT_CODE}}`, so the code is not saved with the load test. AI agents pass `plan: { agents: ["10.0.0.21:7411={{AGENT_CODE}}"] }` to the `load_test` tool (agents on this computer or its network).
+
 ### What keeps an agent yours
 
 - **TLS, and a pairing code.** An agent answers only over TLS, with a certificate it makes itself. The pairing code is a token and the certificate's fingerprint: the controller checks the fingerprint before it sends anything, the agent checks the token before it does anything. Give the code to the controller in `--agent`, or in the environment variable `TESTPION_LOAD_AGENTS` (several separated by commas) so it is not in the command line.

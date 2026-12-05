@@ -1,9 +1,9 @@
 /** Starting a load test (startLoad): resolves the target, checks the safeguards and runs it in the background. The Backend method is a one-line delegate. */
-import { ApsError, reflectServer, parseGrpcTarget, normalizeError, runLoadObserved, checkLoadObserve, headerMap, type LoadObserve, buildUrl, evaluateThresholds, recordLoadRun, loadRunRecord, type LoadRunRecord, collectionLoadTarget, collectionScriptScenario, shortId, applyLoadPlan, workspaceLoadFeed, feedVariants, runLoadSetup, runLoadTeardown, type LoadHookResult, type WorkspaceFeedInput, type LoadPlanInput, type LoadTestConfig } from '@testpion/core';
+import { ApsError, resolveLoadAgents, type LoadAgentRef, reflectServer, parseGrpcTarget, normalizeError, runLoadObserved, checkLoadObserve, headerMap, type LoadObserve, buildUrl, evaluateThresholds, recordLoadRun, loadRunRecord, type LoadRunRecord, collectionLoadTarget, collectionScriptScenario, shortId, applyLoadPlan, workspaceLoadFeed, feedVariants, runLoadSetup, runLoadTeardown, type LoadHookResult, type WorkspaceFeedInput, type LoadPlanInput, type LoadTestConfig } from '@testpion/core';
 import type { Backend } from './backend.js';
 import { linkedController } from './request-context.js';
 
-export async function startLoad(be: Backend, p: { config: LoadTestConfig; environment?: string; collection?: { collectionId: string; selection?: string[]; warmUp?: boolean; scripts?: boolean }; name?: string; savedId?: string; startId?: string; thresholds?: string[]; plan?: LoadPlanInput; feed?: WorkspaceFeedInput; setup?: string; teardown?: string; observe?: { metricsOut?: string; metricsAuth?: string; serverMetrics?: string; serverMetricNames?: string[] } }) {
+export async function startLoad(be: Backend, p: { config: LoadTestConfig; environment?: string; collection?: { collectionId: string; selection?: string[]; warmUp?: boolean; scripts?: boolean }; name?: string; savedId?: string; startId?: string; thresholds?: string[]; plan?: LoadPlanInput; feed?: WorkspaceFeedInput; setup?: string; teardown?: string; observe?: { metricsOut?: string; metricsAuth?: string; serverMetrics?: string; serverMetricNames?: string[] }; agents?: string; agentWaitSec?: number }) {
   // the view may name the run before it starts, so that Stop works while the test is still being prepared (a set-up flow, a warm-up, a large data feed)
   const id = p.startId && /^load-[a-z0-9-]{6,40}$/.test(p.startId) && !be.controllers.has(p.startId) ? p.startId : shortId('load-');
   const ctrl = linkedController();
@@ -126,6 +126,7 @@ export async function startLoad(be: Backend, p: { config: LoadTestConfig; enviro
   const ws = be.ws;
   // where the live numbers go and where the server's are read: their addresses may hold {{variables}} (a token)
   let observe: LoadObserve | undefined;
+  let agents: LoadAgentRef[] = [];
   try {
     observe = p.observe && {
       metricsOut: p.observe.metricsOut && ctx.vars.resolve(p.observe.metricsOut),
@@ -135,12 +136,14 @@ export async function startLoad(be: Backend, p: { config: LoadTestConfig; enviro
       labels: { test: p.name || targetText, ...(p.environment ? { environment: p.environment } : {}) },
     };
     checkLoadObserve(observe);
+    // load agents on the user's other machines: each `host:port=code`, the code usually a {{secret variable}}
+    agents = resolveLoadAgents(p.agents, (t) => ctx.vars.resolve(t), ctx.redactor);
   } catch (e) {
     await abandon();
     throw e;
   }
   // several generator threads when the test is big enough to need them (HTTP and collection targets)
-  void runLoadObserved(cfg, { ...loadDeps, prepared, pricing: be.settings.pricing, redactor: ctx.redactor, signal: ctrl.signal, onSnapshot: (s) => be.host.emit('load.snapshot', { id, snapshot: s }) }, { workers: 'auto' }, observe)
+  void runLoadObserved(cfg, { ...loadDeps, prepared, pricing: be.settings.pricing, redactor: ctx.redactor, signal: ctrl.signal, onSnapshot: (s) => be.host.emit('load.snapshot', { id, snapshot: s }) }, { workers: 'auto', agents, agentWaitSec: Math.min(Math.max(Number(p.agentWaitSec) || 0, 0), 600) }, observe)
     .then((snap) => {
       // every finished load test is kept in the workspace history (runs/load/history.jsonl)
       if (!snap.requests) return;

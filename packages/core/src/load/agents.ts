@@ -711,6 +711,18 @@ export async function runLoadOnAgents(cfg: LoadTestConfig, deps: LoadTestDeps, a
   return runLoadOn(generators, cfg, deps, { agents: agents.length });
 }
 
+/**
+ * The agents of a run as the app and an AI agent give them: texts (`host:port=code`, several in one text too) whose code may be a
+ * `{{variable}}`, so the code stays in a secret variable and out of the saved load test. Every code is masked from then on.
+ */
+export function resolveLoadAgents(input: unknown, resolve: (text: string) => string, redactor?: { addSecret(value: string): void }): LoadAgentRef[] {
+  if (input === undefined || input === null || input === '') return [];
+  if (typeof input !== 'string' && !(Array.isArray(input) && input.every((x) => typeof x === 'string'))) throw new ApsError('ValidationError', 'agents: is a list of "host:port=code" texts (the code is what the agent printed when it started)');
+  const agents = parseLoadAgents((Array.isArray(input) ? (input as string[]) : [input as string]).map((t) => resolve(t)));
+  for (const a of agents) redactor?.addSecret(a.token);
+  return agents;
+}
+
 /** runLoad on this machine's threads, or on agents when some are given. */
 export function runLoadAnywhere(cfg: LoadTestConfig, deps: LoadTestDeps, opts: Parameters<typeof runLoad>[2] & { agents?: LoadAgentRef[]; agentWaitSec?: number } = {}): Promise<LoadSnapshot> {
   return opts.agents?.length ? runLoadOnAgents(cfg, deps, opts.agents, { waitSec: opts.agentWaitSec }) : runLoad(cfg, deps, opts);

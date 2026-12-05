@@ -133,6 +133,8 @@ const drafts = persisted('load', {
   freshUsers: false,
   /** Addresses of this computer the users send from, in turn (commas or spaces between them). */
   sourceAddresses: '',
+  /** Load agents on the user's other machines: `host:port=code` each (the code usually a {{secret variable}}). */
+  agents: '',
   grpcTarget: 'localhost:50051',
   grpcMethod: '',
   collectionId: '',
@@ -432,6 +434,7 @@ export function LoadView() {
         name: current?.name,
         thresholds: rules.length ? rules : undefined,
         observe: observeOf(d),
+        ...(d.agents?.trim() ? { agents: d.agents.trim() } : {}),
         collection: d.kind === 'collection' ? { collectionId, selection: d.folderId ? [d.folderId] : undefined, warmUp: d.warmUp && !d.scripts, scripts: !!d.scripts } : undefined,
         config: {
           target,
@@ -890,6 +893,12 @@ export function LoadView() {
         </Field>
         <Field label="Send from" hint="Addresses of this computer the users send from, in turn: user 1 from the first, user 2 from the second, and round again, so the server, a load balancer or a rate limit sees several clients. They must be addresses this computer has (IP aliases on a network card, or several cards). HTTP requests and TCP steps. Empty: the usual address.">
           <Input className="mono" data-testid="load-source-addresses" value={d.sourceAddresses ?? ''} placeholder="the usual address" onChange={(e) => set({ sourceAddresses: e.target.value })} />
+        </Field>
+        <Field
+          label="Load agents"
+          hint="Send the load from your other machines instead of this one. Start an agent on each with: testpion load agent. It prints a pairing code; write host:port=code here, several separated by spaces. Keep the code in a secret variable (host:7411={{AGENT_CODE}}) so it is not saved with the load test. Agents send HTTP requests only: a URL, or a collection without its scripts. Empty: this computer."
+        >
+          <Input className="mono" data-testid="load-agents" value={d.agents ?? ''} placeholder="this computer" onChange={(e) => set({ agents: e.target.value })} />
         </Field>
         <LoadObserveFields value={d} onChange={set} />
         {rules.length > 0 && <Toggle checked={!!d.abortOnFail} onChange={(abortOnFail) => set({ abortOnFail })} label="Stop the test as soon as a rule is lost" />}

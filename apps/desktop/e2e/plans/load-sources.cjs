@@ -46,6 +46,17 @@ const steps = [
      type(from, ''); await __t.sleep(200);
      return said ? 'refused: ' + /203\\.0\\.113\\.77 is not an address of this computer/.test(said) : 'NOT REFUSED: ' + (vis('main [data-output="load.results"]')[0]?.innerText.slice(0, 120) ?? '');`,
   ),
+  // Load agents (the user's other machines): the field is there, and what is not a pairing code is refused before anything is sent
+  step(
+    'load-agents-take-a-pairing-code',
+    `const agents = vis('main [data-testid=load-agents]')[0];
+     if (!agents) return 'NO LOAD AGENTS FIELD';
+     type(agents, 'build-box:7411=not-a-code'); await __t.sleep(300);
+     if (!(await start())) return 'NO START';
+     const said = await __t.waitFor(() => vis('main [role=alert], [role=alert]').map((x) => x.innerText).find((t) => /host:port=code/.test(t)), 8000);
+     type(agents, ''); await __t.sleep(200);
+     return said ? 'refused: ' + !/not-a-code/.test(said) : 'NOT REFUSED: ' + (vis('main [data-output="load.results"]')[0]?.innerText.slice(0, 120) ?? '');`,
+  ),
   step(
     'clean-up',
     `await window.aps.invoke('mock.stop', { collectionId: 'e2e-loadsources' }).catch(() => undefined);
@@ -57,5 +68,6 @@ const steps = [
 module.exports = withExpect(steps, {
   'the-users-send-from-two-addresses-of-this-computer': /^Requests 6 \| Error rate 0\.00%/,
   'an-address-that-is-not-this-computers-is-refused-in-place': /^refused: true$/,
+  'load-agents-take-a-pairing-code': /^refused: true$/,
   'clean-up': /^done$/,
 });

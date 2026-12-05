@@ -383,6 +383,19 @@ describe('example workspace (end-to-end)', () => {
       expect(load.requests).toBeGreaterThan(0);
       expect(load.perRequest.map((p: { name: string }) => p.name)).toContain('Patients / List patients');
       expect((await text('load_test', { url: 'https://example.com/', durationSec: 1 })).text).toMatch(/requires explicit opt-in/);
+      // the same from a load agent of the user's (here: on this machine); a code that is not one is refused before anything is sent
+      const { startLoadAgent } = await import('../../packages/core/src/index.js');
+      const loadAgent = await startLoadAgent({ port: 0, host: '127.0.0.1', maxVus: 10, maxDurationSec: 30 });
+      try {
+        const viaAgent = JSON.parse((await text('load_test', { collection: 'Veterinary API', folder: 'Patients', environment: 'Development', virtualUsers: 2, durationSec: 1, warmUp: false, plan: { agents: [`127.0.0.1:${loadAgent.port}=${loadAgent.code}`] } })).text);
+        expect(viaAgent.requests).toBeGreaterThan(0);
+        expect(viaAgent.agents).toBe(1);
+        expect(JSON.stringify(viaAgent)).not.toContain(loadAgent.code.split('.')[0]);
+      } finally {
+        await loadAgent.close();
+      }
+      expect((await text('load_test', { url: 'http://127.0.0.1:9/', durationSec: 1, plan: { agents: ['somewhere=nothing'] } })).text).toMatch(/An agent is given as host:port=code/);
+      expect((await text('load_test', { url: 'http://127.0.0.1:9/', durationSec: 1, plan: { agents: [`agent.example.com=${'a'.repeat(20)}.${'0'.repeat(64)}`] } })).text).toMatch(/load agents are on this computer or its network only/);
       // environment order
       expect(JSON.parse((await text('reorder_environments', { order: ['Production', 'Development'] })).text).slice(0, 2)).toEqual(['Production', 'Development']);
       expect((await text('reorder_environments', { order: ['Nope'] })).isError).toBe(true);

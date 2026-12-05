@@ -67,6 +67,19 @@ describe('load agents', () => {
     }
   });
 
+  it('the app and an AI agent give agents as texts whose code may be a variable; the code is masked from then on', async () => {
+    const { resolveLoadAgents } = await import('../../packages/core/src/index.js');
+    const code = `${'t'.repeat(24)}.${'ab'.repeat(32)}`;
+    const masked: string[] = [];
+    const got = resolveLoadAgents('10.0.0.5={{CODE}} 10.0.0.6:7500={{CODE}}', (t) => t.replaceAll('{{CODE}}', code), { addSecret: (v) => void masked.push(v) });
+    expect(got.map((a) => `${a.host}:${a.port}`)).toEqual(['10.0.0.5:7411', '10.0.0.6:7500']);
+    expect(masked).toEqual(['t'.repeat(24), 't'.repeat(24)]);
+    expect(resolveLoadAgents(undefined, (t) => t)).toEqual([]);
+    expect(resolveLoadAgents('  ', (t) => t)).toEqual([]);
+    expect(() => resolveLoadAgents([1], (t) => t)).toThrow(/agents: is a list/);
+    expect(() => resolveLoadAgents('10.0.0.5={{CODE}}', (t) => t)).toThrow(/host:port=code/);
+  });
+
   it('an agent says what it has, to whoever has its code only', async () => {
     const a = agents[0]!;
     const info = await loadAgentInfo(ref(a));
