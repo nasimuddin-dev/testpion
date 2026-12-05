@@ -53,7 +53,24 @@ export function watchSecretRefs(): () => void {
 }
 
 /** A script of the workspace was refused something it needs (a host to send to, a secret to read): say so, with a way to allow it. */
-async function allowScript(b: { kind: 'host'; host: string } | { kind: 'secrets'; keys: string[] }): Promise<void> {
+type RefusedThing = { kind: 'host'; host: string } | { kind: 'secrets'; keys: string[] } | { kind: 'command'; command: string; args: string[]; cwd?: string; env?: Record<string, string> };
+/** A command step's program as one line a person can judge. */
+const programLine = (b: { command: string; args: string[] }) => [b.command, ...b.args].map((a) => (/[\s"']/.test(a) ? JSON.stringify(a) : a)).join(' ');
+
+async function allowScript(b: RefusedThing): Promise<void> {
+  if (b.kind === 'command') {
+    const env = Object.entries(b.env ?? {});
+    const ok = await confirmAction({
+      title: 'Let this workspace run a program?',
+      message: `A command step wants to run on this computer:\n\n${programLine(b)}${b.cwd ? `\n\nin the folder ${b.cwd}` : ''}${env.length ? `\n\nwith ${env.map(([k, v]) => `${k}=${v}`).join(', ')}` : ''}\n\nA program can do anything you can do on this computer. Allow it only if you know where this workspace comes from. Exactly this program, with these arguments${b.cwd || env.length ? ', folder and variables' : ''}, is allowed.`,
+      confirmLabel: LABEL.allowHere,
+    });
+    if (!ok) return;
+    return void (await attempt(async () => {
+      await call('scripts.allow', { command: { command: b.command, args: b.args, ...(b.cwd ? { cwd: b.cwd } : {}), ...(b.env ? { env: b.env } : {}) } });
+      useApp.getState().toast('Allowed: run again', 'success');
+    }));
+  }
   const ok =
     b.kind === 'host'
       ? await confirmAction({
@@ -74,8 +91,8 @@ async function allowScript(b: { kind: 'host'; host: string } | { kind: 'secrets'
 }
 
 function watchScriptBlocks(): () => void {
-  return on<{ kind: 'host'; host: string } | { kind: 'secrets'; keys: string[] }>('scripts.blocked', (b) => {
-    useApp.getState().toast(b.kind === 'host' ? `A script tried to send a request to ${b.host}, not yet allowed in this workspace` : 'A script read secret variables, not yet allowed in this workspace', 'warning', {
+  return on<RefusedThing>('scripts.blocked', (b) => {
+    useApp.getState().toast(b.kind === 'command' ? `A command step wants to run ${programLine(b).slice(0, 80)}, not yet allowed in this workspace` : b.kind === 'host' ? `A script tried to send a request to ${b.host}, not yet allowed in this workspace` : 'A script read secret variables, not yet allowed in this workspace', 'warning', {
       label: 'Allow…',
       onClick: () => void allowScript(b),
     });

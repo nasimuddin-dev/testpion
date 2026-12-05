@@ -595,8 +595,8 @@ export class Backend {
 
   /** What scripts were refused in this session (one message each: the window offers to allow it, it does not ask on every send). */
   private scriptTold = new Set<string>();
-  private scriptBlocked(b: { kind: 'host'; host: string } | { kind: 'secrets'; keys: string[] }): void {
-    const key = b.kind === 'host' ? `host:${b.host}` : 'secrets';
+  private scriptBlocked(b: { kind: 'host'; host: string } | { kind: 'secrets'; keys: string[] } | { kind: 'command'; command: string; args: string[]; cwd?: string; env?: Record<string, string> }): void {
+    const key = b.kind === 'host' ? `host:${b.host}` : b.kind === 'command' ? `command:${JSON.stringify(b)}` : 'secrets';
     if (this.scriptTold.has(key)) return;
     this.scriptTold.add(key);
     this.host.emit('scripts.blocked', b);
@@ -620,6 +620,7 @@ export class Backend {
       net: this.net,
       scriptRunner: this.scripts,
       scriptTrust: scriptTrustFor(this.ws, { onBlocked: (b) => this.scriptBlocked(b) }),
+      onCommandBlocked: (command, args, setting) => this.scriptBlocked({ kind: 'command', command, args, ...setting }),
     });
     // Postman-style current values: set by scripts, kept on this machine, override stored values
     const cv = this.currentValues;

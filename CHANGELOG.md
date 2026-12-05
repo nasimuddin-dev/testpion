@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A command step can be allowed from the app.** A run that meets a program not yet allowed says so with *Allow…*; the question shows the program, its arguments, folder and environment variables, and the same run passes afterwards. Until now only `testpion trust command` could allow one.
 - **Load agents in the app and for AI agents.** A load test has a *Load agents* field (`host:port=code`, the code best kept in a secret variable), and the `load_test` MCP tool takes `plan.agents`. Until now agents were for the command line only.
 - **Dependencies:** `ws` 8.23.1 and `cross-spawn` 7.1.2, which close a high and a critical advisory (a server that floods pings could use up memory; arguments of a program started on Windows).
 - Load: a pacing or think time cut short by the end of the test could let one more request start; it is the user's last pause now.

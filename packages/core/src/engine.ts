@@ -68,6 +68,8 @@ export interface ContextOptions {
   aiEnv?: Record<string, string | undefined>;
   /** What the workspace's scripts may do (hosts, secrets). Unset: the workspace's trust list on this computer (scripts/script-trust.ts). */
   scriptTrust?: ScriptTrust;
+  /** A command step was refused (its program is not allowed yet): the app offers to allow it. */
+  onCommandBlocked?: (command: string, args: string[], setting?: { cwd?: string; env?: Record<string, string> }) => void;
   /** The session's network configuration (proxy, trusted certificates): the steps and sends of this context use it. */
   net?: NetConfig;
   /** Where the scripts of this context run (scripts/script-runner.ts). */
@@ -166,7 +168,7 @@ export function createEngineContext(opts: ContextOptions): EngineContext {
     sqlPools,
     // a command step: this exact program and arguments were allowed for the workspace on this computer (or the run's own switch)
     commandAllowed: (command, args, setting) => process.env[TRUST_COMMANDS_ENV] === '1' || isCommandTrusted(store, command, args, setting),
-    onCommandBlocked: (command) => logger.warn(`A command step tried to run "${command}", which is not allowed for this workspace on this computer (testpion trust command, or ${TRUST_COMMANDS_ENV}=1)`),
+    onCommandBlocked: (command, args, setting) => (opts.onCommandBlocked?.(command, args, setting), logger.warn(`A command step tried to run "${command}", which is not allowed for this workspace on this computer (testpion trust command, or ${TRUST_COMMANDS_ENV}=1)`)),
     providers,
     mcp,
     mcpServers,

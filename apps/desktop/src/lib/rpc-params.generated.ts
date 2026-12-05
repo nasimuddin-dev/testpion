@@ -373,7 +373,7 @@ export interface RpcParamTypes {
   'runs.scoreTrend': RpcCommonParams & { runIds?: string[]; name?: string; limit?: number };
   'runs.setBreakpoints': RpcCommonParams & { runId: string; ids: string[] };
   'schema.validate': RpcCommonParams & { schema: Record<string, unknown> | boolean; data?: unknown };
-  'scripts.allow': RpcCommonParams & { host?: string; secrets?: boolean };
+  'scripts.allow': RpcCommonParams & { host?: string; secrets?: boolean; command?: Record<string, unknown> };
   'scripts.forget': RpcCommonParams & { host?: string; secrets?: boolean; all?: boolean };
   'scripts.trust': RpcCommonParams;
   'search.ask': RpcCommonParams & { question: string; scope?: string[]; noAi?: boolean; privacy?: string; dryRun?: boolean };

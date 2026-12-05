@@ -68,7 +68,14 @@ export function externalSecretsHandlers(be: Backend): Handlers {
     /** What this workspace's scripts were allowed on this computer: the hosts `tp.sendRequest` may reach, and reading secrets. */
     'scripts.trust': () => trustSummary(be.ws),
     /** The person's answer to "a script was refused": allow a host (`*` = any host) or reading secrets for this workspace. */
-    'scripts.allow': ({ host, secrets }: { host?: string; secrets?: boolean }) => {
+    'scripts.allow': ({ host, secrets, command }: { host?: string; secrets?: boolean; command?: { command: string; args?: string[]; cwd?: string; env?: Record<string, string> } }) => {
+      // a command step's program, with its arguments, folder and environment variables: exactly what `testpion trust command` allows
+      if (command !== undefined) {
+        const texts = (o: unknown) => !!o && typeof o === 'object' && !Array.isArray(o) && Object.values(o).every((v) => typeof v === 'string');
+        if (!command || typeof command.command !== 'string' || !command.command.trim() || (command.args !== undefined && !(Array.isArray(command.args) && command.args.every((a) => typeof a === 'string'))) || (command.cwd !== undefined && typeof command.cwd !== 'string') || (command.env !== undefined && !texts(command.env)))
+          throw new ApsError('ValidationError', 'Name the program to allow: { command, args, cwd, env }');
+        trustCommand(be.ws, command.command, command.args ?? [], { ...(command.cwd ? { cwd: command.cwd } : {}), ...(command.env && Object.keys(command.env).length ? { env: command.env } : {}) });
+      }
       if (host !== undefined) {
         if (typeof host !== 'string' || !host.trim() || host.length > 253) throw new ApsError('ValidationError', 'Name the host to allow, for example api.example.com');
         trustHost(be.ws, host);

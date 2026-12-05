@@ -380,7 +380,7 @@ export const RPC_PARAMS: Record<string, ParamSpec> = {
   'runs.scoreTrend': { runIds: 'sa?', name: 's?', limit: 'n?' },
   'runs.setBreakpoints': { runId: 's', ids: 'sa' },
   'schema.validate': { schema: 'o|b', data: 'x?' },
-  'scripts.allow': { host: 's?', secrets: 'b?' },
+  'scripts.allow': { host: 's?', secrets: 'b?', command: 'o?' },
   'scripts.forget': { host: 's?', secrets: 'b?', all: 'b?' },
   'scripts.trust': {},
   'secrets.allow': { environment: 's', refs: 'sa?' },
