@@ -6,6 +6,7 @@ import { ApsError } from '../../errors.js';
 import type { Redactor } from '../../util/redact.js';
 import { BoundedMap } from '../../util/collections.js';
 import { netFetch } from '../../net/proxy.js';
+import { clearDiscoveryCache, clientAssertionFields, DEVICE_GRANT, discoverEndpoints, pause, requestDeviceCode, type DeviceCodeNotice } from './oauth-more.js';
 
 export interface AuthContext {
   redactor?: Redactor;
@@ -13,6 +14,8 @@ export interface AuthContext {
   /** Opens a URL in the user's browser (desktop only) — required for authorization_code flows. */
   openExternal?: (url: string) => Promise<void> | void;
   fetchImpl?: typeof fetch;
+  /** Shows the code of a device code grant (default: a line on stderr). */
+  onDeviceCode?: (notice: DeviceCodeNotice) => void;
 }
 
 interface CachedToken {
@@ -30,6 +33,7 @@ const tokenCache = new BoundedMap<string, CachedToken>(500);
 export function clearTokenCache(): number {
   const n = tokenCache.size;
   tokenCache.clear();
+  clearDiscoveryCache();
   return n;
 }
 
@@ -136,7 +140,7 @@ export function signJwt(payloadJson: string, secret: string, alg: 'HS256' | 'HS3
   return `${header}.${body}.${sig}`;
 }
 
-const oauth2Key = (auth: Extract<AuthConfig, { type: 'oauth2' }>) => [auth.grantType, auth.tokenUrl, auth.clientId, auth.scope ?? '', auth.username ?? '', auth.audience ?? ''].join('|');
+const oauth2Key = (auth: Extract<AuthConfig, { type: 'oauth2' }>) => [auth.grantType, auth.tokenUrl, auth.clientId, auth.scope ?? '', auth.username ?? '', auth.audience ?? '', auth.issuer ?? ''].join('|');
 
 /** What "Get token" shows: whether the token call works, when the token ends, its scope, and the token itself masked. */
 export interface OAuth2TokenInfo {
@@ -158,7 +162,7 @@ export interface OAuth2TokenInfo {
  */
 export async function fetchOAuth2Token(auth: AuthConfig, ctx: AuthContext, o: { fresh?: boolean } = {}): Promise<OAuth2TokenInfo> {
   if (auth.type !== 'oauth2') throw new ApsError('ValidationError', 'Get token is for OAuth 2.0 auth', { suggestions: ['Choose the OAuth 2.0 type in the Authorization tab.'] });
-  if (!auth.tokenUrl) throw new ApsError('ConfigurationError', 'The token URL is empty', { suggestions: ['Fill in the access token URL of the OAuth 2.0 auth.'] });
+  if (!auth.tokenUrl && !auth.issuer?.trim()) throw new ApsError('ConfigurationError', 'The token URL is empty', { suggestions: ['Fill in the access token URL of the OAuth 2.0 auth, or the issuer (the URL is then read from its discovery document).'] });
   if (o.fresh !== false) tokenCache.delete(oauth2Key(auth));
   const t = await getOAuth2Token(auth, ctx);
   const tok = t.accessToken;
@@ -169,15 +173,17 @@ export async function fetchOAuth2Token(auth: AuthConfig, ctx: AuthContext, o: { 
     expiresInSeconds: Math.max(0, Math.round((t.expiresAt - Date.now()) / 1000)),
     ...(auth.scope ? { scope: auth.scope } : {}),
     grantType: auth.grantType,
-    tokenUrl: auth.tokenUrl,
+    tokenUrl: auth.tokenUrl || (await discoverEndpoints(auth, ctx)).tokenUrl,
     hasRefreshToken: !!t.refreshToken,
   };
 }
 
-async function getOAuth2Token(auth: Extract<AuthConfig, { type: 'oauth2' }>, ctx: AuthContext): Promise<CachedToken> {
-  const key = oauth2Key(auth);
+async function getOAuth2Token(given: Extract<AuthConfig, { type: 'oauth2' }>, ctx: AuthContext): Promise<CachedToken> {
+  const key = oauth2Key(given);
   const cached = tokenCache.get(key);
   if (cached && cached.expiresAt > Date.now() + 10_000) return cached;
+  // the URLs left empty come from the issuer's discovery document
+  const auth = await discoverEndpoints(given, ctx);
   ctx.redactor?.addSecret(auth.clientSecret);
   ctx.redactor?.addSecret(auth.password);
 
@@ -193,6 +199,8 @@ async function getOAuth2Token(auth: Extract<AuthConfig, { type: 'oauth2' }>, ctx
       tokenCache.delete(key);
     }
   }
+
+  if (auth.grantType === 'device_code') return deviceCodeFlow(auth, key, ctx);
 
   const form = new URLSearchParams();
   form.set('grant_type', auth.grantType);
@@ -211,10 +219,35 @@ async function getOAuth2Token(auth: Extract<AuthConfig, { type: 'oauth2' }>, ctx
   return requestToken(auth, form, key, ctx);
 }
 
-/** POST to the token URL with the client's credentials (form body, or a Basic header) and cache the answer. */
-async function requestToken(auth: Extract<AuthConfig, { type: 'oauth2' }>, form: URLSearchParams, key: string, ctx: AuthContext, previousRefresh?: string): Promise<CachedToken> {
-  const headers: Record<string, string> = { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' };
-  if (auth.clientAuth === 'header') {
+/**
+ * The device code grant (RFC 8628): a code is shown (and the address opened when there is a browser), then the token URL is
+ * asked every few seconds until the person approved, refused, or the code ended.
+ */
+async function deviceCodeFlow(auth: Extract<AuthConfig, { type: 'oauth2' }>, key: string, ctx: AuthContext): Promise<CachedToken> {
+  const d = await requestDeviceCode(auth, ctx, (form, headers, url) => clientCredentials(auth, form, headers, ctx, url));
+  let wait = d.intervalSec;
+  for (;;) {
+    await pause(wait * 1000, ctx.signal);
+    if (Date.now() > d.expiresAt) throw new ApsError('TimeoutError', 'The device code ended before it was approved', { suggestions: ['Send again for a new code, and approve it in the browser within the time shown.'] });
+    try {
+      return await requestToken(auth, new URLSearchParams({ grant_type: DEVICE_GRANT, device_code: d.deviceCode }), key, ctx);
+    } catch (e) {
+      const code = (e as ApsError).details?.error;
+      if (code === 'authorization_pending') continue;
+      if (code === 'slow_down') wait += 5;
+      else if (code === 'access_denied') throw new ApsError('AuthenticationError', 'The device code was refused in the browser');
+      else if (code === 'expired_token') throw new ApsError('TimeoutError', 'The device code ended before it was approved', { suggestions: ['Send again for a new code.'] });
+      else throw e;
+    }
+  }
+}
+
+/** Who the client is, added to a request to the provider: id and secret in the form (default), a Basic header, or a signed assertion. */
+function clientCredentials(auth: Extract<AuthConfig, { type: 'oauth2' }>, form: URLSearchParams, headers: Record<string, string>, ctx: AuthContext, url: string): void {
+  if (auth.clientAuth === 'private_key_jwt') {
+    // the audience is the token URL (what providers check), also for the device authorization request
+    for (const [k, v] of Object.entries(clientAssertionFields(auth, auth.tokenUrl || url, ctx.redactor))) form.set(k, v);
+  } else if (auth.clientAuth === 'header') {
     // RFC 6749 §2.3.1: form-urlencode id and secret, then Basic
     const basic = Buffer.from(`${encodeURIComponent(auth.clientId)}:${encodeURIComponent(auth.clientSecret ?? '')}`).toString('base64');
     ctx.redactor?.addSecret(basic);
@@ -223,6 +256,12 @@ async function requestToken(auth: Extract<AuthConfig, { type: 'oauth2' }>, form:
     form.set('client_id', auth.clientId);
     if (auth.clientSecret) form.set('client_secret', auth.clientSecret);
   }
+}
+
+/** POST to the token URL with the client's credentials (form body, a Basic header, or a signed assertion) and cache the answer. */
+async function requestToken(auth: Extract<AuthConfig, { type: 'oauth2' }>, form: URLSearchParams, key: string, ctx: AuthContext, previousRefresh?: string): Promise<CachedToken> {
+  const headers: Record<string, string> = { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' };
+  clientCredentials(auth, form, headers, ctx, auth.tokenUrl);
   const f = ctx.fetchImpl ?? netFetch;
   const res = await f(auth.tokenUrl, {
     method: 'POST',
@@ -236,7 +275,7 @@ async function requestToken(auth: Extract<AuthConfig, { type: 'oauth2' }>, form:
   const text = await res.text();
   if (!res.ok)
     throw new ApsError('AuthenticationError', `OAuth 2.0 token request failed with HTTP ${res.status}`, {
-      details: { body: ctx.redactor?.redactString(text.slice(0, 2000)) ?? text.slice(0, 2000) },
+      details: { body: ctx.redactor?.redactString(text.slice(0, 2000)) ?? text.slice(0, 2000), ...oauthError(text) },
       suggestions: ['Check client id/secret and token URL.', 'Check the requested scopes are allowed for this client.'],
     });
   let data: Record<string, unknown>;
@@ -258,6 +297,16 @@ async function requestToken(auth: Extract<AuthConfig, { type: 'oauth2' }>, form:
   };
   tokenCache.set(key, tok);
   return tok;
+}
+
+/** The `error` code of a token endpoint's refusal (RFC 6749 §5.2), when its body is JSON with one. */
+function oauthError(text: string): { error?: string } {
+  try {
+    const e = (JSON.parse(text) as { error?: unknown }).error;
+    return typeof e === 'string' ? { error: e.slice(0, 80) } : {};
+  } catch {
+    return {};
+  }
 }
 
 /** A callback URL the app can listen on: http on localhost / 127.0.0.1 / [::1], with an explicit port. */

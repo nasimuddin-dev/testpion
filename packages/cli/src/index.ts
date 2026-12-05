@@ -7,6 +7,7 @@ import {
   normalizeError,
   ENGINE_VERSION,
   setProxySettings,
+  getProxySettings,
   setTlsTrust,
   prefetchEnvironmentSecrets,
   setProductionAllowedByDefault,
@@ -21,6 +22,7 @@ import { regroup, rewriteLegacy } from './groups.js';
 import { registerRunCommands } from './commands/run.js';
 import { registerEvaluationCommands } from './commands/evaluations.js';
 import { registerServeCommands } from './commands/serve.js';
+import { registerMockMoreCommands } from './commands/mock-more.js';
 import { registerDebugNotesCommands } from './commands/debug-notes.js';
 import { registerDebugGridCommands } from './commands/debug-grid.js';
 import { registerDebugEnterpriseCommands } from './commands/debug-enterprise.js';
@@ -75,6 +77,7 @@ export function buildProgram(): Command {
   registerRunCommands(program);
   registerEvaluationCommands(program);
   registerServeCommands(program);
+  registerMockMoreCommands(program);
   registerDebugNotesCommands(program);
   registerDebugGridCommands(program);
   registerDebugEnterpriseCommands(program);
@@ -123,10 +126,20 @@ export function buildProgram(): Command {
   for (const c of all(program)) {
     if (!SENDING_COMMANDS.has(path(c))) continue;
     c.option('--allow-production', 'allow data-changing requests (POST, PUT, PATCH, DELETE, mutations …) to an environment marked as production');
+    c.option('--resolve <name=address...>', 'send requests for a host name to another address, like curl --resolve: api.example.com=10.0.0.5 or *.shop.example=staging.internal (the URL, Host header and TLS name stay; direct connections only; or set TESTPION_RESOLVE)');
     c.option('--trust-scripts', "let the workspace's scripts read secret variables and send requests to any host (otherwise only hosts the workspace was allowed to reach; or set TESTPION_TRUST_SCRIPTS=1)");
   }
   program.hook('preAction', (_cmd, action) => {
     if ((action.opts() as { trustScripts?: unknown }).trustScripts === true) process.env.TESTPION_TRUST_SCRIPTS = '1';
+    // only of a command that sends: other commands have a --resolve of their own (`git conflicts --resolve ours`)
+    const resolve = SENDING_COMMANDS.has(path(action)) ? (action.opts() as { resolve?: string[] }).resolve : undefined;
+    if (Array.isArray(resolve) && resolve.length) {
+      try {
+        setProxySettings({ ...getProxySettings(), hosts: [process.env.TESTPION_RESOLVE ?? '', ...resolve].join(',') });
+      } catch (e) {
+        throw new CliError(`--resolve: ${(e as Error).message}`, EXIT.CONFIG_ERROR);
+      }
+    }
     // `mcp-server --allow-production` is the server's own gate (each tool call still passes allowProduction)
     if (path(action) !== 'mcp-server') setProductionAllowedByDefault((action.opts() as { allowProduction?: unknown }).allowProduction === true);
   });
@@ -220,7 +233,13 @@ export async function main(args = process.argv): Promise<number> {
   // the old spellings (`openapi-lint`, `lint-tests`, `mock-mcp` …) are the commands they became (groups.ts)
   const argv = rewriteLegacy(args);
   // HTTP_PROXY / HTTPS_PROXY / NO_PROXY apply to everything the CLI sends (curl-style)
-  setProxySettings({ mode: process.env.TESTPION_NO_PROXY ? 'off' : 'env' });
+  // TESTPION_RESOLVE: host addresses for everything the CLI sends (name=address, comma separated), like --resolve
+  try {
+    setProxySettings({ mode: process.env.TESTPION_NO_PROXY ? 'off' : 'env', ...(process.env.TESTPION_RESOLVE ? { hosts: process.env.TESTPION_RESOLVE } : {}) });
+  } catch (e) {
+    console.error(red(`TESTPION_RESOLVE: ${(e as Error).message}`));
+    return EXIT.CONFIG_ERROR;
+  }
   // TESTPION_USE_SYSTEM_CA=1 trusts the OS certificate store; TESTPION_CA_FILE adds CA certificates (PEM).
   // (Node's own NODE_EXTRA_CA_CERTS works too.)
   if (process.env.TESTPION_USE_SYSTEM_CA || process.env.TESTPION_CA_FILE) {

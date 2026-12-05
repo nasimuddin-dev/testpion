@@ -21,8 +21,14 @@ export type AuthConfig =
     }
   | {
       type: 'oauth2';
-      grantType: 'client_credentials' | 'password' | 'authorization_code';
+      /** device_code (RFC 8628): a code is shown, the person approves it in a browser on any device, the token URL is asked until they did. */
+      grantType: 'client_credentials' | 'password' | 'authorization_code' | 'device_code';
+      /** May be empty when `issuer` is given: the address is then read from the provider's discovery document. */
       tokenUrl: string;
+      /** The provider's issuer, e.g. https://login.example.com/realms/shop: the token, authorization and device URLs left empty are read from its /.well-known/openid-configuration. */
+      issuer?: string;
+      /** Device authorization URL (device_code grant). */
+      deviceUrl?: string;
       authUrl?: string;
       clientId: string;
       clientSecret?: string;
@@ -35,7 +41,15 @@ export type AuthConfig =
       /** Callback URL registered with the provider, e.g. http://localhost:8080/oauth/callback (a loopback address). Default: http://127.0.0.1:<any port>/callback */
       redirectUri?: string;
       /** How the client id and secret are sent to the token URL: in the form body (default) or as an HTTP Basic header. */
-      clientAuth?: 'body' | 'header';
+      /**
+       * How the client says who it is at the token URL: id and secret in the form body (default), as an HTTP Basic header, or
+       * with a signed assertion instead of a secret (private_key_jwt, RFC 7523: `privateKey` signs it).
+       */
+      clientAuth?: 'body' | 'header' | 'private_key_jwt';
+      /** private_key_jwt: the client's private key, PEM or JWK (keep it in a secret variable). RSA signs RS256, EC ES256/384/512, Ed25519 EdDSA. */
+      privateKey?: string;
+      /** private_key_jwt: the key's id (`kid`), when the provider has more than one key of this client. */
+      keyId?: string;
     }
   | { type: 'headers'; headers: KeyValue[] }
   /** HTTP Digest (RFC 7616): the first request gets the server's challenge, the second answers it. */

@@ -232,6 +232,25 @@ export function fuzzCases(
 
 const ERR_STATUS = /^[45]/;
 
+/** Every request's host is checked before it goes out: a path in the document could point a URL elsewhere. */
+export function assertFuzzTarget(url: string, allowRemote?: boolean): void {
+  if (/\{\{/.test(url))
+    throw new ApsError('ConfigurationError', `The URL ${url} still has a {{variable}}: give the base URL`, {
+      suggestions: ['--base-url http://localhost:3000, or choose an environment that sets it.'],
+    });
+  let host: string;
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    throw new ApsError('ConfigurationError', `Not a full URL: ${url}`, { suggestions: ['Give the base URL of the API (--base-url http://localhost:3000): the document has none, or only a path.'] });
+  }
+  if (!allowRemote && !isLocalHost(host))
+    throw new ApsError('ConfigurationError', `Fuzzing the remote host "${host}" needs explicit opt-in`, {
+      why: 'Fuzzing sends many requests with invalid data, and some create or change data.',
+      suggestions: ['Fuzz a local or test copy of the API.', 'Only fuzz systems you own or are authorised to test: then allow remote hosts (--allow-remote).'],
+    });
+}
+
 /** The documented response codes of an operation (`200`, `4XX`, `default`). */
 function documented(doc: Json, operation: string): string[] {
   const [m, ...rest] = operation.split(' ');
@@ -256,24 +275,7 @@ export async function runFuzz(
 ): Promise<FuzzReport> {
   const doc = loadOpenApi(text) as Json;
   const resolve = opts.resolve ?? ((r) => r);
-  /** Every request's host is checked before it goes out: a path in the document could point a URL elsewhere. */
-  const guard = (url: string) => {
-    if (/\{\{/.test(url))
-      throw new ApsError('ConfigurationError', `The URL ${url} still has a {{variable}}: give the base URL`, {
-        suggestions: ['--base-url http://localhost:3000, or choose an environment that sets it.'],
-      });
-    let host: string;
-    try {
-      host = new URL(url).hostname;
-    } catch {
-      throw new ApsError('ConfigurationError', `Not a full URL: ${url}`, { suggestions: ['Give the base URL of the API (--base-url http://localhost:3000): the document has none, or only a path.'] });
-    }
-    if (!opts.allowRemote && !isLocalHost(host))
-      throw new ApsError('ConfigurationError', `Fuzzing the remote host "${host}" needs explicit opt-in`, {
-        why: 'Fuzzing sends many requests with invalid data, and some create or change data.',
-        suggestions: ['Fuzz a local or test copy of the API.', 'Only fuzz systems you own or are authorised to test: then allow remote hosts (--allow-remote).'],
-      });
-  };
+  const guard = (url: string) => assertFuzzTarget(url, opts.allowRemote);
   // the first one up front, so a wrong base URL stops the run before anything is sent
   if (cases[0]) guard(resolve(cases[0].request).url);
   const results: FuzzResult[] = new Array(cases.length);

@@ -279,5 +279,11 @@ export function policyLookup(hostname: string, options: object, callback: (err: 
   }) as never);
 }
 
+/** For an address a host map names (net/host-map.ts): the error when the policy refuses it, as a name that resolved to it would be. */
+export function refusedAddress(hostname: string, address: string): NodeJS.ErrnoException | undefined {
+  if (!current.blockPrivateNetworks || allowed(hostname) || !isPrivateAddress(address)) return undefined;
+  return Object.assign(blockedError(hostname, address), { code: 'EACCES' }) as unknown as NodeJS.ErrnoException;
+}
+
 // a policy set by the environment (TESTPION_BLOCK_PRIVATE_NETWORKS) guards name lookups from the start
 syncDnsGuard();

@@ -1,7 +1,7 @@
 /** RPC handlers: Collections (requests, folders, examples, import/export) and their mock servers. */
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
-import { isDeviceFileName, copyFolderEntry, moveFolderEntry, atomicWriteAsync, writeOwned, renameOwned, copyOwned, ApsError, dbKindOf, redactDbUrl, isSqliteDataset, collectionVariableFlow, listWorkspaceDatasets, appendDatasetRow, readDataset, readWorkspaceDataset, removeItem, sqliteTables, bruFilesToBrunoExport, collectionToBru, importIntoWorkspace, diffOpenApi, lintOpenApi, openApiOutline, asyncApiOutline, workspaceApiCoverage, apiCoverageMarkdown, collectionSecurityFindings, definedVariableNames, listSpecs, findBodySchema, readSpecRef, type SpecRef, collectionToOpenApiText, collectionToHttpFile, collectionToAsyncApi, exportCollectionPackage, writeZip, generateWorkspaceDataset, replaceInCollection, moveCollectionVariablesToEnvironments, tidyCollection, applyTidy, type ReplaceField, writeTestsFromSpec, writeFlows, exampleFromResponse, startMockServer, collectionMarkdown, collectionHtml, exportPostmanCollection, withRequestExamples, type SavedExample, convertCollectionScripts, importRequestSnippet, isRequestSnippet, type Collection, collectionSavedItems, collectionFolders, callFolderPath, duplicateCollection, shortId, collectionTreeOf, replaceSpecWithImported, collectionOwners, sharedSpecSource, specFileToRead, sharedDataSource, sharedDataFile } from '@testpion/core';
+import { isDeviceFileName, copyFolderEntry, moveFolderEntry, atomicWriteAsync, writeOwned, renameOwned, copyOwned, ApsError, dbKindOf, redactDbUrl, isSqliteDataset, collectionVariableFlow, listWorkspaceDatasets, appendDatasetRow, readDataset, readWorkspaceDataset, removeItem, sqliteTables, bruFilesToBrunoExport, collectionToBru, importIntoWorkspace, diffDefinitions, lintOpenApi, openApiOutline, asyncApiOutline, workspaceApiCoverage, apiCoverageMarkdown, collectionSecurityFindings, definedVariableNames, listSpecs, findBodySchema, readSpecRef, type SpecRef, collectionToOpenApiText, collectionToHttpFile, collectionToAsyncApi, exportCollectionPackage, writeZip, generateWorkspaceDataset, replaceInCollection, moveCollectionVariablesToEnvironments, tidyCollection, applyTidy, type ReplaceField, writeTestsFromSpec, writeFlows, exampleFromResponse, startMockServer, parseMockFaults, collectionMarkdown, collectionHtml, exportPostmanCollection, withRequestExamples, type SavedExample, convertCollectionScripts, importRequestSnippet, isRequestSnippet, type Collection, collectionSavedItems, collectionFolders, callFolderPath, duplicateCollection, shortId, collectionTreeOf, replaceSpecWithImported, collectionOwners, sharedSpecSource, specFileToRead, sharedDataSource, sharedDataFile } from '@testpion/core';
 import type { Backend, Handlers, CollectionRunParams } from '../backend.js';
 import { countDatasetRecords, datasetFormatOfName } from '@testpion/shared';
 import { recordIncoming } from './debugger.js';
@@ -95,12 +95,13 @@ export function collectionsHandlers(be: Backend): Handlers {
       return r;
     },
 
-    'mock.start': async ({ collectionId, port, delayMs, fallbackUrl, stateful }: { collectionId: string; port?: number; delayMs?: number; fallbackUrl?: string; stateful?: boolean }) => {
+    'mock.start': async ({ collectionId, port, delayMs, fallbackUrl, stateful, faults }: { collectionId: string; port?: number; delayMs?: number; fallbackUrl?: string; stateful?: boolean; /** { errorRate, errorStatus, dropRate, jitterMs }: a bad day on purpose. */ faults?: Record<string, unknown> }) => {
+      const bad = parseMockFaults(faults);
       await be.mocks.get(collectionId)?.close();
       be.mocks.delete(collectionId);
       const c = be.ws.getCollection(collectionId);
       if (fallbackUrl && !/^https?:\/\/.+/i.test(fallbackUrl.trim())) throw new ApsError('ValidationError', 'The fallback must be an http(s) URL');
-      const m = await startMockServer(c, { port: port ?? 0, delayMs, fallbackUrl: fallbackUrl?.trim() || undefined, stateful: stateful === true, onRequest: (e) => (be.host.emit('mock.request', { collectionId, method: e.method, path: e.path, status: e.status, example: e.example, request: e.request, forwarded: e.forwarded, ms: e.ms, time: new Date().toISOString() }), recordIncoming(be, { collectionId, server: c.name, base: be.mocks.get(collectionId)?.url, method: e.method, path: e.path, status: e.status, example: e.example, forwarded: e.forwarded, query: e.query, headers: e.headers, body: e.body, responseHeaders: e.responseHeaders, responseBody: e.responseBody, ms: e.ms })) });
+      const m = await startMockServer(c, { port: port ?? 0, delayMs, fallbackUrl: fallbackUrl?.trim() || undefined, stateful: stateful === true, faults: bad, onRequest: (e) => (be.host.emit('mock.request', { collectionId, method: e.method, path: e.path, status: e.status, example: e.example, request: e.request, forwarded: e.forwarded, ms: e.ms, time: new Date().toISOString() }), recordIncoming(be, { collectionId, server: c.name, base: be.mocks.get(collectionId)?.url, method: e.method, path: e.path, status: e.status, example: e.example, forwarded: e.forwarded, query: e.query, headers: e.headers, body: e.body, responseHeaders: e.responseHeaders, responseBody: e.responseBody, ms: e.ms })) });
       be.mocks.set(collectionId, m);
       be.logger.info(`Mock server for ${c.name} listening on ${m.url}`, { routes: m.routes.length });
       return be.mockInfo(collectionId);
@@ -265,7 +266,7 @@ export function collectionsHandlers(be: Backend): Handlers {
       return lintOpenApi(text ?? readFileSync(specToRead(path), 'utf8'), { disable });
     },
     /** Breaking and other changes between two OpenAPI versions; each side is a workspace path, a link or the text. */
-    'openapi.diff': async ({ old, new: next }: { old: SpecRef; new: SpecRef }) => diffOpenApi(await readSpecRef(be.ws, old), await readSpecRef(be.ws, next)),
+    'openapi.diff': async ({ old, new: next }: { old: SpecRef; new: SpecRef }) => diffDefinitions(await readSpecRef(be.ws, old), await readSpecRef(be.ws, next), { old: old?.path ?? old?.url, new: next?.path ?? next?.url }),
     /** API coverage of an OpenAPI document by test runs (default: the latest) and optionally the request history. */
     'openapi.coverage': async (p: { spec: SpecRef; runs?: string[]; history?: number; baseUrl?: string; excludeDeprecated?: boolean }) => {
       const text = await readSpecRef(be.ws, p.spec ?? {});

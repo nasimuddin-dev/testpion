@@ -12,6 +12,8 @@ interface MockInfo {
   url?: string;
   port?: number;
   stateful?: boolean;
+  /** The faults it runs with, in words (`10% answered 503, 2% dropped`). */
+  faults?: string;
   routes: Array<{ method: string; path: string; status: number; example: string; request: string; requestId: string }>;
 }
 interface MockHit {
@@ -37,6 +39,11 @@ export function MockPanel({ collectionId, onOpenRequest, onShowRequests }: { col
   const [delay, setDelay] = useState('');
   const [fallback, setFallback] = usePersisted(`aps.mockFallback.${collectionId}`, '', { text: true });
   const [stateful, setStateful] = usePersisted(`aps.mockStateful.${collectionId}`, false);
+  // a bad day on purpose (kept per collection, like the port): a share of errors, a share of dropped connections, a random delay
+  const [failRate, setFailRate] = usePersisted(`aps.mockFail.${collectionId}`, '', { text: true });
+  const [failStatus, setFailStatus] = usePersisted(`aps.mockFailStatus.${collectionId}`, '', { text: true });
+  const [dropRate, setDropRate] = usePersisted(`aps.mockDrop.${collectionId}`, '', { text: true });
+  const [jitter, setJitter] = usePersisted(`aps.mockJitter.${collectionId}`, '', { text: true });
   const [busy, setBusy] = useState(false);
   const [hits, setHits] = useState<MockHit[]>([]);
 
@@ -51,7 +58,7 @@ export function MockPanel({ collectionId, onOpenRequest, onShowRequests }: { col
     try {
       const p = port.trim() ? Number(port) : undefined;
       if (p !== undefined && !(p > 0 && p < 65536)) throw new Error('Port must be between 1 and 65535, or empty for any free port');
-      const r = await call<MockInfo>('mock.start', { collectionId, port: p, delayMs: delay ? Number(delay) : undefined, fallbackUrl: fallback.trim() || undefined, stateful });
+      const r = await call<MockInfo>('mock.start', { collectionId, port: p, delayMs: delay ? Number(delay) : undefined, fallbackUrl: fallback.trim() || undefined, stateful, faults: failRate || dropRate || jitter ? { errorRate: failRate, errorStatus: failStatus, dropRate, jitterMs: jitter } : undefined });
       setInfo(r);
       toast(`Mock server running on ${r.url}`, 'success');
     } catch (e) {
@@ -84,9 +91,10 @@ export function MockPanel({ collectionId, onOpenRequest, onShowRequests }: { col
   const routes = info.routes;
   // hits per route (by method and example served), and how requests were answered
   const hitsOf = (r: (typeof routes)[number]) => hits.filter((h) => h.method === r.method && h.example === r.example).length;
-  const served = hits.filter((h) => h.example).length;
+  const faulted = hits.filter((h) => h.example === 'fault').length;
+  const served = hits.filter((h) => h.example).length - faulted;
   const forwarded = hits.filter((h) => !h.example && h.forwarded).length;
-  const unmatched = hits.length - served - forwarded;
+  const unmatched = hits.length - served - forwarded - faulted;
 
   return (
     <div className="p-4 flex flex-col gap-4 max-w-4xl">
@@ -94,17 +102,17 @@ export function MockPanel({ collectionId, onOpenRequest, onShowRequests }: { col
         The mock server answers requests with the <b>saved examples</b> of this collection, on this computer only. Point <span className="mono">{'{{baseUrl}}'}</span> at it to develop or test a client before the real API exists. Send
         the header <span className="mono">x-mock-response-code: 404</span> or <span className="mono">x-mock-response-name</span> to pick a specific example.
       </p>
-      <div className="flex items-start gap-3">
+      <div className="flex flex-wrap items-start gap-3">
         <Field label="Port" hint="Empty = any free port">
           <Input value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, ''))} placeholder="auto" className="w-28 mono" disabled={info.running} />
         </Field>
         <Field label="Delay (ms)">
           <Input value={delay} onChange={(e) => setDelay(e.target.value.replace(/\D/g, ''))} placeholder="0" className="w-28 mono" disabled={info.running} />
         </Field>
-        <Field label="Forward the rest to" hint="Optional: requests without an example go to this API" className="flex-1">
+        <Field label="Forward the rest to" hint="Optional: requests without an example go to this API" className="flex-1 min-w-64">
           <Input value={fallback} onChange={(e) => setFallback(e.target.value)} placeholder="https://api.example.com" className="mono" disabled={info.running} aria-label="Fallback URL" />
         </Field>
-        <Field label="Stateful" hint="POST creates, GET returns it, PUT / PATCH change it, DELETE removes it; the examples seed and answer the rest">
+        <Field label="Stateful" hint="POST creates, GET returns it, PUT / PATCH change it, DELETE removes it; the examples seed and answer the rest" className="w-72 shrink-0">
           <div className="h-8 flex items-center">
             {info.running ? (
               <span className="text-sm" data-mock-stateful={String(!!info.stateful)}>{info.stateful ? 'On' : 'Off'}</span>
@@ -149,6 +157,28 @@ export function MockPanel({ collectionId, onOpenRequest, onShowRequests }: { col
         )}
       </div>
 
+      <div className="flex flex-col gap-1.5" data-mock-faults={info.running ? (info.faults ?? '') : undefined}>
+        <div className="flex flex-wrap items-start gap-3">
+        <Field label="Errors (%)" hint="Share of the requests answered with an error" className="w-48">
+          <Input value={failRate} onChange={(e) => setFailRate(e.target.value.replace(/[^\d.]/g, ''))} placeholder="0" className="w-28 mono" disabled={info.running} aria-label="Error rate in percent" data-mock-fail-rate />
+        </Field>
+        <Field label="Error status" hint="The status of those answers" className="w-48">
+          <Input value={failStatus} onChange={(e) => setFailStatus(e.target.value.replace(/\D/g, ''))} placeholder="503" className="w-28 mono" disabled={info.running} aria-label="Error status" data-mock-fail-status />
+        </Field>
+        <Field label="Dropped (%)" hint="Share whose connection is closed without an answer" className="w-48">
+          <Input value={dropRate} onChange={(e) => setDropRate(e.target.value.replace(/[^\d.]/g, ''))} placeholder="0" className="w-28 mono" disabled={info.running} aria-label="Drop rate in percent" data-mock-drop-rate />
+        </Field>
+        <Field label="Jitter (ms)" hint="Every answer is late by a random time up to this" className="w-48">
+          <Input value={jitter} onChange={(e) => setJitter(e.target.value.replace(/\D/g, ''))} placeholder="0" className="w-28 mono" disabled={info.running} aria-label="Jitter in ms" data-mock-jitter />
+        </Field>
+        </div>
+        <p className="text-xs text-muted">
+          {info.running && info.faults ? <span className="text-warn">Faults on: {info.faults}. </span> : null}
+          Faults test what the client does when the API has a bad day (retries, timeouts, error handling). One request can ask for its own with the header <span className="mono">x-mock-fault: error=429</span>,{' '}
+          <span className="mono">drop</span>, <span className="mono">delay=800</span> or <span className="mono">none</span>.
+        </p>
+      </div>
+
       <section>
         <h3 className="text-xs font-medium text-muted mb-1.5">Routes ({routes.length})</h3>
         {routes.length ? (
@@ -181,9 +211,10 @@ export function MockPanel({ collectionId, onOpenRequest, onShowRequests }: { col
           <h3 className="text-xs font-medium text-muted mb-1.5">Requests</h3>
           {hits.length > 0 && (
             <div className="mb-2">
-              <div className="flex h-2 gap-0.5 rounded-full overflow-hidden" role="img" aria-label={`${served} served from examples, ${forwarded} forwarded, ${unmatched} without a matching example`}>
+              <div className="flex h-2 gap-0.5 rounded-full overflow-hidden" role="img" aria-label={`${served} served from examples, ${forwarded} forwarded, ${faulted} failed on purpose, ${unmatched} without a matching example`}>
                 {served > 0 && <span className="bg-ok" style={{ flex: served }} />}
                 {forwarded > 0 && <span className="bg-accent" style={{ flex: forwarded }} />}
+                {faulted > 0 && <span className="bg-bad" style={{ flex: faulted }} />}
                 {unmatched > 0 && <span className="bg-warn" style={{ flex: unmatched }} />}
               </div>
               <div className="flex flex-wrap gap-x-4 mt-1 text-xs text-muted">
@@ -193,6 +224,11 @@ export function MockPanel({ collectionId, onOpenRequest, onShowRequests }: { col
                 {forwarded > 0 && (
                   <span>
                     <span className="text-accent">●</span> {forwarded} forwarded
+                  </span>
+                )}
+                {faulted > 0 && (
+                  <span data-mock-faulted={faulted}>
+                    <span className="text-bad">●</span> {faulted} failed on purpose
                   </span>
                 )}
                 {unmatched > 0 && (
@@ -210,8 +246,8 @@ export function MockPanel({ collectionId, onOpenRequest, onShowRequests }: { col
                   <span className="text-xs text-muted tabular-nums">{new Date(h.time).toLocaleTimeString()}</span>
                   <span className="mono text-xs w-14">{h.method}</span>
                   <span className="mono flex-1 truncate">{h.path}</span>
-                  <Badge tone={statusTone(h.status)}>{h.status}</Badge>
-                  <span className="text-xs w-48 truncate">{h.example ?? (h.forwarded ? 'forwarded to the API' : 'no matching example')}</span>
+                  {h.status ? <Badge tone={statusTone(h.status)}>{h.status}</Badge> : <Badge tone="bad">dropped</Badge>}
+                  <span className="text-xs w-48 truncate">{h.example === 'fault' ? 'fault (on purpose)' : h.example ?? (h.forwarded ? 'forwarded to the API' : 'no matching example')}</span>
                 </div>
               ))}
             </div>

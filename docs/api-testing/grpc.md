@@ -96,6 +96,7 @@ assertions:
 Leave `protos` empty (`protos: []`) to describe the service through server reflection. JSONPath assertions run on the response message, or on the list of messages for streaming methods (`$[0].name`). Without a `grpc-status` assertion, a test passes only with status `OK`.
 
 - From a terminal: [`testpion grpc`](../cli/reference.md#grpc) lists the methods of `.proto` files or calls one.
+- No server yet? [`testpion mock grpc --proto …`](./mock-servers.md#grpc-mock-server) serves every method of the files with fake, correctly typed data.
 - AI agents using [`testpion mcp-server`](../ai-testing/mcp-server.md) get the `grpc_call` tool.
 
 

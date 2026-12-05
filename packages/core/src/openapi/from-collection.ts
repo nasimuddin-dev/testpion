@@ -79,7 +79,9 @@ function securityFor(auth: AuthConfig | undefined, schemes: Json): Json[] | unde
       const flow =
         auth.grantType === 'authorization_code'
           ? { authorizationCode: { authorizationUrl: auth.authUrl ?? '', tokenUrl: auth.tokenUrl, scopes } }
-          : auth.grantType === 'password'
+          : auth.grantType === 'device_code'
+            ? { deviceAuthorization: { deviceAuthorizationUrl: auth.deviceUrl ?? '', tokenUrl: auth.tokenUrl, scopes } }
+            : auth.grantType === 'password'
             ? { password: { tokenUrl: auth.tokenUrl, scopes } }
             : { clientCredentials: { tokenUrl: auth.tokenUrl, scopes } };
       schemes.oauth2 = { type: 'oauth2', flows: { ...(schemes.oauth2?.flows ?? {}), ...flow } };

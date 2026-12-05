@@ -257,8 +257,12 @@ ${cyan(r.url)}`);
     .option('--delay <ms>', 'delay every response by this many ms')
     .option('--fallback <url>', 'forward requests that match no example to this API (partial mocking)')
     .option('--stateful', 'keep state: a POST creates, a GET returns it, PUT / PATCH change it, DELETE removes it (the examples seed and answer the rest)')
+    .option('--fail <percent>', 'answer this share of the requests with an error (0 to 100): what the client does when the API has a bad day')
+    .option('--fail-status <code>', 'the status of those answers (default: 503)')
+    .option('--drop <percent>', 'close the connection without an answer for this share of the requests')
+    .option('--jitter <ms>', 'delay every response by a random time up to this many ms')
     .option('-q, --quiet', 'do not log requests')
-    .action(async (ref: string, o: { workspace?: string; port?: string; delay?: string; fallback?: string; stateful?: boolean; quiet?: boolean }) => {
+    .action(async (ref: string, o: { workspace?: string; port?: string; delay?: string; fallback?: string; stateful?: boolean; quiet?: boolean; fail?: string; failStatus?: string; drop?: string; jitter?: string }) => {
       process.exitCode = await executeMock(ref, o);
     });
   program

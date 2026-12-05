@@ -29,11 +29,11 @@ export type BodyConfig =
 
 export interface HttpSettings {
   timeoutMs?: number;
-  followRedirects?: boolean;
-  maxRedirects?: number;
+  followRedirects?: boolean; maxRedirects?: number;
   /** Disable TLS verification (development only). */
   insecure?: boolean;
   proxy?: string;
+  socketPath?: string; // connect to this unix socket (Windows: a named pipe, \\.\pipe\name) instead of the URL's host: http://localhost/v1.44/info with /var/run/docker.sock
   clientCert?: { certPath: string; keyPath: string; caPath?: string; passphrase?: string };
   /** Maximum number of body bytes kept in memory for preview. The full body is streamed to disk. */
   maxPreviewBytes?: number;
@@ -815,7 +815,7 @@ export interface AppSettings {
   /** Show a desktop notification when a run (tests, collection, evaluation) finishes while the app isn't in front. Default on. */
   notifyRunFinished?: boolean;
   /** Outbound proxy: environment variables (default), a custom proxy, or none. The password is in the secret store. */
-  proxy?: { mode: 'env' | 'custom' | 'off'; url?: string; bypass?: string; username?: string };
+  proxy?: { mode: 'env' | 'custom' | 'off'; url?: string; bypass?: string; username?: string; hosts?: string };
   /** Certificate authorities HTTPS trusts besides the built-in list: the OS store and/or extra PEM certificates. */
   tls?: { systemCa?: boolean; extraCa?: string };
   /**

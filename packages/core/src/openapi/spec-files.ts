@@ -44,7 +44,8 @@ const SPEC_FILE = /\.(json|ya?ml)$/i;
 /** A string as agents give it: a link, something that looks like a file path, or else the document text. */
 function specRefOf(ref: string): SpecRef {
   if (/^https?:\/\//i.test(ref)) return { url: ref };
-  if (!/[\n{]/.test(ref) && SPEC_FILE.test(ref)) return { path: ref };
+  // (a GraphQL schema or a proto file too: the definitions the breaking-change comparison reads)
+  if (!/[\n{]/.test(ref) && (SPEC_FILE.test(ref) || /\.(proto|graphqls?|gql)$/i.test(ref))) return { path: ref };
   return { text: ref };
 }
 

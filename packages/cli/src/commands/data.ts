@@ -4,7 +4,7 @@ import { exportMoreFormat, MORE_EXPORT_FORMATS } from './export-more.js';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { Command, Option } from 'commander';
-import { requireScriptTool, convertScriptText, convertCollectionScriptsFrom, WorkspaceManager, formatDuration, ciConfig, ciTargetOfRun, finishedRun, compareEnvironments, environmentMatrix, compareRequestAcrossEnvironments, collectionRequests, type CiProvider, convertCollectionScripts, Redactor, collectionMarkdown, collectionHtml, exportPostmanCollection, exportPostmanEnvironment, collectionToBru, type Environment, diffOpenApi, lintOpenApi, OPENAPI_LINT_RULES, type OpenApiLintSeverity, type OpenApiLintResult, workspaceApiCoverage, apiCoverageMarkdown, securityLint, collectionSecurityFindings, type SecurityFinding, listSpecs, unusedVariables, definedVariableNames, findEnvironment, setEnvironmentVariables, addVariablesToEnvironments, unsetEnvironmentVariables, variableFlow, collectionToOpenApiText, variableUsages, renameVariable, collectionSavedItems, listWorkspaceDatasets, appendDatasetRow, readWorkspaceDataset, workspaceReportHtml, collectionVariableFlow, loadHistory, workspaceStorage, deleteRunsBefore, pruneRuns, retentionOf, listCertificates, workspaceAttention, decodeJwt, describeExpiry, recordCertificate, checkCertificate, splitSnoozed, copyVariableToEnvironment, problemsOwnedBy, problemsOfGroup, duplicateEnvironmentGroup, environmentsOfGroup, environmentRef, collectionOwners, ownedBy, isVariableType, type VariableType, catalogHtml, catalogSite, workspaceCatalog } from '@testpion/core';
+import { requireScriptTool, convertScriptText, convertCollectionScriptsFrom, WorkspaceManager, formatDuration, ciConfig, ciTargetOfRun, finishedRun, compareEnvironments, environmentMatrix, compareRequestAcrossEnvironments, collectionRequests, type CiProvider, convertCollectionScripts, Redactor, collectionMarkdown, collectionHtml, exportPostmanCollection, exportPostmanEnvironment, collectionToBru, type Environment, diffDefinitions, lintOpenApi, OPENAPI_LINT_RULES, type OpenApiLintSeverity, type OpenApiLintResult, workspaceApiCoverage, apiCoverageMarkdown, securityLint, collectionSecurityFindings, type SecurityFinding, listSpecs, unusedVariables, definedVariableNames, findEnvironment, setEnvironmentVariables, addVariablesToEnvironments, unsetEnvironmentVariables, variableFlow, collectionToOpenApiText, variableUsages, renameVariable, collectionSavedItems, listWorkspaceDatasets, appendDatasetRow, readWorkspaceDataset, workspaceReportHtml, collectionVariableFlow, loadHistory, workspaceStorage, deleteRunsBefore, pruneRuns, retentionOf, listCertificates, workspaceAttention, decodeJwt, describeExpiry, recordCertificate, checkCertificate, splitSnoozed, copyVariableToEnvironment, problemsOwnedBy, problemsOfGroup, duplicateEnvironmentGroup, environmentsOfGroup, environmentRef, collectionOwners, ownedBy, isVariableType, type VariableType, catalogHtml, catalogSite, workspaceCatalog } from '@testpion/core';
 import { EXIT, green, red, yellow, dim, bold, CliError, printJson, respond, findWorkspaceUp, withWorkspace, warnProblems, warnUnknownGroup, cliSecrets, cliContext, requireCollection, requireEnvironment, loadCollectionRef, readDefinition, WORKSPACE_OPTION, groupOptions, JSON_OPTION, JSON_RESULT_OPTION } from '../shared.js';
 import { requireInteractive } from '../contract.js';
 import { addPaging, pagedList, reportPage } from '../paging.js';
@@ -93,17 +93,17 @@ export function registerDataCommands(program: Command): void {
     });
   program
     .command('openapi-diff')
-    .description('compare two versions of an OpenAPI / Swagger document and list breaking changes (for CI: --fail-on-breaking)')
-    .argument('<old>', 'the previous document: a file or an http(s) link')
-    .argument('<new>', 'the new document: a file or an http(s) link')
+    .description('compare two versions of an API definition and list breaking changes (for CI: --fail-on-breaking): OpenAPI / Swagger, a GraphQL schema (SDL or introspection JSON) or a .proto file')
+    .argument('<old>', 'the previous version: a file or an http(s) link')
+    .argument('<new>', 'the new version: a file or an http(s) link')
     .option('--fail-on-breaking', 'exit 1 when there are breaking changes')
     .option('--breaking-only', 'leave out the non-breaking changes')
     .option(...JSON_RESULT_OPTION)
     .action(async (oldRef: string, newRef: string, o: { failOnBreaking?: boolean; breakingOnly?: boolean; json?: boolean }) => {
       const read = (ref: string) => readDefinition(ref);
-      let d: ReturnType<typeof diffOpenApi>;
+      let d: Awaited<ReturnType<typeof diffDefinitions>>;
       try {
-        d = diffOpenApi(await read(oldRef), await read(newRef));
+        d = await diffDefinitions(await read(oldRef), await read(newRef), { old: oldRef, new: newRef });
       } catch (e) {
         throw new CliError((e as Error).message, EXIT.CONFIG_ERROR);
       }
@@ -111,7 +111,7 @@ export function registerDataCommands(program: Command): void {
       if (o.json) printJson(d);
       else {
         const ops = d.operations;
-        console.log(bold(`${ops.old} → ${ops.new} operations (${ops.added} added, ${ops.removed} removed)`));
+        console.log(bold(`${ops.old} → ${ops.new} ${d.kind === 'graphql' ? 'root fields' : d.kind === 'proto' ? 'methods' : 'operations'} (${ops.added} added, ${ops.removed} removed)`));
         if (d.breaking.length) {
           console.log(red(bold(`\n${d.breaking.length} breaking change${d.breaking.length > 1 ? 's' : ''}:`)));
           for (const c of d.breaking) console.log(red(`  ✗ ${c.where}: ${c.message}`));

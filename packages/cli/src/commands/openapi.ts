@@ -8,6 +8,9 @@ import {
   fuzzMarkdown,
   openApiOutline,
   runFuzz,
+  runStatefulFuzz,
+  statefulFuzzMarkdown,
+  applyOverlay,
   writeTestsFromSpec,
   writeFuzzFindingTests,
   WorkspaceManager,
@@ -63,6 +66,7 @@ export function registerOpenApiCommands(program: Command): void {
     .option('--operation <op...>', 'only these operations: "POST /patients" or an operationId')
     .option('--var <key=value...>', 'set a variable for the requests (repeatable), e.g. --var accessToken=…')
     .option('--include-delete', 'also fuzz DELETE operations')
+    .option('--stateful', 'instead of single requests: one sequence per resource (create, read, change, delete, use after delete) judged against each other; --fail-on any fails on every finding')
     .option('--max <n>', 'at most this many requests per operation', '25')
     .option('--concurrency <n>', 'requests at once (1–8)', '4')
     .option('--allow-remote', 'allow a host that is not local or on a private network (only systems you are authorised to test)')
@@ -80,6 +84,7 @@ export function registerOpenApiCommands(program: Command): void {
           workspace?: string;
           operation?: string[];
           includeDelete?: boolean;
+          stateful?: boolean;
           max: string;
           concurrency: string;
           allowRemote?: boolean;
@@ -112,6 +117,24 @@ export function registerOpenApiCommands(program: Command): void {
         }
         try {
           const baseUrl = o.baseUrl ?? (o.environment && resolve ? resolve({ method: 'GET', url: '{{baseUrl}}' }).url.replace(/\{\{baseUrl\}\}/, '') || undefined : undefined);
+          if (o.stateful) {
+            const r = await runStatefulFuzz(text, { baseUrl, operations: o.operation, resolve, allowRemote: o.allowRemote }).catch((e: Error) => {
+              throw new CliError(e.message, EXIT.CONFIG_ERROR);
+            });
+            if (o.markdown) writeFileSync(o.markdown, statefulFuzzMarkdown(r));
+            if (o.json) printJson({ stateful: true, ...r });
+            else {
+              console.log(bold(`${r.requests} requests in ${r.sequences.length} sequences: ${r.findings} findings, ${r.serverErrors} server errors`));
+              for (const s of r.sequences) {
+                console.log(`  ${s.resource.collection}${s.id !== undefined ? dim(` (created ${s.id})`) : ''}`);
+                for (const x of s.steps) console.log((x.verdict === 'ok' ? dim : x.verdict === 'server-error' || x.verdict === 'failed' ? red : yellow)(`    ${x.step.padEnd(20)} ${x.method} ${x.url}: ${x.message}`));
+              }
+              if (!r.findings) console.log(green('  Nothing found: every sequence went as a correct API answers it.'));
+            }
+            const wanted = o.failOn.split(',').map((x) => x.trim());
+            if (wanted.includes('any') ? r.findings > 0 : r.sequences.some((s) => s.steps.some((x) => wanted.includes(x.verdict)))) process.exitCode = EXIT.TEST_FAILURE;
+            return;
+          }
           const { cases, operations, baseUrl: runBase } = fuzzCases(text, { baseUrl, operations: o.operation, includeDelete: o.includeDelete, maxPerOperation: Number(o.max) || 25 });
           if (!cases.length) throw new CliError('No operations to fuzz (DELETE is left out without --include-delete)', EXIT.CONFIG_ERROR);
           if (!o.json) console.error(dim(`${cases.length} requests to ${operations} operations…`));
@@ -153,6 +176,28 @@ export function registerOpenApiCommands(program: Command): void {
         }
       },
     );
+  program
+    .command('openapi-overlay')
+    .description('apply an OpenAPI Overlay (a document of changes: actions with a JSONPath target and update or remove) to an API definition and print the result')
+    .argument('<spec>', 'the definition: a file or an http(s) link')
+    .argument('<overlay>', 'the overlay document: a file or an http(s) link')
+    .option('-o, --output <file>', 'write the result to this file instead of printing it')
+    .option('--strict', 'fail when an action changes nothing (its target selects no node)')
+    .option('--json', 'print { format, actions, warnings, text } as JSON (for scripts and AI agents)')
+    .action(async (specRef: string, overlayRef: string, o: { output?: string; strict?: boolean; json?: boolean }) => {
+      const [spec, overlay] = [await readDefinition(specRef), await readDefinition(overlayRef)];
+      let r: ReturnType<typeof applyOverlay>;
+      try {
+        r = applyOverlay(spec, overlay, { strict: o.strict });
+      } catch (e) {
+        throw new CliError((e as Error).message, EXIT.CONFIG_ERROR);
+      }
+      if (o.output) writeFileSync(o.output, r.text);
+      if (o.json) return printJson(o.output ? { format: r.format, actions: r.actions, warnings: r.warnings, output: o.output } : r);
+      for (const w of r.warnings) console.error(yellow(w));
+      if (o.output) console.error(green(`${o.output}: ${r.actions.filter((a) => a.matched).length} of ${r.actions.length} actions applied`));
+      else process.stdout.write(r.text);
+    });
   program
     .command('integration-suite')
     .description(

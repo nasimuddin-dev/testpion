@@ -55,6 +55,8 @@ testpion send <request|url>   Send one saved request (scripts, auth, checks) or 
 testpion run-collection <collection>   Run a collection like Postman's Collection Runner / Newman
 testpion mock-graphql --schema <file>   Fake data for any query against a GraphQL schema (see GraphQL mock server)
 testpion mock <collection>    Serve a collection's saved examples on localhost
+testpion mock grpc --proto <files...>   Fake, typed data for every method of .proto files (a gRPC server on localhost)
+testpion mock ws <file>       A WebSocket conversation from a mock definition (*.ws-mock.yaml), or --echo
 testpion graphql-subscribe <endpoint> -q <doc>   Run a GraphQL subscription and print the events
 testpion graphql-op <Type.field> --endpoint <url> Build a ready-to-run operation for a root field (or --schema <file>)
 testpion lint <collection>    Security review of a collection's requests (--fail-on high for CI)
@@ -95,7 +97,7 @@ testpion debug certificate [--install | --remove] [--yes] [--dry-run] [--json]  
 testpion mock-mcp <file>      Serve an MCP mock (stdio, or --http) for AI agents and MCP clients
 testpion env set|unset|get <env> -w   Set or remove plain variables of an environment (a secret: `testpion secrets vault set`, or the app); set --type key=number|boolean|json|string gives a variable a type; set --also-in <envs> [--copy] adds them to others where missing
 testpion vars usages|rename -w   Where a variable is used; rename it everywhere
-testpion openapi-diff <old> <new>   List breaking changes between two OpenAPI versions (--fail-on-breaking for CI)
+testpion openapi-diff <old> <new>   List breaking changes between two versions of an OpenAPI, GraphQL or proto definition (--fail-on-breaking for CI)
 testpion openapi-lint [specs...]     Lint OpenAPI documents: broken $refs, undeclared path parameters, duplicate operationIds …
 testpion eval list|run <name>   Evaluations saved in the app: list them, or run one by name (exit 1 on failures)
 testpion eval sample   Make the sample evaluation (10 cases, the offline demo model, no key) and run it
@@ -225,6 +227,7 @@ The app's settings (the ones in Settings in the window, per computer) for script
 | `TESTPION_VAULT_PASSPHRASE` | The passphrase of the vault (`testpion secrets vault`) where no OS keyring is available: CI, containers |
 | `TESTPION_AI_PROVIDER`, `TESTPION_AI_MODEL` (`_SMALL`, `_LARGE`), `TESTPION_AI_LOCAL_ONLY` | The AI model the CLI and CI use |
 | `TESTPION_NO_PROXY`, `TESTPION_USE_SYSTEM_CA`, `TESTPION_CA_FILE` | Outbound proxy off, the OS certificate store, extra CA certificates |
+| `TESTPION_RESOLVE` | Host addresses for everything the CLI sends, like `curl --resolve`: `api.example.com=10.0.0.5, *.shop.example=staging.internal`. The commands that send also take `--resolve name=address` (repeatable). The URL, `Host` header and TLS name stay; direct connections only. |
 | `TESTPION_BLOCK_PRIVATE_NETWORKS`, `TESTPION_ALLOW_HOSTS`, `TESTPION_ALLOW_PROCESSES` | The network policy for shared use ([privacy](/security/privacy)) |
 | `TESTPION_REGISTER_LINKS` | Register the `testpion://` links with the operating system when the desktop app starts |
 | `TESTPION_DEBUGGER_CERTS` | Where the HTTP Debugger keeps its root certificate |
@@ -486,13 +489,43 @@ testpion coverage https://api.example.com/openapi.json --min 80   # exit 1 below
 
 ## `openapi-diff`
 
-Compares two versions of an OpenAPI 3 / Swagger 2 document (files or http(s) links) and lists breaking and other changes. See [Catch breaking API changes](/test-runner/ci-cd#catch-breaking-api-changes).
+Compares two versions of an API definition (files or http(s) links) and lists breaking and other changes: an OpenAPI 3 / Swagger 2 document, a GraphQL schema (SDL, or the JSON of an introspection query) or a `.proto` file. The kind is told from the file. See [Catch breaking API changes](/test-runner/ci-cd#catch-breaking-api-changes).
 
 | Option | Description |
 |---|---|
 | `--fail-on-breaking` | Exit `1` when there are breaking changes. |
 | `--breaking-only` | Leave out the non-breaking changes. |
-| `--json` | Print `{ breaking, nonBreaking, operations }` as JSON. |
+| `--json` | Print `{ kind, breaking, nonBreaking, operations }` as JSON (`kind`: `openapi`, `graphql` or `proto`; `operations` counts operations, root fields or rpc methods). |
+
+## `openapi overlay`
+
+Applies an [OpenAPI Overlay](https://spec.openapis.org/overlay/latest.html) to an API definition and prints (or writes) the result. An overlay is a small document of changes kept apart from the definition: your descriptions and examples on top of a document a provider publishes, a staging server, internal operations removed before the document is shared.
+
+```yaml
+# public.overlay.yaml
+overlay: 1.0.0
+info: { title: Public version, version: 1.0.0 }
+actions:
+  - target: $.info
+    update: { description: The clinic API, public operations only. }
+  - target: $.paths[?(@.get && @.get['x-internal'] == true)]
+    remove: true
+  - target: $.paths.*.get.parameters
+    update: [{ name: X-Trace, in: header, schema: { type: string } }]
+```
+
+```bash
+testpion openapi overlay specs/clinic.yaml public.overlay.yaml -o dist/clinic.public.yaml
+testpion openapi overlay specs/clinic.yaml public.overlay.yaml --strict --json   # CI: fail when an action no longer applies
+```
+
+Each action selects nodes with a JSONPath `target`. `update` is merged into every selected object (a list in the update is appended to the list it meets; a selected list gets the update appended); `remove: true` takes the selected nodes out. Actions run in order, each on the result of the one before. The result is YAML when the definition is YAML and JSON when it is JSON; comments of a YAML definition are not kept.
+
+| Option | Description |
+|---|---|
+| `-o, --output <file>` | Write the result to this file instead of printing it. |
+| `--strict` | Exit `2` when an action's target selects nothing (otherwise that is a warning). |
+| `--json` | Print `{ format, actions: [{ target, action, matched }], warnings, text }` as JSON. |
 
 ## `openapi-lint`
 
@@ -526,7 +559,47 @@ testpion mock api.postman_collection.json      # Postman saved responses work to
 | `-w, --workspace` | Workspace name or directory (default: nearest `workspace.json`). |
 | `-p, --port <port>` | Port to listen on (default: any free port; the URL is printed). |
 | `--delay <ms>` | Delay every response. |
+| `--fail <percent>` | Answer this share of the requests with an error (see [Faults](/api-testing/mock-servers#faults)). |
+| `--fail-status <code>` | The status of those answers (default `503`). |
+| `--drop <percent>` | Close the connection without an answer for this share of the requests. |
+| `--jitter <ms>` | Delay every response by a random time up to this. |
 | `-q, --quiet` | Don't log requests. |
+
+## `mock grpc`
+
+Serves every method of `.proto` files with fake, correctly typed data on `127.0.0.1` (plaintext gRPC) until you press Ctrl+C. See [gRPC mock server](/api-testing/mock-servers#grpc-mock-server).
+
+```bash
+testpion mock grpc --proto protos/pets.proto protos/common.proto -p 50051
+testpion mock grpc --proto protos/pets.proto --responses mocks/pets.responses.json --fail 10
+```
+
+| Option | Description |
+|---|---|
+| `--proto <files...>` | The `.proto` files, with the files they import. |
+| `-p, --port <port>` | Port to listen on (default: any free port; the address is printed). |
+| `--responses <file>` | JSON: what methods answer (a message, a list for a stream, or `{"error": {"code", "message"}}`). |
+| `--overrides <file>` | JSON: fixed fields per message type. |
+| `--list-length <n>` | Items in every repeated field and messages in every server stream (default 2). |
+| `--delay <ms>`, `--jitter <ms>` | A fixed and a random delay before every answer. |
+| `--fail <percent>`, `--fail-code <status>` | Fail that share of the calls with the status (default `UNAVAILABLE`). |
+| `--list` | Print the methods instead of serving. |
+| `-q, --quiet`, `--json` | No call log; or machine-readable lines (the address first). |
+
+## `mock ws`
+
+Serves a WebSocket conversation on `127.0.0.1` from a mock definition until you press Ctrl+C. See [WebSocket mock server](/api-testing/mock-servers#websocket-mock-server).
+
+```bash
+testpion mock ws mocks/chat.ws-mock.yaml -p 8090
+testpion mock ws --echo
+```
+
+| Option | Description |
+|---|---|
+| `-p, --port <port>` | Port to listen on (default: any free port; the URL is printed). |
+| `--echo` | Send back every message no rule answers (also without a file). |
+| `-q, --quiet`, `--json` | No message log; or machine-readable lines (the URL first). |
 
 ## `mock-mcp`
 

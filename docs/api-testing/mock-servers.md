@@ -59,6 +59,103 @@ The response has the example's status, headers and body, plus `x-mock-example: <
 
 **Partial mocking:** set **Forward the rest to** in the Mock tab (or `testpion mock "My API" --fallback https://api.example.com`) and requests that match no example are sent to the real API instead of getting a `404`. Mock just the endpoints that aren't built yet, or the error cases that are hard to trigger, and use the real API for everything else. Forwarded responses carry `x-mock-forwarded: true`.
 
+## Faults
+
+A real API has bad days: it answers `503`, it closes the connection, it is slow for one request in ten. A mock that always answers at once and correctly never shows what your client does then. Give the mock faults and it does:
+
+```bash
+testpion mock "My API" --fail 10 --fail-status 503 --drop 2 --jitter 300
+```
+
+| Fault | In the Mock tab | CLI | What happens |
+|---|---|---|---|
+| Errors | **Errors (%)**, **Error status** | `--fail <percent>`, `--fail-status <code>` | That share of the requests is answered with the status (default `503`) and `{"error": "mock_fault"}`, with the header `x-mock-fault: error`. |
+| Dropped connections | **Dropped (%)** | `--drop <percent>` | The connection is closed without an answer: the client sees a network error, not a status. |
+| Jitter | **Jitter (ms)** | `--jitter <ms>` | Every answer is late by a random time up to this (on top of **Delay**). |
+
+A fault comes before anything else: the request is not matched, not forwarded, and a stateful mock keeps nothing of it, as when a request never reached the API. The Mock tab's request list shows these requests as *fault (on purpose)*, apart from the ones answered by an example.
+
+**One request, one fault.** Chance is no good in a test that must see the failure every time. A request can ask for its own fault with the header `x-mock-fault`, with or without faults on the server:
+
+| Header | The mock |
+|---|---|
+| `x-mock-fault: error` | answers `503` (or the server's error status) |
+| `x-mock-fault: error=429` | answers that status |
+| `x-mock-fault: drop` | closes the connection |
+| `x-mock-fault: delay=800` | answers from the examples, 800 ms late |
+| `x-mock-fault: none` | answers from the examples whatever the server's faults are (for the setup calls of a test) |
+
+For example, a test of a retry: the first request sends `x-mock-fault: error=503`, the client's retry does not, and the test checks that the second answer arrived. For a whole run under faults, start the mock with `--fail 20` and run the collection or a [load test](/performance/load-testing) against it: the error rate the run reports should be what the client could not recover from.
+
 **Fresh data on every call:** [dynamic variables](/api-testing/environments#built-in-variables) in an example's body or headers are filled in each time, as in Postman's mocks. An example body like `{"id": "{{$guid}}", "name": "{{$randomFullName}}", "createdAt": "{{$isoTimestamp}}"}` returns a new id, name and time for every request. Other `{{variables}}` are sent as written.
+
+## gRPC mock server
+
+A gRPC client needs a server that speaks its `.proto` files. `testpion mock grpc` is one: it implements **every method** of the files with fake, correctly typed data, so a client or a test can work before the real service exists.
+
+```bash
+testpion mock grpc --proto protos/vet/v1/pets.proto protos/vet/v1/common.proto -p 50051
+# gRPC mock: 127.0.0.1:50051 (plaintext)
+#   vet.v1.PetService/GetPet  GetPetRequest → Pet
+#   vet.v1.PetService/ListPets  ListPetsRequest → stream Pet
+
+testpion grpc 127.0.0.1:50051 vet.v1.PetService/GetPet --proto protos/vet/v1/pets.proto protos/vet/v1/common.proto -d '{"id": "7"}'
+```
+
+- **The data is typed and stable.** Every field of the response message is filled by its type and its name (an `email` looks like an email, an `id` like an id, an enum takes a real value and not the `UNSPECIFIED` zero, a `Timestamp` is a time). The same method gives the same message every time, so a test can assert on it.
+- **The request's own values come back.** A response field with the name and type of a request field takes the request's value: `GetPet {id: 7}` answers a pet with id 7.
+- **Streams.** A server stream sends `--list-length` messages (default 2), a client stream is answered once when the client ends it, a bidirectional stream gets one answer per message.
+- **What you fix.** `--overrides file.json` sets fields per message type (`{"vet.v1.Pet": {"species": "DOG"}}`, by full or short name). `--responses file.json` sets what a method answers, by `Service/Method` or `Method`: a message, a list of messages for a stream, or an error:
+
+  ```json
+  {
+    "GetPet": { "id": "7", "name": "Rex" },
+    "ListPets": [{ "id": "1", "name": "Rex" }, { "id": "2", "name": "Tom" }],
+    "vet.v1.PetService/CreatePets": { "error": { "code": "PERMISSION_DENIED", "message": "read only" } }
+  }
+  ```
+
+- **Faults.** `--fail 10 --fail-code UNAVAILABLE` fails that share of the calls, `--jitter 300` makes every answer late by a random time, `--delay 50` by a fixed one. One call asks for its own with the metadata `x-mock-fault: error=NOT_FOUND` (a status name or number), `delay=800` or `none`.
+
+The mock listens on this computer only and speaks plaintext gRPC (no TLS). `--list` prints the methods without serving; `--json` prints the address first and then one line per call.
+
+## WebSocket mock server
+
+`testpion mock ws` plays the other side of a WebSocket conversation from a short definition (`*.ws-mock.yaml`, YAML or JSON):
+
+```yaml
+name: Chat
+onConnect:                        # sent to every client when it connects
+  - '{"type":"welcome","id":"{{$guid}}"}'
+rules:                            # the first rule whose `when` matches a message answers it
+  - when: { json: { type: subscribe } }
+    reply: '{"type":"subscribed","channel":"{{json.channel}}"}'
+  - when: { matches: '^ping (\d+)$' }
+    reply: [pong, 'you said: {{message}}']
+    delayMs: 100
+  - when: { contains: bye }
+    reply: goodbye
+    close: { code: 1000, reason: done }
+every: { ms: 1000, send: '{"type":"tick","at":{{$timestamp}}}' }   # pushed to every client
+echo: true                        # a message no rule matches comes back as it was sent
+```
+
+```bash
+testpion mock ws mocks/chat.ws-mock.yaml -p 8090
+# WebSocket mock "Chat": ws://127.0.0.1:8090
+testpion mock ws --echo            # no file: every message comes back
+```
+
+| Field | What it does |
+|---|---|
+| `onConnect` | Messages sent to a client as soon as it connects. |
+| `rules[].when` | What a message must be: `equals`, `contains`, `matches` (a regular expression) or `json` (fields the JSON message has, nested ones too). Several conditions must all hold; without `when` the rule answers every message. |
+| `rules[].reply` | One message or a list, sent in order. A message written as a YAML object is sent as JSON. |
+| `rules[].delayMs` | Wait before answering. |
+| `rules[].close` | Close the connection after the reply (`true`, or `{ code, reason }`): for testing a client's reconnect. |
+| `every` | `{ ms, send }`: a message pushed to every client on a timer (a ticker, a heartbeat). |
+| `echo` | Send back what no rule answers. |
+
+In a reply, `{{message}}` is the message received, `{{json.field}}` a field of it when it is JSON (`{{json.user.id}}`), and [dynamic variables](/api-testing/environments#built-in-variables) such as `{{$guid}}` and `{{$timestamp}}` get a fresh value each time. The mock accepts any path and grants the subprotocol the client asks for, answers pings, and listens on this computer only.
 
 :::

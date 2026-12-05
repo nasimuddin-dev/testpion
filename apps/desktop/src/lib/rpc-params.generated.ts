@@ -273,7 +273,7 @@ export interface RpcParamTypes {
   'mcp.selectionCases': RpcCommonParams & { serverId: string; perTool?: number; force?: boolean };
   'mcp.selectionInfo': RpcCommonParams & { serverId: string };
   'mock.resetState': RpcCommonParams & { collectionId: string };
-  'mock.start': RpcCommonParams & { collectionId: string; port?: number; delayMs?: number; fallbackUrl?: string; stateful?: boolean };
+  'mock.start': RpcCommonParams & { collectionId: string; port?: number; delayMs?: number; fallbackUrl?: string; stateful?: boolean; faults?: Record<string, unknown> };
   'mock.state': RpcCommonParams & { collectionId: string };
   'monitor.approve': RpcCommonParams & { id: string };
   'monitor.daily': RpcCommonParams & { id: string; days?: number; tzOffsetMin?: number };

@@ -378,6 +378,9 @@ function ProxySettings({ value, onChange }: { value: NonNullable<AppSettings['pr
         {option('custom', 'Use this proxy', 'For requests, OAuth token calls, AI providers, MCP over HTTP, WebSocket and datasets.')}
         {option('off', "Don't use a proxy", 'Connect directly, even when the environment variables are set.')}
       </div>
+      <Field label="Host addresses" hint="Send requests for a name to another address, like curl --resolve or a hosts file only TestPion reads: name=address, comma separated. The URL, the Host header and the TLS name stay. Direct connections only: a proxy resolves names itself.">
+        <Input className="mono" data-testid="host-addresses" placeholder="api.example.com=10.0.0.5, *.shop.example=staging.internal" value={value.hosts ?? ''} onChange={(e) => onChange({ ...value, hosts: e.target.value || undefined })} />
+      </Field>
       {value.mode === 'custom' && (
         <div className="flex flex-col gap-3 pl-6">
           <Field label="Proxy URL">

@@ -181,6 +181,15 @@ In the app, open **API coverage** from a finished run, an API definition's **Cov
 
 Either side can be a file or an http(s) link. `--json` prints the result for scripts, and AI agents get the same through the MCP tool `openapi_diff`. In the app, open the command palette (**Ctrl+K**) and choose **Compare OpenAPI versions**: each side can be a document kept in the workspace (`specs/`, where imports put them), a link or a file.
 
+**GraphQL schemas and proto files.** The same command compares two GraphQL schemas (SDL files, or the JSON of an introspection query) and two `.proto` files; it tells the kind from the file.
+
+```sh
+testpion openapi-diff schema.main.graphql schema.graphql --fail-on-breaking
+testpion openapi-diff orders.main.proto orders.proto --fail-on-breaking
+```
+
+For GraphQL, breaking is what makes an existing query fail: a removed field or type, a new required argument or input field, a changed type, a removed enum value. A new enum value or union member is listed with the other changes (a client may meet a value it does not know). For Protocol Buffers, breaking is what a client built from the old file cannot live with: a removed, renumbered or renamed field, a changed field type, a field moved into or out of a `oneof`, a removed or renumbered enum value, a removed service or method, and a method whose request, response or streaming changed. A removed field whose number is not `reserved` says so.
+
 ## Lint API definitions
 
 `testpion openapi-lint` checks OpenAPI / Swagger documents for mistakes that break tools and clients, and for gaps that make an API hard to use. It exits `1` on errors, so a pipeline can stop a broken spec before it is published:
@@ -221,6 +230,24 @@ testpion fuzz specs/clinic.yaml --base-url http://localhost:3000 --var accessTok
 ```
 
 These are real requests, and some create or change data. So fuzzing runs only against local or private-network hosts unless `--allow-remote`, never with a production environment, and leaves DELETE out unless `--include-delete`. Run it against a local or test copy of the API, for example in an integration pipeline after `--start` and `--wait-for`. `--fail-on server-error,accepted-invalid` makes accepted invalid input fail the build too, `--operation "POST /patients"` narrows it, and `--json` prints the report.
+
+**Sequences: what single requests cannot find.** `testpion fuzz --stateful` runs one sequence per resource of the document (a path that takes `POST`, such as `/pets`, and the same path with one parameter more, `/pets/{id}`): create it, read it, change it, delete it, then use it after the delete. The answers are judged against each other:
+
+| Finding | What it means |
+|---|---|
+| `not-found-after-create` | The resource that was just created cannot be read or changed. |
+| `lost-write` | A field came back with another value than was sent. |
+| `use-after-delete` | A read of the deleted resource still answers 2xx. |
+| `changed-after-delete` | A change to the deleted resource was accepted. |
+| `server-error` | A step answered 5xx: often the second delete, or a change of something that is gone. |
+| `unexpected-status` | Another 4xx where the step should have worked. |
+
+```bash
+testpion fuzz specs/clinic.yaml --stateful --base-url http://localhost:3000 -e Development
+testpion fuzz specs/clinic.yaml --stateful --operation /pets --json
+```
+
+Every sequence works on a resource it created itself (the id is read from the answer: the field the path names, `id`, or the `Location` header), so `DELETE` is part of it. It exits `1` on a server error; `--fail-on any` makes every finding fail the build.
 
 **Save the findings as tests** so a fix stays checked: `--save-tests` (or **Save as tests** in the app) writes each server error and accepted invalid input to `tests/<api>/fuzz-findings.yaml` as a test that expects a 4xx. They fail until the API is fixed, then guard against the bug coming back.
 

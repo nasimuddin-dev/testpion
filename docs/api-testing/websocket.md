@@ -166,6 +166,6 @@ The reason is shown in the message log, with what to try:
 | *The server answered HTTP 401 / 404 … instead of opening a WebSocket* | The URL isn't a WebSocket endpoint, or the server wants credentials (add them under **Handshake headers**). |
 | *… doesn't use TLS on this port, but the URL starts with wss://* | Use `ws://`. |
 
-The demo servers include a WebSocket echo server: `node examples/servers/demo-servers.mjs`, then connect to `ws://127.0.0.1:4013`.
+The demo servers include a WebSocket echo server: `node examples/servers/demo-servers.mjs`, then connect to `ws://127.0.0.1:4013`. For a server of your own that greets, answers by rule and pushes on a timer, see the [WebSocket mock server](./mock-servers.md#websocket-mock-server) (`testpion mock ws`).
 
 :::

@@ -335,7 +335,7 @@ export const RPC_PARAMS: Record<string, ParamSpec> = {
   'mcp.mock.read': { file: 'wp', name: 's?' },
   'mcp.mock.write': { file: 'wp', definition: 'o?', text: 's?' },
   'mcp.saveTest': { serverId: 's', tool: 's', args: 'o?', assertions: 'a?', name: 's' },
-  'mock.start': { collectionId: 's', port: 'n?', delayMs: 'n?', fallbackUrl: 's?', stateful: 'b?' },
+  'mock.start': { collectionId: 's', port: 'n?', delayMs: 'n?', fallbackUrl: 's?', stateful: 'b?', faults: 'o?' },
   'mock.state': { collectionId: 's' },
   'mock.resetState': { collectionId: 's' },
   'monitor.daily': { id: 's', days: 'n?', tzOffsetMin: 'n?' },

@@ -95,17 +95,24 @@ subscribe('undici:client:connected', (message) => {
   alpnByOrigin.set(origin, m.socket?.alpnProtocol || 'http/1.1');
 });
 
+/** A request's unix socket (or Windows named pipe): a way into this machine, so not where private networks are refused. */
+function localSocketPath(path: string): string {
+  if (getNetworkPolicy().blockPrivateNetworks) throw new ApsError('ConfigurationError', 'Blocked by the network policy: a request to a unix socket reaches this machine itself', { suggestions: ['This TestPion server only allows requests to public internet addresses.'] });
+  return path;
+}
+
 /** Reuse connection pools per TLS / proxy / HTTP version configuration (the app-wide proxy settings apply; see net/proxy.ts). */
 export function dispatcherFor(spec: HttpRequestSpec, pool?: Record<string, unknown>, connections?: number): Dispatcher | undefined {
   const s = spec.settings ?? {};
+  if (s.socketPath?.trim()) localSocketPath(s.socketPath.trim()); // refused before a pool made earlier is found
   const wide = widePoolSize(connections);
   if (wide && !pool) pool = { connections: wide, pipelining: 1, keepAliveTimeout: 10_000, shared: wide };
   // (a pool of its own, e.g. one connection for NTLM, is never shared: see executeHttpAttempt)
   const net = currentNet(); // this call's session: its proxy, its trusted certificates, its pools
   // a load test's user with an address of its own (net/source-address.ts): pools of that address
   const from = currentSourceAddress();
-  if (!from && !wide && !pool && !s.insecure && !s.proxy && !s.clientCert && !s.http1Only && !s.tlsMinVersion && !s.tlsMaxVersion && !s.ciphers?.trim()) return net.baseDispatcher();
-  const key = JSON.stringify([from, net.id, wide, net.generation, s.insecure, s.proxy, s.clientCert, !!s.http1Only, s.tlsMinVersion, s.tlsMaxVersion, s.ciphers?.trim()]);
+  if (!from && !wide && !pool && !s.insecure && !s.proxy && !s.socketPath?.trim() && !s.clientCert && !s.http1Only && !s.tlsMinVersion && !s.tlsMaxVersion && !s.ciphers?.trim()) return net.baseDispatcher();
+  const key = JSON.stringify([from, net.id, wide, net.generation, s.insecure, s.proxy, s.socketPath?.trim(), s.clientCert, !!s.http1Only, s.tlsMinVersion, s.tlsMaxVersion, s.ciphers?.trim()]);
   let d = pool && !wide ? undefined : dispatchers.get(key);
   if (d) {
     // most recently used last
@@ -115,6 +122,7 @@ export function dispatcherFor(spec: HttpRequestSpec, pool?: Record<string, unkno
   if (!d) {
     const connect: Record<string, unknown> = {};
     if (s.insecure) connect.rejectUnauthorized = false;
+    if (s.socketPath?.trim()) connect.socketPath = localSocketPath(s.socketPath.trim());
     if (s.tlsMinVersion) connect.minVersion = s.tlsMinVersion;
     if (s.tlsMaxVersion) connect.maxVersion = s.tlsMaxVersion;
     if (s.ciphers?.trim()) connect.ciphers = s.ciphers.trim();

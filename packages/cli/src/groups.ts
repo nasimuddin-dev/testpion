@@ -2,8 +2,8 @@
  * The command line's structure after every module registered its commands: related commands live under one word, and the
  * help lists them in groups.
  *
- * - `lint` is three commands (a collection, test files, OpenAPI documents), `mock` three (a collection's examples, an MCP
- *   server, a GraphQL schema) and `openapi` five (diff, ops, drift, coverage, fuzz). Each used to be a top-level word
+ * - `lint` is three commands (a collection, test files, OpenAPI documents), `mock` five (a collection's examples, an MCP
+ *   server, a GraphQL schema, a gRPC service, a WebSocket conversation) and `openapi` five (diff, ops, drift, coverage, fuzz). Each used to be a top-level word
  *   with a hyphen; the old spelling still works (LEGACY below), so scripts, CI files and docs written for it keep running.
  * - `lint <collection>` and `mock <collection>` still work as before: the group's default is the collection form.
  */
@@ -23,11 +23,14 @@ const MOVES: Move[] = [
   { from: 'mock', group: 'mock', as: 'collection', isDefault: true },
   { from: 'mock-mcp', group: 'mock', as: 'mcp' },
   { from: 'mock-graphql', group: 'mock', as: 'graphql' },
+  { from: 'mock-grpc', group: 'mock', as: 'grpc' },
+  { from: 'mock-ws', group: 'mock', as: 'ws' },
   { from: 'openapi-diff', group: 'openapi', as: 'diff' },
   { from: 'openapi-ops', group: 'openapi', as: 'ops' },
   { from: 'openapi-drift', group: 'openapi', as: 'drift' },
   { from: 'coverage', group: 'openapi', as: 'coverage' },
   { from: 'fuzz', group: 'openapi', as: 'fuzz' },
+  { from: 'openapi-overlay', group: 'openapi', as: 'overlay' },
   // into groups that already exist: the run history kept on disk is part of the history, what a workspace was allowed is part of the workspace
   { from: 'debug', group: 'debug', as: 'capture', isDefault: true },
   { from: 'debug-certificate', group: 'debug', as: 'certificate' },
@@ -54,9 +57,9 @@ const MOVES: Move[] = [
 
 const GROUP_TEXT: Record<string, string> = {
   lint: 'review things before they cause trouble: a collection (the default: `lint <collection>`), test files (`lint tests`), OpenAPI documents (`lint openapi`)',
-  mock: "serve a fake API on localhost until Ctrl+C: a collection's saved examples (the default: `mock <collection>`), a fake MCP server (`mock mcp`), typed data for a GraphQL schema (`mock graphql`)",
+  mock: "serve a fake API on localhost until Ctrl+C: a collection's saved examples (the default: `mock <collection>`), a fake MCP server (`mock mcp`), typed data for a GraphQL schema (`mock graphql`) or for a gRPC service (`mock grpc`), a WebSocket conversation (`mock ws`)",
   debug: 'the HTTP Debugger from the terminal: a capture (the default: `debug` alone; `--system-proxy` for the whole computer, `--decrypt` for HTTPS) the root certificate HTTPS decryption needs (`debug certificate`), automatic breakpoints (`debug breakpoints`), notes and marks on a HAR (`debug annotate`), a body read as the window shows it (`debug show <har> <id> --view xml|image|form|graphql|ai|msgpack|protobuf|caching|tls`) and the ready-made rules (`debug presets`), host remapping (`debug remap`) JavaScript rule scripts (`debug script test|add|list`) and any rule from JSON: map local, rewrite, faults, WebSocket frames (`debug rule`). the entries of a HAR selected, grouped and with header columns (`debug exchanges --where`), sent again many times (`debug replay`), as code (`debug snippet`) and the running programs to capture (`debug programs`). `debug --throttle 3g` paces the traffic. `debugger` is the same word',
-  openapi: 'OpenAPI / Swagger tools: diff two versions, list operations, drift against real traffic, coverage by your runs, fuzz (`lint openapi` checks a document)',
+  openapi: 'OpenAPI / Swagger tools: diff two versions, list operations, apply an overlay, drift against real traffic, coverage by your runs, fuzz (`lint openapi` checks a document)',
 };
 
 /** Another word for a group (`testpion debugger capture` is `debug capture`). */

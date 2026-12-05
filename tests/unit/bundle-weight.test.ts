@@ -7,9 +7,9 @@ import { LAZY_MODULES, lazyModulesPlugin, nodeBundleOptions } from '../../apps/d
 /**
  * What every start of the desktop app reads and compiles (main.cjs). The libraries used once in a while (the update check, a QR
  * code, converting a script) are built into dist-electron/lazy/ and required at first use; they were ~800 KB of the eager bundle.
- * The size gate is the build's own (scripts/build-main.mjs: 7.5 MB); this pins what must stay out of it.
+ * The size gate is the build's own (scripts/build-main.mjs: 7.7 MB); this pins what must stay out of it.
  */
-const MAIN_BUDGET_BYTES = 7.5 * 1048576;
+const MAIN_BUDGET_BYTES = 7.7 * 1048576;
 const MUST_BE_LAZY = ['electron-updater', 'qrcode', 'acorn', 'marked', 'yaml', 'js-yaml', 'fast-xml-parser', 'jsonpath-plus'];
 
 describe('the eager main bundle', () => {

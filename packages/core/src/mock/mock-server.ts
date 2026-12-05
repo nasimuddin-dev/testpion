@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { MockState } from './mock-state.js';
+import { mockFaultFor, type MockFaults } from './mock-faults.js';
 import type { AddressInfo } from 'node:net';
 import type { Collection, CollectionNode, SavedExample, SavedHttpRequest } from '../model/types.js';
 import { ApsError } from '../errors.js';
@@ -171,6 +172,8 @@ export interface MockServerOptions {
   fallbackUrl?: string;
   /** Keep state: a POST creates, a GET returns it, PUT / PATCH change it, DELETE removes it (mock-state.ts); the examples seed and answer the rest. */
   stateful?: boolean;
+  /** A bad day on purpose: a share of the requests answered with an error or cut off, answers late by a random time (mock-faults.ts). */
+  faults?: MockFaults;
 }
 
 const FORWARD_SKIP = /^(connection|keep-alive|proxy-authenticate|proxy-authorization|te|trailer|transfer-encoding|upgrade|host|content-length|accept-encoding|content-encoding)$/i;
@@ -199,6 +202,8 @@ export interface MockServer {
   update(collection: Collection): void;
   /** The state a stateful mock keeps (what was created and changed), and a way to forget it. */
   state?: { snapshot(): Record<string, Array<Record<string, unknown>>>; reset(): void };
+  /** The faults it was started with. */
+  faults?: MockFaults;
   close(): Promise<void>;
 }
 
@@ -305,6 +310,23 @@ export async function startMockServer(collection: Collection, opts: MockServerOp
     const seen = { method: req.method ?? 'GET', path: u.pathname, query: u.search, headers: flatHeaders, ...(body ? { body } : {}) };
     // a test suite starts clean: a request with `x-mock-state-reset: true` forgets what was created and changed first
     if (state && /^(true|1|yes)$/i.test(flatHeaders['x-mock-state-reset'] ?? '')) state.reset();
+    // a fault comes before anything is looked up or changed: the request never reached the API (the server's faults, or the request's own x-mock-fault)
+    const bad = mockFaultFor(opts.faults, flatHeaders['x-mock-fault']);
+    if (bad.delayMs) await new Promise((ok) => setTimeout(ok, bad.delayMs));
+    if (bad.fault?.kind === 'drop') {
+      req.socket.destroy();
+      opts.onRequest?.({ ...seen, status: 0, example: 'fault', ms: Date.now() - t0 });
+      return;
+    }
+    if (bad.fault) {
+      const status = bad.fault.status;
+      const sent = JSON.stringify({ error: 'mock_fault', message: `The mock server answered ${status} on purpose (a fault)` });
+      const headers = { ...cors, 'content-type': 'application/json', 'x-mock-fault': 'error', 'content-length': String(Buffer.byteLength(sent)) };
+      res.writeHead(status, headers);
+      res.end(req.method === 'HEAD' ? undefined : sent);
+      opts.onRequest?.({ ...seen, status, example: 'fault', responseHeaders: headers, responseBody: sent, ms: Date.now() - t0 });
+      return;
+    }
     // a stateful resource answers from what was created and changed (the examples seed it); the rest goes to the examples
     const kept = state?.handle(req.method ?? 'GET', u.pathname, body);
     if (kept) {
@@ -372,6 +394,7 @@ export async function startMockServer(collection: Collection, opts: MockServerOp
   const mock: MockServer = {
     url: `http://${host.includes(':') ? `[${host}]` : host}:${port}`,
     port,
+    faults: opts.faults,
     get routes() {
       return routes;
     },

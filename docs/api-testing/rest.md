@@ -56,6 +56,20 @@ The proxy applies to requests, `tp.sendRequest`, OAuth token calls, AI providers
 
 The CLI always uses the environment variables. Set `TESTPION_NO_PROXY=1` to connect directly instead.
 
+## Host addresses and unix sockets
+
+**Host addresses** (Settings ▸ Proxy) send requests for a name to another address, like `curl --resolve` or a hosts file that only TestPion reads. Write `name=address`, comma separated:
+
+```text
+api.example.com=10.0.0.5, *.shop.example=staging.internal
+```
+
+The request keeps its URL, its `Host` header and its TLS server name, so the certificate is still checked for the name; only the address that is connected to changes. Use it for a deployment that is not in DNS yet, one node behind a load balancer, or staging under production's name. The address can be IPv4, IPv6 or another host name; `*.shop.example` covers every name under it. It applies to HTTP, GraphQL, WebSocket and load tests on direct connections: a request that goes through a proxy is resolved by the proxy.
+
+In a terminal: `--resolve name=address` on the commands that send (`test`, `run`, `load`, `send` …), repeatable, or `TESTPION_RESOLVE` for everything. curl's `name:port:address` is read too (the port is not used: the address is for every port).
+
+**Unix socket** (the request's **Settings** tab, under Connection) connects to a socket on this computer instead of the URL's host: `/var/run/docker.sock`, or on Windows a named pipe such as `\\.\pipe\docker_engine`. The URL still gives the path and the `Host` header, so `http://localhost/v1.44/info` with the Docker socket asks the Docker API. In a test file: `settings: { socketPath: /var/run/docker.sock }`. Such a request never goes through a proxy, and it does not run on a load agent.
+
 ## Certificates
 
 If your company inspects TLS traffic, or an API uses a private certificate authority, HTTPS requests fail with a certificate error until TestPion trusts that CA. **Settings ▸ Certificates** has two options:

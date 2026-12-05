@@ -32,11 +32,50 @@ All checks share `type`, an optional `name`, and usually `path` (JSONPath such a
 | `header` | `header`, `expected` |
 | `jwt` | A JSON Web Token in the response: from `header` (e.g. `Authorization`), from `path` (a JSONPath such as `$.access_token`), or the first one found. Fails when there is none, it has expired, or it expires within `min` seconds; `claims` must match (a list claim such as `aud` must contain the value). The signature is not verified. Example: `{ type: jwt, path: $.id_token, min: 300, claims: { iss: https://auth.example.com } }`. |
 | `certificate` | HTTPS: `min` days the server's TLS certificate must still be valid (default 14). Fails when it expires sooner or has expired; the message names the subject, issuer and date. Useful in [monitors](./monitors.md). |
+| `spans` | What the request caused inside the system, from its OpenTelemetry spans: `expect` (rules), `noErrors`, `maxSpans`, `wait`, `port`. See [checks on traces](#checks-on-traces-spans). |
 | `graphql-no-errors`, `graphql-errors` | `expected` (count or message) |
 | `grpc-status` | `expected`: a gRPC status name (`OK`, `NOT_FOUND` …), a code, or a list. Default `OK`. |
 | AI, RAG, agent and safety checks | see [evaluations](../ai-testing/evaluations.md) |
 
 Check options can use variables, e.g. `expected: "{{expected}}"`. Script tests (`tp.test`) also appear as checks.
+
+## Checks on traces (`spans`) {#checks-on-traces-spans}
+
+A response can be right while the work behind it is wrong: the database is asked once per row, a cache is never used, a call to another service fails and is swallowed. When the system is traced with OpenTelemetry, the `spans` check reads what a request caused inside it.
+
+```yaml
+tests:
+  - name: list orders
+    type: http
+    request: { method: GET, url: "{{baseUrl}}/orders" }
+    assertions:
+      - { type: status, expected: 200 }
+      - type: spans
+        expect:
+          - { name: "SELECT *", count: { max: 2 } }       # not one query per order
+          - { service: payment, count: 0 }               # listing does not call payment
+          - { kind: client, maxDurationMs: 200 }         # no hop slower than 200 ms
+        noErrors: true                                   # nothing inside failed
+        maxSpans: 40
+```
+
+How it works: while a run has a step with a `spans` check, TestPion listens for traces on this computer (OTLP over HTTP, `http://127.0.0.1:4318`, where exporters send by default) and adds a W3C `traceparent` header to the step's request. The system reports its spans as it always does; the check waits for the ones of that request and reads them. Start the system with its exporter pointed at TestPion for the test run:
+
+```sh
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf node server.js
+```
+
+| Option | Meaning |
+|---|---|
+| `expect` | A list of rules. A rule selects spans by `name`, `service` (the resource's `service.name`), `kind` (`server`, `client`, `internal`, `producer`, `consumer`), `status` (`ok`, `error`, `unset`) and `attributes` (name: value; `true` means the attribute is set). Text takes `*` for any run of characters, or `/a regular expression/`. |
+| `count` (in a rule) | How many such spans: a number, or `{ min, max }`. Without it: at least one. `count: 0` says there is none. |
+| `maxDurationMs` (in a rule) | None of the selected spans took longer. |
+| `noErrors` | No span of the request ended with an error status. |
+| `maxSpans` | The request caused at most this many spans: a ceiling on work that grows with the data. |
+| `wait` | Milliseconds to wait for the spans (default 10000). Exporters send in batches, by default every five seconds; the wait ends as soon as the request's own span arrived and nothing more came for `settle` ms (default 500). For faster tests set `OTEL_BSP_SCHEDULE_DELAY=200` on the system. |
+| `port` | Where TestPion listens (default 4318). The first `spans` check of a run decides it. |
+
+It works on `http` and `graphql` steps. A `traceparent` header of your own is kept and its trace read. Only the spans of the run's own requests are kept; gRPC export (`4317`) is not read. When no span arrives, the check fails and says where the system should export to. This is for a system you start for the test (locally or in CI): the receiver listens on this computer only.
 
 ## Snapshots
 

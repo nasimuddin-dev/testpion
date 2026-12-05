@@ -1,6 +1,6 @@
 ---
 title: "Authentication"
-description: "API key, Basic, Bearer, JWT, OAuth 1.0, OAuth 2.0 (client credentials, password, authorization code with PKCE), AWS Signature v4, Digest, custom headers and mTLS."
+description: "API key, Basic, Bearer, JWT, OAuth 1.0, OAuth 2.0 (client credentials, password, authorization code with PKCE, device code; issuer discovery, private key client authentication), AWS Signature v4, Digest, custom headers and mTLS."
 ---
 
 # Authentication
@@ -17,7 +17,7 @@ How to log in to an API: API keys, Basic, Bearer tokens, OAuth and more. Pick th
 | Basic | `Authorization: Basic …` |
 | Bearer | Optional custom prefix. |
 | JWT | Signed locally with HS256/384/512 from a JSON payload, with optional `exp`. |
-| OAuth 2.0 | Client credentials, password, or authorization code with PKCE. The authorization-code flow opens your browser and captures the redirect on `127.0.0.1`; set **Callback URL** to the redirect registered with the provider (a loopback URL such as `http://localhost:8080/callback`). **Client authentication** sends the client id and secret in the body or as a Basic header. Tokens are cached in memory; an expired one is renewed with its refresh token (no browser) when the provider gave one. **Forget tokens** drops the cached ones. |
+| OAuth 2.0 | Client credentials, password, authorization code with PKCE, or device code ([more below](#oauth-2-0-issuer-device-code-and-a-private-key)). The authorization-code flow opens your browser and captures the redirect on `127.0.0.1`; set **Callback URL** to the redirect registered with the provider (a loopback URL such as `http://localhost:8080/callback`). **Client authentication** sends the client id and secret in the body or as a Basic header. Tokens are cached in memory; an expired one is renewed with its refresh token (no browser) when the provider gave one. **Forget tokens** drops the cached ones. |
 | AWS Signature | AWS Signature Version 4 for API Gateway, S3, Lambda function URLs and any AWS API: access key, secret key, region, service name and, for temporary credentials, a session token. The request is signed when it is sent (after pre-request scripts), over the method, URL, headers and body; file uploads are sent as `UNSIGNED-PAYLOAD`, which S3 accepts. |
 | OAuth 1.0 | OAuth 1.0a (RFC 5849): consumer key and secret, access token and token secret, HMAC-SHA1 / HMAC-SHA256 / PLAINTEXT. Each request is signed when it is sent (method, URL, query and form fields) with a fresh nonce and timestamp; the parameters go in the `Authorization` header or the query string. |
 | Digest | HTTP Digest (RFC 7616): TestPion sends the request, answers the server's `401` challenge and sends it again. MD5, SHA-256 and their `-sess` variants with `qop=auth`. |
@@ -27,6 +27,28 @@ How to log in to an API: API keys, Basic, Bearer tokens, OAuth and more. Pick th
 | Hawk | Hawk request signing: id, key and algorithm. |
 | Akamai EdgeGrid | Akamai API signing: client token, client secret, access token and host. |
 | Inherit | Uses the auth from the nearest folder or collection. The Authorization tab says which one and what it is (for example *Bearer token {{accessToken}}, from folder "Admin"*), with **Override** to give the request its own. |
+
+## OAuth 2.0: issuer, device code and a private key
+
+**Issuer instead of each URL.** Fill in **Issuer** (for example `https://login.example.com/realms/shop`) and leave the token URL empty: TestPion reads it, and the authorization and device URLs, from the provider's discovery document (`/.well-known/openid-configuration`, or RFC 8414's `/.well-known/oauth-authorization-server`). A URL you fill in yourself is used as it is. The document must name the same issuer, or its addresses are not used; it is read once and kept for an hour (**Forget tokens** drops it too).
+
+**Device code** (RFC 8628) is for a sign-in a person approves in a browser, on this or another device, with no callback URL to register. TestPion asks the **Device authorization URL** for a code, shows the code and the address, and asks the token URL every few seconds until you approved. In the app the browser opens and a box shows the code; in a terminal the address and the code are printed on stderr (so `--json` output stays clean). The token is cached and renewed with its refresh token like the others. It cannot run on a load agent: nobody is there to approve.
+
+**A private key instead of a client secret** (`private_key_jwt`, RFC 7523). Set **Client authentication** to *Sign with a private key (JWT)* and put the key in **Private key**: a PEM or a JWK, RSA (RS256), EC P-256/P-384/P-521 (ES256/384/512) or Ed25519 (EdDSA). Keep it in a secret variable (`{{clientPrivateKey}}`; a PEM on one line with `
+` works). Each token request carries a new assertion signed for the token URL and valid for one minute; **Key ID** sets its `kid`. The key and the assertion are redacted like every other secret.
+
+In a test file:
+
+```yaml
+auth:
+  type: oauth2
+  grantType: client_credentials
+  issuer: https://login.example.com/realms/shop
+  clientId: "{{clientId}}"
+  clientAuth: private_key_jwt
+  privateKey: "{{clientPrivateKey}}"
+  keyId: key-2026
+```
 
 **Get token** (OAuth 2.0): runs the grant now, with the active environment, and shows whether the token call works, when the token ends, its scope and the token masked, with the token endpoint's own error when it fails. From a terminal: `testpion auth token <collection> [request] --json`; agents: the `auth_token` MCP tool.
 

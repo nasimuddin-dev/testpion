@@ -95,6 +95,7 @@ export async function httpSend(be: Backend, p: HttpSendParams) {
         maxPreviewBytes: be.settings.maxPreviewBytes,
         redactor: ctx.redactor,
         openExternal: be.host.openExternal?.bind(be.host),
+        onDeviceCode: be.deviceCode,
         cookieJar: ctx.services.cookieJar,
         onChunk: /event-stream|stream/i.test(JSON.stringify(spec.headers ?? '')) || p.stream ? (c) => chunks.push({ id, chunk: c }) : undefined,
         onSseEvent: (event) => sseEvents.push({ id, event: { ...event, data: ctx.redactor.redactString(event.data) } }),

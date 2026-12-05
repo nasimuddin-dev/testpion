@@ -176,7 +176,7 @@ export function requestsHandlers(be: Backend): Handlers {
       const headers = new Headers();
       for (const h of spec.headers ?? []) if (h.enabled !== false && h.key) headers.set(h.key, h.value);
       const auth = !spec.auth || spec.auth.type === 'inherit' ? (ctx.collection?.auth ? ctx.vars.resolveDeep(ctx.collection.auth) : undefined) : spec.auth;
-      await applyAuth(auth, headers, new URL(spec.endpoint.replace(/^ws/i, 'http')), { redactor: ctx.redactor, openExternal: be.host.openExternal?.bind(be.host) });
+      await applyAuth(auth, headers, new URL(spec.endpoint.replace(/^ws/i, 'http')), { redactor: ctx.redactor, openExternal: be.host.openExternal?.bind(be.host), onDeviceCode: be.deviceCode });
       let variables: Record<string, unknown> | undefined;
       try {
         variables = typeof spec.variables === 'string' ? (spec.variables.trim() ? JSON.parse(spec.variables) : undefined) : spec.variables;

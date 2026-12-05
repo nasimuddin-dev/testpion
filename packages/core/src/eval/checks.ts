@@ -7,6 +7,7 @@ import { normalizeError } from '../errors.js';
 import { aliasCheck, documentCheck, registerCheck, resolveCheck, checkTypes, res, target, asText, short, threshold, validateSchema, type CheckContext, type CheckFn } from './check-registry.js';
 import { runJudge, judgeFailed } from './check-judge.js';
 import './legacy-rag-checks.js';
+import '../trace/span-checks.js';
 import { compileUserRegex, safeReplace, safeTest } from '../util/safe-regex.js';
 import { jmespathValue, selectAll, xmlProblem, xpathResult } from '../util/extractors.js';
 import { htmlProblems } from '../util/html-check.js';
@@ -414,6 +415,7 @@ for (const [type, fields, example] of [
   ['hash', 'expected (hex), algorithm: md5 | sha1 | sha256 | sha512', { type: 'hash', algorithm: 'sha256', expected: '{{sha}}' }],
   ['same-as', 'expected: another response (extract: { first: $text }); ignore: patterns', { type: 'same-as', expected: '{{first}}', ignore: ['\\d+'] }],
   ['json-schema', 'schema: a JSON Schema (or a file path)', { type: 'json-schema', schema: { type: 'object', required: ['id'] } }],
+  ['spans', 'expect: [{ name, service, count }], noErrors: OpenTelemetry spans the request caused', { type: 'spans', expect: [{ name: 'SELECT *', count: { max: 2 } }] }],
 ] as Array<[string, string, CheckConfig]>)
   documentCheck(type, { fields, example });
 

@@ -49,7 +49,7 @@ const READS = new Set([
   'history list', 'history stats', 'history activity', 'history scores', 'history flaky', 'history results', 'history test', 'history mcp-tools', 'history llm', 'history diff',
   'generate gaps', 'flows', 'flow', 'flow runs', 'flow report', 'ai tasks', 'ai proposals', 'ai usage', 'kinds', 'bundle inspect',
   'rag metrics', 'rag presets', 'rag metric show', 'rag metric list', 'rag metric validate', 'rag compare', 'rag matrix', 'rag label list', 'rag trend', 'rag probes list', 'rag personas', 'rag targets',
-  'item comment list', 'item comment open', 'item owners', 'settings get', 'lint collection', 'lint tests', 'lint openapi', 'openapi diff', 'openapi ops', 'openapi coverage',
+  'item comment list', 'item comment open', 'item owners', 'settings get', 'lint collection', 'lint tests', 'lint openapi', 'openapi diff', 'openapi overlay', 'openapi ops', 'openapi coverage',
   'debug show', 'debug exchanges', 'debug snippet', 'debug programs', 'debug diff', 'debug open', 'debug gateway',
 ]);
 
@@ -57,7 +57,7 @@ const READS = new Set([
 const RUNS = new Set([
   'test', 'run', 'run-collection', 'load', 'load agent', 'send', 'eval run', 'eval sample', 'serve flows', 'mcp-server', 'graphql-subscribe', 'record', 'mcp', 'ws', 'mqtt', 'kafka', 'grpc',
   'merge-driver', 'monitor run', 'monitor start', 'security run', 'ai attempt-fix', 'rag sample', 'rag run', 'rag rescore', 'rag map', 'rag ablate', 'rag probe', 'auth token',
-  'mock collection', 'mock mcp', 'mock graphql', 'openapi fuzz', 'debug launch',
+  'mock collection', 'mock mcp', 'mock graphql', 'mock grpc', 'mock ws', 'openapi fuzz', 'debug launch',
 ]);
 
 /**

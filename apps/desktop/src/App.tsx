@@ -15,6 +15,7 @@ import { LABEL } from './lib/vocabulary';
 import { plural, POSTMAN_WORDS, environmentRef } from '@testpion/shared';
 import { toastError, useApp, type ViewId } from './store';
 import { watchSecretRefs } from './lib/secret-refs';
+import { watchDeviceCodes } from './lib/device-code';
 import { watchMentions } from './lib/mention-alerts';
 import { watchOpenLinks } from './lib/open-ref';
 import { focusedScriptEditor } from './lib/script-editor';
@@ -283,6 +284,7 @@ export default function App() {
     const offMonitors = watchMonitorAlerts();
     const offRuns = watchRunNotifications();
     const offSecrets = watchSecretRefs();
+    const offDeviceCodes = watchDeviceCodes();
     // a comment that @mentions you, arriving with a pull: said once
     const offMentions = watchMentions();
     // testpion://open links (testpion open <ref>, an agent, a report): the item opens here
@@ -354,6 +356,7 @@ export default function App() {
       offMonitors();
       offRuns();
       offSecrets();
+      offDeviceCodes();
       offMentions();
       offLinks();
     };

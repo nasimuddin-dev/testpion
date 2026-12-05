@@ -28,6 +28,8 @@ import { SqlPools } from './samplers/sql.js';
 import { TRUST_COMMANDS_ENV } from './samplers/command.js';
 import { APP_CLAUDE_ID, APP_CLAUDE_SECRET, appClaudeProvider } from './ai/app-provider.js';
 import type { NetConfig } from './net/proxy.js';
+import type { DeviceCodeNotice } from './protocols/http/oauth-more.js';
+import { TraceSink } from './trace/span-checks.js';
 import type { ScriptRunner } from './scripts/script-runner.js';
 import { ApsError } from './errors.js';
 
@@ -50,6 +52,8 @@ export interface ContextOptions {
   logger?: Logger;
   redactor?: Redactor;
   openExternal?: (url: string) => void | Promise<void>;
+  /** Shows the code of an OAuth 2.0 device code grant (default: a line on stderr). */
+  onDeviceCode?: (notice: DeviceCodeNotice) => void;
   onMcpEvent?: (serverId: string, e: McpTraceEvent) => void;
   /** Extra runtime variables (CLI `--var k=v`). */
   runtimeVars?: Record<string, unknown>;
@@ -163,9 +167,11 @@ export function createEngineContext(opts: ContextOptions): EngineContext {
   setAiTimeouts({ requestMs: settings.ai?.requestTimeoutMs, idleMs: settings.ai?.idleTimeoutMs }); // how long a model may be silent (Settings ▸ AI)
 
   const sqlPools = new SqlPools();
+  const traces = new TraceSink();
   const services: ExecServices = {
     vars,
     sqlPools,
+    traces,
     // a command step: this exact program and arguments were allowed for the workspace on this computer (or the run's own switch)
     commandAllowed: (command, args, setting) => process.env[TRUST_COMMANDS_ENV] === '1' || isCommandTrusted(store, command, args, setting),
     onCommandBlocked: (command, args, setting) => (opts.onCommandBlocked?.(command, args, setting), logger.warn(`A command step tried to run "${command}", which is not allowed for this workspace on this computer (testpion trust command, or ${TRUST_COMMANDS_ENV}=1)`)),
@@ -180,6 +186,7 @@ export function createEngineContext(opts: ContextOptions): EngineContext {
     inheritedAuth: collection?.auth,
     savedRequest: collection ? (ref) => savedRequestSpec(collection, ref) : undefined,
     openExternal: opts.openExternal,
+    onDeviceCode: opts.onDeviceCode,
     cookieJar: opts.cookieJar === false ? undefined : (opts.cookieJar ?? new CookieJar()),
     environmentName: environment?.name,
     production: environment?.isProduction ? { environment: environment.name, allowed: opts.allowProduction ?? productionAllowed() } : undefined,
@@ -217,7 +224,7 @@ export function createEngineContext(opts: ContextOptions): EngineContext {
     },
     ragJudge: createRagJudgeHost({ store, providers, redactor, settings, surface: opts.aiSurface ?? 'cli', env: opts.aiEnv }),
   };
-  return { services, vars, redactor, environment, collection, dispose: async () => void (await Promise.all([mcp.close(), sqlPools.closeAll()])) };
+  return { services, vars, redactor, environment, collection, dispose: async () => void (await Promise.all([mcp.close(), sqlPools.closeAll(), traces.close()])) };
 }
 
 /** Resolve inherited auth for a request inside a collection (nearest folder wins, then the collection). */

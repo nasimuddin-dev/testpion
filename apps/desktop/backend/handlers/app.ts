@@ -7,6 +7,7 @@ import {
   defaultSettings,
   normalizeUiPrefs,
   getProxySettings,
+  parseHostMap,
   describeCertificates,
   clearTokenCache,
   fetchOAuth2Token,
@@ -81,7 +82,7 @@ export function appHandlers(be: Backend): Handlers {
     'auth.fetchToken': async ({ auth, environment, collectionId }: { auth: AuthConfig; environment?: string; collectionId?: string }) => {
       const ctx = be.context({ environment, collectionId });
       try {
-        return await fetchOAuth2Token(ctx.vars.resolveDeep(auth), { redactor: ctx.redactor, openExternal: be.host.openExternal?.bind(be.host) }, { fresh: true });
+        return await fetchOAuth2Token(ctx.vars.resolveDeep(auth), { redactor: ctx.redactor, openExternal: be.host.openExternal?.bind(be.host), onDeviceCode: be.deviceCode }, { fresh: true });
       } finally {
         await ctx.dispose();
       }
@@ -95,6 +96,7 @@ export function appHandlers(be: Backend): Handlers {
           throw new ApsError('ValidationError', `Extra CA certificates: ${(e as Error).message}`, { suggestions: [] });
         }
       }
+      if (s.proxy?.hosts) parseHostMap(s.proxy.hosts); // an entry that cannot be read is said, not saved
       if (s.proxy?.mode === 'custom' && s.proxy.url) {
         try {
           const u = new URL(s.proxy.url);

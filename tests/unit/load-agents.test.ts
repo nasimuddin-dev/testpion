@@ -236,6 +236,10 @@ describe('load agents: what a controller may ask', () => {
     expect(() => checkAgentRun(oauth('not a url'), one, { allowHosts })).toThrow(/OAuth 2\.0 token/);
     expect(() => checkAgentRun(oauth('https://api.example.com/token', { grantType: 'authorization_code', authUrl: 'https://login.other.example/auth' }), one, { allowHosts })).toThrow(/does not ask login\.other\.example/);
     expect(checkAgentRun(oauth('https://api.example.com/token'), one, { allowHosts }).target.kind).toBe('http');
+    // an issuer would name the token URL itself: with a list, the URL must be given
+    expect(() => checkAgentRun(oauth('', { issuer: 'https://api.example.com/realm' }), one, { allowHosts })).toThrow(/does not read an OAuth 2\.0 token URL from an issuer/);
+    // a device code needs a person
+    expect(() => checkAgentRun(oauth('https://api.example.com/token', { grantType: 'device_code' }), one)).toThrow(/nobody is there to approve the code/);
     // no list: any host the agent's network policy allows, as for the requests
     expect(checkAgentRun(oauth('https://login.example.org/token'), one).target.kind).toBe('http');
   });

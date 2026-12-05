@@ -8,7 +8,8 @@ import * as tls from 'node:tls';
 import { connect as tlsConnect, type ConnectionOptions } from 'node:tls';
 import { X509Certificate } from 'node:crypto';
 import type { Duplex } from 'node:stream';
-import { policyLookup } from './policy.js';
+import { policyLookup, refusedAddress } from './policy.js';
+import { mappedLookup, parseHostMap, type HostMapEntry } from './host-map.js';
 
 /**
  * Outbound proxy for everything the engine sends over HTTP (requests, tp.sendRequest, OAuth token
@@ -33,6 +34,12 @@ export interface ProxySettings {
   /** custom: proxy user name; the password is passed separately (it lives in the secret store). */
   username?: string;
   password?: string;
+  /**
+   * Host addresses, like curl's --resolve or a hosts file that only TestPion reads: `api.example.com=10.0.0.5, *.shop.example=staging.internal`.
+   * The request keeps its URL, Host header and TLS server name; only the address connected to changes. For direct connections
+   * (a request that goes through a proxy is resolved by the proxy).
+   */
+  hosts?: string;
 }
 
 /**
@@ -124,6 +131,7 @@ export class NetConfig {
   /** Changes whenever the proxy or the trust change, so callers can drop cached dispatchers. */
   generation = 0;
   private caList: string[] | undefined;
+  private hostMap: HostMapEntry[] = [];
   private base: Dispatcher | undefined;
   private wsBase: Dispatcher | undefined;
 
@@ -143,10 +151,12 @@ export class NetConfig {
   makeDispatcher(connect: Record<string, unknown> = {}, requestProxy?: string, pool: Record<string, unknown> = {}): Dispatcher {
     const ca = this.trustedCa();
     // a request's own CA (client certificate settings) wins over the trusted set
-    const c = { lookup: policyLookup, ...(ca ? { ca } : {}), ...connect };
+    const c = { lookup: mappedLookup(this.hostMap, policyLookup, refusedAddress), ...(ca ? { ca } : {}), ...connect };
     const mode = this.settings.mode;
     const options = this.proxyOptions();
     return whenLoaded(({ Agent, EnvHttpProxyAgent, ProxyAgent }) => {
+      // a unix socket is on this machine: no proxy is between
+      if (typeof (c as { socketPath?: unknown }).socketPath === 'string') return new Agent({ connect: c as never, ...pool });
       if (requestProxy) return new ProxyAgent({ uri: requestProxy, connect: c, requestTls: c as never, ...pool });
       if (mode === 'off') return new Agent({ connect: c as never, ...pool });
       return new EnvHttpProxyAgent({ ...options, connect: c as never, requestTls: c as never, ...pool } as never);
@@ -175,7 +185,10 @@ export class NetConfig {
       const u = new URL(p.url);
       if (!/^https?:$/.test(u.protocol) || !u.hostname) throw new Error(`The proxy URL must be http:// or https:// with a host: ${p.url}`);
     }
+    // throws on an entry that cannot be read, before anything changes
+    const hostMap = parseHostMap(p.hosts);
     this.settings = { ...p };
+    this.hostMap = hostMap;
     this.rebuild();
   }
 

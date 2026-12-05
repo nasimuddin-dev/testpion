@@ -84,6 +84,7 @@ import {
   type WorkspaceWatch,
   samePath,
   type OutputDeps,
+  type DeviceCodeNotice,
 } from '@testpion/core';
 import { trustShared } from './shared-trust.js';
 import { appSecrets, reportStartupProblem, closeStoreAfterRuns, noteProblem, noteSlowCall, recordBestEffort, reportMetaProblem, scheduleSweep, settleWithin } from './backend-health.js';
@@ -595,6 +596,9 @@ export class Backend {
 
   /** What scripts were refused in this session (one message each: the window offers to allow it, it does not ask on every send). */
   private scriptTold = new Set<string>();
+  /** An OAuth 2.0 device code to approve: the window shows it. */
+  readonly deviceCode = (n: DeviceCodeNotice): void => this.host.emit('auth.deviceCode', n);
+
   private scriptBlocked(b: { kind: 'host'; host: string } | { kind: 'secrets'; keys: string[] } | { kind: 'command'; command: string; args: string[]; cwd?: string; env?: Record<string, string> }): void {
     const key = b.kind === 'host' ? `host:${b.host}` : b.kind === 'command' ? `command:${JSON.stringify(b)}` : 'secrets';
     if (this.scriptTold.has(key)) return;
@@ -614,6 +618,7 @@ export class Backend {
       envAccess: this.settings.envVariables ?? [],
       logger: this.logger,
       openExternal: this.host.openExternal?.bind(this.host),
+      onDeviceCode: this.deviceCode,
       cookieJar: this.cookieStore?.jar,
       allowProduction: opts.allowProduction,
       aiSurface: 'app',

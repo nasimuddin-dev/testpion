@@ -190,15 +190,24 @@ export function AuthEditor({
                 <option value="client_credentials">Client credentials</option>
                 <option value="password">Password</option>
                 <option value="authorization_code">Authorization code (+PKCE)</option>
+                <option value="device_code">Device code</option>
               </Select>
             </Field>
-            <Field label="Token URL">
-              <Input className="mono" value={a.tokenUrl} onChange={(e) => set({ tokenUrl: e.target.value })} />
+            <Field label="Issuer" hint="Optional. The URLs left empty are read from its discovery document (/.well-known/openid-configuration).">
+              <Input className="mono" data-testid="oauth-issuer" placeholder="https://login.example.com/realms/shop" value={a.issuer ?? ''} onChange={(e) => set({ issuer: e.target.value || undefined })} />
             </Field>
+            <Field label="Token URL">
+              <Input className="mono" placeholder={a.issuer ? 'From the issuer' : undefined} value={a.tokenUrl} onChange={(e) => set({ tokenUrl: e.target.value })} />
+            </Field>
+            {a.grantType === 'device_code' && (
+              <Field label="Device authorization URL" hint="A code is shown; you approve it in a browser, on this or another device.">
+                <Input className="mono" data-testid="oauth-device-url" placeholder={a.issuer ? 'From the issuer' : undefined} value={a.deviceUrl ?? ''} onChange={(e) => set({ deviceUrl: e.target.value || undefined })} />
+              </Field>
+            )}
             {a.grantType === 'authorization_code' && (
               <>
                 <Field label="Authorization URL" hint="Opens your browser; the redirect is captured on 127.0.0.1.">
-                  <Input className="mono" value={a.authUrl ?? ''} onChange={(e) => set({ authUrl: e.target.value })} />
+                  <Input className="mono" placeholder={a.issuer ? 'From the issuer' : undefined} value={a.authUrl ?? ''} onChange={(e) => set({ authUrl: e.target.value })} />
                 </Field>
                 <Field label="Callback URL" hint="The redirect URL registered with the provider. Empty: any free port, /callback.">
                   <Input className="mono" placeholder="http://localhost:8080/callback" value={a.redirectUri ?? ''} onChange={(e) => set({ redirectUri: e.target.value || undefined })} />
@@ -208,9 +217,15 @@ export function AuthEditor({
             <Field label="Client ID">
               <Input className="mono" value={a.clientId} onChange={(e) => set({ clientId: e.target.value })} />
             </Field>
-            <Field label="Client secret">
-              <Input className="mono" type="password" value={a.clientSecret ?? ''} onChange={(e) => set({ clientSecret: e.target.value })} />
-            </Field>
+            {a.clientAuth === 'private_key_jwt' ? (
+              <Field label="Key ID (kid)" hint="Optional: when the provider holds more than one key of this client.">
+                <Input className="mono" value={a.keyId ?? ''} onChange={(e) => set({ keyId: e.target.value || undefined })} />
+              </Field>
+            ) : (
+              <Field label="Client secret">
+                <Input className="mono" type="password" value={a.clientSecret ?? ''} onChange={(e) => set({ clientSecret: e.target.value })} />
+              </Field>
+            )}
             <Field label="Scope">
               <Input value={a.scope ?? ''} onChange={(e) => set({ scope: e.target.value })} />
             </Field>
@@ -218,11 +233,17 @@ export function AuthEditor({
               <Input value={a.audience ?? ''} onChange={(e) => set({ audience: e.target.value })} />
             </Field>
             <Field label="Client authentication">
-              <Select value={a.clientAuth ?? 'body'} onChange={(e) => set({ clientAuth: e.target.value === 'header' ? 'header' : undefined })}>
+              <Select data-testid="oauth-client-auth" value={a.clientAuth ?? 'body'} onChange={(e) => set({ clientAuth: e.target.value === 'body' ? undefined : e.target.value })}>
                 <option value="body">Send client credentials in the body</option>
                 <option value="header">Send as Basic Auth header</option>
+                <option value="private_key_jwt">Sign with a private key (JWT), no secret</option>
               </Select>
             </Field>
+            {a.clientAuth === 'private_key_jwt' && (
+              <Field label="Private key" hint="PEM or JWK; RSA, EC or Ed25519. Keep it in a secret variable.">
+                <Input className="mono" type="password" data-testid="oauth-private-key" placeholder="{{clientPrivateKey}}" value={a.privateKey ?? ''} onChange={(e) => set({ privateKey: e.target.value || undefined })} />
+              </Field>
+            )}
             {a.grantType === 'password' && (
               <>
                 <Field label="Username">
@@ -418,7 +439,7 @@ function GetToken({ auth }: { auth: Extract<AuthConfig, { type: 'oauth2' }> }) {
   return (
     <div className="flex flex-col gap-2" data-get-token>
       <div>
-        <Button size="sm" variant="primary" loading={busy} disabled={!auth.tokenUrl} title={auth.tokenUrl ? 'Run the grant now with the active environment' : 'Fill in the access token URL first'} onClick={() => void run()}>
+        <Button size="sm" variant="primary" loading={busy} disabled={!auth.tokenUrl && !auth.issuer} title={auth.tokenUrl || auth.issuer ? 'Run the grant now with the active environment' : 'Fill in the access token URL or the issuer first'} onClick={() => void run()}>
           Get token
         </Button>
       </div>

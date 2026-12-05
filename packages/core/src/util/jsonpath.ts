@@ -19,6 +19,17 @@ export function queryAll(data: unknown, path: string): unknown[] {
   }
 }
 
+/**
+ * Where a JSONPath expression matches: each value with the object or list that holds it and its key there (the root has
+ * neither). For changing a document in place (an OpenAPI overlay). A path that cannot be read throws.
+ */
+export function queryLocations(data: object, path: string): Array<{ parent: object | null; key: string | number | null; value: unknown }> {
+  const p = normalizePath(path);
+  if (p === '$') return [{ parent: null, key: null, value: data }];
+  const found = jsonPathLib().JSONPath({ path: p, json: data, resultType: 'all', wrap: true }) as Array<{ parent: object | null; parentProperty: string | number | null; value: unknown }>;
+  return found.map((f) => ({ parent: f.parent ?? null, key: f.parent === null || f.parent === undefined ? null : Array.isArray(f.parent) ? Number(f.parentProperty) : String(f.parentProperty), value: f.value }));
+}
+
 /** First match, or undefined. Use `exists()` to distinguish "missing" from `undefined` values. */
 export function query(data: unknown, path: string): unknown {
   return queryAll(data, path)[0];

@@ -52,6 +52,8 @@ export interface CheckContext {
   /** RAG: the gold chunks (texts) and their ids from the dataset record, for the metrics that compare the retrieval with them. */
   referenceContexts?: string[];
   referenceIds?: string[];
+  /** A step with a `spans` check: the trace of its request, and its spans as the traced system reports them. */
+  trace?: import('../trace/span-checks.js').StepTrace;
   /** The workspace folder (SQL metrics resolve a SQLite file against it). */
   workspaceRoot?: string;
   /** RAG: the other fields of the dataset record the metrics read (answerable, relevance, injection …; see eval/rag/record.ts). */

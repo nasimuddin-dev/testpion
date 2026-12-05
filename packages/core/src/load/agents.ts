@@ -230,8 +230,12 @@ export function checkAgentRun(cfg: LoadTestConfig, shards: Array<{ index: number
     if (allow && !hostAllowed(host, allow)) throw new ApsError('ValidationError', `This agent does not send to ${host}: it was started with --allow-host ${allow.join(' ')}`);
     // a proxy is another host everything would go to, and it would be the controller's choice
     if (r.settings?.proxy) throw new ApsError('ValidationError', 'A request with a proxy of its own cannot run on an agent: an agent sends through its own network settings, not through a proxy the controller names');
+    if (r.settings?.socketPath) throw new ApsError('ValidationError', 'A request to a unix socket cannot run on an agent: the socket would be one of the agent’s machine, chosen by the controller');
+    // a device code is approved by a person, and an agent has none
+    if (r.auth?.type === 'oauth2' && r.auth.grantType === 'device_code') throw new ApsError('ValidationError', 'A request with the OAuth 2.0 device code grant cannot run on an agent: nobody is there to approve the code');
     // a sign-in that calls a URL of its own (OAuth 2.0 asks its token URL): that host is checked like the request's
     if (allow && r.auth?.type === 'oauth2') {
+      if (r.auth.issuer?.trim() && !r.auth.tokenUrl) throw new ApsError('ValidationError', 'This agent was started with --allow-host and does not read an OAuth 2.0 token URL from an issuer: give the token URL itself');
       for (const u of [r.auth.tokenUrl, ...(r.auth.grantType === 'authorization_code' ? [r.auth.authUrl] : [])]) {
         let asked = '';
         try {

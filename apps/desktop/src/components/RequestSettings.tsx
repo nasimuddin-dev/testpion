@@ -54,6 +54,9 @@ export function RequestSettings({ settings: st, onChange }: { settings: NonNulla
         <SettingRow title="Proxy" isDefault={!st.proxy} control={<Input className="w-64 mono" value={st.proxy ?? ''} placeholder="Default (Settings)" onChange={(e) => set({ proxy: e.target.value || undefined })} />}>
           Send this request through a proxy, e.g. http://proxy:8080 (overrides the app's proxy settings).
         </SettingRow>
+        <SettingRow title="Unix socket" isDefault={!st.socketPath} control={<Input className="w-64 mono" data-testid="socket-path" value={st.socketPath ?? ''} placeholder="/var/run/docker.sock" onChange={(e) => set({ socketPath: e.target.value || undefined })} />}>
+          Connect to a unix socket (on Windows a named pipe, \\.\pipe\name) instead of the URL's host; the URL still gives the path and the Host header.
+        </SettingRow>
 
         {section('SSL / TLS')}
         <SettingRow title="Enable SSL certificate verification" isDefault={!st.insecure} control={toggle(!st.insecure, (v) => set({ insecure: v ? undefined : true }))}>

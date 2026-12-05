@@ -3,7 +3,7 @@ import { ApsError } from '../../errors.js';
 import { fetchImportText } from '../../import/fetch-url.js';
 import { importIntoWorkspace } from '../../import/workspace-import.js';
 import { workspaceApiCoverage } from '../../openapi/coverage.js';
-import { diffOpenApi } from '../../openapi/diff.js';
+import { diffDefinitions } from '../../contracts/schema-diff.js';
 import { collectionToOpenApiText } from '../../openapi/from-collection.js';
 import { collectionSecurityFindings } from '../../runner/collection-findings.js';
 import { renameVariable, variableUsages } from '../../storage/variable-refactor.js';
@@ -52,9 +52,9 @@ export function definitionTools(d: ModuleToolDeps): Tool[] {
     {
       name: 'openapi_diff',
       description:
-        'Compare two versions of an OpenAPI / Swagger document and list breaking changes (removed operations or success responses, new required parameters or body fields, type changes, removed or now-optional response fields, narrowed enums) and non-breaking ones. `old` and `new` are each an http(s) link, a path inside the workspace (e.g. specs/pets.openapi.json) or the document text.',
+        'Compare two versions of an API definition (OpenAPI / Swagger, a GraphQL schema as SDL or introspection JSON, or a .proto file) and list breaking changes (removed operations, fields, enum values or methods; new required parameters or fields; type changes) and non-breaking ones. `old` and `new` are each an http(s) link, a workspace path (specs/pets.openapi.json) or the text.',
       inputSchema: { type: 'object', properties: { old: str('Previous version: link, workspace path or text'), new: str('New version: link, workspace path or text') }, required: ['old', 'new'] },
-      run: async (a) => diffOpenApi(await readSpec(String(a.old ?? '')), await readSpec(String(a.new ?? ''))),
+      run: async (a) => diffDefinitions(await readSpec(String(a.old ?? '')), await readSpec(String(a.new ?? '')), { old: String(a.old ?? '').slice(0, 300), new: String(a.new ?? '').slice(0, 300) }),
     },
     {
       name: 'api_coverage',

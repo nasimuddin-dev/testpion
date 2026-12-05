@@ -2,6 +2,7 @@ import { readdirSync } from 'node:fs';
 import { lintOpenApi, OPENAPI_LINT_RULES, type OpenApiLintSeverity } from '../../openapi/lint.js';
 import { openApiOutline } from '../../openapi/outline.js';
 import { fuzzCases, runFuzz } from '../../openapi/fuzz.js';
+import { runStatefulFuzz } from '../../openapi/fuzz-stateful.js';
 import type { EngineContext } from '../../engine.js';
 import type { HttpRequestSpec } from '../../model/types.js';
 import { ApsError } from '../../errors.js';
@@ -90,17 +91,18 @@ export function openApiTools(d: { store: WorkspaceStore; readSpecRef(ref: string
       name: 'api_fuzz',
       write: true,
       description:
-        "Fuzz an API from its OpenAPI document: for each operation, its valid example and then requests that break one rule of the schema at a time (a required field left out, a wrong type, a value outside its enum, range, length or format, a body that is not JSON, a path or query parameter of the wrong type). Reports server errors (5xx: bugs), invalid input the API accepted (validation gaps), statuses the document doesn't list, and operations that weren't authorized. It sends real requests that may create or change data, so only local or private-network hosts are allowed and DELETE is left out unless includeDelete. {{variables}} (tokens, {{baseUrl}}) resolve from `environment`; production environments are refused.",
+        "Fuzz an API from its OpenAPI document: per operation, the valid example, then requests that each break one schema rule (required field missing, wrong type, value outside enum, range or format, body not JSON, wrong-type parameter). Reports 5xx, invalid input accepted, undocumented statuses, operations not authorized. Real requests that may change data: local or private hosts only, no DELETE unless includeDelete. {{variables}} (tokens, {{baseUrl}}) resolve from `environment`; production environments are refused. stateful: per-resource CRUD sequences instead.",
       inputSchema: {
         type: 'object',
         properties: {
           spec: str('OpenAPI document: link, workspace path or text'),
-          baseUrl: str("The API's address (default: the environment's baseUrl, else the document's first server)"),
-          environment: str('Environment for {{variables}} such as the access token'),
-          operations: { type: 'array', items: { type: 'string' }, description: 'Only these operations: "POST /patients" or operationIds' },
-          includeDelete: { type: 'boolean', description: 'Also fuzz DELETE operations' },
-          maxPerOperation: { type: 'number', description: 'At most this many requests per operation (default 25)' },
-          saveTests: { type: 'boolean', description: 'Also write the server errors and accepted invalid inputs as regression tests (tests/<api>/fuzz-findings.yaml); spec must be a workspace path' },
+          baseUrl: str("The API's address (default: the environment's baseUrl, else the document's server)"),
+          environment: str('Environment for {{variables}}'),
+          operations: { type: 'array', items: { type: 'string' }, description: 'Only these: "POST /patients" or operationIds' },
+          includeDelete: { type: 'boolean', description: 'Also fuzz DELETE' },
+          stateful: { type: 'boolean' },
+          maxPerOperation: { type: 'number', description: 'Max requests per operation (default 25)' },
+          saveTests: { type: 'boolean', description: 'Also write the findings as regression tests (tests/<api>/fuzz-findings.yaml); spec must be a workspace path' },
         },
         required: ['spec'],
       },
@@ -113,6 +115,12 @@ export function openApiTools(d: { store: WorkspaceStore; readSpecRef(ref: string
           const resolve = ctx ? (r: HttpRequestSpec) => ctx.vars.resolveDeep(r) : undefined;
           const envBase = ctx ? ctx.vars.resolve('{{baseUrl}}') : undefined;
           const baseUrl = a.baseUrl ? String(a.baseUrl) : envBase && !envBase.includes('{{') ? envBase : undefined;
+          if (a.stateful === true) {
+            const r = await runStatefulFuzz(text, { baseUrl, operations: Array.isArray(a.operations) ? a.operations.map(String) : undefined, resolve });
+            // what an answer said may hold a secret of the environment
+            for (const s of r.sequences) for (const x of s.steps) if (x.bodyPreview) x.bodyPreview = ctx ? ctx.redactor.redactString(x.bodyPreview) : x.bodyPreview;
+            return { stateful: true, ...r };
+          }
           const { cases } = fuzzCases(text, {
             baseUrl,
             operations: Array.isArray(a.operations) ? a.operations.map(String) : undefined,

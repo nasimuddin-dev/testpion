@@ -32,6 +32,8 @@ import { summarizeParsed } from '../util/body-head.js';
 import type { Logger } from '../log/logger.js';
 import { executeHttp, timingSummary } from '../protocols/http/client.js';
 import { headerAuth } from '../protocols/http/auth.js';
+import type { DeviceCodeNotice } from '../protocols/http/oauth-more.js';
+import type { StepTrace, TraceSink } from '../trace/span-checks.js';
 import { detectOperation, executeGraphQL, type GraphQLResult } from '../protocols/graphql/graphql.js';
 import { collectSubscriptionEvents, subscriptionUrl } from '../protocols/graphql/subscription.js';
 import { executeGrpc, parseGrpcTarget } from '../protocols/grpc/grpc.js';
@@ -84,6 +86,7 @@ export interface ExecServices {
   /** A saved HTTP request of the collection by id, name or path, for `tp.execution.runRequest`. */
   savedRequest?: (ref: string) => HttpRequestSpec | undefined;
   openExternal?: (url: string) => void | Promise<void>;
+  onDeviceCode?: (notice: DeviceCodeNotice) => void;
   /** Persist values set by scripts via tp.environment/globals/collectionVariables (desktop "current values"). */
   persistVariable?: PersistVariable;
   /** Under load: a step with `load: { lock }` waits here for its turn among the users; the answer releases it. */
@@ -126,6 +129,8 @@ export interface ExecServices {
   ragJudge?: RagJudgeHost;
   /** The SQL connections of this run (sql steps); without it a shared set that closes itself when idle. */
   sqlPools?: import('../samplers/sql.js').SqlPools;
+  /** The run's receiver of the traced system's spans (the `spans` check); it starts with the first step that has one. */
+  traces?: TraceSink;
   /** Whether a command step may run this program with these arguments, in this folder and with these environment variables (all as written): the workspace's approvals on this computer. Without it: never. */
   commandAllowed?: (command: string, args: string[], setting?: { cwd?: string; env?: Record<string, string> }) => boolean;
   onCommandBlocked?: (command: string, args: string[], setting?: { cwd?: string; env?: Record<string, string> }) => void;
@@ -453,6 +458,23 @@ export function responseCookies(set: Array<{ name: string; value: string }>, jar
   return out;
 }
 
+/**
+ * A step with a `spans` check: the receiver listens before the request goes, and the request carries a `traceparent`
+ * header naming a new trace (the step's own header is kept, and its trace watched). Undefined: no such check.
+ */
+async function traceOf(test: { assertions?: CheckConfig[]; evaluators?: CheckConfig[] }, headers: KeyValue[] | undefined, svc: ExecServices, signal: AbortSignal): Promise<{ header?: KeyValue; trace: StepTrace } | undefined> {
+  const cfg = [...(test.assertions ?? []), ...(test.evaluators ?? [])].find((c) => c.type === 'spans');
+  if (!cfg || !svc.traces) return undefined;
+  const sink = svc.traces;
+  const receiver = await sink.start(typeof cfg.port === 'number' ? cfg.port : undefined);
+  const own = /^[0-9a-f]{2}-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$/i.exec(headers?.find((h) => h.enabled !== false && h.key.toLowerCase() === 'traceparent')?.value.trim() ?? '');
+  const made = own ? undefined : sink.expect();
+  const traceId = own ? own[1]!.toLowerCase() : made!.traceId;
+  const spanId = own ? own[2]!.toLowerCase() : made!.spanId;
+  if (own) sink.watch(traceId);
+  return { ...(made ? { header: { key: 'traceparent', value: made.traceparent, enabled: true } } : {}), trace: { traceId, endpoint: receiver.endpoint, spans: (o) => sink.spansOf(traceId, spanId, { ...o, signal }) } };
+}
+
 type Runner = Promise<{ ctx: CheckContext; partial: Partial<ExecutionOutcome>; metadata?: Record<string, unknown>; checks?: CheckResult[] }>;
 
 async function runHttp(test: HttpTest, scope: VariableScope, svc: ExecServices, span: SpanHandle, signal: AbortSignal): Runner {
@@ -460,11 +482,14 @@ async function runHttp(test: HttpTest, scope: VariableScope, svc: ExecServices, 
   if (spec.auth?.type === 'inherit' || !spec.auth) spec.auth = svc.inheritedAuth ? scope.resolveDeep(svc.inheritedAuth) : spec.auth;
   const s = span.child(`${spec.method} ${svc.redactor.redactUrl(spec.url)}`, 'http', { attributes: { method: spec.method } });
   try {
+    const traced = await traceOf(test, spec.headers, svc, signal);
+    if (traced?.header) spec.headers = [...(spec.headers ?? []), traced.header];
     const { response, prepared } = await executeHttp(spec, {
       signal,
       redactor: svc.redactor,
       maxPreviewBytes: svc.maxPreviewBytes ?? 1024 * 1024,
       openExternal: svc.openExternal,
+      onDeviceCode: svc.onDeviceCode,
       cookieJar: svc.cookieJar,
       variableNames: () => scope.names(),
     });
@@ -509,6 +534,7 @@ async function runHttp(test: HttpTest, scope: VariableScope, svc: ExecServices, 
         request: { method: prepared.method, url: prepared.url },
         certificate: response.connection?.certificate,
         readFile: svc.readFile,
+        ...(traced ? { trace: traced.trace } : {}),
       },
       partial: { input: `${prepared.method} ${prepared.url}`, output: summarizeResponse(svc.redactor, response) },
       metadata: { url: prepared.url, method: prepared.method, status: response.status, size: response.size, truncated: response.truncated, timing: timingSummary(response), ...(deprecation ? { deprecation: deprecation.text } : {}), ...(page ? { resources: { ...page, htmlMs: response.durationMs } } : {}) },
@@ -569,6 +595,8 @@ async function runGraphQL(test: GraphQLTest, scope: VariableScope, svc: ExecServ
   const s = span.child(`graphql ${test.operationName ?? ''}`.trim(), 'graphql', { input: { query: r.query, variables: r.variables } });
   if (detectOperation(r.query, r.operationName).type === 'subscription') return runGraphQLSubscription(test, r, auth, svc, s, signal);
   try {
+    const traced = await traceOf(test, r.headers, svc, signal);
+    if (traced?.header) r.headers = [...(r.headers ?? []), traced.header];
     const out = await executeGraphQL({ ...r, auth, ...(test.persistedQueries ? { persistedQueries: true } : {}) }, { signal, redactor: svc.redactor, maxPreviewBytes: svc.maxPreviewBytes ?? 1024 * 1024, cookieJar: svc.cookieJar, variableNames: () => scope.names() });
     svc.onHttpResponse?.({ testId: test.id ?? test.name, status: out.response.status, statusText: out.response.statusText ?? '', headers: out.response.headers, body: out.response.bodyPreview, durationMs: out.response.durationMs, url: out.prepared.url, timing: timingSummary(out.response) });
     if (out.response.connection?.certificate) svc.onCertificate?.(out.prepared.url, out.response.connection.certificate);
@@ -587,6 +615,7 @@ async function runGraphQL(test: GraphQLTest, scope: VariableScope, svc: ExecServ
         bodyTruncated: out.response.truncated,
         latencyMs: out.response.durationMs,
         graphqlErrors: out.errors,
+        ...(traced ? { trace: traced.trace } : {}),
       },
       partial: { input: summarize(r.query, 1000), output: summarizeValue(svc.redactor, out.response.json ?? out.response.bodyPreview) },
       metadata: { timing: timingSummary(out.response) },

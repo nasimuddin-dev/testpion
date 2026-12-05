@@ -21,6 +21,9 @@ import {
   cookiesFromJson,
   exportPostmanEnvironment,
   startMockServer,
+  parseMockFaults,
+  describeMockFaults,
+  type MockFaults,
   type MockServer,
   loadSuite,
   runTests,
@@ -663,32 +666,37 @@ export async function executeSend(
 }
 
 /** `testpion mock`: serve saved examples until interrupted. */
-export async function executeMock(ref: string, o: { workspace?: string; port?: string; delay?: string; fallback?: string; stateful?: boolean; quiet?: boolean }): Promise<number> {
+export async function executeMock(ref: string, o: { workspace?: string; port?: string; delay?: string; fallback?: string; stateful?: boolean; quiet?: boolean; fail?: string; failStatus?: string; drop?: string; jitter?: string }): Promise<number> {
   const collection = await loadCollectionRef(ref, o.workspace);
   const port = o.port ? Number(o.port) : 0;
   if (!(port >= 0 && port < 65536)) throw new CliError('--port must be between 0 and 65535', EXIT.CONFIG_ERROR);
   let mock: MockServer;
+  let faults: MockFaults | undefined;
   try {
+    faults = parseMockFaults({ errorRate: o.fail, errorStatus: o.failStatus, dropRate: o.drop, jitterMs: o.jitter });
     mock = await startMockServer(collection, {
       port,
       delayMs: o.delay ? Number(o.delay) : undefined,
       fallbackUrl: o.fallback,
       stateful: o.stateful,
+      faults,
       onRequest: (e) => {
         if (o.quiet) return;
+        if (e.example === 'fault') return void console.log(`${dim(new Date().toLocaleTimeString())} ${e.method} ${e.path} ${yellow(e.status ? String(e.status) : 'dropped')} ${dim('fault')}`);
         const status = e.status < 400 ? green(String(e.status)) : e.example ? yellow(String(e.status)) : red(String(e.status));
         console.log(`${dim(new Date().toLocaleTimeString())} ${e.method} ${e.path} ${status} ${e.example ? dim(e.example) : e.forwarded ? cyan('forwarded') : red('no matching example')}`);
       },
     });
   } catch (e) {
-    throw e instanceof ApsError && e.kind === 'ConfigurationError' ? new CliError(e.message, EXIT.CONFIG_ERROR) : e;
+    throw e instanceof ApsError && (e.kind === 'ConfigurationError' || e.kind === 'ValidationError') ? new CliError(e.message, EXIT.CONFIG_ERROR) : e;
   }
   if (!mock.routes.length) console.log(yellow(`"${collection.name}" has no saved examples yet: every request will get a 404.`));
   console.log(bold(`Mock server for ${collection.name}: ${mock.url}${mock.state ? ' (stateful)' : ''}`));
   for (const r of mock.routes) console.log(dim(`  ${r.method.padEnd(7)} ${r.path} → ${r.example.status} ${r.example.name}`));
+  if (faults) console.log(yellow(`Faults: ${describeMockFaults(faults)}`));
   console.log(dim('Press Ctrl+C to stop.'));
   // --json: the address, as the first line (a script or an agent needs it while the server runs)
-  emitEvent('listening', { url: mock.url, routes: mock.routes.length });
+  emitEvent('listening', { url: mock.url, routes: mock.routes.length, ...(faults ? { faults } : {}) });
   await new Promise<void>((done) => {
     const stop = () => {
       process.off('SIGINT', stop);
