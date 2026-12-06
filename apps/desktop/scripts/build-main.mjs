@@ -29,7 +29,10 @@ await buildLazyModules(build, out, root);
 // a size budget for what every start has to read and compile (17.4 MB before the lazy libraries moved out, 6.9 MB after the updater, QR code and acorn moved too)
 // (7.5 until 2026-12-05: the engine's own code reached it (eval 1.0 MB, mcp-server 0.65, runner 0.6, ai 0.5, import 0.5 …; the only
 // libraries inside are grpc-js and protobufjs, 0.8 MB together). No dependency was added; the gate still catches one.)
-const MAIN_BUDGET_MB = 7.7;
+// (7.7 until the protocol steps of 2026-12-05: redis, nats, amqp, stomp, kafka with the schema registry, ftp, ldap, mail, the XML Schema
+// validator and the JMeter export are 0.5 MB of the engine's own code, all hand-written clients with no library. Measured with esbuild's
+// metafile: still no dependency inside but grpc-js and protobufjs. If start-up time matters more than one file, these load on first use next.)
+const MAIN_BUDGET_MB = 8.2;
 const mb = (f) => statSync(join(out, f)).size / 1048576;
 console.log(`built electron main (${mb('main.cjs').toFixed(1)} MB), CLI (${mb('cli.cjs').toFixed(1)} MB), preload and web bridge`);
 if (mb('main.cjs') > MAIN_BUDGET_MB) {

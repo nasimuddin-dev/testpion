@@ -105,7 +105,7 @@ export interface RpcParamTypes {
   'debug.bodyView': RpcCommonParams & { id: string; view: string; side?: string };
   'debug.certificate': RpcCommonParams & { action?: string };
   'debug.columns': RpcCommonParams & { columns?: unknown[] };
-  'debug.createFlow': RpcCommonParams & { ids?: string[]; since?: string; name?: string; drop?: string[]; keepNoise?: boolean; noiseHosts?: string[]; dryRun?: boolean; overwrite?: boolean };
+  'debug.createFlow': RpcCommonParams & { ids?: string[]; since?: string; name?: string; drop?: string[]; keepNoise?: boolean; noiseHosts?: string[]; dryRun?: boolean; overwrite?: boolean; thinkTimes?: boolean };
   'debug.decrypt': RpcCommonParams & { on?: boolean; noDecrypt?: string[] };
   'debug.delete': RpcCommonParams & { ids: string[] };
   'debug.deleteSession': RpcCommonParams & { name: string };
@@ -272,9 +272,18 @@ export interface RpcParamTypes {
   'mcp.selection': RpcCommonParams & { serverId: string; models: string[] };
   'mcp.selectionCases': RpcCommonParams & { serverId: string; perTool?: number; force?: boolean };
   'mcp.selectionInfo': RpcCommonParams & { serverId: string };
+  'mock.grpc.start': RpcCommonParams & { protos: unknown[]; port?: number; faults?: Record<string, unknown>; delayMs?: number };
+  'mock.grpc.status': RpcCommonParams;
+  'mock.grpc.stop': RpcCommonParams;
   'mock.resetState': RpcCommonParams & { collectionId: string };
   'mock.start': RpcCommonParams & { collectionId: string; port?: number; delayMs?: number; fallbackUrl?: string; stateful?: boolean; faults?: Record<string, unknown> };
   'mock.state': RpcCommonParams & { collectionId: string };
+  'mock.ws.broadcast': RpcCommonParams & { text: string };
+  'mock.ws.check': RpcCommonParams & { text: string };
+  'mock.ws.read': RpcCommonParams;
+  'mock.ws.start': RpcCommonParams & { text: string; port?: number };
+  'mock.ws.status': RpcCommonParams;
+  'mock.ws.stop': RpcCommonParams;
   'monitor.approve': RpcCommonParams & { id: string };
   'monitor.daily': RpcCommonParams & { id: string; days?: number; tzOffsetMin?: number };
   'monitor.pause': RpcCommonParams & { id: string; minutes?: number; until?: string; reason?: string };
@@ -287,9 +296,12 @@ export interface RpcParamTypes {
   'mqtt.connect': RpcCommonParams & { url: string; subscriptions?: unknown[] };
   'openapi.bodySchema': RpcCommonParams & { method: string; url: string };
   'openapi.diff': RpcCommonParams & { old: Record<string, unknown>; new: Record<string, unknown> };
+  'openapi.fuzzStateful': RpcCommonParams & { path: string; baseUrl?: string; allowRemote?: boolean; operations?: string[] };
   'openapi.generateFlows': RpcCommonParams & { path?: string; overwrite?: boolean };
   'openapi.lint': RpcCommonParams & { path?: string; text?: string; disable?: string[] };
   'openapi.outline': RpcCommonParams & { path?: string; text?: string };
+  'openapi.overlay.apply': RpcCommonParams & { path: string; overlay: string; strict?: boolean; saveOverlay?: boolean; saveAs?: string };
+  'openapi.overlay.read': RpcCommonParams & { path: string };
   'openapi.replaceSpec': RpcCommonParams & { kept: string; original: string };
   'openapi.spec.delete': RpcCommonParams & { path: string };
   'openapi.spec.duplicate': RpcCommonParams & { path: string };
@@ -456,4 +468,4 @@ export interface RpcParamTypes {
   'wsock.connect': RpcCommonParams & { url: string; protocols?: string[]; headers?: unknown[] };
 }
 
-export const RPC_METHOD_COUNT = 439;
+export const RPC_METHOD_COUNT = 451;

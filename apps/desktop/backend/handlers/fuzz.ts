@@ -4,7 +4,7 @@
  * {{baseUrl}}) in the chosen environment; production environments are refused, remote hosts need the person's opt-in.
  */
 import { readFileSync } from 'node:fs';
-import { ApsError, fuzzCases, runFuzz, shortId, writeFuzzFindingTests, type FuzzReport } from '@testpion/core';
+import { ApsError, fuzzCases, runFuzz, runStatefulFuzz, shortId, statefulResources, writeFuzzFindingTests, type FuzzReport, type StatefulFuzzReport } from '@testpion/core';
 import type { Backend, Handlers } from '../backend.js';
 import { linkedController } from '../request-context.js';
 
@@ -49,6 +49,47 @@ export function fuzzHandlers(be: Backend): Handlers {
         });
         // what the window shows and keeps: response bodies redacted like everything else
         return { ...report, baseUrl, results: report.results.map((r) => ({ ...r, bodyPreview: r.bodyPreview ? ctx.redactor.redactString(r.bodyPreview) : undefined })) } as FuzzReport;
+      } finally {
+        if (runs.get(runId) === ctrl) runs.delete(runId);
+        await ctx.dispose();
+      }
+    },
+    /**
+     * Sequences per resource (create, read, change, delete, use after the delete): what one request at a time cannot
+     * find. Every sequence works on a resource it created itself. The same refusals as `openapi.fuzz`.
+     */
+    'openapi.fuzzStateful': async (p: { path: string; environment?: string; baseUrl?: string; allowRemote?: boolean; operations?: string[]; runId?: string }): Promise<StatefulFuzzReport & { baseUrl?: string }> => {
+      if (!SPEC_PATH.test(p.path ?? '')) throw new ApsError('ValidationError', `Not an API definition in specs/: ${p.path ?? ''}`);
+      if (p.environment && be.ws.getEnvironment(p.environment)?.isProduction)
+        throw new ApsError('ConfigurationError', 'Fuzzing is not run against a production environment', { why: 'It creates, changes and deletes data.' });
+      const text = readFileSync(be.ws.safePath(p.path), 'utf8');
+      const runId = p.runId ?? shortId('fz-');
+      if (!p.runId) for (const c of runs.values()) c.abort();
+      runs.get(runId)?.abort();
+      const ctrl = linkedController();
+      runs.set(runId, ctrl);
+      const ctx = be.context({ environment: p.environment });
+      try {
+        const envBase = ctx.vars.resolve('{{baseUrl}}');
+        const baseUrl = p.baseUrl?.trim() ? ctx.vars.resolve(p.baseUrl.trim()) : envBase.includes('{{') ? undefined : envBase;
+        const operations = p.operations?.length ? p.operations : undefined;
+        // (at most eight requests per resource: the bar moves by what was sent)
+        const total = statefulResources(text, { operations }).length * 8;
+        let done = 0;
+        be.host.emit('fuzz.progress', { done: 0, total });
+        const report = await runStatefulFuzz(text, {
+          baseUrl,
+          operations,
+          resolve: (r) => ctx.vars.resolveDeep(r),
+          allowRemote: p.allowRemote,
+          signal: ctrl.signal,
+          onStep: () => be.host.emit('fuzz.progress', { done: ++done, total }),
+        });
+        return {
+          ...report,
+          baseUrl,
+          sequences: report.sequences.map((s) => ({ ...s, steps: s.steps.map((st) => ({ ...st, ...(st.bodyPreview ? { bodyPreview: ctx.redactor.redactString(st.bodyPreview) } : {}) })) })),
+        };
       } finally {
         if (runs.get(runId) === ctrl) runs.delete(runId);
         await ctx.dispose();

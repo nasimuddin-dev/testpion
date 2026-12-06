@@ -116,6 +116,9 @@ export function literalAuthSecrets(auth: AuthConfig | undefined): Array<{ label:
     case 'oauth2':
       check('client secret', 'clientSecret', auth.clientSecret);
       check('password', 'password', auth.password);
+      check('token to exchange', 'subjectToken', auth.subjectToken);
+      check('actor token', 'actorToken', auth.actorToken);
+      check('DPoP private key', 'dpopKey', auth.dpopKey);
       break;
     case 'oauth1':
       check('consumer secret', 'consumerSecret', auth.consumerSecret);

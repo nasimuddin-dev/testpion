@@ -191,6 +191,7 @@ export function AuthEditor({
                 <option value="password">Password</option>
                 <option value="authorization_code">Authorization code (+PKCE)</option>
                 <option value="device_code">Device code</option>
+                <option value="token-exchange">Token exchange</option>
               </Select>
             </Field>
             <Field label="Issuer" hint="Optional. The URLs left empty are read from its discovery document (/.well-known/openid-configuration).">
@@ -244,6 +245,28 @@ export function AuthEditor({
                 <Input className="mono" type="password" data-testid="oauth-private-key" placeholder="{{clientPrivateKey}}" value={a.privateKey ?? ''} onChange={(e) => set({ privateKey: e.target.value || undefined })} />
               </Field>
             )}
+            {a.grantType === 'token-exchange' && (
+              <>
+                <Field label="Token to exchange" hint="The token a sign-in gave, usually a {{variable}}.">
+                  <Input className="mono" type="password" data-testid="oauth-subject-token" placeholder="{{userToken}}" value={a.subjectToken ?? ''} onChange={(e) => set({ subjectToken: e.target.value || undefined })} />
+                </Field>
+                <Field label="Its type">
+                  <Select data-testid="oauth-subject-type" value={a.subjectTokenType ?? 'access_token'} onChange={(e) => set({ subjectTokenType: e.target.value === 'access_token' ? undefined : e.target.value })}>
+                    <option value="access_token">Access token</option>
+                    <option value="id_token">ID token</option>
+                    <option value="refresh_token">Refresh token</option>
+                    <option value="jwt">JWT</option>
+                    <option value="saml2">SAML 2.0 assertion</option>
+                  </Select>
+                </Field>
+                <Field label="Resource" hint="Optional: the address of the API the new token is for.">
+                  <Input className="mono" value={a.resource ?? ''} onChange={(e) => set({ resource: e.target.value || undefined })} />
+                </Field>
+                <Field label="Actor token" hint="Optional: the token of the service that acts for the user (delegation).">
+                  <Input className="mono" type="password" value={a.actorToken ?? ''} onChange={(e) => set({ actorToken: e.target.value || undefined })} />
+                </Field>
+              </>
+            )}
             {a.grantType === 'password' && (
               <>
                 <Field label="Username">
@@ -255,6 +278,14 @@ export function AuthEditor({
               </>
             )}
           </div>
+          <label className="text-sm flex items-center gap-2" title="RFC 9449: the token is bound to a key, and every request carries a proof signed with it, so a stolen token is of no use without the key">
+            <input type="checkbox" data-testid="oauth-dpop" checked={a.dpop === true} onChange={(e) => set({ dpop: e.target.checked || undefined })} /> Bind the token to a key (DPoP)
+          </label>
+          {a.dpop && (
+            <Field label="DPoP private key" hint="Optional. PEM or JWK (ES256, RS256 or Ed25519), kept in a secret variable. Empty: a key is made for this session.">
+              <Input className="mono" type="password" data-testid="oauth-dpop-key" placeholder="{{dpopKey}}" value={a.dpopKey ?? ''} onChange={(e) => set({ dpopKey: e.target.value || undefined })} />
+            </Field>
+          )}
           {a.grantType === 'authorization_code' && (
             <label className="text-sm flex items-center gap-2">
               <input type="checkbox" checked={a.usePkce !== false} onChange={(e) => set({ usePkce: e.target.checked })} /> Use PKCE (S256)

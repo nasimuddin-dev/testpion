@@ -1,5 +1,5 @@
 import { ArrivalSpark } from '../components/charts';
-import { FileCode2, Plus, RefreshCw, Save, ScanSearch, Send, Sparkles, Square, Terminal, Trash2, Waypoints, FileCheck2 } from 'lucide-react';
+import { FileCode2, FlaskConical, Plus, RefreshCw, Save, ScanSearch, Send, Sparkles, Square, Terminal, Trash2, Waypoints, FileCheck2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAssistantContext } from '../lib/assistant-context';
 import { asError, call, on } from '../api';
@@ -21,7 +21,7 @@ import { useSticky } from '../lib/sticky';
 import { useDoc } from '../lib/docs';
 import { plural } from '../lib/format';
 import { saveAsTestFile, saveAsTestMenuItem } from '../lib/save-test';
-import { copyText } from '../lib/clipboard';
+import { copyQuietly, copyText } from '../lib/clipboard';
 import { useExternalChange } from '../lib/external-change';
 import { jsonLines, jsonPretty, outputFileName, toCsv } from '@testpion/shared';
 import { OutputActions } from '../components/output/OutputFrame';
@@ -99,6 +99,27 @@ export function GrpcView() {
   const [d, setD] = useState(docDrafts.load);
   const [methods, setMethods] = useState<MethodInfo[]>([]);
   const [protoError, setProtoError] = useState<string>();
+  // the gRPC mock of this workspace (one at a time): every method of the proto files, answered with fake typed data
+  const [mockAt, setMockAt] = useState<string>();
+  useEffect(() => void call<{ address: string } | null>('mock.grpc.status').then((r) => setMockAt(r?.address), () => undefined), []);
+  const toggleMock = async () => {
+    try {
+      if (mockAt) {
+        await call('mock.grpc.stop');
+        setMockAt(undefined);
+        useApp.getState().toast('gRPC mock stopped', 'success');
+        return;
+      }
+      const r = await call<{ address: string; methods: unknown[] }>('mock.grpc.start', { protos: d.protoFiles });
+      setMockAt(r.address);
+      // (an empty address field: the mock is what there is to call)
+      if (!d.target.trim()) set({ target: r.address, tls: false });
+      const copied = await copyQuietly(r.address);
+      useApp.getState().toast(`gRPC mock running at ${r.address}${copied ? ' (copied)' : ''}: ${plural(r.methods.length, 'method')}, each answered with fake, correctly typed data (plaintext).`, 'success');
+    } catch (e) {
+      toastError(e, "Couldn't start the mock");
+    }
+  };
   const [tab, setTab] = useState<'message' | 'metadata' | 'protos' | 'settings'>(() => (docDrafts.load().protoFiles.length ? 'message' : 'protos'));
   const [resTab, setResTab] = useState<'response' | 'metadata' | 'trailers'>('response');
   const [sending, setSending] = useState<string>();
@@ -473,6 +494,18 @@ export function GrpcView() {
                   </Button>
                   <Button size="sm" variant="ghost" icon={<Plus size={12} />} onClick={() => (set({ protoFiles: [...d.protoFiles, { name: `service${d.protoFiles.length || ''}.proto`, text: 'syntax = "proto3";\n\npackage example.v1;\n' }] }), setEditing(d.protoFiles.length))}>
                     New
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant={mockAt ? 'soft' : 'ghost'}
+                    icon={<FlaskConical size={12} />}
+                    disabled={!mockAt && !d.protoFiles.length}
+                    reason="Add the proto files of the service first"
+                    title={mockAt ? `Mock running at ${mockAt}: click to stop` : 'Serve every method of these files on localhost with fake, correctly typed data'}
+                    onClick={() => void toggleMock()}
+                    data-grpc-mock={mockAt ?? ''}
+                  >
+                    {mockAt ? `Mock on · ${mockAt}` : 'Mock'}
                   </Button>
                   <span className="text-xs text-muted ml-auto flex items-center gap-2">
                     <GitMark to={{ section: 'proto' }} />

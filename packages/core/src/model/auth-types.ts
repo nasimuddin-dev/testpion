@@ -22,7 +22,8 @@ export type AuthConfig =
   | {
       type: 'oauth2';
       /** device_code (RFC 8628): a code is shown, the person approves it in a browser on any device, the token URL is asked until they did. */
-      grantType: 'client_credentials' | 'password' | 'authorization_code' | 'device_code';
+      /** token-exchange (RFC 8693): `subjectToken` is given to the token URL and another token comes back. */
+      grantType: 'client_credentials' | 'password' | 'authorization_code' | 'device_code' | 'token-exchange';
       /** May be empty when `issuer` is given: the address is then read from the provider's discovery document. */
       tokenUrl: string;
       /** The provider's issuer, e.g. https://login.example.com/realms/shop: the token, authorization and device URLs left empty are read from its /.well-known/openid-configuration. */
@@ -50,6 +51,19 @@ export type AuthConfig =
       privateKey?: string;
       /** private_key_jwt: the key's id (`kid`), when the provider has more than one key of this client. */
       keyId?: string;
+      /** DPoP (RFC 9449): the token is bound to a key, and every request carries a proof signed with it (the DPoP header). */
+      dpop?: boolean;
+      /** DPoP: the client's private key, PEM or JWK (a secret variable). Empty: a key is made for the session. */
+      dpopKey?: string;
+      /** token-exchange: the token that is exchanged, and what it is (access_token, id_token, refresh_token, jwt, saml2 or a URN; default access_token). */
+      subjectToken?: string;
+      subjectTokenType?: string;
+      /** token-exchange: the token of the party that acts for the subject (delegation). */
+      actorToken?: string;
+      actorTokenType?: string;
+      /** token-exchange: the address of the API the new token is for, and the kind of token wanted. */
+      resource?: string;
+      requestedTokenType?: string;
     }
   | { type: 'headers'; headers: KeyValue[] }
   /** HTTP Digest (RFC 7616): the first request gets the server's challenge, the second answers it. */

@@ -335,6 +335,35 @@ testpion flow from-har session.har --dry-run                  # print the YAML
 
 The MCP tool `flow_from_exchanges` does the same over what `debugger_capture` captured (`ids`, or `since` a time) or a HAR file in the workspace (`har`).
 
+### Think times and transactions
+
+A recording knows when each request was made. With **Keep think times** in the dialog (`--think-times` on the command, `think_times: true` for the MCP tool) the flow keeps how the site was used:
+
+- A **transaction** starts at each page that was opened and at each call made after a pause of more than a second (`--gap`). What the page loads belongs to it. Each step says so with `load: { transaction: /checkout }`, and [under load](/performance/load-testing#what-a-step-does-under-load) the results have one row per transaction beside the rows of the steps.
+- The **pause before each transaction** becomes a delay step (`type: delay`, `ms`), rounded to 100 ms and at most 30 s (`--max-think`); pauses under 250 ms are left out. The steps of the transaction wait for the delay.
+
+A transaction is named by the path that started it (`/checkout`, `POST /api/orders`; ids are written `{id}`): the page title is not in a recording. Rename one by changing `load.transaction` on its steps. Page loads themselves are left out of a recorded flow as before (they still mark where a transaction starts).
+
+```yaml
+- id: think-1
+  name: Think before /checkout
+  type: delay
+  ms: 5300
+  dependsOn: [get-cart]
+- id: post-orders
+  name: POST /api/orders
+  type: http
+  load: { transaction: /checkout }
+  dependsOn: [post-login, think-1]
+```
+
+```bash
+testpion flow from-har session.har --think-times -w .                         # transactions and the recorded pauses
+testpion flow from-har session.har --think-times --gap 2s --max-think 10s --dry-run --json
+```
+
+Such a flow is a ready scenario for a load test that behaves like the recorded visit: `testpion load --test-file recorded/session.yaml`.
+
 ## Databases, sockets and programs as steps
 
 Three step types reach what an API test usually has to take on trust. They are steps like any other (variables, `extract`, checks, `if`, `repeat`, retries), and a flow that has them runs under load like any other flow.

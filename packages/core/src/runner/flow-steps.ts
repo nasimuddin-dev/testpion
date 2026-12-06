@@ -42,7 +42,7 @@ interface FlowOfFile {
 }
 
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
-const SECRET_AUTH_KEY = /^(token|password|secret|clientSecret|consumerSecret|tokenSecret|secretKey|accessKey|privateKey|value|sessionToken)$/;
+const SECRET_AUTH_KEY = /^(token|password|secret|clientSecret|consumerSecret|tokenSecret|secretKey|accessKey|privateKey|dpopKey|subjectToken|actorToken|value|sessionToken)$/;
 
 /**
  * The auth HTTP steps inherit from `defaults: auth:`: each step with no auth of its own (none at the step, none in its

@@ -5,7 +5,7 @@
  * noise is left out, secrets become variables to set). A dry run previews it for the dialog; nothing is written then.
  */
 import { existsSync } from 'node:fs';
-import { ApsError, collectionFromExchanges, flowFromExchanges, isSecretRef, recordCaptureSession, recordedFlowPath, secretKeys, type CaptureGrouping, type DebuggerExchange, type FlowFromExchangesResult } from '@testpion/core';
+import { ApsError, collectionFromExchanges, flowFromExchanges, flowWithThinkTimes, isSecretRef, recordCaptureSession, recordedFlowPath, secretKeys, type CaptureGrouping, type DebuggerExchange, type FlowFromExchangesResult } from '@testpion/core';
 import type { Backend, Handlers } from '../backend.js';
 
 interface CreateFlowParams {
@@ -27,6 +27,8 @@ interface CreateFlowParams {
   dryRun?: boolean;
   /** Replace a file of that name (default: a free name next to it). */
   overwrite?: boolean;
+  /** Keep how the site was used: the steps in transactions, the recorded pause before each as a delay step. */
+  thinkTimes?: boolean;
 }
 
 /** When "Record a flow…" started, per backend (one recording at a time; it survives switching views). */
@@ -78,7 +80,7 @@ export function debuggerFlowHandlers(be: Backend): Handlers {
     'debug.createFlow': async (p: CreateFlowParams = {}) => {
       const exchanges = exchangesOf(p);
       const name = p.name?.trim() || `Recorded ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`;
-      const r: FlowFromExchangesResult = flowFromExchanges(exchanges, {
+      const r: FlowFromExchangesResult = (p.thinkTimes ? flowWithThinkTimes : flowFromExchanges)(exchanges, {
         name,
         environment: environmentOf(p.environment),
         redactor: be.logger.redactor,

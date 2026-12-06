@@ -6,6 +6,7 @@ import { ApsError } from '../../errors.js';
 import type { Redactor } from '../../util/redact.js';
 import { BoundedMap } from '../../util/collections.js';
 import { netFetch } from '../../net/proxy.js';
+import { createDpopKey, dpopProof, readDpopKey, tokenExchange, withDpop, type DpopKey } from './oauth-dpop.js';
 import { clearDiscoveryCache, clientAssertionFields, DEVICE_GRANT, discoverEndpoints, pause, requestDeviceCode, type DeviceCodeNotice } from './oauth-more.js';
 
 export interface AuthContext {
@@ -29,10 +30,26 @@ interface CachedToken {
 /** Cached OAuth 2.0 tokens: at most 500 (the oldest go first); an expired one is dropped when it is next asked for. */
 const tokenCache = new BoundedMap<string, CachedToken>(500);
 
+/** DPoP keys made for a session, by the auth they belong to: at most 500. A token stays bound to the key it was asked with. */
+const dpopKeys = new BoundedMap<string, DpopKey>(500);
+
+/** The key the proofs of this auth are signed with: its own (`dpopKey`), else one made once and kept as long as the cached token. */
+export function dpopKeyOf(auth: Extract<AuthConfig, { type: 'oauth2' }>, redactor?: Redactor): DpopKey {
+  if (auth.dpopKey?.trim()) {
+    redactor?.addSecret(auth.dpopKey);
+    return readDpopKey(auth.dpopKey);
+  }
+  const k = oauth2Key(auth);
+  let key = dpopKeys.get(k);
+  if (!key) dpopKeys.set(k, (key = createDpopKey()));
+  return key;
+}
+
 /** Forget cached OAuth 2.0 tokens, so the next request gets a new one. Returns how many were dropped. */
 export function clearTokenCache(): number {
   const n = tokenCache.size;
   tokenCache.clear();
+  dpopKeys.clear();
   clearDiscoveryCache();
   return n;
 }
@@ -111,7 +128,8 @@ export async function applyAuth(auth: AuthConfig | undefined, headers: Headers, 
     case 'oauth2': {
       const tok = await getOAuth2Token(auth, ctx);
       r?.addSecret(tok.accessToken);
-      headers.set('Authorization', `${tok.tokenType || 'Bearer'} ${tok.accessToken}`);
+      // a bound token goes with the DPoP scheme; its proof is added by the HTTP client, which knows the method and the address
+      headers.set('Authorization', `${auth.dpop ? 'DPoP' : tok.tokenType || 'Bearer'} ${tok.accessToken}`);
       return;
     }
   }
@@ -140,7 +158,7 @@ export function signJwt(payloadJson: string, secret: string, alg: 'HS256' | 'HS3
   return `${header}.${body}.${sig}`;
 }
 
-const oauth2Key = (auth: Extract<AuthConfig, { type: 'oauth2' }>) => [auth.grantType, auth.tokenUrl, auth.clientId, auth.scope ?? '', auth.username ?? '', auth.audience ?? '', auth.issuer ?? ''].join('|');
+const oauth2Key = (auth: Extract<AuthConfig, { type: 'oauth2' }>) => [auth.grantType, auth.tokenUrl, auth.clientId, auth.scope ?? '', auth.username ?? '', auth.audience ?? '', auth.issuer ?? '', auth.subjectToken ?? '', auth.resource ?? '', auth.dpop ? 'dpop' : ''].join('|');
 
 /** What "Get token" shows: whether the token call works, when the token ends, its scope, and the token itself masked. */
 export interface OAuth2TokenInfo {
@@ -201,6 +219,31 @@ async function getOAuth2Token(given: Extract<AuthConfig, { type: 'oauth2' }>, ct
   }
 
   if (auth.grantType === 'device_code') return deviceCodeFlow(auth, key, ctx);
+
+  if (auth.grantType === 'token-exchange') {
+    if (!auth.subjectToken?.trim()) throw new ApsError('ConfigurationError', 'A token exchange needs the token to exchange: subjectToken (usually a {{variable}} that holds the token a sign-in gave)');
+    if (auth.clientAuth === 'private_key_jwt') throw new ApsError('ConfigurationError', 'A token exchange sends the client id and secret in the body or as a Basic header: private_key_jwt is not offered for it');
+    const t = await tokenExchange(
+      {
+        tokenUrl: auth.tokenUrl,
+        subjectToken: auth.subjectToken,
+        subjectTokenType: auth.subjectTokenType || 'access_token',
+        actorToken: auth.actorToken || undefined,
+        actorTokenType: auth.actorTokenType || undefined,
+        audience: auth.audience || undefined,
+        resource: auth.resource || undefined,
+        scope: auth.scope || undefined,
+        requestedTokenType: auth.requestedTokenType || undefined,
+        clientId: auth.clientId || undefined,
+        clientSecret: auth.clientSecret || undefined,
+        clientAuth: auth.clientAuth === 'header' ? 'basic' : 'body',
+      },
+      { redactor: ctx.redactor, signal: ctx.signal, fetchImpl: ctx.fetchImpl, ...(auth.dpop ? { dpop: dpopKeyOf(auth, ctx.redactor) } : {}) },
+    );
+    const tok: CachedToken = { accessToken: t.accessToken, tokenType: t.tokenType, expiresAt: t.expiresAt, ...(t.refreshToken ? { refreshToken: t.refreshToken } : {}) };
+    tokenCache.set(key, tok);
+    return tok;
+  }
 
   const form = new URLSearchParams();
   form.set('grant_type', auth.grantType);
@@ -263,13 +306,17 @@ async function requestToken(auth: Extract<AuthConfig, { type: 'oauth2' }>, form:
   const headers: Record<string, string> = { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' };
   clientCredentials(auth, form, headers, ctx, auth.tokenUrl);
   const f = ctx.fetchImpl ?? netFetch;
-  const res = await f(auth.tokenUrl, {
-    method: 'POST',
-    headers,
-    body: form.toString(),
-    signal: ctx.signal,
-    redirect: 'manual', // the client's secret goes to the address that was given, and nowhere else
-  });
+  // (redirect manual: the client's secret goes to the address that was given, and nowhere else)
+  const post = (nonce?: string) =>
+    f(auth.tokenUrl, {
+      method: 'POST',
+      headers: auth.dpop ? { ...headers, dpop: dpopProof({ key: dpopKeyOf(auth, ctx.redactor), method: 'POST', url: auth.tokenUrl, nonce }) } : headers,
+      body: form.toString(),
+      signal: ctx.signal,
+      redirect: 'manual',
+    });
+  // DPoP: a server that wants its own nonce in the proof says so once, and is asked again with it
+  const res = auth.dpop ? await withDpop(post) : await post();
   if (res.status >= 300 && res.status < 400)
     throw new ApsError('AuthenticationError', `The token address answered with a redirect (${res.status}${res.headers.get('location') ? ` to ${redirectHost(res.headers.get('location')!, auth.tokenUrl)}` : ''}): give the address it leads to as the token URL`);
   const text = await res.text();

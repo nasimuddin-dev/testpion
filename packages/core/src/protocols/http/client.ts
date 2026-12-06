@@ -11,7 +11,8 @@ import { endAndClose } from '../../storage/fsutil.js';
 import type { Dispatcher } from 'undici';
 import type { BodyConfig, HttpRequestSpec, HttpResponseData, KeyValue, TimelinePhase } from '../../model/types.js';
 import { ApsError, normalizeError } from '../../errors.js';
-import { applyAuth, type AuthContext } from './auth.js';
+import { applyAuth, dpopKeyOf, type AuthContext } from './auth.js';
+import { dpopProof } from './oauth-dpop.js';
 import { digestAuthorization, parseDigestChallenge, signAwsV4, signOAuth1 } from './signing.js';
 import { hawkAuthorization } from './hawk.js';
 import { edgeGridAuthorization } from './edgegrid.js';
@@ -478,6 +479,11 @@ async function executeHttpAttemptOn(spec: HttpRequestSpec, opts: HttpExecOptions
   let curBody = body;
   let hops = 0;
   let digestAnswered = false;
+  // DPoP: every request (and every redirect hop) carries a proof for its own method and address; a server's nonce is answered once
+  const dpop = spec.auth?.type === 'oauth2' && spec.auth.dpop ? spec.auth : undefined;
+  const dpopToken = dpop ? (headers.get('authorization') ?? '').replace(/^\S+\s+/, '') : '';
+  let dpopNonce: string | undefined;
+  let dpopNonceAnswered = false;
   // NTLM: stage 1 sends the negotiate message without the body, stage 2 (after the server's challenge) the real request
   const ntlm = spec.auth?.type === 'ntlm' ? spec.auth : undefined;
   let ntlmStage: 0 | 1 | 2 = ntlm ? 1 : 0;
@@ -486,7 +492,7 @@ async function executeHttpAttemptOn(spec: HttpRequestSpec, opts: HttpExecOptions
   // with private networks blocked, every redirect hop is checked here (not followed inside undici)
   const guarded = getNetworkPolicy().blockPrivateNetworks;
   // Postman's redirect options are applied hop by hop, so redirects are followed here when one is set
-  const custom = !!(s.followOriginalMethod || s.followAuthorizationHeader || s.removeRefererOnRedirect);
+  const custom = !!(s.followOriginalMethod || s.followAuthorizationHeader || s.removeRefererOnRedirect || dpop);
   // the connection the (first) request goes over: DNS, TCP and TLS phases when it is a new one
   let watch = watchSend(url, method);
   let staleRetried = false;
@@ -495,6 +501,8 @@ async function executeHttpAttemptOn(spec: HttpRequestSpec, opts: HttpExecOptions
   const { fetch: undiciFetch } = await undici();
   for (;;) {
     await assertUrlAllowed(current);
+    if (dpop && headers.has('authorization')) headers.set('dpop', dpopProof({ key: dpopKeyOf(dpop, opts.redactor), method: curMethod, url: current.href, accessToken: dpopToken, nonce: dpopNonce }));
+    else if (dpop) headers.delete('dpop');
     try {
       res = await undiciFetch(current, {
         method: curMethod,
@@ -534,6 +542,13 @@ async function executeHttpAttemptOn(spec: HttpRequestSpec, opts: HttpExecOptions
         headers.set('authorization', `NTLM ${answer}`);
         continue;
       }
+    }
+    if (dpop && res.status === 401 && !dpopNonceAnswered && res.headers.get('dpop-nonce') && /use_dpop_nonce/i.test(res.headers.get('www-authenticate') ?? '') && isReplayableBody(curBody)) {
+      dpopNonceAnswered = true;
+      dpopNonce = res.headers.get('dpop-nonce')!;
+      jar?.storeFromResponse(current, res.headers.getSetCookie());
+      await res.body?.cancel().catch(() => undefined);
+      continue;
     }
     // Digest: answer the server's challenge once, on the same URL
     if (spec.auth?.type === 'digest' && res.status === 401 && !digestAnswered) {

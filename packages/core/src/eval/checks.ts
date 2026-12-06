@@ -8,6 +8,7 @@ import { aliasCheck, documentCheck, registerCheck, resolveCheck, checkTypes, res
 import { runJudge, judgeFailed } from './check-judge.js';
 import './legacy-rag-checks.js';
 import '../trace/span-checks.js';
+import './xsd-check.js';
 import { compileUserRegex, safeReplace, safeTest } from '../util/safe-regex.js';
 import { jmespathValue, selectAll, xmlProblem, xpathResult } from '../util/extractors.js';
 import { htmlProblems } from '../util/html-check.js';
@@ -411,6 +412,7 @@ for (const [type, fields, example] of [
   ['css', 'path (CSS selector), expected (optional), attr', { type: 'css', path: 'h1.title', expected: 'Welcome' }],
   ['size', 'max / min / expected: body bytes', { type: 'size', max: 100000 }],
   ['is-xml', 'nothing: well-formed XML', { type: 'is-xml' }],
+  ['xml-schema', 'schema: the XSD text, or schemaFile: a workspace path; maxErrors', { type: 'xml-schema', schemaFile: 'schemas/order.xsd' }],
   ['is-html', 'nothing: elements closed in order; max: problems allowed', { type: 'is-html' }],
   ['hash', 'expected (hex), algorithm: md5 | sha1 | sha256 | sha512', { type: 'hash', algorithm: 'sha256', expected: '{{sha}}' }],
   ['same-as', 'expected: another response (extract: { first: $text }); ignore: patterns', { type: 'same-as', expected: '{{first}}', ignore: ['\\d+'] }],

@@ -6,8 +6,9 @@ import { ApiReportBar } from './ApiReportBar';
 import { fuzzReport } from './output/api-report-specs';
 import { call, on } from '../api';
 import { toastError, useApp } from '../store';
+import { plural } from '../lib/format';
 import { TreeBadge } from './CollectionTree';
-import { Badge, Button, Empty, Field, Input, Toggle } from './ui';
+import { Badge, Button, Empty, Field, Input, Segmented, Toggle } from './ui';
 
 import { refOfWorkspacePath } from '@testpion/shared';
 type Verdict = 'server-error' | 'accepted-invalid' | 'rejected-valid' | 'undocumented-status' | 'not-authorized' | 'not-judged' | 'ok' | 'failed';
@@ -39,6 +40,62 @@ const GROUPS: Array<{ verdict: Verdict; title: string; tone: 'bad' | 'warn' | 'd
   { verdict: 'rejected-valid', title: 'Valid example rejected', tone: 'default' },
   { verdict: 'failed', title: 'Could not send', tone: 'bad' },
 ];
+
+type SeqVerdict = 'ok' | 'server-error' | 'create-failed' | 'no-id' | 'not-found-after-create' | 'lost-write' | 'use-after-delete' | 'changed-after-delete' | 'unexpected-status' | 'not-authorized' | 'failed';
+interface SeqStep {
+  step: string;
+  method: string;
+  url: string;
+  status?: number;
+  verdict: SeqVerdict;
+  message: string;
+  bodyPreview?: string;
+}
+interface SeqReport {
+  resources: number;
+  requests: number;
+  findings: number;
+  serverErrors: number;
+  sequences: Array<{ resource: { collection: string; item: string }; id?: string; steps: SeqStep[] }>;
+}
+/** Verdicts that are not a finding: the step went as expected, was refused for want of a token, or could not start. */
+const SEQ_QUIET: SeqVerdict[] = ['ok', 'not-authorized', 'no-id'];
+
+/** One resource's sequence: its steps in order, each with what the API answered and what that means. */
+function Sequence({ s }: { s: SeqReport['sequences'][number] }) {
+  const found = s.steps.filter((st) => !SEQ_QUIET.includes(st.verdict)).length;
+  const [open, setOpen] = useState(found > 0);
+  return (
+    <li className="border-t border-line/60" data-fuzz-sequence={s.resource.collection}>
+      <button className="w-full flex items-center gap-2 px-2 py-1.5 text-left hover:bg-panel" onClick={() => setOpen(!open)} aria-expanded={open}>
+        {open ? <ChevronDown size={13} className="shrink-0 text-muted" /> : <ChevronRight size={13} className="shrink-0 text-muted" />}
+        <span className="mono text-sm">{s.resource.item}</span>
+        {s.id !== undefined && <span className="text-xs text-muted truncate">created {s.id}</span>}
+        <span className="ml-auto shrink-0">
+          <Badge tone={found ? 'bad' : 'ok'}>{found ? `${found} found` : `${s.steps.length} steps as expected`}</Badge>
+        </span>
+      </button>
+      {open && (
+        <ol className="px-8 pb-3 grid gap-1.5 text-sm">
+          {s.steps.map((st, i) => (
+            <li key={i} className="grid gap-0.5" data-fuzz-step={st.step} data-fuzz-verdict={st.verdict}>
+              <div className="flex items-center gap-2">
+                <TreeBadge label={st.method} className={`method-${st.method}`} />
+                <span className="shrink-0">{st.step.replace(/-/g, ' ')}</span>
+                <span className="mono text-xs text-muted truncate">{st.url}</span>
+                <span className="ml-auto shrink-0">
+                  <Badge tone={SEQ_QUIET.includes(st.verdict) ? (st.verdict === 'ok' ? 'ok' : 'default') : st.verdict === 'server-error' || st.verdict === 'failed' ? 'bad' : 'warn'}>{st.status ?? st.verdict}</Badge>
+                </span>
+              </div>
+              {st.verdict !== 'ok' && <p className={SEQ_QUIET.includes(st.verdict) ? 'text-muted' : ''}>{st.message}</p>}
+              {st.verdict !== 'ok' && st.bodyPreview && <CodeBlock className="mono text-xs bg-panel rounded p-2 overflow-auto max-h-32" text={st.bodyPreview} />}
+            </li>
+          ))}
+        </ol>
+      )}
+    </li>
+  );
+}
 
 function Row({ r }: { r: FuzzResult }) {
   const [open, setOpen] = useState(false);
@@ -92,14 +149,18 @@ export function ApiFuzzPanel({ spec }: { spec: string }) {
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number }>();
   const [report, setReport] = useState<FuzzReport>();
+  const [mode, setMode] = useState<'requests' | 'sequences'>('requests');
+  const [seq, setSeq] = useState<SeqReport>();
   useEffect(() => on<{ done: number; total: number }>('fuzz.progress', setProgress), []);
 
   const run = async () => {
     setRunning(true);
     setReport(undefined);
+    setSeq(undefined);
     setProgress(undefined);
     try {
-      setReport(await call<FuzzReport>('openapi.fuzz', { path: spec, environment: environment || undefined, baseUrl: baseUrl.trim() || undefined, includeDelete, allowRemote }));
+      if (mode === 'sequences') setSeq(await call<SeqReport>('openapi.fuzzStateful', { path: spec, environment: environment || undefined, baseUrl: baseUrl.trim() || undefined, allowRemote }));
+      else setReport(await call<FuzzReport>('openapi.fuzz', { path: spec, environment: environment || undefined, baseUrl: baseUrl.trim() || undefined, includeDelete, allowRemote }));
     } catch (e) {
       toastError(e);
     } finally {
@@ -112,16 +173,38 @@ export function ApiFuzzPanel({ spec }: { spec: string }) {
   return (
     <div className="h-full flex flex-col min-h-0" data-api-fuzz>
       <div className="px-3 py-3 border-b border-line grid gap-2 shrink-0">
-        <p className="text-sm text-muted">
-          Each operation gets its valid example, then requests that break one rule of the schema at a time: a required field left out, a wrong type, a value outside its enum, range, length or format,
-          a body that isn&apos;t JSON. These are real requests that may create or change data: fuzz a local or test copy of the API
+        <div>
+          <Segmented
+            label="What to send"
+            value={mode}
+            disabled={running}
+            onChange={setMode}
+            options={[
+              { value: 'requests', label: 'One request at a time', title: 'Requests that each break one rule of the schema' },
+              { value: 'sequences', label: 'Sequences per resource', title: 'Create, read, change, delete, then use after the delete' },
+            ]}
+          />
+        </div>
+        <p className="text-sm text-muted" data-fuzz-mode={mode}>
+          {mode === 'requests' ? (
+            <>
+              Each operation gets its valid example, then requests that break one rule of the schema at a time: a required field left out, a wrong type, a value outside its enum, range, length or
+              format, a body that isn&apos;t JSON. These are real requests that may create or change data: fuzz a local or test copy of the API
+            </>
+          ) : (
+            <>
+              Each resource of the document (a path that takes POST, and the same path with an id) gets one sequence: create it, read it, change it, delete it, then read, change and delete it again.
+              A deleted resource that is still served, a value that comes back changed and a crash on the second delete are found this way. These are real requests on a resource the run creates
+              itself: fuzz a local or test copy of the API
+            </>
+          )}
           {environment ? ` (tokens and {{baseUrl}} come from ${environment})` : ''}.
         </p>
         <div className="flex items-end gap-3 flex-wrap">
           <Field label="Base URL" className="flex-1 min-w-[16rem]">
             <Input className="mono" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="{{baseUrl}} of the environment, else the document's first server" aria-label="Base URL" />
           </Field>
-          <Toggle checked={includeDelete} onChange={setIncludeDelete} label="Include DELETE" />
+          {mode === 'requests' && <Toggle checked={includeDelete} onChange={setIncludeDelete} label="Include DELETE" />}
           <Toggle checked={allowRemote} onChange={setAllowRemote} label="Allow remote hosts" />
           {running ? (
             <Button icon={<Square size={13} />} onClick={() => void call('openapi.fuzzStop').catch(toastError)}>
@@ -145,9 +228,30 @@ export function ApiFuzzPanel({ spec }: { spec: string }) {
         )}
       </div>
       <div className="flex-1 overflow-auto">
-        {!report ? (
+        {seq ? (
+          <>
+            <div className="flex items-center gap-3 px-3 py-2 text-sm border-b border-line" data-fuzz-summary>
+              <span>
+                {plural(seq.requests, 'request')} on {plural(seq.resources, 'resource')}:
+              </span>
+              <Badge tone={seq.findings ? 'bad' : 'ok'}>{seq.findings} found</Badge>
+              <Badge tone={seq.serverErrors ? 'bad' : 'ok'}>{seq.serverErrors} server errors</Badge>
+            </div>
+            <ul>
+              {seq.sequences.map((s) => (
+                <Sequence key={s.resource.collection} s={s} />
+              ))}
+            </ul>
+          </>
+        ) : !report ? (
           <Empty icon={<Bug size={26} />} title={running ? `Sending${progress ? ` ${progress.done} of ${progress.total}` : ''}…` : 'Find the input your API mishandles'}>
-            {running ? 'Requests go out four at a time.' : 'Server errors, invalid input the API accepts, and statuses the document doesn’t list.'}
+            {running
+              ? mode === 'sequences'
+                ? 'One resource after the other, each step waiting for the one before.'
+                : 'Requests go out four at a time.'
+              : mode === 'sequences'
+                ? 'What one request cannot show: a deleted resource still served, a lost write, a crash on the second delete.'
+                : 'Server errors, invalid input the API accepts, and statuses the document doesn’t list.'}
           </Empty>
         ) : (
           <>

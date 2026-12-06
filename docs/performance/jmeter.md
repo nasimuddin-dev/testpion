@@ -33,6 +33,9 @@ Your existing plans come along: [import a `.jmx`](/performance/load-testing#comi
 | View Results Tree, Save Responses to a file | [The sample log](/performance/load-testing#the-sample-log) |
 | Backend Listener (InfluxDB, Graphite) | [Live numbers in your own dashboards](/performance/load-testing#live-numbers-in-your-own-dashboards): InfluxDB, Prometheus, OpenTelemetry |
 | PerfMon Metrics Collector | [The server beside the load](/performance/load-testing#the-server-beside-the-load) |
+| Access Log Sampler | [Replay a server access log](/performance/load-testing#replay-a-server-access-log): `testpion load --access-log access.log --base-url <url>` |
+| HTTP(S) Test Script Recorder with transactions and think times | [Record a flow](/test-runner/integration-testing#record-a-flow) with [think times and transactions](/test-runner/integration-testing#think-times-and-transactions) |
+| Saving a plan as `.jmx` | [Export a load test as a JMeter plan](#going-back-export-a-load-test-as-a-jmeter-plan) |
 | Non-GUI mode for CI, exit code from assertions | `testpion load … --threshold "p95<500" "errors<1%"`: [pass or fail](/performance/load-testing#pass-or-fail-thresholds) |
 
 ## What is different
@@ -43,13 +46,51 @@ Your existing plans come along: [import a `.jmx`](/performance/load-testing#comi
 - **No plugins to install.** Rate schedules, realtime protocols, live metrics out and server metrics are part of the app.
 - **For AI agents too.** Everything here has a command with `--json` and an MCP tool.
 
+## Going back: export a load test as a JMeter plan
+
+::: v-pre
+
+```bash
+testpion load --saved "Checkout" -e staging --export-jmx checkout.jmx -w my-workspace
+testpion load --collection "Shop API" --vus 50 --duration 5m --think uniform:300-700 --export-jmx shop.jmx -w my-workspace
+testpion load --test-file checkout.yaml --stages "30s:50, 2m:50" --export-jmx checkout.jmx --json - -w my-workspace
+```
+
+`--export-jmx <file.jmx>` on `testpion load` builds the load test from the same options as a run (a URL, `--collection`, `--test-file` with `--scenario`, or `--saved`; users, times, rate, think time, data feed) and writes a JMeter 5.x test plan instead of sending anything. `--force` writes over an existing file; `--json <file>` (or `--json -`) gives `{ file, summary, notes }`.
+
+| Here | In the JMeter plan |
+|---|---|
+| a scenario (a collection, a flow) | a Thread Group: users, ramp-up, duration, iterations per user, what to do on an error |
+| an HTTP request | an HTTP Request with a Header Manager; a query as its parameters; a raw, form or multipart body |
+| `load: { transaction }` | a Transaction Controller |
+| `load: { once: true }` | a Once Only Controller |
+| a delay step | a Constant Timer under the next request |
+| the think time | a timer (constant, uniform, gaussian, poisson) |
+| a request rate, the arrivals model | a Constant Throughput Timer |
+| a data feed from a CSV file | a CSV Data Set Config |
+| `extract:` JSONPath, regex, between, header, css | JSON, Regular Expression, Boundary and CSS Selector extractors |
+| checks: status, contains, regex, equals / exists at a JSONPath, latency, header | Response, JSON and Duration assertions |
+| `{{name}}`, `{{$guid}}`, `{{$timestamp}}`, `{{$randomInt(1,9)}}` | `${name}`, `${__UUID()}`, `${__time(/1000,)}`, `${__Random(1,9)}` |
+
+The command lists everything that could not be carried, and the plan's Thread Groups say what was approximated:
+
+- **Stages** become one ramp to the highest number of users, held to the end. The **arrivals model** becomes threads held to the peak rate by a Constant Throughput Timer: JMeter's threads wait for each answer (a closed model). Use JMeter's Open Model Thread Group for an open one.
+- **Scripts**, conditions, loops over data, polling, parallel steps, sub-flows and steps that are not HTTP are not carried (JMeter scripts are Groovy). Each is named.
+- Ramp-down, pacing, a limit of iterations in all and the rules that stop a test have no place in a Thread Group. A gRPC load test is not exported.
+- **Variables** the requests use and no step sets become User Defined Variables. The values of the environment (`-e`) that are not secrets are written; a variable without one reads a JMeter property: run `jmeter -Jpage=2 -n -t checkout.jmx`.
+- **Secrets are not written.** A literal token, password, API key or cookie, and every secret of the environment, becomes a variable to set (`-Jtoken=…`); `--include-secrets` writes literal credentials as they are.
+- A base URL variable whose value is known becomes the server of each request.
+- A data feed is named by its file: copy the CSV beside the `.jmx`.
+
+Importing the exported plan again gives the same requests, checks and load settings (the think time of a scenario with several requests is a Flow Control Action in JMeter, which the import does not read back). The plan is checked by reading it back, not against every JMeter version: open it in JMeter once before you rely on it.
+
+:::
+
 ## Not there yet
 
 So you know before you move a plan:
 
 - JMS, FTP, LDAP and mail samplers.
-- Replaying an access log as load.
-- Writing a `.jmx` back out.
 - XML schema (XSD) validation.
 - Load agents are started and used from the command line; they send HTTP requests (flows, scripts and gRPC run on the machine that starts the test).
 

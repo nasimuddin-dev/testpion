@@ -143,6 +143,27 @@ testpion load --jtl results.jtl -w . --threshold "p95<500" "errors<1%"
 
 It prints the same numbers as a test run here (throughput, percentiles, a row per label, errors by cause, server time from the Latency column), checks the same pass/fail rules (exit 1 when one fails), writes `--json`, and with a workspace keeps the run in the history. The CSV form needs its header line; the XML form is read too. The file is read line by line, so its size does not matter.
 
+## Replay a server access log
+
+Send the requests of a server's access log again, at the pace they arrived:
+
+```bash
+testpion load --access-log access.log --base-url http://localhost:8080 --dry-run   # what would be sent; nothing is
+testpion load --access-log access.log --base-url http://localhost:8080 --speed 2 --threshold "p95<500" "errors<1%"
+```
+
+The format is found from the lines: Apache and nginx common and combined logs (also with a virtual host first and a request time after the user agent), JSON lines (nginx `escape=json`, Caddy, any logger with `time`, `method`, `path`, `status` keys), AWS load balancer logs, and W3C logs with a `#Fields:` line (CloudFront, IIS). A `.gz` file is read as it is. The file is read line by line, so its size does not matter. Lines that cannot be read are counted, and the first ones are listed with the reason.
+
+The replay uses the [arrivals model](#the-plan-shape-model-and-stop-rules): each second starts as many requests as the log has for it (`--speed 2` plays it twice as fast), in the recorded order, and the test ends after the last one. A log longer than 200 seconds is replayed in wider steps (a plan has at most 200 stages). The log is the target and the shape of the test, so a URL, `--collection`, `--stages`, `--arrivals`, `--rps` and `--feed` are refused beside it; thresholds, reports, `--header`, `-e` and the safeguards (`--allow-remote`) work as in any load test.
+
+- **Only GET and HEAD are replayed.** `--replay-method GET POST --allow-writes` replays others; a log has no request bodies, so they are sent without one. Do this against a test system only.
+- **Only the method and the path are replayed.** A log has no cookies or authorization; query values that look like a credential (`token=`, `api_key=`, `signature=` …) are left out and counted. Give the authorization with `--header "Authorization: Bearer {{token}}"`.
+- Images, styles, scripts and fonts are left out (`--keep-static` keeps them). `--include "/api/**"` and `--exclude` choose paths: `*` is anything but a slash, `**` anything, a pattern without `*` is that path and all below it.
+- At most 10,000 requests (`--max-requests`): the first ones in time.
+- `--base-url` is where they go: a URL, or a `{{variable}}` of the environment.
+
+`--dry-run` prints the requests, the time they take, the highest and the average rate, the paths with their counts and what was left out. With `--json <file>` (or `--json -` for the terminal) it is JSON: `{ file, format, lines, read, skipped, skippedCount, baseUrl, durationSec, stages, summary: { requests, durationMs, peakRps, meanRps, byMethod, byPath, dropped }, notes, sent: false }`.
+
 ## Saved load tests
 
 **Save** (next to the title; `Save*` when there are changes) keeps the whole configuration: the target, headers and body, users, duration, the plan (shape or stages, model, pauses, stop rules), rate limit and pass/fail rules. It appears under **Saved** in the sidebar, where you can group load tests in folders and right-click one to **Run** it again. Load tests open in tabs like requests, each with its own unsaved changes: a single click in **Saved** opens a preview tab (its name in italics) that the next click replaces, a double-click keeps it, and the first line of the view says where it is (*Load tests › folder › name*). Saved load tests are kept in the workspace file `library/load-tests.json`. Run one from a terminal or CI by name; options you type there win over the saved ones, and `{{variables}}` resolve from the `-e` environment:

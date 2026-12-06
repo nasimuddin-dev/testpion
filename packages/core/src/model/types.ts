@@ -238,7 +238,7 @@ export interface CheckResult {
 
 /* ------------------------------------------------------------------ tests */
 
-export type TestType = 'http' | 'graphql' | 'grpc' | 'websocket' | 'mcp' | 'llm' | 'rag' | 'agent' | 'delay' | 'condition' | 'script' | 'flow' | 'log' | 'set' | 'assert' | 'sql' | 'tcp' | 'command';
+export type TestType = 'http' | 'graphql' | 'grpc' | 'websocket' | 'mcp' | 'llm' | 'rag' | 'agent' | 'delay' | 'condition' | 'script' | 'flow' | 'log' | 'set' | 'assert' | 'sql' | 'tcp' | 'command' | 'redis' | 'nats' | 'amqp' | 'stomp' | 'kafka' | 'ftp' | 'ldap' | 'mail';
 
 export interface TestBase {
   id?: string;
@@ -429,7 +429,7 @@ export interface AgentTest extends TestBase {
   maxSteps?: number;
 }
 
-export type TestCase = HttpTest | GraphQLTest | GrpcTest | WebSocketTest | McpTest | LlmTest | RagTest | AgentTest | DelayTest | ConditionTest | ScriptTest | FlowTest | LogTest | SetTest | AssertTest | import('../samplers/sql.js').SqlTest | import('../samplers/tcp.js').TcpTest | import('../samplers/command.js').CommandTest;
+export type TestCase = HttpTest | GraphQLTest | GrpcTest | WebSocketTest | McpTest | LlmTest | RagTest | AgentTest | DelayTest | ConditionTest | ScriptTest | FlowTest | LogTest | SetTest | AssertTest | import('../samplers/sql.js').SqlTest | import('../samplers/tcp.js').TcpTest | import('../samplers/command.js').CommandTest | import('../samplers/redis.js').RedisTest | import('../samplers/nats.js').NatsTest | import('../samplers/amqp.js').AmqpTest | import('../samplers/stomp.js').StompTest | import('../samplers/kafka.js').KafkaTest | import('../samplers/ftp.js').FtpTest | import('../samplers/ldap.js').LdapTest | import('../samplers/mail.js').MailTest;
 
 export interface SuiteConfig {
   name: string;

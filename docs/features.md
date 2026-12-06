@@ -32,7 +32,7 @@ All the areas share one engine, which the [`testpion` command line](/cli/referen
 
 - Any method, params, headers and cookies; JSON, XML, text, HTML, form, multipart and binary bodies.
 - A per-workspace cookie jar, like Postman's: cookies from responses (including redirects) are sent with later requests and managed in a Cookies dialog. The jar is encrypted on your machine and never written to workspace files.
-- API key, Basic, Bearer, JWT, OAuth 1.0, OAuth 2.0 (client credentials, password, authorization code with PKCE), AWS Signature v4, Digest, custom headers and mTLS, inherited from folders and collections.
+- API key, Basic, Bearer, JWT, OAuth 1.0, OAuth 2.0 (client credentials, password, authorization code with PKCE, device code, token exchange; issuer discovery, a private key instead of a secret, tokens bound to a key with DPoP), AWS Signature v4, Digest, custom headers and mTLS, inherited from folders and collections.
 - Responses as a virtualised JSON tree, raw text with search, or an HTML preview, plus headers, cookies and a timing breakdown. Large bodies stream to disk.
 
 ::: details More in this area (13 more)
@@ -185,6 +185,7 @@ See [WebSocket](./api-testing/websocket.md).
 - [Design a flow](/test-runner/integration-testing#design-a-flow)
 
 - **Debug a flow** with breakpoints (<kbd>F9</kbd>), step over, every step's variables on a timeline slider, **Run from here** / **Run to here** and a history of its runs.
+- **Past the API, in the same flow**: steps for Kafka (with Schema Registry: Avro, JSON Schema, Protobuf), RabbitMQ, JMS brokers over STOMP, NATS, Redis, mail (wait for the confirmation mail and take its link; SMTP, POP3, IMAP), FTP and LDAP, beside SQL, TCP and programs. No client library to install. See [Message brokers, mail and directory steps](./test-runner/protocol-steps.md).
 - **Run it at scale**: once per data row (CSV, JSON, JSONL, SQLite, PostgreSQL / MySQL) with a live grid of rows, in several environments side by side, as the scenario of a load test, and as a **Timeline** with the critical path (the down arrow saves it as one HTML file).
 - **Deploy** it: on a schedule (a monitor), behind a webhook (`testpion serve flows`), as an MCP tool, or in CI (**Deploy ▸ CI**, with data rows, an environment matrix and an HTML timeline).
 - [Debug a flow](/test-runner/integration-testing#debug-a-flow) · [Run a flow at scale](/test-runner/integration-testing#run-a-flow-at-scale) · [Deploy a flow](/test-runner/integration-testing#deploy-a-flow)

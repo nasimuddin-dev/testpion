@@ -29,8 +29,9 @@ afterAll(printScorecard);
 // (+10: the follow-up pass added four checks, answer-regex, answer-length, answer-json-schema and judge-cost, named in the same list)
 // (+200: 0.59 added eight checks with their fields (jmespath, xpath, css, size, is-xml, is-html, hash, same-as) and the sql, tcp, command and wait steps; their lines were cut to the shortest that still says the fields)
 // (+35: the spans check, with its fields and one example)
-const FLOW_BUDGET = 1605;
-const CHECKS_BUDGET = 1180; // (+35: the spans check) (+185: the eight checks of 0.59, jmespath … same-as; +190: the same R2 metrics are named in the checks reference; +150: the same R3 checks; +10: the four checks of the follow-up pass; +10: attack-resisted, the check of a simulated attacker)
+// (+45: the eight protocol steps (redis, nats, amqp, stomp, kafka, ftp, ldap, mail) are named among the step types, and the xml-schema check)
+const FLOW_BUDGET = 1650;
+const CHECKS_BUDGET = 1210; // (+30: the xml-schema check with its fields) (+35: the spans check) (+185: the eight checks of 0.59, jmespath … same-as; +190: the same R2 metrics are named in the checks reference; +150: the same R3 checks; +10: the four checks of the follow-up pass; +10: attack-resisted, the check of a simulated attacker)
 
 describe('the format reference', () => {
   it('stays within its token budget', () => {

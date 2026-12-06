@@ -8,6 +8,7 @@ import type { Backend } from './backend.js';
 import { stopFlowWebhooks } from './handlers/flow-deploy.js';
 import { cancelScaleRuns } from './handlers/flow-scale.js';
 import { forgetProductionSessions } from './production-guard.js';
+import { closeExtraMocks } from './handlers/extra-mocks.js';
 
 const quietly = (fn: () => unknown) => {
   try {
@@ -26,6 +27,7 @@ export function closeWorkspaceSessions(be: Backend, another: boolean): void {
   for (const m of be.mocks.values()) quietly(() => m.close());
   be.mocks.clear();
   quietly(() => be.gqlMock?.close());
+  void closeExtraMocks(be);
   be.gqlMock = undefined;
   quietly(() => stopFlowWebhooks(be)); // it served the old workspace's flows
   cancelScaleRuns(be); // data runs and matrices of the old workspace

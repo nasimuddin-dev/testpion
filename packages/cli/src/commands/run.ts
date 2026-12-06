@@ -64,6 +64,7 @@ import { EXIT, green, red, yellow, dim, bold, CliError, printJson, JSON_RESULT_O
 import { addOutputOptions } from '../output-save.js';
 import { runWatching, watchTargets } from '../watch.js';
 import { executeScaleRun, isScaleRun, type ScaleCliOptions } from './flow-scale.js';
+import { accessLogReplay, addLoadExtraOptions, checkLoadExtraOptions, exportLoadJmx, replayOverrides } from './load-extras.js';
 import { type RunCliOptions, executeRun, type CollectionCliOptions, executeCollectionRun, executeSend, resolveSelection, runOptions } from '../run.js';
 
 export function registerRunCommands(program: Command): void {
@@ -245,13 +246,17 @@ export function registerRunCommands(program: Command): void {
       if (o.jtl) return void (process.exitCode = await loadFromJtl(String(o.jtl), o));
       if (o.from) return void (process.exitCode = loadFromResults(String(o.from), o));
       let url = urlArg;
+      // --access-log: the log is the target and the shape (with --dry-run it is only read and described)
+      checkLoadExtraOptions(o);
+      const replay = o.accessLog ? await accessLogReplay(o, urlArg) : undefined;
+      if (o.accessLog && !replay) return;
       if (o.saved) url = await applySavedLoadTest(o, cmd, url);
       // several scenarios: the flows of one test (with --test-file, that file is the first of them)
       const scenarios = [...(o.testFile && (o.scenario as string[] | undefined)?.length ? [{ file: String(o.testFile) }] : []), ...((o.scenario as string[] | undefined) ?? []).map(parseScenario)];
       if (scenarios.length === 1) throw new CliError('Several scenarios need at least two flows: give --scenario twice, or with --test-file', EXIT.CONFIG_ERROR);
       if (o.scenarioOrder && !['together', 'sequence'].includes(String(o.scenarioOrder))) throw new CliError('--scenario-order is together or sequence', EXIT.CONFIG_ERROR);
       if (scenarios.length) o.testFile = scenarios[0]!.file;
-      if (!url && !o.collection && !o.testFile) throw new CliError('Give a URL, --collection, --test-file or --saved <name>', EXIT.CONFIG_ERROR);
+      if (!url && !o.collection && !o.testFile && !replay) throw new CliError('Give a URL, --collection, --test-file, --saved <name> or --access-log <file>', EXIT.CONFIG_ERROR);
       // so is the baseline: a file that is not a load test's results, or a tolerance that is not a number, is said before anything is sent
       let tolerance = 10;
       let baseFromFile: LoadNumbers | undefined;
@@ -282,8 +287,11 @@ export function registerRunCommands(program: Command): void {
         }
       };
       const shape = planned({ target: { kind: 'http', request: { method: 'GET', url: 'http://localhost' } }, virtualUsers: Number(o.vus), durationSec: Number(o.duration) });
-      // the data feed is read before anything runs too
-      const feed = o.feed ? await readCliFeed(o, !!o.testFile) : undefined;
+      if (replay) Object.assign(shape, replayOverrides(replay.plan));
+      // --export-jmx: the test as a JMeter plan, written instead of run
+      if (o.exportJmx) return void (process.exitCode = await exportLoadJmx(o, url, scenarios, shape));
+      // the data feed is read before anything runs too (a replayed log is its own: a row per request)
+      const feed = replay ? { rows: replay.plan.rows as unknown as Array<Record<string, unknown>>, choices: replay.plan.config.feed ?? {} } : o.feed ? await readCliFeed(o, !!o.testFile) : undefined;
       // the set-up flow runs once before everything else; its variables go to every context the test uses
       const setUp = o.setup ? await runCliHook('setup', String(o.setup), o) : undefined;
       const hookVars = setUp?.vars;
@@ -298,7 +306,7 @@ export function registerRunCommands(program: Command): void {
         return { key: h.slice(0, i).trim(), value: h.slice(i + 1).trim() };
       });
       const settings = new WorkspaceManager().loadSettings();
-      let target: LoadTarget = { kind: 'http', request: { method: o.method, url: url ?? '', headers, body: o.data ? { type: /^\s*[{[]/.test(o.data) ? 'json' : 'text', content: o.data } : undefined } };
+      let target: LoadTarget = replay ? { kind: 'http', request: { ...replay.request, headers } } : { kind: 'http', request: { method: o.method, url: url ?? '', headers, body: o.data ? { type: /^\s*[{[]/.test(o.data) ? 'json' : 'text', content: o.data } : undefined } };
       let isProduction = false;
       let scriptRun: Awaited<ReturnType<typeof openCollectionScripts>> | undefined;
       if (o.grpc) {
@@ -375,7 +383,7 @@ export function registerRunCommands(program: Command): void {
         metricsHeaders: headerMap(observeTexts.auth ?? process.env.TESTPION_METRICS_AUTH),
         serverMetrics: observeTexts.serverMetrics,
         serverMetricNames: o.serverMetric as string[] | undefined,
-        labels: { test: String(o._savedName ?? o.collection ?? o.testFile ?? url ?? 'load test'), ...(o.environment ? { environment: String(o.environment) } : {}) },
+        labels: { test: String(o._savedName ?? o.collection ?? o.testFile ?? url ?? replay?.label ?? 'load test'), ...(o.environment ? { environment: String(o.environment) } : {}) },
       };
       let agents: ReturnType<typeof parseLoadAgents> = [];
       try {
@@ -409,6 +417,7 @@ export function registerRunCommands(program: Command): void {
           rampDownSec: Number(o.rampDown),
           allowRemoteHosts: !!o.allowRemote,
           maxVirtualUsers: settings.loadTesting.maxVirtualUsers,
+          ...(replay ? replayOverrides(replay.plan) : {}),
         }),
         {
           ...(flowRun ? { services: flowRun.services, testsDir: flowRun.testsDir } : {}),
@@ -432,7 +441,9 @@ export function registerRunCommands(program: Command): void {
         for (const t of checked) console.log(`  ${t.passed ? green('✓') : red('✗')} ${t.expr} ${dim(`(actual ${t.actual ?? 'n/a'}${t.percent ? '%' : ''})`)}`);
       }
       const targetText =
-          target.kind === 'http'
+          replay
+            ? replay.label
+            : target.kind === 'http'
             ? `${target.request.method} ${new Redactor(settings.redactFields).redactUrl(target.request.url)}`
             : target.kind === 'grpc'
               ? `gRPC ${target.request.target} ${target.request.method}`
@@ -508,6 +519,7 @@ export function registerRunCommands(program: Command): void {
         if (!tornDown) await tearDown();
       }
     });
+  addLoadExtraOptions(load);
   addOutputOptions(
     program
       .command('send')

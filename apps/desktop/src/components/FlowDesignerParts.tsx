@@ -437,7 +437,7 @@ export function CollectionPicker({ onPick, onClose }: { onPick(collection: strin
 export interface PaletteBlock {
   type: string;
   label: string;
-  group: 'Requests' | 'Logic' | 'Data' | 'Flow';
+  group: 'Requests' | 'Messaging' | 'Servers' | 'Logic' | 'Data' | 'Flow';
   detail: string;
   icon: ReactNode;
   step: Record<string, unknown>;
@@ -585,6 +585,71 @@ export const PALETTE: PaletteBlock[] = [
   },
   { type: 'log', label: 'Log', group: 'Data', detail: 'Show a value in the run results', icon: i(ScrollText), step: { name: 'Log', type: 'log', message: 'Value: {{value}}' } },
   { type: 'flow', label: 'Sub-flow', group: 'Flow', detail: 'Run another flow file as one step', icon: i(Workflow), step: { name: 'Sub-flow', type: 'flow', file: 'other-flow.yaml' } },
+  // (the protocols fewer flows use come last: the blocks above keep their places)
+  {
+    type: 'kafka',
+    label: 'Kafka message',
+    group: 'Messaging',
+    detail: 'Produce a message or read a topic (Schema Registry: Avro, JSON Schema, Protobuf)',
+    icon: i(Radio),
+    step: { name: 'Kafka message', type: 'kafka', brokers: '{{kafkaHost}}:9092', produce: { topic: 'orders', key: '{{orderId}}', value: { id: '{{orderId}}', status: 'NEW' } } },
+  },
+  {
+    type: 'amqp',
+    label: 'RabbitMQ message',
+    group: 'Messaging',
+    detail: 'Publish to an exchange or read a queue (AMQP 0-9-1)',
+    icon: i(Radio),
+    step: { name: 'Publish to RabbitMQ', type: 'amqp', url: 'amqp://{{mqUser}}:{{mqPassword}}@localhost:5672', publish: { exchange: '', routingKey: 'orders', body: { id: 1 }, confirm: true }, assertions: [{ type: 'equals', path: '$.confirmed', expected: true }] },
+  },
+  {
+    type: 'stomp',
+    label: 'JMS broker message (STOMP)',
+    group: 'Messaging',
+    detail: 'Send to or read a queue or topic of ActiveMQ, Artemis or RabbitMQ',
+    icon: i(Radio),
+    step: { name: 'Send to a queue', type: 'stomp', url: 'stomp://{{mqUser}}:{{mqPassword}}@localhost:61613', send: { destination: '/queue/orders', body: { id: 1 } }, assertions: [{ type: 'equals', path: '$.receipt', expected: true }] },
+  },
+  {
+    type: 'nats',
+    label: 'NATS message',
+    group: 'Messaging',
+    detail: 'Publish, request a reply, or listen on a subject',
+    icon: i(Radio),
+    step: { name: 'NATS request', type: 'nats', url: 'nats://localhost:4222', request: { subject: 'service.ping', data: { hello: 'world' } }, assertions: [{ type: 'exists', path: '$.reply.data' }] },
+  },
+  {
+    type: 'redis',
+    label: 'Redis command',
+    group: 'Servers',
+    detail: 'Run commands, publish, or listen on a channel',
+    icon: i(Database),
+    step: { name: 'Redis command', type: 'redis', url: 'redis://localhost:6379', command: ['GET', 'key'], assertions: [{ type: 'equals', path: '$.reply', expected: 'value' }] },
+  },
+  {
+    type: 'mail',
+    label: 'Mail',
+    group: 'Servers',
+    detail: 'Wait for a mail and read its link (IMAP, POP3), or send one (SMTP)',
+    icon: i(Share2),
+    step: { name: 'Wait for the mail', type: 'mail', url: 'imap://{{imapUser}}:{{imapPassword}}@mail.example.com:143', startTls: true, waitFor: { subject: 'Confirm your address', timeoutMs: 20000 }, timeoutMs: 30000, extract: { confirmLink: '$.links[0]' } },
+  },
+  {
+    type: 'ftp',
+    label: 'FTP',
+    group: 'Servers',
+    detail: 'List a folder, read or write a file',
+    icon: i(FolderInput),
+    step: { name: 'FTP: get a file', type: 'ftp', url: 'ftp://{{ftpHost}}:21', user: '{{ftpUser}}', password: '{{ftpPassword}}', get: 'exports/report.csv', assertions: [{ type: 'contains', expected: 'id,' }] },
+  },
+  {
+    type: 'ldap',
+    label: 'LDAP',
+    group: 'Servers',
+    detail: 'Sign in to a directory, search or compare',
+    icon: i(Cable),
+    step: { name: 'LDAP: search', type: 'ldap', url: 'ldap://{{ldapHost}}:389', bind: { dn: '{{ldapUser}}', password: '{{ldapPassword}}' }, search: { base: 'dc=example,dc=org', filter: '(uid=jo*)', attributes: ['cn', 'mail'] }, assertions: [{ type: 'equals', path: '$.resultCode', expected: 0 }] },
+  },
 ];
 
 /** A first step that runs as it is: a public API, a value extracted, a check (the empty flow's API example). */
@@ -642,7 +707,7 @@ export function blockPickerCommands(o: {
     ...(o.generate ? [{ id: 'more:ai', ...aiButton('designFlow'), group: 'More', detail: 'Describe the flow; review the YAML', run: o.generate }] : []),
   ];
   // the blocks' groups in their order (a command of a group may be written apart from the others)
-  const rank = ['Requests', 'Logic', 'Data', 'Flow', 'Saved requests', 'Sub-flows', 'More'];
+  const rank = ['Requests', 'Logic', 'Data', 'Flow', 'Messaging', 'Servers', 'Saved requests', 'Sub-flows', 'More'];
   return list
     .map((c, k) => [c, k] as const)
     .sort((a, b) => rank.indexOf(a[0].group ?? '') - rank.indexOf(b[0].group ?? '') || a[1] - b[1])

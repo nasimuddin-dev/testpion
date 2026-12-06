@@ -111,6 +111,7 @@ import { debuggerHandlers, type DebuggerState } from './handlers/debugger.js';
 import { debuggerRulesHandlers } from './handlers/debugger-rules.js';
 import { externalSecretsHandlers, prefetchSecretsFor } from './handlers/external-secrets.js';
 import { fuzzHandlers } from './handlers/fuzz.js';
+import { closeExtraMocks, extraMockHandlers } from './handlers/extra-mocks.js';
 import { flowDebugHandlers } from './handlers/flow-debug.js';
 import { debuggerFlowHandlers } from './handlers/debugger-flow.js';
 import { debuggerReverseHandlers } from './handlers/debugger-reverse.js';
@@ -667,7 +668,7 @@ export class Backend {
    */
   private buildHandlers(): Handlers {
     const all: Handlers = {};
-    for (const group of [appHandlers, workspaceHandlers, collectionsHandlers, requestsHandlers, grpcHandlers, mcpHandlers, aiHandlers, aiTaskHandlers, aiTriageHandlers, aiSpecHandlers, aiSecurityHandlers, testingHandlers, monitorHandlers, agentHandlers, feedbackHandlers, gitHandlers, debuggerHandlers, debuggerRulesHandlers, externalSecretsHandlers, fuzzHandlers, flowDebugHandlers, debuggerFlowHandlers, debuggerReverseHandlers, flowDeployHandlers, terminalHandlers, flowScaleHandlers, evalMatrixHandlers, outputHandlers, kindHandlers, importHandlers, bundleHandlers, ragHandlers, ragMetricHandlers, ragR4Handlers, gitItemHandlers, gitSetupHandlers]) {
+    for (const group of [extraMockHandlers, appHandlers, workspaceHandlers, collectionsHandlers, requestsHandlers, grpcHandlers, mcpHandlers, aiHandlers, aiTaskHandlers, aiTriageHandlers, aiSpecHandlers, aiSecurityHandlers, testingHandlers, monitorHandlers, agentHandlers, feedbackHandlers, gitHandlers, debuggerHandlers, debuggerRulesHandlers, externalSecretsHandlers, fuzzHandlers, flowDebugHandlers, debuggerFlowHandlers, debuggerReverseHandlers, flowDeployHandlers, terminalHandlers, flowScaleHandlers, evalMatrixHandlers, outputHandlers, kindHandlers, importHandlers, bundleHandlers, ragHandlers, ragMetricHandlers, ragR4Handlers, gitItemHandlers, gitSetupHandlers]) {
       for (const [name, fn] of Object.entries(group(this))) {
         if (name in all) throw new Error(`RPC method ${name} is defined twice`);
         // the parameters are checked first; a TypeError from inside becomes an InternalError naming the method
@@ -937,7 +938,7 @@ export class Backend {
     for (const s of this.mqttSessions.values()) s.close();
     for (const s of this.kafkaSessions.values()) await settleWithin([s.closeAndWait()], CAP);
     for (const m of this.mocks.values()) await settleWithin([m.close()], CAP);
-    await settleWithin([this.gqlMock?.close(), stopFlowWebhooks(this), this.recorder?.close(), this.debugger?.proxy?.close()], CAP);
+    await settleWithin([closeExtraMocks(this), this.gqlMock?.close(), stopFlowWebhooks(this), this.recorder?.close(), this.debugger?.proxy?.close()], CAP);
     for (const s of this.gqlSubs.values()) s.stop();
     await settleWithin([cookies], CAP);
     this.currentValues?.flush();

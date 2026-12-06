@@ -28,7 +28,7 @@ How to log in to an API: API keys, Basic, Bearer tokens, OAuth and more. Pick th
 | Akamai EdgeGrid | Akamai API signing: client token, client secret, access token and host. |
 | Inherit | Uses the auth from the nearest folder or collection. The Authorization tab says which one and what it is (for example *Bearer token {{accessToken}}, from folder "Admin"*), with **Override** to give the request its own. |
 
-## OAuth 2.0: issuer, device code and a private key
+## OAuth 2.0: issuer, device code, a private key, token exchange and DPoP {#oauth-2-0-issuer-device-code-and-a-private-key}
 
 **Issuer instead of each URL.** Fill in **Issuer** (for example `https://login.example.com/realms/shop`) and leave the token URL empty: TestPion reads it, and the authorization and device URLs, from the provider's discovery document (`/.well-known/openid-configuration`, or RFC 8414's `/.well-known/oauth-authorization-server`). A URL you fill in yourself is used as it is. The document must name the same issuer, or its addresses are not used; it is read once and kept for an hour (**Forget tokens** drops it too).
 
@@ -49,6 +49,22 @@ auth:
   privateKey: "{{clientPrivateKey}}"
   keyId: key-2026
 ```
+
+**Token exchange** (RFC 8693) turns one token into another: the token a user signed in with becomes a token for the next service, as an API gateway or a backend does. Choose the grant **Token exchange**, put the token in **Token to exchange** (usually a variable an earlier request filled) and say what it is; **Audience**, **Resource** and **Scope** say what the new token is for, and **Actor token** names the service acting for the user. The client id and secret go in the body or as a Basic header.
+
+```yaml
+auth:
+  type: oauth2
+  grantType: token-exchange
+  tokenUrl: https://login.example.com/oauth/token
+  clientId: "{{clientId}}"
+  clientSecret: "{{clientSecret}}"
+  subjectToken: "{{userToken}}"
+  subjectTokenType: access_token   # or id_token, refresh_token, jwt, saml2, or a URN
+  audience: orders-api
+```
+
+**A token bound to a key** (DPoP, RFC 9449). Tick **Bind the token to a key (DPoP)** (`dpop: true`): the token request and every request sent with the token carry a `DPoP` header, a short proof signed for that method and address, and the token goes out as `Authorization: DPoP …`. A server that asks for its own nonce (`use_dpop_nonce`) is answered once, with it. Without a **DPoP private key** (`dpopKey`: a PEM or JWK, ES256, RS256 or Ed25519) a key is made for the session and kept as long as the cached token. A redirect gets a proof of its own.
 
 **Get token** (OAuth 2.0): runs the grant now, with the active environment, and shows whether the token call works, when the token ends, its scope and the token masked, with the token endpoint's own error when it fails. From a terminal: `testpion auth token <collection> [request] --json`; agents: the `auth_token` MCP tool.
 

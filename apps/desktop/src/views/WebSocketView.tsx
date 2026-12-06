@@ -1,5 +1,6 @@
 import { CodeBlock } from '../components/CodeBlock';
-import { ArrowDownLeft, ArrowUpRight, BookmarkPlus, Info, ListTree, Plug, Plus, Save, Send, Trash2, Unplug, X, FileCheck2 } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, BookmarkPlus, FlaskConical, Info, ListTree, Plug, Plus, Save, Send, Trash2, Unplug, X, FileCheck2 } from 'lucide-react';
+import { WsMockDialog } from '../components/WsMockDialog';
 import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { useAssistantContext } from '../lib/assistant-context';
 import { asError, call, on } from '../api';
@@ -103,6 +104,7 @@ export function WebSocketView() {
   const [filter, setFilter] = useState('');
   const [tab, setTab] = useState<'message' | 'headers' | 'auth' | 'subscriptions' | 'connection'>('message');
   const sio = d.mode === 'socketio';
+  const [mocking, setMocking] = useState(false);
   const mqtt = d.mode === 'mqtt';
   const kafka = d.mode === 'kafka';
   const [newSub, setNewSub] = useState<{ topic: string; qos: Qos }>({ topic: '', qos: 0 });
@@ -394,6 +396,11 @@ export function WebSocketView() {
         ) : (
           <Button variant="primary" icon={<Plug size={13} />} onClick={connect} loading={status === 'connecting'}>
             Connect
+          </Button>
+        )}
+        {!sio && !mqtt && !kafka && (
+          <Button icon={<FlaskConical size={13} />} title="A WebSocket server on this computer that plays a conversation you define" onClick={() => setMocking(true)} data-ws-mock-open>
+            Mock
           </Button>
         )}
         <Button
@@ -696,6 +703,7 @@ export function WebSocketView() {
         </Split>
       </div>
       {saveDialog.modal}
+      {mocking && <WsMockDialog onClose={() => setMocking(false)} onUse={(url) => setD((cur) => ({ ...cur, url }))} />}
     </div>
   );
 }

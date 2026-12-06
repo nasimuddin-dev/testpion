@@ -231,6 +231,8 @@ describe('the backend boundary: every send and run method', () => {
       'debug.start',
       'mock.start',
       'gql.mock.start',
+      'mock.grpc.start',
+      'mock.ws.start',
       'record.start',
       'tests.scaleRun',
       'tests.scaleCancel',

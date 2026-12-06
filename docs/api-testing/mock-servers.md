@@ -93,6 +93,8 @@ For example, a test of a retry: the first request sends `x-mock-fault: error=503
 
 A gRPC client needs a server that speaks its `.proto` files. `testpion mock grpc` is one: it implements **every method** of the files with fake, correctly typed data, so a client or a test can work before the real service exists.
 
+In the app: open a gRPC request, add the service's files under **Proto files** and press **Mock**. The button shows the address while the mock runs (press it again to stop), and an empty address field is filled in with it. The mock is also in the status bar's Running list.
+
 ```bash
 testpion mock grpc --proto protos/vet/v1/pets.proto protos/vet/v1/common.proto -p 50051
 # gRPC mock: 127.0.0.1:50051 (plaintext)
@@ -121,7 +123,7 @@ The mock listens on this computer only and speaks plaintext gRPC (no TLS). `--li
 
 ## WebSocket mock server
 
-`testpion mock ws` plays the other side of a WebSocket conversation from a short definition (`*.ws-mock.yaml`, YAML or JSON):
+`testpion mock ws` plays the other side of a WebSocket conversation from a short definition (`*.ws-mock.yaml`, YAML or JSON). In the app: **Mock** in a WebSocket request opens the definition with a sample to start from; **Start** saves it as `mocks/websocket.ws-mock.yaml` and serves it, the dialog lists what clients send and what the mock answers, **Push** sends a message to every client, and **Use this address** puts the mock's URL in the request.
 
 ```yaml
 name: Chat

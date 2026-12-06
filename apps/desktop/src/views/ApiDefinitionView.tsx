@@ -19,12 +19,13 @@ import { OpenApiDiffDialog } from '../components/OpenApiDiffDialog';
 import { ApiLintPanel, type ApiLintProblem, type ApiLintResult } from '../components/ApiLintPanel';
 import { ApiPreviewPanel, type ApiOutline } from '../components/ApiPreviewPanel';
 import { ApiFuzzPanel } from '../components/ApiFuzzPanel';
+import { ApiOverlayPanel } from '../components/ApiOverlayPanel';
 import { AsyncPreviewPanel, type AsyncOutline } from '../components/AsyncPreviewPanel';
 import { useSingleEditorTab } from '../components/EditorTabs';
 import { Badge, Button, Empty, SharedNote, Tabs, useDebounced } from '../components/ui';
 import { plural } from '../lib/format';
 
-type Tab = 'definition' | 'preview' | 'lint' | 'fuzz' | 'coverage' | 'compare';
+type Tab = 'definition' | 'preview' | 'lint' | 'fuzz' | 'coverage' | 'compare' | 'overlay';
 
 /** Which document each API definition tab shows (each tab is its own document). */
 const tabSpec = persisted<{ spec?: string }>('apidef', {});
@@ -228,6 +229,7 @@ export function ApiDefinitionView() {
                 { id: 'fuzz' as const, label: 'Fuzz' },
                 { id: 'coverage' as const, label: 'Coverage' },
                 { id: 'compare' as const, label: 'Compare Versions' },
+                { id: 'overlay' as const, label: 'Overlay' },
               ]),
         ]}
       />
@@ -263,6 +265,8 @@ export function ApiDefinitionView() {
           <ApiLintPanel spec={spec} text={text} result={lint} onOpen={openProblem} />
         ) : tab === 'fuzz' ? (
           <ApiFuzzPanel spec={spec} />
+        ) : tab === 'overlay' ? (
+          <ApiOverlayPanel spec={spec} />
         ) : tab === 'coverage' ? (
           <ApiCoverageDialog inline spec={spec} onClose={() => undefined} />
         ) : (

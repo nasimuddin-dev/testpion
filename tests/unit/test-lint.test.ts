@@ -72,7 +72,7 @@ describe('test files: lint and keys', () => {
     expect(testKeys('assertion').find((k) => k.key === 'type')!.values).toContain('json-schema');
     const g = testEditorGuide();
     expect(g.httpMethods).toContain('PATCH');
-    expect(Object.keys(g.byType).sort()).toEqual(['agent', 'assert', 'command', 'condition', 'delay', 'flow', 'graphql', 'grpc', 'http', 'llm', 'log', 'mcp', 'rag', 'script', 'set', 'sql', 'tcp', 'websocket']);
+    expect(Object.keys(g.byType).sort()).toEqual(['agent', 'amqp', 'assert', 'command', 'condition', 'delay', 'flow', 'ftp', 'graphql', 'grpc', 'http', 'kafka', 'ldap', 'llm', 'log', 'mail', 'mcp', 'nats', 'rag', 'redis', 'script', 'set', 'sql', 'stomp', 'tcp', 'websocket']);
     const schema = testFileJsonSchema() as { oneOf: unknown[]; definitions: { assertion: { properties: { type: { enum: string[] } } } } };
     expect(schema.oneOf).toHaveLength(2);
     expect(schema.definitions.assertion.properties.type.enum).toContain('status');

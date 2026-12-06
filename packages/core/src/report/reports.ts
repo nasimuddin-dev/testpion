@@ -1,14 +1,15 @@
 import { writeSarifReport } from './sarif.js';
-import { createWriteStream, mkdirSync, type WriteStream } from 'node:fs';
+import { allureResults } from './allure.js';
+import { createWriteStream, mkdirSync, readdirSync, rmSync, type WriteStream } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { formatUsd } from '@testpion/shared';
 import type { RunSummary, TestResult } from '../model/types.js';
 import { formatDuration } from '../util/stats.js';
 import { ENGINE_VERSION } from '../version.js';
-import { endAndClose } from '../storage/fsutil.js';
+import { atomicWrite, endAndClose } from '../storage/fsutil.js';
 import { runBreakdown, type RunBreakdown } from '../runner/breakdown.js';
 
-export type ReportFormat = 'json' | 'junit' | 'html' | 'markdown' | 'sarif' | 'ctrf';
+export type ReportFormat = 'json' | 'junit' | 'html' | 'markdown' | 'sarif' | 'ctrf' | 'allure';
 
 const MAX_DETAILED = 5000;
 
@@ -336,13 +337,20 @@ export async function writeReports(
 ): Promise<Record<ReportFormat, string>> {
   const paths = {} as Record<ReportFormat, string>;
   for (const f of formats) {
-    const p = join(dir, { json: 'report.json', junit: 'junit.xml', html: 'report.html', markdown: 'report.md', sarif: 'report.sarif', ctrf: 'ctrf-report.json' }[f]);
+    const p = join(dir, { json: 'report.json', junit: 'junit.xml', html: 'report.html', markdown: 'report.md', sarif: 'report.sarif', ctrf: 'ctrf-report.json', allure: 'allure-results' }[f]);
     if (f === 'json') await writeJsonReport(p, summary, results());
     if (f === 'junit') await writeJUnitReport(p, summary, results());
     if (f === 'html') await writeHtmlReport(p, summary, results());
     if (f === 'markdown') await writeMarkdownReport(p, summary, results());
     if (f === 'sarif') await writeSarifReport(p, summary, results());
     if (f === 'ctrf') await writeCtrfReport(p, summary, results());
+    if (f === 'allure') {
+      // a folder with one file per test: what `allure generate allure-results` reads. The files of an earlier run go first (Allure would show both).
+      const { files } = await allureResults(summary, results(), { env: process.env });
+      mkdirSync(p, { recursive: true });
+      for (const old of readdirSync(p)) if (/-(result|container)\.json$|-attachment\.(txt|json)$/.test(old)) rmSync(join(p, old), { force: true });
+      for (const file of files) atomicWrite(join(p, file.name), file.content);
+    }
     paths[f] = p;
   }
   return paths;

@@ -238,7 +238,7 @@ One thing JMeter does not have and TestPion should keep: one model. A flow alrea
 - [x] **JM-204 Flow blocks for load** (M). Once per user, while (several steps), random one of, random order, in turn (interleave), switch, run for N% of iterations, run for N seconds, one user at a time.
 - [x] **JM-205 Transactions** (S). A group of steps timed and reported as one row, with or without its pauses; thresholds can name it.
 - [x] **JM-206 Extractors** (M). Declared extractors beside JSONPath: regular expression, between two boundaries, XPath, CSS selector, JMESPath; from body, headers, cookies, status or URL; match number or all; default value.
-- [x] **JM-207 Checks to match** (S). JMESPath, XPath, XML Schema and size checks where missing. *(Built: jmespath, xpath, css, size, is-xml. Not built: XML Schema (XSD) validation, which needs a libxml build in WebAssembly; say if it is wanted.)*
+- [x] **JM-207 Checks to match** (S). JMESPath, XPath, XML Schema and size checks where missing. *(Built: jmespath, xpath, css, size, is-xml, and `xml-schema` (XSD 1.0 validation written in the engine, no native library; XSD 1.0 only).)*
 - [x] **JM-208 User and iteration variables** (S). The user's number, the iteration's number, the scenario's name and the generator's name as variables.
 - [x] **JM-209 Scripts under load for collections** (M). Run a collection's scripts for each user with a measured cost shown in the results, instead of skipping them.
 - [x] **JM-210 Browser-like HTTP** (M). Fetch a page's embedded resources with a pool per user, a cache per user (conditional requests), a choice to clear cookies and cache each iteration.
@@ -264,17 +264,17 @@ One thing JMeter does not have and TestPion should keep: one model. A flow alrea
 - [x] **JM-503 SQL request** (M). *Built: `type: sql` (packages/core/src/samplers/sql.ts).* A query or statement as a step and as a load target (PostgreSQL, MySQL first), with writes allowed only by an explicit setting and never against production without the usual question.
 - [x] **JM-504 TCP request** (M). *Built: `type: tcp` (samplers/tcp.ts).* Send bytes or text, read until a mark or a length; TLS optional.
 - [x] **JM-505 Command step** (S). *Built: `type: command` (samplers/command.ts); allowed per program and arguments with `testpion trust command`, no prompt in the app yet.* Run a local command as a step, off by default, allowed per workspace like other code execution.
-- [ ] **JM-506 JMS** (L). Publish and subscribe for the brokers people name; only on demand, since each broker needs its own client.
+- [x] **JM-506 JMS** (L). Publish and subscribe for the brokers people name; only on demand, since each broker needs its own client. *Built: a `stomp` step (alias `jms`) for brokers that speak STOMP (ActiveMQ, Artemis, RabbitMQ with the plugin), plus `amqp`, `nats`, `redis` and `kafka` steps. Left out: the brokers' native wire protocols (OpenWire, IBM MQ).*
 - [x] **JM-507 Source address per user** (S). *Built: net/source-address.ts, `--source-address`, **Send from**; HTTP and TCP steps (not WebSocket, gRPC or SQL connections).* Bind users to a list of local addresses.
 - [x] **JM-508 Sampler interface** (M). *Built: packages/core/src/runner/samplers.ts; sql, tcp and command are written on it. The older step types were NOT moved onto it (they are dispatched by name in execute.ts): a refactor with no user-visible gain, left for when one of them is next changed.* The contract a new protocol implements to be a step and a load target; the built-in ones move onto it.
 
 ### Phase 6: on demand
 
-- [ ] **JM-601 FTP**, **JM-602 LDAP**, **JM-603 Mail (SMTP, POP3, IMAP)** (M each).
-- [ ] **JM-604 Replay a server access log** (M).
-- [ ] **JM-605 Recording into transactions with think times** (M): group captured exchanges by page and keep the pauses.
+- [x] **JM-601 FTP**, **JM-602 LDAP**, **JM-603 Mail (SMTP, POP3, IMAP)** (M each). *Built: the `ftp`, `ldap` and `mail` steps (docs: test-runner/protocol-steps.md), hand-written clients with no dependency. Their TLS paths have no tests yet.*
+- [x] **JM-604 Replay a server access log** (M). *Built: `testpion load --access-log <file> --base-url <url>` (Apache / nginx, JSON lines, ALB, W3C; `.gz`; `--speed`, `--include`, `--exclude`, `--replay-method`, `--allow-writes`, `--dry-run`) on the arrivals model with the recorded rate per second and the requests as a feed; GET and HEAD by default, no bodies, cookies or credentials replayed. Left out: a target in the app's Load view and in the MCP `load_test` tool, exact per-request offsets (requests start within their stage), `--duration-unit`.*
+- [x] **JM-605 Recording into transactions with think times** (M): group captured exchanges by page and keep the pauses. *Built: **Keep think times** in the Create flow dialog, `testpion flow from-har --think-times` (`--gap`, `--max-think`), `think_times` on the MCP tool `flow_from_exchanges`: steps get `load: { transaction }`, each pause a delay step. Left out: canvas frames per transaction, page titles as names, gap and longest pause as settings in the app and the MCP tool (defaults 1 s and 30 s).*
 - [x] **JM-606 Rare assertions** (S): MD5, compare two responses, HTML validity. *Built: the checks `hash`, `same-as`, `is-html` (structure, not the whole HTML standard).*
-- [ ] **JM-607 Export a load plan as .jmx** (L): only if people need to go back.
+- [x] **JM-607 Export a load plan as .jmx** (L): only if people need to go back. *Built: `testpion load … --export-jmx <file.jmx>` for a URL, a collection, flows and saved load tests (thread groups, samplers, timers, CSV data set, extractors, assertions, transaction and once-only controllers; secrets as variables; a note for everything not carried). Left out: an export in the app and an MCP tool, scripts and non-HTTP steps, an exact open model (stages and arrivals are approximated), a check against a JMeter install (read back with our own importer only).*
 
 ## 8. Order and first step
 

@@ -63,6 +63,7 @@ export const CHECK_DEFS: CheckDef[] = [
   { type: 'length', label: 'Length', group: 'Body', fields: ['path', 'expected'], what: 'The text or list has the length you expect.' },
   { type: 'threshold', label: 'Number within', group: 'Body', fields: ['path', 'min', 'max'], what: 'A number is between the lowest and highest value you give.' },
   { type: 'json-schema', label: 'JSON Schema', group: 'Body', fields: ['path', 'schema'], what: 'The JSON has the shape a schema describes.' },
+  { type: 'xml-schema', label: 'XML Schema', group: 'Body', fields: ['path', 'schema'], what: 'The XML has the shape an XML Schema (XSD) describes.' },
   { type: 'is-json', label: 'Is valid JSON', group: 'Body', fields: [], what: 'The reply can be read as JSON.' },
   {
     type: 'snapshot',

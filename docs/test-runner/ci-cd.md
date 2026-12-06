@@ -106,6 +106,8 @@ The output lists each file with its reason (`it changed`, `it names datasets/use
 
 **CTRF.** `-r ctrf` writes `ctrf-report.json` in the [Common Test Report Format](https://ctrf.io), which the CTRF tools turn into a job summary, a pull request comment or a chat message. The shares of a matrix each write their own; those tools merge them.
 
+**Allure.** `-r allure` writes an `allure-results` folder: one result per test with its checks as steps, the request and response as attachments, suites from the collection and its folders, and a history id that stays the same from run to run, so Allure shows trends and flaky tests. Build the report with `allure generate allure-results`, or give the folder to the Allure plug-in of your CI.
+
 ## Integration tests: start the system first
 
 `--start "<command>"` and `--wait-for <health URL>` make the pipeline start the system under test in the background and wait until it answers before the tests run; `testpion wait-for <url>` does the waiting in any pipeline. See [Integration testing](/test-runner/integration-testing) for the flow pattern, the suite and the reusable GitHub Action.
@@ -231,7 +233,7 @@ testpion fuzz specs/clinic.yaml --base-url http://localhost:3000 --var accessTok
 
 These are real requests, and some create or change data. So fuzzing runs only against local or private-network hosts unless `--allow-remote`, never with a production environment, and leaves DELETE out unless `--include-delete`. Run it against a local or test copy of the API, for example in an integration pipeline after `--start` and `--wait-for`. `--fail-on server-error,accepted-invalid` makes accepted invalid input fail the build too, `--operation "POST /patients"` narrows it, and `--json` prints the report.
 
-**Sequences: what single requests cannot find.** `testpion fuzz --stateful` runs one sequence per resource of the document (a path that takes `POST`, such as `/pets`, and the same path with one parameter more, `/pets/{id}`): create it, read it, change it, delete it, then use it after the delete. The answers are judged against each other:
+**Sequences: what single requests cannot find.** `testpion fuzz --stateful` (in the app: **Sequences per resource** in the definition's **Fuzz** tab) runs one sequence per resource of the document (a path that takes `POST`, such as `/pets`, and the same path with one parameter more, `/pets/{id}`): create it, read it, change it, delete it, then use it after the delete. The answers are judged against each other:
 
 | Finding | What it means |
 |---|---|

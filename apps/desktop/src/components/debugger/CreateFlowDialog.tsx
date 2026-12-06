@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { call } from '../../api';
 import { toastError, useApp } from '../../store';
 import { openRef } from '../../lib/open-ref';
-import { Badge, Button, Callout, Field, Input, Modal, SectionTitle, Spinner, statusTone, useDebounced, EmptyNote } from '../ui';
+import { Badge, Button, Callout, Field, Input, Modal, SectionTitle, Spinner, statusTone, Toggle, useDebounced, EmptyNote } from '../ui';
 import { EnvSelect } from '../EnvSelect';
 import { plural } from '../../lib/format';
 
@@ -18,6 +18,8 @@ interface Preview {
   secrets: string[];
   dropped: Array<{ id: string; method: string; url: string; reason: string }>;
   notes: string[];
+  /** With "Keep think times": the transactions the steps are in, with the pause before each. */
+  transactions?: Array<{ name: string; thinkMs: number; steps: string[] }>;
 }
 
 const defaultName = () => `recorded-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}`;
@@ -33,11 +35,12 @@ export function CreateFlowDialog({ ids, since, onClose }: { ids?: string[]; sinc
   const [name, setName] = useState(defaultName);
   const [drop, setDrop] = useState<string[]>([]);
   const [keepNoise, setKeepNoise] = useState(false);
+  const [thinkTimes, setThinkTimes] = useState(false);
   const [preview, setPreview] = useState<Preview>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const debouncedName = useDebounced(name, 300);
-  const params = { ids, since, name: debouncedName.trim() || undefined, environment: environment || undefined, drop, keepNoise };
+  const params = { ids, since, name: debouncedName.trim() || undefined, environment: environment || undefined, drop, keepNoise, thinkTimes };
 
   useEffect(() => {
     let live = true;
@@ -47,7 +50,7 @@ export function CreateFlowDialog({ ids, since, onClose }: { ids?: string[]; sinc
     );
     return () => void (live = false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedName, environment, drop, keepNoise, ids, since]);
+  }, [debouncedName, environment, drop, keepNoise, thinkTimes, ids, since]);
 
   const create = async () => {
     setBusy(true);
@@ -181,6 +184,20 @@ export function CreateFlowDialog({ ids, since, onClose }: { ids?: string[]; sinc
                 </ul>
               </details>
             )}
+            <div className="flex items-center gap-3 flex-wrap">
+              <Toggle
+                checked={thinkTimes}
+                onChange={setThinkTimes}
+                label="Keep think times"
+                title="Put the steps in transactions (a page and what it loads, or each call) and keep the recorded pause before each as a delay step. For a load test that behaves like the recorded visit."
+                data-flow-think-times=""
+              />
+              {thinkTimes && preview.transactions && (
+                <span className="text-xs text-muted" data-flow-transactions>
+                  {plural(preview.transactions.length, 'transaction')}, {(preview.transactions.reduce((n, t) => n + t.thinkMs, 0) / 1000).toFixed(1)} s of pauses
+                </span>
+              )}
+            </div>
             <label className="flex items-center gap-2 text-xs text-muted">
               <input type="checkbox" checked={keepNoise} onChange={(e) => setKeepNoise(e.target.checked)} /> Keep static assets, preflights and analytics requests
             </label>

@@ -6,8 +6,9 @@
  */
 import { ApsError } from '@testpion/core';
 import type { Backend, Handlers } from '../backend.js';
+import { extraMockItems } from './extra-mocks.js';
 
-export type RunningKind = 'run' | 'mock' | 'graphql-mock' | 'recorder' | 'debugger' | 'websocket' | 'socketio' | 'mqtt' | 'kafka' | 'mcp' | 'subscription';
+export type RunningKind = 'run' | 'mock' | 'graphql-mock' | 'grpc-mock' | 'ws-mock' | 'recorder' | 'debugger' | 'websocket' | 'socketio' | 'mqtt' | 'kafka' | 'mcp' | 'subscription';
 
 export interface RunningItem {
   kind: RunningKind;
@@ -33,6 +34,7 @@ export function runningItems(be: Backend): RunningItem[] {
   };
   for (const [id, m] of be.mocks) out.push({ kind: 'mock', id, label: `Mock server of ${collectionName(id)}`, detail: m.url });
   if (be.gqlMock) out.push({ kind: 'graphql-mock', id: 'graphql-mock', label: 'GraphQL mock', detail: be.gqlMock.url });
+  out.push(...extraMockItems(be));
   if (be.recorder) out.push({ kind: 'recorder', id: 'recorder', label: `Recorder for ${be.recorder.target}`, detail: be.recorder.url });
   const proxy = be.debugger?.proxy;
   if (proxy) out.push({ kind: 'debugger', id: 'debugger', label: 'HTTP Debugger capture', detail: `port ${proxy.port}` });
@@ -50,6 +52,8 @@ const STOP: Record<RunningKind, (id: string) => [string, Record<string, unknown>
   run: (id) => ['runs.cancel', { runId: id }],
   mock: (id) => ['mock.stop', { collectionId: id }],
   'graphql-mock': () => ['gql.mock.stop', {}],
+  'grpc-mock': () => ['mock.grpc.stop', {}],
+  'ws-mock': () => ['mock.ws.stop', {}],
   recorder: () => ['record.stop', {}],
   debugger: () => ['debug.stop', {}],
   websocket: (id) => ['wsock.close', { id }],

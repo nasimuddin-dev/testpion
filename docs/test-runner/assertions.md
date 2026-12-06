@@ -23,6 +23,7 @@ All checks share `type`, an optional `name`, and usually `path` (JSONPath such a
 | `contains`, `not-contains` | `path`, `expected` (a string or a list; `any: true`) |
 | `regex`, `not-regex` | `path`, `expected` / `pattern`, `flags` |
 | `json-schema` | `path`, `schema` (inferred from `expected` if omitted) |
+| `xml-schema` | `schema` (the XSD text) or `schemaFile` (a file of the workspace; `xs:include` and `xs:import` are read from beside it), `path`, `maxErrors` (20) |
 | `snapshot` | `expected` (the stored JSON), `path` (optional), `mode`: `shape` (default: the same fields and types, values may change) or `values`, `ignore` (paths such as `$.id`, `$..updatedAt`, `$.items[*].price`), `strict` (also fail on new fields) |
 | `openapi` | `spec` (an OpenAPI 3 / Swagger 2 file in the workspace, or the document inline), `operationId` (optional). See [contract testing](#openapi-contract-testing). |
 | `asyncapi` | Realtime tests: `spec` (an AsyncAPI 2 / 3 file, or the document inline), `channel` (WebSocket), `allowUnknownChannels`. See [AsyncAPI checks](/api-testing/websocket#check-messages-against-an-asyncapi-document). |

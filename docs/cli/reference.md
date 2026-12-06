@@ -273,6 +273,7 @@ The commands that already write files: `test`, `run-collection` and `eval run` (
 | `--rerun-failed [runId]` | Run only the tests that failed or errored in a run (default: the last one). In the app: **Rerun failed** on a finished run; **Run again** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> for the last run) runs the whole run again as it ran. |
 | `--shard <index/count>` | This runner's share of the test files, e.g. `2/4`. The files are put in one order that is the same on every machine and dealt out in turn, so the shares of a CI matrix never overlap and leave nothing out. Whole files: the steps of a flow stay together. |
 | `--changed [ref]` | Only the test files a change touches: the ones that changed, and the ones that name a changed collection, dataset, payload or other file (by its path, its file name, or the name or id inside it). A changed environment, `workspace.json` or provider list runs everything, and so does a folder git knows nothing about. Compared with the branch, tag or commit you give; without one, the pull request's base in CI, else `origin`'s main branch. What is not committed yet counts. The output says why each file runs; when nothing is touched the command ends with exit code 0. |
+| `-r allure` | Also write the `allure-results` folder that [Allure](https://allurereport.org) builds its report from. |
 | `-r ctrf` | Also write `ctrf-report.json`, the [Common Test Report Format](https://ctrf.io): one JSON file that CI job summaries, pull request comments and chat messages are made from. |
 | `--triage` | After a run with failures: the failures grouped by likely cause and — with an [AI model set up](/ai-testing/ai-features#set-up-a-model) — explained with verified fixes, printed as a *Triage* section and written to `triage.md` / `triage.json` beside the results; the JUnit, HTML and Markdown reports get a *Triage (AI)* section when a model answered. Never changes the exit code. Also for `run-collection`. See [Explain and fix failures](/ai-testing/ai-features#explain-and-fix-failures-triage). |
 | `--from <step>` | One flow file: run this step and the steps after it; the steps before it are seeded from `--seed-run` (default: the latest run of the file that has them). In the app: **Run from here**. |
@@ -406,6 +407,8 @@ testpion diagnostics --json              # for a bug report: versions, settings 
 testpion storage -w my-workspace --delete-runs-older-than 30   # disk use; clean up old runs
 testpion load agent                            # this machine sends a share of a load test for a controller (prints the pairing code)
 testpion load <url> --agent host:7411=<code>   # run the test through load agents on your other machines
+testpion load --access-log access.log --base-url http://localhost:8080 --dry-run   # replay a server access log at its recorded rate (GET and HEAD; --speed, --include, --exclude, --replay-method … --allow-writes)
+testpion load --saved "Checkout" --export-jmx checkout.jmx   # write a load test as a JMeter plan instead of running it (--include-secrets, --force)
 testpion load-history -w my-workspace          # earlier load tests: req/s, p95 (and server p95), errors, pass rules
 testpion variable-flow "Veterinary API"  # who sets and uses each variable; exit 1 on used-before-set / never-set
 testpion attention -w my-workspace --markdown    # what needs attention (exit 1 on a high-severity item); --markdown to post it
@@ -499,7 +502,7 @@ Compares two versions of an API definition (files or http(s) links) and lists br
 
 ## `openapi overlay`
 
-Applies an [OpenAPI Overlay](https://spec.openapis.org/overlay/latest.html) to an API definition and prints (or writes) the result. An overlay is a small document of changes kept apart from the definition: your descriptions and examples on top of a document a provider publishes, a staging server, internal operations removed before the document is shared.
+Applies an [OpenAPI Overlay](https://spec.openapis.org/overlay/latest.html) to an API definition and prints (or writes) the result. In the app the same is the **Overlay** tab of an API definition: the overlay is kept beside it as `overlays/<definition>.overlay.yaml`, **Apply** shows what each action did, and **Save result** writes another definition in `specs/`. An overlay is a small document of changes kept apart from the definition: your descriptions and examples on top of a document a provider publishes, a staging server, internal operations removed before the document is shared.
 
 ```yaml
 # public.overlay.yaml
@@ -1095,6 +1098,7 @@ Writes a `tp.*` script (never `pm.*`) and runs it once in the sandbox before off
 ```bash
 testpion flow from-har session.har -w my-workspace
 testpion flow from-har session.har -o tests/recorded/checkout.yaml -e Staging --json -w my-workspace
+testpion flow from-har session.har --think-times --gap 2s --max-think 10s -w my-workspace
 ```
 
 A HAR file (saved by the HTTP Debugger, a browser's developer tools, Fiddler …) as a flow file: one step per request in time order, each origin as `{{baseUrl}}`, values that came from an earlier response (tokens, ids, cursors) as `{{variables}}` with an `extract` and a `dependsOn`, the recorded status checked; static assets, preflights and analytics left out; secrets as variables to set. See [Record a flow](/test-runner/integration-testing#record-a-flow).
@@ -1106,8 +1110,36 @@ A HAR file (saved by the HTTP Debugger, a browser's developer tools, Fiddler …
 | `-e, --environment <name>` | Use this environment's variables that hold an origin or a secret that was sent, by name. |
 | `--keep-noise` | Keep static assets, preflights and analytics requests. |
 | `--noise-host <host...>` | More hosts to leave out as telemetry. |
+| `--think-times` | Keep how the site was used: the steps in transactions (`load: { transaction }`) and the recorded pause before each as a delay step. See [think times and transactions](/test-runner/integration-testing#think-times-and-transactions). |
+| `--gap <duration>` | With `--think-times`: a call after a longer pause starts a new transaction (default `1s`). |
+| `--max-think <duration>` | With `--think-times`: the longest pause kept (default `30s`). |
 | `--dry-run` | Print the YAML; write nothing. |
-| `--json` | `{ file, steps, links, variables, secrets, dropped, notes, text }`. |
+| `--json` | `{ file, steps, links, variables, secrets, dropped, notes, text }`; with `--think-times` also `transactions: [{ name, thinkMs, steps }]` and `delays: [{ id, ms, before }]`. |
+
+## `load --access-log` and `load --export-jmx` {#load-extras}
+
+```bash
+testpion load --access-log access.log --base-url http://localhost:8080 --dry-run --json -
+testpion load --access-log access.log.gz --base-url "{{baseUrl}}" -e Staging --speed 2 --include "/api/**" -w my-workspace
+testpion load --saved "Checkout" -e Staging --export-jmx checkout.jmx -w my-workspace
+```
+
+Two more things `testpion load` does. With `--access-log` the log is the target and the shape of the test: see [Replay a server access log](/performance/load-testing#replay-a-server-access-log). With `--export-jmx` the load test the other options describe is written as a JMeter plan and nothing is sent: see [Export a load test as a JMeter plan](/performance/jmeter#going-back-export-a-load-test-as-a-jmeter-plan).
+
+| Option | Description |
+|---|---|
+| `--access-log <file>` | Replay this access log (Apache or nginx common / combined, JSON lines, AWS load balancer, W3C; `.gz` too) at the pace its requests arrived. Needs `--base-url`. Not with a URL, `--collection`, `--test-file`, `--saved`, `--grpc`, `--feed`, `--stages`, `--shape`, `--arrivals`, `--rps` or `--export-jmx`. |
+| `--base-url <url>` | Where the requests are sent: a URL, or a `{{variable}}`. |
+| `--speed <n>` | `2` replays twice as fast, `0.5` at half the speed (default 1). |
+| `--max-requests <n>` | The most requests replayed, the first ones in time (default and most: 10000). |
+| `--replay-method <method...>` | The methods replayed (default `GET HEAD`). Any other needs `--allow-writes`. |
+| `--allow-writes` | Replay POST, PUT, PATCH and DELETE too, without bodies (a log has none). Only against a test system. |
+| `--include <pattern...>`, `--exclude <pattern...>` | Only these paths, or not these: `*` is anything but a slash, `**` anything, no `*` is that path and all below it. |
+| `--keep-static` | Replay images, styles, scripts and fonts too. |
+| `--dry-run` | With `--access-log`: read the log and print what would be replayed; send nothing. `--json <file>` (or `--json -`) writes it as JSON. |
+| `--export-jmx <file.jmx>` | Write the load test (a URL, `--collection`, `--test-file` or `--saved`, with its plan options) as a JMeter test plan instead of running it. Prints what could not be carried. `--json <file>` (or `--json -`): `{ file, summary, notes }`. |
+| `--include-secrets` | With `--export-jmx`: write literal credentials as they are (default: each becomes a variable to set with `jmeter -Jname=…`). |
+| `--force` | With `--export-jmx`: write over an existing file. |
 
 ## `flow report`
 

@@ -6,7 +6,8 @@
  * production question) and where it sends (for the load safeguards). The runner does the rest for every step alike:
  * variables, `if`, `repeat`, retries, the time limit, scripts, `extract`, checks, traces.
  *
- * The step types added after it exist are written on it (sql, tcp, command: packages/core/src/samplers). The older
+ * The step types added after it exist are written on it (sql, tcp, command, redis, nats, amqp, stomp, kafka, ftp, ldap,
+ * mail: packages/core/src/samplers). The older
  * ones (http, graphql, grpc, websocket, mcp, llm, rag, agent) are still dispatched by name in execute.ts.
  */
 import type { CheckResult, TestBase } from '../model/types.js';
@@ -17,6 +18,14 @@ import type { ExecServices } from './execute.js';
 import { sqlSampler } from '../samplers/sql.js';
 import { tcpSampler } from '../samplers/tcp.js';
 import { commandSampler } from '../samplers/command.js';
+import { redisSampler } from '../samplers/redis.js';
+import { natsSampler } from '../samplers/nats.js';
+import { amqpSampler } from '../samplers/amqp.js';
+import { stompSampler } from '../samplers/stomp.js';
+import { kafkaSampler } from '../samplers/kafka.js';
+import { ftpSampler } from '../samplers/ftp.js';
+import { ldapSampler } from '../samplers/ldap.js';
+import { mailSampler } from '../samplers/mail.js';
 
 export interface SamplerResult {
   /** What the checks and `extract` see: the status, the body (JSONPath runs on it), the text, the time. */
@@ -58,4 +67,4 @@ export const samplerOf = (type: string): Sampler | undefined => samplers.get(typ
 /** The samplers, each once. */
 export const samplerList = (): Sampler[] => [...new Set(samplers.values())];
 
-for (const s of [sqlSampler, tcpSampler, commandSampler]) registerSampler(s as Sampler<never>);
+for (const s of [sqlSampler, tcpSampler, commandSampler, redisSampler, natsSampler, amqpSampler, stompSampler, kafkaSampler, ftpSampler, ldapSampler, mailSampler]) registerSampler(s as unknown as Sampler<never>);
