@@ -6,31 +6,27 @@
  *  - `--export-jmx <file.jmx>`: write the load test as an Apache JMeter plan instead of running it (core
  *    load/jmx-export.ts), from the requests as written (their {{variables}} stay variables).
  */
-import { createReadStream, existsSync, writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
-import { createInterface } from 'node:readline';
-import { createGunzip } from 'node:zlib';
 import type { Command } from 'commander';
 import {
-  accessLogToPlan,
-  collectionRequests,
+  accessLogDryRun,
+  accessLogReplay as planReplay,
   formatStages,
-  isSecretRef,
+  jmxFlowsOf,
   jmxPlanOf,
-  jmxStepsOfTests,
+  jmxStepsOfCollection,
+  jmxVariablesOf,
   loadFeed,
-  loadFlowSteps,
   loadPlanToJmx,
-  parseAccessLogLines,
-  testFileRef,
-  type AccessLogPlan,
+  readAccessLogFile,
+  type AccessLogReplay,
   type HttpRequestSpec,
   type JmxLoad,
   type JmxPlan,
   type JmxScenario,
   type LoadScenarioRef,
   type LoadTestConfig,
-  type TestCase,
 } from '@testpion/core';
 import { EXIT, CliError, bold, cliContext, dim, green, printJson, requireCollection, withWorkspace, yellow } from '../shared.js';
 import { resolveSelection } from '../run.js';
@@ -94,13 +90,7 @@ export function checkLoadExtraOptions(o: Options): void {
   );
 }
 
-export interface AccessLogReplay {
-  plan: AccessLogPlan;
-  /** The request the feed's rows fill in: `{{method}} <base>{{path}}`. */
-  request: HttpRequestSpec;
-  /** What the results and the history call the test. */
-  label: string;
-}
+export { replayOverrides, type AccessLogReplay } from '@testpion/core';
 
 /** `--access-log`: the log read and planned. With `--dry-run` the plan is printed and nothing is returned. */
 export async function accessLogReplay(o: Options, url: string | undefined): Promise<AccessLogReplay | undefined> {
@@ -131,40 +121,27 @@ export async function accessLogReplay(o: Options, url: string | undefined): Prom
   };
   const speed = number('speed', '--speed');
   const maxRequests = number('maxRequests', '--max-requests');
-  // the file is read line by line (a log can be far larger than what fits in memory twice)
-  const raw = createReadStream(resolve(file));
-  const input = /\.gz$/i.test(file) ? raw.pipe(createGunzip()) : raw;
-  let log: Awaited<ReturnType<typeof parseAccessLogLines>>;
-  let plan: AccessLogPlan;
+  // the file is read line by line (a log can be far larger than what fits in memory twice); the plan is the one the app and the MCP tool make
+  let log: Awaited<ReturnType<typeof readAccessLogFile>>;
+  let replay: AccessLogReplay;
   try {
-    log = await parseAccessLogLines(createInterface({ input, crlfDelay: Infinity }));
-    if (!log.entries.length)
-      throw new CliError(
-        `${file} has no line of an access log${log.skipped[0] ? ` (line ${log.skipped[0].line}: ${log.skipped[0].reason})` : ''}. Read are Apache and nginx common and combined logs, JSON lines, AWS load balancer logs and W3C logs with a #Fields: line`,
-        EXIT.CONFIG_ERROR,
-      );
-    const methods = list(o.replayMethod)
-      .flatMap((m) => m.split(','))
-      .map((m) => m.trim())
-      .filter(Boolean);
-    plan = accessLogToPlan(log.entries, {
+    log = await readAccessLogFile(resolve(file));
+    replay = planReplay(log, file, {
       baseUrl: o.baseUrl,
-      ...(speed ? { speed } : {}),
-      ...(maxRequests ? { maxRequests: Math.min(10_000, Math.floor(maxRequests)) } : {}),
-      ...(methods.length ? { methods } : {}),
+      speed,
+      maxRequests,
+      methods: list(o.replayMethod),
       allowWrites: !!o.allowWrites,
-      ...(list(o.include).length ? { include: list(o.include) } : {}),
-      ...(list(o.exclude).length ? { exclude: list(o.exclude) } : {}),
-      dropStatic: !o.keepStatic,
+      include: list(o.include),
+      exclude: list(o.exclude),
+      keepStatic: !!o.keepStatic,
     });
   } catch (e) {
-    if (e instanceof CliError) throw e;
     const hint = (e as { suggestions?: string[] }).suggestions?.[0];
     throw Object.assign(new CliError((e as Error).message, EXIT.CONFIG_ERROR), hint ? { hint: hint.replace('allowWrites (--allow-writes)', '--allow-writes') } : {});
-  } finally {
-    raw.destroy();
   }
-  if (maxRequests && maxRequests > 10_000) plan.notes.push('A data feed has at most 10000 rows: --max-requests above that is 10000.');
+  const plan = replay.plan;
+  plan.notes = plan.notes.map((n) => n.replace(': maxRequests above that is', ': --max-requests above that is'));
   const s = plan.summary;
   const stages = formatStages(plan.config.stages ?? []);
   const json = typeof o.json === 'string' ? o.json : undefined;
@@ -193,45 +170,13 @@ export async function accessLogReplay(o: Options, url: string | undefined): Prom
     for (const n of plan.notes.slice(o.dryRun ? 0 : 2)) console.error(yellow(`  ${n}`));
   }
   if (o.dryRun) {
-    const result = {
-      file,
-      format: log.format,
-      lines: log.lines,
-      read: log.entries.length,
-      skipped: log.skipped,
-      skippedCount: log.skippedCount,
-      ...(log.truncated ? { truncated: true } : {}),
-      baseUrl: String(o.baseUrl),
-      durationSec: plan.config.durationSec,
-      stages,
-      summary: s,
-      notes: plan.notes,
-      sent: false,
-    };
+    const result = accessLogDryRun(file, log, plan, String(o.baseUrl));
     if (json === '-') printJson(result);
     else if (json) writeFileSync(json, JSON.stringify(result, null, 2));
     else console.log(dim('\nDry run: nothing was sent.'));
     return undefined;
   }
-  const base = String(o.baseUrl).trim().replace(/\/+$/, '');
-  const request: HttpRequestSpec = /^\{\{[^{}]+\}\}$/.test(base)
-    ? plan.config.target.kind === 'http'
-      ? plan.config.target.request
-      : { method: '{{method}}', url: `${base}{{path}}` }
-    : { method: '{{method}}', url: `${base}{{path}}` };
-  return { plan, request, label: `access log ${basename(file)} → ${base}` };
-}
-
-const REPLAY_TAIL_SEC = 2;
-
-/** What the replay sets on the test, whatever --vus and --duration say. */
-export function replayOverrides(plan: AccessLogPlan): Pick<LoadTestConfig, 'model' | 'stages' | 'virtualUsers' | 'durationSec' | 'maxIterations' | 'rampUpSec' | 'rampDownSec'> {
-  const c = plan.config;
-  // A short tail at the last rate: an arrival that falls on the very end of the last stage is still started. It adds
-  // no requests: the test ends with the last row (maxIterations, and the feed stops at its end).
-  const stages = c.stages ?? [];
-  const tail = { durationSec: REPLAY_TAIL_SEC, target: Math.max(1, stages[stages.length - 1]?.target ?? 1), mode: 'step' as const };
-  return { model: 'arrivals', stages: [...stages, tail], virtualUsers: c.virtualUsers, durationSec: c.durationSec + REPLAY_TAIL_SEC, maxIterations: c.maxIterations, rampUpSec: 0, rampDownSec: 0 };
+  return replay;
 }
 
 const LOAD_KEYS = [
@@ -280,49 +225,17 @@ export async function exportLoadJmx(o: Options, url: string | undefined, scenari
     const ctx = cliContext(store, o.environment as string | undefined);
     try {
       // the environment's values: secrets by name only (the plan reads them from a JMeter property)
-      const variables: Record<string, string> = {};
-      const secretVariables: string[] = [];
-      for (const v of ctx.environment?.variables ?? []) {
-        if (v.enabled === false || !v.key) continue;
-        if (v.secret || isSecretRef(v.value)) secretVariables.push(v.key);
-        else variables[v.key] = String(v.value ?? '');
-      }
+      const common = jmxVariablesOf(ctx.environment);
       let plan: JmxPlan;
-      const common = { variables, secretVariables };
       if (o.collection) {
         const col = requireCollection(store, String(o.collection), { loadable: true });
-        const refs = collectionRequests(col, resolveSelection(col, o.folder as string[] | undefined));
-        if (!refs.length) throw new CliError('Nothing to export: the selection has no requests', EXIT.CONFIG_ERROR);
         // each request as a step, with the headers of the folders around it (the request's own win) and the authorization it inherits
-        const steps = jmxStepsOfTests(
-          refs.map((ref) => {
-            const name = [...ref.path, ref.name].join(' / ');
-            const inherited = ref.folders.flatMap((f) => f.headers ?? []);
-            const scripts = { ...(ref.node.preRequestScript ? { preRequestScript: ref.node.preRequestScript } : {}), ...(ref.node.testScript ? { testScript: ref.node.testScript } : {}) };
-            if (ref.node.kind === 'graphql') {
-              const g = ref.node.request;
-              return {
-                name,
-                type: 'graphql',
-                endpoint: g.endpoint,
-                query: g.query,
-                graphqlVariables: g.variables,
-                operationName: g.operationName,
-                headers: [...inherited, ...(g.headers ?? [])],
-                auth: ref.auth ?? g.auth,
-                ...scripts,
-              } as unknown as TestCase;
-            }
-            const own = new Set((ref.node.request.headers ?? []).map((h) => h.key.toLowerCase()));
-            return {
-              name,
-              type: 'http',
-              request: { ...ref.node.request, headers: [...inherited.filter((h) => !own.has(h.key.toLowerCase())), ...(ref.node.request.headers ?? [])], auth: ref.auth ?? ref.node.request.auth },
-              assertions: ref.node.kind === 'http' ? ref.node.assertions : undefined,
-              ...scripts,
-            } as unknown as TestCase;
-          }),
-        );
+        let steps: ReturnType<typeof jmxStepsOfCollection>;
+        try {
+          steps = jmxStepsOfCollection(col, resolveSelection(col, o.folder as string[] | undefined));
+        } catch (e) {
+          throw new CliError((e as Error).message, EXIT.CONFIG_ERROR);
+        }
         const scenario: JmxScenario = { name: col.name, steps };
         plan = { name: String(o._savedName ?? col.name), load, scenarios: [scenario], ...common };
         if (o.scripts || o.warmUp)
@@ -331,13 +244,9 @@ export async function exportLoadJmx(o: Options, url: string | undefined, scenari
           });
       } else if (o.testFile) {
         const files = scenarios.length ? scenarios : [{ file: String(o.testFile) }];
-        const flows = [];
-        for (const s of files) {
-          const rel = testFileRef(store, s.file);
-          const abs = store.safePath(rel, store.path('tests'));
-          if (!existsSync(abs)) throw new CliError(`No such test file in tests/: ${s.file}`, EXIT.CONFIG_ERROR);
-          flows.push({ name: s.name ?? rel.replace(/^.*\//, '').replace(/\.(ya?ml|json)$/i, ''), weight: s.weight ?? 1, tests: await loadFlowSteps(abs) });
-        }
+        const flows = await jmxFlowsOf(store, files).catch((e: Error) => {
+          throw new CliError(e.message, EXIT.CONFIG_ERROR);
+        });
         plan = jmxPlanOf(
           {
             ...shape,

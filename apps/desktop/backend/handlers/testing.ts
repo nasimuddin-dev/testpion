@@ -1,5 +1,6 @@
 /** RPC handlers: Tests, suites, evaluations, runs, baselines, traces and load tests. */
 import { startDraftRun } from './eval-quality.js';
+import { loadExtraHandlers, startAccessLogReplay, type AccessLogSource } from './load-extras.js';
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -286,7 +287,9 @@ export function testingHandlers(be: Backend): Handlers {
       }
     },
 
-    'load.start': (p: Parameters<typeof be.startLoad>[0]) => be.startLoad(p),
+    // (an access log as the target: handlers/load-extras.ts, with the export as a JMeter plan)
+    ...loadExtraHandlers(be),
+    'load.start': (p: Parameters<typeof be.startLoad>[0] & { accessLog?: AccessLogSource }) => (p.accessLog ? startAccessLogReplay(be, { ...p, accessLog: p.accessLog }) : be.startLoad(p)),
     /** What a plan will do before it runs (the Load view's chart): its stages, length, peak and the target over time; an error names the stage that cannot run. */
     /** A load plan checked and drawn before it runs: the stages (the classic ramps as stages too), their text, and the target over time. */
     'load.plan': ({ plan, users, durationSec, rampUpSec, rampDownSec }: { plan: LoadPlanInput; users?: number; durationSec?: number; rampUpSec?: number; rampDownSec?: number }) => {

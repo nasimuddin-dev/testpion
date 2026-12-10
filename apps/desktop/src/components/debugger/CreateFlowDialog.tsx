@@ -20,6 +20,8 @@ interface Preview {
   notes: string[];
   /** With "Keep think times": the transactions the steps are in, with the pause before each. */
   transactions?: Array<{ name: string; thinkMs: number; steps: string[] }>;
+  /** A think time setting that is not a duration, by field (the preview then uses its default). */
+  thinkProblems?: { thinkGap?: string; thinkMax?: string };
 }
 
 const defaultName = () => `recorded-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}`;
@@ -39,8 +41,14 @@ export function CreateFlowDialog({ ids, since, onClose }: { ids?: string[]; sinc
   const [preview, setPreview] = useState<Preview>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  // the two settings of "Keep think times", as durations (1s, 500ms, 2m): the backend reads them as the CLI's --gap and --max-think
+  const [thinkGap, setThinkGap] = useState('1s');
+  const [thinkMax, setThinkMax] = useState('30s');
   const debouncedName = useDebounced(name, 300);
-  const params = { ids, since, name: debouncedName.trim() || undefined, environment: environment || undefined, drop, keepNoise, thinkTimes };
+  const debouncedGap = useDebounced(thinkGap, 300);
+  const debouncedMax = useDebounced(thinkMax, 300);
+  const think = (gap: string, max: string) => (thinkTimes ? { thinkGap: gap.trim() || undefined, thinkMax: max.trim() || undefined } : {});
+  const params = { ids, since, name: debouncedName.trim() || undefined, environment: environment || undefined, drop, keepNoise, thinkTimes, ...think(debouncedGap, debouncedMax) };
 
   useEffect(() => {
     let live = true;
@@ -50,12 +58,12 @@ export function CreateFlowDialog({ ids, since, onClose }: { ids?: string[]; sinc
     );
     return () => void (live = false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedName, environment, drop, keepNoise, thinkTimes, ids, since]);
+  }, [debouncedName, environment, drop, keepNoise, thinkTimes, debouncedGap, debouncedMax, ids, since]);
 
   const create = async () => {
     setBusy(true);
     try {
-      const r = await call<Preview & { written: boolean }>('debug.createFlow', { ...params, name: name.trim() || undefined });
+      const r = await call<Preview & { written: boolean }>('debug.createFlow', { ...params, name: name.trim() || undefined, ...think(thinkGap, thinkMax) });
       useApp.getState().toast(`Created ${r.file}: ${plural(r.steps.length, 'step')}${r.secrets.length ? `; set ${r.secrets.join(', ')} in an environment` : ''}`, 'success');
       onClose();
       void openRef({ kind: 'flow', path: r.path });
@@ -67,6 +75,8 @@ export function CreateFlowDialog({ ids, since, onClose }: { ids?: string[]; sinc
   };
   const leftOut = preview?.dropped.filter((d) => drop.includes(d.id)) ?? [];
   const noise = preview?.dropped.filter((d) => !drop.includes(d.id)) ?? [];
+  // a think time setting that is not a duration (said under its field): nothing is created until it is one
+  const thinkProblem = thinkTimes ? (preview?.thinkProblems?.thinkGap ?? preview?.thinkProblems?.thinkMax) : undefined;
 
   return (
     <Modal
@@ -77,7 +87,7 @@ export function CreateFlowDialog({ ids, since, onClose }: { ids?: string[]; sinc
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" icon={<Workflow size={13} />} disabled={!preview || busy} reason={busy ? 'Still creating the flow' : 'Still preparing the preview'} loading={busy} onClick={() => void create()} data-create-flow>
+          <Button variant="primary" icon={<Workflow size={13} />} disabled={!preview || busy || !!thinkProblem} reason={busy ? 'Still creating the flow' : thinkProblem ? `Correct the think time settings first: ${thinkProblem}` : 'Still preparing the preview'} loading={busy} onClick={() => void create()} data-create-flow>
             Create
           </Button>
         </>
@@ -198,6 +208,38 @@ export function CreateFlowDialog({ ids, since, onClose }: { ids?: string[]; sinc
                 </span>
               )}
             </div>
+            {thinkTimes && (
+              <div className="grid grid-cols-2 gap-3" data-flow-think-settings>
+                <Field
+                  label="New transaction after a pause of"
+                  hint={
+                    preview.thinkProblems?.thinkGap ? (
+                      <span className="text-bad" data-flow-think-problem="gap">
+                        {preview.thinkProblems.thinkGap}
+                      </span>
+                    ) : (
+                      'A call made after a longer pause starts a new transaction. A duration: 1s, 500ms, 2m.'
+                    )
+                  }
+                >
+                  <Input value={thinkGap} onChange={(e) => setThinkGap(e.target.value)} placeholder="1s" aria-label="New transaction after a pause of" data-flow-think-gap="" />
+                </Field>
+                <Field
+                  label="Longest pause kept"
+                  hint={
+                    preview.thinkProblems?.thinkMax ? (
+                      <span className="text-bad" data-flow-think-problem="max">
+                        {preview.thinkProblems.thinkMax}
+                      </span>
+                    ) : (
+                      'A longer pause is cut to this: a coffee break is not part of the test.'
+                    )
+                  }
+                >
+                  <Input value={thinkMax} onChange={(e) => setThinkMax(e.target.value)} placeholder="30s" aria-label="Longest pause kept" data-flow-think-max="" />
+                </Field>
+              </div>
+            )}
             <label className="flex items-center gap-2 text-xs text-muted">
               <input type="checkbox" checked={keepNoise} onChange={(e) => setKeepNoise(e.target.checked)} /> Keep static assets, preflights and analytics requests
             </label>

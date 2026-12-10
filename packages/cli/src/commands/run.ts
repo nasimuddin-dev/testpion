@@ -680,6 +680,7 @@ async function applySavedLoadTest(o: Record<string, unknown>, cmd: Command, url:
   };
   if (!fromCli('sourceAddress') && typeof d.sourceAddresses === 'string' && d.sourceAddresses.trim()) o.sourceAddress = parseSourceAddresses(d.sourceAddresses);
   if (d.kind === 'llm') throw new CliError(`"${item.name}" load-tests an LLM provider, which runs in the app only`, EXIT.CONFIG_ERROR);
+  if ((d.kind as string) === 'accessLog') throw new CliError(`"${item.name}" replays an access log: run it in the app, or give the log here with --access-log <file> --base-url <url>`, EXIT.CONFIG_ERROR);
   if (d.kind === 'collection') {
     if (!fromCli('collection')) o.collection = d.collectionId;
     if (!fromCli('folder') && d.folderId) o.folder = [d.folderId];

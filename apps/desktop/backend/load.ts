@@ -3,7 +3,10 @@ import { ApsError, resolveLoadAgents, type LoadAgentRef, reflectServer, parseGrp
 import type { Backend } from './backend.js';
 import { linkedController } from './request-context.js';
 
-export async function startLoad(be: Backend, p: { config: LoadTestConfig; environment?: string; collection?: { collectionId: string; selection?: string[]; warmUp?: boolean; scripts?: boolean }; name?: string; savedId?: string; startId?: string; thresholds?: string[]; plan?: LoadPlanInput; feed?: WorkspaceFeedInput; setup?: string; teardown?: string; observe?: { metricsOut?: string; metricsAuth?: string; serverMetrics?: string; serverMetricNames?: string[] }; agents?: string; agentWaitSec?: number }) {
+/** An access log replayed (handlers/load-extras.ts): its rows as the data feed, what it sets on the test whatever the plan says, and its name in the history. */
+export interface LoadReplay { feed: Awaited<ReturnType<typeof workspaceLoadFeed>>; overrides: Partial<LoadTestConfig>; label: string }
+
+export async function startLoad(be: Backend, p: { config: LoadTestConfig; environment?: string; collection?: { collectionId: string; selection?: string[]; warmUp?: boolean; scripts?: boolean }; name?: string; savedId?: string; startId?: string; thresholds?: string[]; plan?: LoadPlanInput; feed?: WorkspaceFeedInput; setup?: string; teardown?: string; observe?: { metricsOut?: string; metricsAuth?: string; serverMetrics?: string; serverMetricNames?: string[] }; agents?: string; agentWaitSec?: number }, replay?: LoadReplay) {
   // the view may name the run before it starts, so that Stop works while the test is still being prepared (a set-up flow, a warm-up, a large data feed)
   const id = p.startId && /^load-[a-z0-9-]{6,40}$/.test(p.startId) && !be.controllers.has(p.startId) ? p.startId : shortId('load-');
   const ctrl = linkedController();
@@ -45,7 +48,7 @@ export async function startLoad(be: Backend, p: { config: LoadTestConfig; enviro
       await abandon();
       throw e;
     }
-  }
+  } else if (replay) feed = replay.feed;
   // gRPC: without proto files, the server describes itself (reflection)
   if (target.kind === 'grpc') {
     try {
@@ -97,7 +100,7 @@ export async function startLoad(be: Backend, p: { config: LoadTestConfig; enviro
   };
   // the plan as the Load view gives it (stages as text, the model, pauses, stop rules; "stop when a rule is lost" uses the test's rules)
   try {
-    cfg = applyLoadPlan(cfg, p.plan);
+    cfg = { ...applyLoadPlan(cfg, p.plan), ...replay?.overrides };
   } catch (e) {
     await abandon();
     throw e;
@@ -115,7 +118,7 @@ export async function startLoad(be: Backend, p: { config: LoadTestConfig; enviro
   // what was tested, for the history (URLs with secrets masked)
   const t = cfg.target;
   const targetText =
-    t.kind === 'http'
+    replay ? replay.label : t.kind === 'http'
       ? `${t.request.method} ${ctx.redactor.redactUrl(buildUrl(t.request.url, t.request.params).toString())}`
       : t.kind === 'grpc'
         ? `gRPC ${t.request.target} ${t.request.method}`

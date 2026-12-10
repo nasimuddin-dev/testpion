@@ -28,6 +28,7 @@ import { connect as netConnect, type Socket } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
 import { ApsError } from '../errors.js';
 import { assertUrlAllowed } from '../net/policy.js';
+import { tlsTrustOptions } from '../net/proxy.js';
 import { currentSourceAddress } from '../net/source-address.js';
 import type { CheckResult, TestBase } from '../model/types.js';
 import type { Sampler } from '../runner/samplers.js';
@@ -457,12 +458,18 @@ class Wire {
     }
   }
 
-  /** TLS over this connection from here on (after StartTLS was accepted). */
-  async secure(servername: string | undefined, insecure: boolean): Promise<void> {
+  /**
+   * TLS over this connection from here on (after StartTLS was accepted). `host`: the host of the url, which the
+   * certificate is checked against (a connection handed to node:tls has no name of its own: the check would be against
+   * "localhost").
+   */
+  async secure(host: string, insecure: boolean): Promise<void> {
+    // bytes that came in the clear after the server's yes are not the server's: they must not be read as if TLS covered them
+    if (this.buf.length) throw new ApsError('ProtocolError', `${this.name} sent more after agreeing to TLS, before TLS began: the connection is not trusted`);
     const plain = this.socket;
     for (const e of ['data', 'end', 'close', 'error']) plain.removeAllListeners(e);
     plain.on('error', () => undefined); // (the TLS socket reports it)
-    this.socket = tlsConnect({ socket: plain, servername, rejectUnauthorized: !insecure });
+    this.socket = tlsConnect({ socket: plain, host, servername: tlsServerName(host), ...tlsTrustOptions(), rejectUnauthorized: !insecure });
     this.attach();
     await this.ready('secureConnect');
   }
@@ -619,7 +626,7 @@ export const ldapSampler: Sampler = {
     const from = currentSourceAddress(); // under load: this user's own address
     const t0 = performance.now();
     const socket: Socket = at.tls
-      ? tlsConnect({ host: at.host, port: at.port, ...(from ? { localAddress: from } : {}), servername: tlsServerName(at.host), rejectUnauthorized: !test.insecure })
+      ? tlsConnect({ host: at.host, port: at.port, ...(from ? { localAddress: from } : {}), servername: tlsServerName(at.host), ...tlsTrustOptions(), rejectUnauthorized: !test.insecure })
       : netConnect({ host: at.host, port: at.port, ...(from ? { localAddress: from } : {}) });
     const wire = new Wire(socket, name);
     let stage = 'connect';
@@ -670,7 +677,7 @@ export const ldapSampler: Sampler = {
             return;
           }
           stage = 'finish the TLS handshake';
-          await wire.secure(tlsServerName(at.host), !!test.insecure);
+          await wire.secure(at.host, !!test.insecure);
         }
         if (bind) {
           stage = 'answer the bind';

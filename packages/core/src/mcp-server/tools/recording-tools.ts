@@ -52,20 +52,22 @@ export function recordingTools(d: { store: WorkspaceStore; redactor: Redactor; s
       name: 'flow_from_exchanges',
       write: true,
       description:
-        "Make a test flow file from recorded HTTP traffic: exchanges the HTTP Debugger captured in this server (debugger_capture, by `ids` or `since`; all by default) or a HAR file (`har`, a workspace path). Steps are in request order; each origin becomes a variable ({{baseUrl}}, or the environment's variable that holds it); values from an earlier response (tokens, ids, uuids, cursors, long numbers) become {{variables}} with an `extract` on the producing step and a dependsOn; a step with none waits for the one before it; each step checks the recorded status. Static assets, preflights, telemetry hosts, page loads and tunnels are left out (listed in `dropped`). Secrets are never written: Authorization, Cookie, API-key headers, password fields and values the redactor knows become variables listed in `secrets` to set in an environment. Writes tests/recorded/<name>.yaml (a free name) unless `dry_run`; returns { file, text, steps, links, variables, secrets, dropped, notes }. Run it with run_tests. `think_times`: transactions and the recorded pauses as delay steps.",
+        "Make a test flow file from recorded HTTP traffic: exchanges the HTTP Debugger captured in this server (debugger_capture, by `ids` or `since`; all by default) or a HAR file (`har`, a workspace path). Steps are in request order; each origin becomes a variable ({{baseUrl}}, or the environment's variable that holds it); values from an earlier response (tokens, ids, uuids, cursors, long numbers) become {{variables}} with an `extract` on the producing step and a dependsOn; a step with none waits for the one before it; each step checks the recorded status. Static assets, preflights, telemetry hosts, page loads and tunnels are left out (listed in `dropped`). Secrets are never written: Authorization, Cookie, API-key headers, password fields and values the redactor knows become variables listed in `secrets` to set in an environment. Writes tests/recorded/<name>.yaml (a free name) unless `dry_run`; returns { file, text, steps, links, variables, secrets, dropped, notes }. Run it with run_tests. `think_times`: transactions and the recorded pauses as delay steps; `think_gap_ms` (default 1000): a call after a longer pause starts a transaction; `think_max_ms` (default 30000): the longest pause kept (either one means think_times).",
       inputSchema: {
         type: 'object',
         properties: {
-          ids: { type: 'array', items: { type: 'string' }, description: 'The exchanges (debugger_exchanges ids)' },
-          since: str('Or those started at or after this ISO time'),
-          har: str('Or a workspace HAR file, e.g. debugger/session.har'),
-          name: str('The flow name (tests/recorded/<name>.yaml)'),
+          ids: { type: 'array', items: { type: 'string' }, description: 'debugger_exchanges ids' },
+          since: str('Or since this ISO time'),
+          har: str('Or a workspace HAR file'),
+          name: str('Flow name, also the file name'),
           environment: str('An environment whose variables are used by name when they hold an origin or a secret that was sent'),
           drop: { type: 'array', items: { type: 'string' }, description: 'Exchange ids to leave out' },
-          keep_noise: { type: 'boolean', description: 'Keep static assets, preflights and telemetry' },
-          noise_hosts: { type: 'array', items: { type: 'string' }, description: 'More telemetry hosts to leave out' },
-          dry_run: { type: 'boolean', description: 'Return the flow without writing it' },
+          keep_noise: { type: 'boolean', description: 'Keep what is left out as noise' },
+          noise_hosts: { type: 'array', items: { type: 'string' }, description: 'More telemetry hosts to drop' },
+          dry_run: { type: 'boolean', description: 'Only return the flow' },
           think_times: { type: 'boolean' },
+          think_gap_ms: { type: 'number' },
+          think_max_ms: { type: 'number' },
         },
       },
       run: (a) => {
@@ -79,7 +81,17 @@ export function recordingTools(d: { store: WorkspaceStore; redactor: Redactor; s
           extraNoiseHosts: Array.isArray(a.noise_hosts) ? a.noise_hosts.map(String) : undefined,
         };
         // think_times: the steps in transactions, the recorded pauses as delay steps (load/think-times.ts)
-        const [fromHar, fromExchanges] = a.think_times === true ? [harFlowWithThinkTimes, flowWithThinkTimes] : [flowFromHar, flowFromExchanges];
+        // think_gap_ms / think_max_ms: where a transaction starts and the longest pause kept (either one asks for think times)
+        const ms = (key: string): number | undefined => {
+          const v = a[key];
+          if (v === undefined || v === null) return undefined;
+          if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) throw new ApsError('ValidationError', `${key} is a number of milliseconds (0 or more), not ${JSON.stringify(v)}`);
+          return v;
+        };
+        const think = { gapMs: ms('think_gap_ms'), maxThinkMs: ms('think_max_ms') };
+        const timed = a.think_times === true || (a.think_times !== false && (think.gapMs !== undefined || think.maxThinkMs !== undefined));
+        if (timed) Object.assign(opts, think);
+        const [fromHar, fromExchanges] = timed ? [harFlowWithThinkTimes, flowWithThinkTimes] : [flowFromHar, flowFromExchanges];
         const r = typeof a.har === 'string' && a.har ? fromHar(readFileSync(harPath(a.har), 'utf8'), { ...opts, source: a.har }) : fromExchanges(chosen(a), opts);
         let path = recordedFlowPath(name);
         for (let i = 2; existsSync(d.store.safePath(path, d.store.path('tests'))); i++) path = recordedFlowPath(name).replace(/\.yaml$/, `-${i}.yaml`);
@@ -91,18 +103,18 @@ export function recordingTools(d: { store: WorkspaceStore; redactor: Redactor; s
       name: 'debugger_save_to_collection',
       write: true,
       description:
-        'Save captured HTTP traffic as requests in a collection (the HTTP Debugger\'s Save to collection): exchanges captured in this server (debugger_capture, by `ids` or `since`; all by default) or a HAR file (`har`). The same reading as flow_from_exchanges — noise left out, each origin a {{variable}} on the collection, secrets (Authorization, cookies, API keys, passwords) turned into variables listed in `secrets` and never saved, values from an earlier response kept in collection variables by the test script of the request that returned them — as requests to send by hand. `group` puts them in a folder per host (default), per first path segment, or none. Without `collection` a new collection (`name`); with it they are added (in a folder `name` when given). Returns { collectionId, created, requests, secrets, variables, dropped, notes }.',
+        'Save captured HTTP traffic as requests in a collection (the HTTP Debugger\'s Save to collection): exchanges captured in this server (debugger_capture, by `ids` or `since`; all by default) or a HAR file (`har`). The same reading as flow_from_exchanges — noise left out, each origin a {{variable}} on the collection, secrets turned into variables listed in `secrets` and never saved, values from an earlier response kept in collection variables by the test script of the request that returned them — as requests to send by hand. `group` puts them in a folder per host (default), per first path segment, or none. Without `collection` a new collection (`name`); with it they are added (in a folder `name` when given). Returns { collectionId, created, requests, secrets, variables, dropped, notes }.',
       inputSchema: {
         type: 'object',
         properties: {
-          ids: { type: 'array', items: { type: 'string' }, description: 'The exchanges (debugger_exchanges ids)' },
-          since: str('Or the exchanges that started at or after this ISO time'),
-          har: str('Or a HAR file in the workspace'),
-          collection: str('Add to this collection (name or id); default: a new collection'),
+          ids: { type: 'array', items: { type: 'string' }, description: 'debugger_exchanges ids' },
+          since: str('Or since this ISO time'),
+          har: str('Or a workspace HAR file'),
+          collection: str('Add to this collection (name or id); default: a new one'),
           name: str("The new collection's name, or with collection the folder the requests go in"),
           group: { type: 'string', enum: ['host', 'path', 'none'], description: 'A folder per host (default), per first path segment, or none' },
           environment: str('An environment whose variables are used by name when they hold an origin or a secret that was sent'),
-          keep_noise: { type: 'boolean', description: 'Keep static assets, preflights and telemetry requests' },
+          keep_noise: { type: 'boolean', description: 'Keep what is left out as noise' },
         },
       },
       run: (a) => {

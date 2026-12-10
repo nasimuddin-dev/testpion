@@ -37,6 +37,7 @@ import { connect as netConnect, type Socket } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
 import { ApsError } from '../errors.js';
 import { assertUrlAllowed } from '../net/policy.js';
+import { tlsTrustOptions } from '../net/proxy.js';
 import { currentSourceAddress } from '../net/source-address.js';
 import type { CheckResult, TestBase } from '../model/types.js';
 import type { Sampler } from '../runner/samplers.js';
@@ -586,7 +587,7 @@ export const amqpSampler: SamplerFor<AmqpTest> = {
     const t0 = performance.now();
     const from = currentSourceAddress(); // under load: this user's own address
     const socket: Socket = to.tls
-      ? tlsConnect({ host: to.host, port: to.port, ...(from ? { localAddress: from } : {}), servername: tlsServerName(to.host), rejectUnauthorized: !test.insecure })
+      ? tlsConnect({ host: to.host, port: to.port, ...(from ? { localAddress: from } : {}), servername: tlsServerName(to.host), ...tlsTrustOptions(), rejectUnauthorized: !test.insecure })
       : netConnect({ host: to.host, port: to.port, ...(from ? { localAddress: from } : {}) });
     socket.setNoDelay(true);
     const client = new AmqpClient(socket, to.shown);

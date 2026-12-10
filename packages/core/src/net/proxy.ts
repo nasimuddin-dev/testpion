@@ -307,6 +307,11 @@ export const proxyGeneration = (): number => currentNet().generation;
 export const getProxySettings = (): ProxySettings => currentNet().proxySettings();
 export const setProxySettings = (p: ProxySettings): void => currentNet().setProxy(p);
 export const trustedCa = (): string[] | undefined => currentNet().trustedCa();
+/** For `tls.connect` of the engine's own protocol clients: the certificate authorities of Settings (extra CAs, the system store), when any are set. */
+export const tlsTrustOptions = (): { ca?: string[] } => {
+  const ca = trustedCa();
+  return ca ? { ca } : {};
+};
 export const setTlsTrust = (t: TlsTrust): void => currentNet().setTrust(t);
 export const getTlsTrust = (): TlsTrust & { systemCertificates: number } => currentNet().tlsTrust();
 

@@ -5,7 +5,7 @@
  * noise is left out, secrets become variables to set). A dry run previews it for the dialog; nothing is written then.
  */
 import { existsSync } from 'node:fs';
-import { ApsError, collectionFromExchanges, flowFromExchanges, flowWithThinkTimes, isSecretRef, recordCaptureSession, recordedFlowPath, secretKeys, type CaptureGrouping, type DebuggerExchange, type FlowFromExchangesResult } from '@testpion/core';
+import { ApsError, collectionFromExchanges, flowFromExchanges, flowWithThinkTimes, isSecretRef, parseDurationSec, recordCaptureSession, recordedFlowPath, secretKeys, type CaptureGrouping, type DebuggerExchange, type FlowFromExchangesResult } from '@testpion/core';
 import type { Backend, Handlers } from '../backend.js';
 
 interface CreateFlowParams {
@@ -29,6 +29,32 @@ interface CreateFlowParams {
   overwrite?: boolean;
   /** Keep how the site was used: the steps in transactions, the recorded pause before each as a delay step. */
   thinkTimes?: boolean;
+  /** With thinkTimes: a call after a pause longer than this starts a new transaction (a duration as the CLI's --gap: 1s, 500ms, 2m; a bare number is seconds; default 1s). */
+  thinkGap?: string;
+  /** With thinkTimes: the longest pause kept (a duration as the CLI's --max-think; default 30s). */
+  thinkMax?: string;
+}
+
+/**
+ * The dialog's two durations as ThinkTimeOptions (the parser of `testpion flow from-har --gap / --max-think`). One that
+ * does not read is a problem by field: a preview says so and uses the default, a write is refused.
+ */
+function thinkOptions(p: CreateFlowParams): { options: { gapMs?: number; maxThinkMs?: number }; problems: { thinkGap?: string; thinkMax?: string } } {
+  const options: { gapMs?: number; maxThinkMs?: number } = {};
+  const problems: { thinkGap?: string; thinkMax?: string } = {};
+  for (const [field, key] of [
+    ['thinkGap', 'gapMs'],
+    ['thinkMax', 'maxThinkMs'],
+  ] as const) {
+    const text = p[field]?.trim();
+    if (!text) continue;
+    try {
+      options[key] = Math.round(parseDurationSec(text) * 1000);
+    } catch {
+      problems[field] = `"${text}" is not a duration: write 1s, 500ms or 2m`;
+    }
+  }
+  return { options, problems };
 }
 
 /** When "Record a flow…" started, per backend (one recording at a time; it survives switching views). */
@@ -80,7 +106,11 @@ export function debuggerFlowHandlers(be: Backend): Handlers {
     'debug.createFlow': async (p: CreateFlowParams = {}) => {
       const exchanges = exchangesOf(p);
       const name = p.name?.trim() || `Recorded ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`;
-      const r: FlowFromExchangesResult = (p.thinkTimes ? flowWithThinkTimes : flowFromExchanges)(exchanges, {
+      const think = p.thinkTimes ? thinkOptions(p) : undefined;
+      const problem = think && (think.problems.thinkGap ?? think.problems.thinkMax);
+      if (problem && !p.dryRun) throw new ApsError('ValidationError', problem);
+      const r: FlowFromExchangesResult = (think ? flowWithThinkTimes : flowFromExchanges)(exchanges, {
+        ...think?.options,
         name,
         environment: environmentOf(p.environment),
         redactor: be.logger.redactor,
@@ -89,7 +119,15 @@ export function debuggerFlowHandlers(be: Backend): Handlers {
         extraNoiseHosts: p.noiseHosts,
       });
       const where = freePath(name, p.overwrite);
-      const out = { file: `tests/${where.file}`, path: where.file, exists: where.exists, ...r, dropped: r.dropped.map((d) => ({ ...d, url: be.logger.redactor.redactUrl(d.url) })) };
+      const out = {
+        file: `tests/${where.file}`,
+        path: where.file,
+        exists: where.exists,
+        ...r,
+        dropped: r.dropped.map((d) => ({ ...d, url: be.logger.redactor.redactUrl(d.url) })),
+        // with thinkTimes: the two settings as used (ms), and what was wrong with one that does not read
+        ...(think ? { think: { gapMs: think.options.gapMs ?? 1000, maxThinkMs: think.options.maxThinkMs ?? 30_000 }, ...(problem ? { thinkProblems: think.problems } : {}) } : {}),
+      };
       if (p.dryRun) return { ...out, written: false };
       await be.ws.writeTestFileAsync(where.file, r.text);
       be.logger.info(`Recorded flow tests/${where.file}: ${r.steps.length} steps from ${exchanges.length} exchanges`);

@@ -29,6 +29,7 @@ import { apdexRating, jsonPretty, loadReportHtml, markdownTable, outputFileName,
 import { LoadSamples } from '../components/LoadSamples';
 import { LoadObserved, LoadObserveFields, observeOf, type MetricsOutView, type ServerMetricsView } from '../components/LoadObserve';
 import { OutputActions } from '../components/output/OutputFrame';
+import { ACCESS_LOG_DEFAULTS, AccessLogFields, JmxExportButton, accessLogOf } from '../components/LoadExtras';
 import type { OutputSpec } from '../components/output/output-core';
 
 interface Snapshot {
@@ -122,7 +123,9 @@ function foldersOf(c: Collection | undefined): Array<{ id: string; name: string 
 }
 
 const drafts = persisted('load', {
-  kind: 'http' as 'http' | 'llm' | 'collection' | 'grpc' | 'flow',
+  kind: 'http' as 'http' | 'llm' | 'collection' | 'grpc' | 'flow' | 'accessLog',
+  /** A server access log replayed at the pace its requests arrived (components/LoadExtras.tsx). */
+  ...ACCESS_LOG_DEFAULTS,
   /** A flow (test file inside tests/): every virtual user runs it whole. */
   testFile: '',
   /** Several scenarios: more flows beside the test file, the weight of the test file itself, and how they run. */
@@ -206,6 +209,8 @@ const SHAPES: Array<{ id: string; label: string; hint: string }> = [
   { id: 'stages', label: 'Stages (written out)', hint: 'Any shape, stage by stage.' },
 ];
 const ON_ERROR: Array<[string, string]> = [['continue', 'Go on'], ['nextIteration', 'Start the next iteration'], ['stopUser', 'Stop that user'], ['stopTest', 'Stop the test']];
+/** Targets with no JMeter plan, and why (the Export as JMeter plan… button says it). */
+const NO_JMX: Record<string, string | undefined> = { grpc: 'A gRPC load test has no JMeter form: a URL, a collection and flows are exported', llm: 'A load test of a model has no JMeter form: a URL, a collection and flows are exported', accessLog: 'A replayed access log is not exported: a URL, a collection and flows are' };
 interface PlanPreview { series: Array<{ t: number; target: number }>; totalSec: number; peak: number; text: string }
 
 export function LoadView() {
@@ -336,8 +341,8 @@ export function LoadView() {
       useApp.getState().toast(`Saved "${current.name}"`, 'success');
       return;
     }
-    const target = d.kind === 'http' ? `${d.method} ${d.url}` : d.kind === 'grpc' ? d.grpcMethod : d.kind === 'llm' ? d.model || 'LLM' : d.kind === 'flow' ? d.testFile || 'Test file' : 'Collection';
-    const name = await promptText('Save load test', { message: 'Name', value: `${target} · ${d.vus} users`.slice(0, 60), okLabel: 'Save' });
+    const target = d.kind === 'http' ? `${d.method} ${d.url}` : d.kind === 'grpc' ? d.grpcMethod : d.kind === 'llm' ? d.model || 'LLM' : d.kind === 'flow' ? d.testFile || 'Test file' : d.kind === 'accessLog' ? `Replay ${d.logFile || 'an access log'}` : 'Collection';
+    const name = await promptText('Save load test', { message: 'Name', value: (d.kind === 'accessLog' ? target : `${target} · ${d.vus} users`).slice(0, 60), okLabel: 'Save' });
     if (!name) return;
     tabs.setSaved(await saved.put({ name, folder, data }));
   };
@@ -382,6 +387,41 @@ export function LoadView() {
       toastError(e, 'Could not read the results file');
     }
   };
+  /** What load.start and load.exportJmx get of the form: the target, the shape and the data. */
+  const loadParams = () => {
+    const collectionId = d.collectionId || collections[0]?.id;
+    const testFile = d.testFile || testFiles[0];
+    const moreScenarios = (d.scenarios ?? []).filter((x) => x.file);
+    const target =
+      d.kind === 'accessLog'
+        ? { kind: 'http', request: { method: 'GET', url: '' } }
+        : d.kind === 'grpc'
+          ? { kind: 'grpc', request: { target: d.grpcTarget, method: d.grpcMethod, message: d.body || '{}', metadata: d.headers } }
+          : d.kind === 'http'
+          ? { kind: 'http', request: { method: d.method, url: d.url, headers: d.headers, body: d.body ? { type: /^\s*[{[]/.test(d.body) ? 'json' : 'text', content: d.body } : undefined } }
+          : d.kind === 'llm'
+            ? { kind: 'llm', model: { provider: d.provider || providers[0]?.id, name: d.model || undefined }, prompt: d.prompt, stream: true }
+            : d.kind === 'flow'
+              ? { kind: 'flow', file: testFile, ...(moreScenarios.length ? { scenarios: [{ file: testFile, weight: Number(d.scenarioWeight) > 0 ? Number(d.scenarioWeight) : 1 }, ...moreScenarios.map((x) => ({ file: x.file, weight: Number(x.weight) > 0 ? Number(x.weight) : 1 }))], order: d.scenarioOrder ?? 'together' } : {}) }
+              : { kind: 'sequence', requests: [] };
+    return {
+      collection: d.kind === 'collection' ? { collectionId, selection: d.folderId ? [d.folderId] : undefined, warmUp: d.warmUp && !d.scripts, scripts: !!d.scripts } : undefined,
+      config: {
+        target,
+        virtualUsers: d.vus,
+        ...(Number(d.apdex) > 0 ? { apdexMs: Number(d.apdex) } : {}),
+        ...(d.kind === 'flow' && d.freshUsers ? { freshUsers: true } : {}),
+        ...(d.sourceAddresses?.trim() ? { sourceAddresses: d.sourceAddresses.split(/[\s,;]+/).filter(Boolean) } : {}),
+        ...(Number(d.sampleEvery) > 0 ? { sampleLog: { every: Number(d.sampleEvery) } } : {}),
+        durationSec: d.duration,
+        rampUpSec: d.rampUp,
+        rampDownSec: d.rampDown,
+        allowRemoteHosts: d.allowRemote,
+      },
+      plan,
+      feed: feedable && d.feed ? { dataset: d.feed, per: d.feedPer, order: d.feedOrder, atEnd: d.feedPer === 'user' ? 'recycle' : d.feedEnd } : undefined,
+    };
+  };
   const start = async () => {
     if (starting.current || idRef.current) return; // a second click while the first is still preparing
     starting.current = true;
@@ -409,23 +449,12 @@ export function LoadView() {
     const collectionId = d.collectionId || collections[0]?.id;
     if (d.kind === 'collection' && !collectionId) return setError({ kind: 'ValidationError', message: 'There is no collection to load-test' } as NormalizedError);
     const testFile = d.testFile || testFiles[0];
-    const moreScenarios = (d.scenarios ?? []).filter((x) => x.file);
     if (d.kind === 'flow' && !testFile) return setError({ kind: 'ValidationError', message: 'There is no test file to load-test: add a flow under Tests first' } as NormalizedError);
     // the run is named here, so Stop can end it while it is still being prepared
     const startId = `load-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     setPreparingId(startId);
     setPreparing(true);
     try {
-      const target =
-        d.kind === 'grpc'
-          ? { kind: 'grpc', request: { target: d.grpcTarget, method: d.grpcMethod, message: d.body || '{}', metadata: d.headers } }
-          : d.kind === 'http'
-          ? { kind: 'http', request: { method: d.method, url: d.url, headers: d.headers, body: d.body ? { type: /^\s*[{[]/.test(d.body) ? 'json' : 'text', content: d.body } : undefined } }
-          : d.kind === 'llm'
-            ? { kind: 'llm', model: { provider: d.provider || providers[0]?.id, name: d.model || undefined }, prompt: d.prompt, stream: true }
-            : d.kind === 'flow'
-              ? { kind: 'flow', file: testFile, ...(moreScenarios.length ? { scenarios: [{ file: testFile, weight: Number(d.scenarioWeight) > 0 ? Number(d.scenarioWeight) : 1 }, ...moreScenarios.map((x) => ({ file: x.file, weight: Number(x.weight) > 0 ? Number(x.weight) : 1 }))], order: d.scenarioOrder ?? 'together' } : {}) }
-              : { kind: 'sequence', requests: [] };
       const r = await call<{ id: string; requests?: string[]; unresolved?: string[]; warmUp?: { passed: number; failed: number }; feed?: { rows: number; truncated: boolean; text: string }; setup?: HookResult }>('load.start', {
         environment: env,
         startId,
@@ -435,30 +464,17 @@ export function LoadView() {
         thresholds: rules.length ? rules : undefined,
         observe: observeOf(d),
         ...(d.agents?.trim() ? { agents: d.agents.trim() } : {}),
-        collection: d.kind === 'collection' ? { collectionId, selection: d.folderId ? [d.folderId] : undefined, warmUp: d.warmUp && !d.scripts, scripts: !!d.scripts } : undefined,
-        config: {
-          target,
-          virtualUsers: d.vus,
-          ...(Number(d.apdex) > 0 ? { apdexMs: Number(d.apdex) } : {}),
-          ...(d.kind === 'flow' && d.freshUsers ? { freshUsers: true } : {}),
-          ...(d.sourceAddresses?.trim() ? { sourceAddresses: d.sourceAddresses.split(/[\s,;]+/).filter(Boolean) } : {}),
-          ...(Number(d.sampleEvery) > 0 ? { sampleLog: { every: Number(d.sampleEvery) } } : {}),
-          durationSec: d.duration,
-          rampUpSec: d.rampUp,
-          rampDownSec: d.rampDown,
-          allowRemoteHosts: d.allowRemote,
-        },
-        plan,
+        ...loadParams(),
+        ...(d.kind === 'accessLog' ? { accessLog: { ...accessLogOf(d), headers: d.headers } } : {}),
         setup: d.setup || undefined,
         teardown: d.teardown || undefined,
-        feed: feedable && d.feed ? { dataset: d.feed, per: d.feedPer, order: d.feedOrder, atEnd: d.feedPer === 'user' ? 'recycle' : d.feedEnd } : undefined,
       });
       lastId.current = r.id;
       ran.current = { at: Date.now(), vus: d.vus, duration: d.duration, rampUp: d.rampUp, rampDown: d.rampDown, plan: preview?.text, model: d.loadModel, staged: d.shape !== 'classic' };
       setId(r.id);
       setRanIn({ name: env });
       if (r.requests || r.feed || r.setup || r.unresolved?.length) setPrep({ requests: r.requests, unresolved: r.unresolved ?? [], warmUp: r.warmUp, feed: r.feed, setup: r.setup });
-      useApp.getState().setActivity(r.id, `Load test: ${d.vus} VUs`);
+      useApp.getState().setActivity(r.id, d.kind === 'accessLog' ? 'Load test: access log' : `Load test: ${d.vus} VUs`);
     } catch (e) {
       setError(asError(e));
     } finally {
@@ -585,21 +601,27 @@ export function LoadView() {
           title={current ? current.name : 'New load test'}
           subtitle={current ? (dirty ? 'Unsaved changes' : 'Saved load test') : 'Not saved yet'}
           actions={
+            <>
+            <JmxExportButton request={() => ({ ...loadParams(), environment: env, name: current?.name })} reason={NO_JMX[d.kind]} />
             <Button size="sm" icon={<Save size={12} />} title={current ? `Save changes to "${current.name}"` : 'Save this load test to run it again later'} onClick={() => void saveLoad()}>
               {current && dirty ? 'Save*' : 'Save'}
             </Button>
+            </>
           }
         />
         <Field label="Target">
-          <Select value={d.kind} onChange={(e) => set({ kind: e.target.value as 'http' | 'llm' | 'collection' | 'grpc' | 'flow' })} aria-label="Target">
+          <Select value={d.kind} onChange={(e) => set({ kind: e.target.value as typeof d.kind })} aria-label="Target">
             <option value="http">HTTP endpoint</option>
             <option value="collection">Collection</option>
             <option value="flow">Test file (a flow)</option>
             <option value="grpc">gRPC method</option>
             <option value="llm">LLM provider</option>
+            <option value="accessLog">Access log (replay)</option>
           </Select>
         </Field>
-        {d.kind === 'flow' ? (
+        {d.kind === 'accessLog' ? (
+          <AccessLogFields value={d} onChange={set} />
+        ) : d.kind === 'flow' ? (
           <>
             <Field label="Test file">
               <Select aria-label="Test file" value={d.testFile || testFiles[0] || ''} onChange={(e) => set({ testFile: e.target.value })}>
@@ -734,6 +756,8 @@ export function LoadView() {
             <p className="text-xs text-warn">LLM load tests consume real tokens and may incur provider costs.</p>
           </>
         )}
+        {d.kind !== 'accessLog' && (
+        <>
         <div className="grid grid-cols-2 gap-2" data-testid="load-plan">
           <Field label="Shape" hint={SHAPES.find((x) => x.id === d.shape)?.hint}>
             <Select aria-label="Shape" value={d.shape} onChange={(e) => set({ shape: e.target.value })}>
@@ -823,6 +847,8 @@ export function LoadView() {
             </Select>
           </Field>
         </div>
+        </>
+        )}
         {feedable && (
           <Field label="Data" hint="A row of a dataset for each iteration: its fields are variables of the requests, like {{email}} (the same as testpion load --feed)">
             <div className="flex flex-wrap gap-2">

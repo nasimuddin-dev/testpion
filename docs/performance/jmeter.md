@@ -58,6 +58,10 @@ testpion load --test-file checkout.yaml --stages "30s:50, 2m:50" --export-jmx ch
 
 `--export-jmx <file.jmx>` on `testpion load` builds the load test from the same options as a run (a URL, `--collection`, `--test-file` with `--scenario`, or `--saved`; users, times, rate, think time, data feed) and writes a JMeter 5.x test plan instead of sending anything. `--force` writes over an existing file; `--json <file>` (or `--json -`) gives `{ file, summary, notes }`.
 
+**In the app.** In the **Load** view, **Export…** (beside **Save**) opens **Export as JMeter plan**, which writes the load test on screen: a URL, a collection, a flow with its scenarios, saved or not. The dialog has one choice, whether credentials are written as they are. **Export…** asks where to save the file, then lists what JMeter does differently and what to set before you run the plan. Nothing is sent. A gRPC target, a model and a replayed access log have no JMeter plan, and the button says so.
+
+**For an AI agent.** The MCP tool `load_test` writes the plan instead of running the test when its plan names a file: `{ "collection": "Shop API", "virtualUsers": 50, "durationSec": 60, "plan": { "think": "uniform:300-700", "exportJmx": "load/shop.jmx" } }`. The file goes inside the workspace and never over an existing one. The answer is `{ file, summary, notes, sent: false }`. `plan.includeSecrets: true` writes literal credentials as they are.
+
 | Here | In the JMeter plan |
 |---|---|
 | a scenario (a collection, a flow) | a Thread Group: users, ramp-up, duration, iterations per user, what to do on an error |

@@ -16,6 +16,7 @@ import { connect as netConnect, isIP, type Socket } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
 import { ApsError } from '../errors.js';
 import { assertUrlAllowed } from '../net/policy.js';
+import { tlsTrustOptions } from '../net/proxy.js';
 import { currentSourceAddress } from '../net/source-address.js';
 import type { TestBase } from '../model/types.js';
 import type { Sampler } from '../runner/samplers.js';
@@ -112,7 +113,7 @@ export const tcpSampler: Sampler<TcpTest> = {
         let settled = false;
         const from = currentSourceAddress(); // under load: this user's own address
         // (the server name goes with a host name, never with an address: `db`, `feed.de` and `cafe.cc` are names)
-        const socket: Socket = secure ? tlsConnect({ host: where.host, port: where.port, ...(from ? { localAddress: from } : {}), servername: tlsServerName(where.host), rejectUnauthorized: !test.insecure }) : netConnect({ host: where.host, port: where.port, ...(from ? { localAddress: from } : {}) });
+        const socket: Socket = secure ? tlsConnect({ host: where.host, port: where.port, ...(from ? { localAddress: from } : {}), servername: tlsServerName(where.host), ...tlsTrustOptions(), rejectUnauthorized: !test.insecure }) : netConnect({ host: where.host, port: where.port, ...(from ? { localAddress: from } : {}) });
         const finish = (ended: 'mark' | 'bytes' | 'closed' | 'limit', err?: Error) => {
           if (settled) return;
           settled = true;

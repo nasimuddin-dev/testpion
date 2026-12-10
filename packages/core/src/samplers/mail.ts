@@ -48,6 +48,7 @@ import { connect as netConnect, type Socket } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
 import { ApsError } from '../errors.js';
 import { assertUrlAllowed } from '../net/policy.js';
+import { tlsTrustOptions } from '../net/proxy.js';
 import { currentSourceAddress } from '../net/source-address.js';
 import type { TestBase } from '../model/types.js';
 import type { Sampler, SamplerResult } from '../runner/samplers.js';
@@ -195,7 +196,7 @@ export class MailConn {
     o.signal.addEventListener('abort', c.onAbort, { once: true });
     const from = currentSourceAddress(); // under load: this user's own address
     const socket = o.tls
-      ? tlsConnect({ host: o.host, port: o.port, ...(from ? { localAddress: from } : {}), servername: tlsServerName(o.host), rejectUnauthorized: !o.insecure })
+      ? tlsConnect({ host: o.host, port: o.port, ...(from ? { localAddress: from } : {}), servername: tlsServerName(o.host), ...tlsTrustOptions(), rejectUnauthorized: !o.insecure })
       : netConnect({ host: o.host, port: o.port, ...(from ? { localAddress: from } : {}) });
     try {
       await c.ready(socket, o.tls ? 'secureConnect' : 'connect', 'connect');
@@ -319,7 +320,7 @@ export class MailConn {
     plain.removeAllListeners('close');
     plain.removeAllListeners('error');
     plain.on('error', () => undefined);
-    await this.ready(tlsConnect({ socket: plain, servername: tlsServerName(this.o.host), rejectUnauthorized: !this.o.insecure }), 'secureConnect', 'finish the TLS handshake');
+    await this.ready(tlsConnect({ socket: plain, servername: tlsServerName(this.o.host), ...tlsTrustOptions(), rejectUnauthorized: !this.o.insecure }), 'secureConnect', 'finish the TLS handshake');
     this.secure = true;
   }
 

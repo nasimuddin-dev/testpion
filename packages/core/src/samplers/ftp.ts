@@ -29,6 +29,7 @@ import { connect as netConnect, type Socket } from 'node:net';
 import { connect as tlsConnect, type TLSSocket } from 'node:tls';
 import { ApsError } from '../errors.js';
 import { assertUrlAllowed } from '../net/policy.js';
+import { tlsTrustOptions } from '../net/proxy.js';
 import { currentSourceAddress } from '../net/source-address.js';
 import type { CheckResult, TestBase } from '../model/types.js';
 import type { Sampler } from '../runner/samplers.js';
@@ -246,12 +247,18 @@ class Conn {
     return this.until(event);
   }
 
-  /** TLS over this connection from here on. `session`: the control connection's, which servers want reused for data. */
-  async secure(servername: string | undefined, insecure: boolean, session?: Buffer): Promise<void> {
+  /**
+   * TLS over this connection from here on. `host`: the host of the url, which the certificate is checked against (a
+   * connection handed to node:tls has no name of its own: the check would be against "localhost"). `session`: the
+   * control connection's, which servers want reused for data.
+   */
+  async secure(host: string, insecure: boolean, session?: Buffer): Promise<void> {
+    // bytes that came in the clear after the server's yes are not the server's: they must not be read as if TLS covered them
+    if (this.gather().length) throw new ApsError('ProtocolError', `${this.name} sent more after agreeing to TLS, before TLS began: the connection is not trusted`);
     const plain = this.socket;
     for (const e of ['data', 'end', 'close', 'error']) plain.removeAllListeners(e);
     plain.on('error', () => undefined); // (the TLS socket reports it)
-    this.socket = tlsConnect({ socket: plain, servername, rejectUnauthorized: !insecure, ...(session ? { session } : {}) });
+    this.socket = tlsConnect({ socket: plain, host, servername: tlsServerName(host), ...tlsTrustOptions(), rejectUnauthorized: !insecure, ...(session ? { session } : {}) });
     this.attach();
     await this.ready('secureConnect');
   }
@@ -413,7 +420,6 @@ export const ftpSampler: Sampler = {
     const timeoutMs = test.timeoutMs ?? svc.defaultTimeoutMs;
     const s = span.child(`${name} ${kind}`, 'internal', { attributes: { server: name, operation: kind, ...(path ? { path } : {}) } });
     const from = currentSourceAddress(); // under load: this user's own address
-    const servername = tlsServerName(at.host);
     const t0 = performance.now();
     const ctl = new Conn(netConnect({ host: at.host, port: at.port, ...(from ? { localAddress: from } : {}) }), name);
     const conns = [ctl];
@@ -461,7 +467,7 @@ export const ftpSampler: Sampler = {
         const started = r.code < 200;
         if (secure) {
           stage = 'finish the TLS handshake of the data connection';
-          await data.secure(servername, !!test.insecure, (ctl.socket as TLSSocket).getSession?.());
+          await data.secure(at.host, !!test.insecure, (ctl.socket as TLSSocket).getSession?.());
         }
         stage = send ? 'take the file' : 'send the data';
         let got: { data: Buffer; over: boolean } = { data: Buffer.alloc(0), over: false };
@@ -499,7 +505,7 @@ export const ftpSampler: Sampler = {
           const auth = await cmd('AUTH TLS');
           if (auth.code !== 234) throw new Refused('TLS (AUTH TLS)', auth);
           stage = 'finish the TLS handshake';
-          await ctl.secure(servername, !!test.insecure);
+          await ctl.secure(at.host, !!test.insecure);
           for (const c of ['PBSZ 0', 'PROT P']) {
             const r = await cmd(c, c);
             if (!good(r)) throw new Refused(`TLS for the data connection (${c})`, r);

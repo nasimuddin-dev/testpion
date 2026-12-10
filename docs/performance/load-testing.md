@@ -145,7 +145,7 @@ It prints the same numbers as a test run here (throughput, percentiles, a row pe
 
 ## Replay a server access log
 
-Send the requests of a server's access log again, at the pace they arrived:
+Send the requests of a server's access log again, at the pace they arrived. In the **Load** view choose **Access log (replay)** as the target; from a terminal:
 
 ```bash
 testpion load --access-log access.log --base-url http://localhost:8080 --dry-run   # what would be sent; nothing is
@@ -161,6 +161,16 @@ The replay uses the [arrivals model](#the-plan-shape-model-and-stop-rules): each
 - Images, styles, scripts and fonts are left out (`--keep-static` keeps them). `--include "/api/**"` and `--exclude` choose paths: `*` is anything but a slash, `**` anything, a pattern without `*` is that path and all below it.
 - At most 10,000 requests (`--max-requests`): the first ones in time.
 - `--base-url` is where they go: a URL, or a `{{variable}}` of the environment.
+
+**In the app.** With the **Access log (replay)** target the view asks for the log and where its requests go, and leaves out the shape, the users and the duration: the log decides them.
+
+- **Access log** is a file of the workspace (`logs/access.log`) or a path on this computer; **Choose…** picks one.
+- **Send to** is the address of the test system, or a variable such as `{{baseUrl}}` of the environment you pick.
+- **Speed**, **Most requests**, **Only these paths**, **Leave out** and **Methods** are the options above. Two toggles replay the writes (POST, PUT, PATCH and DELETE, without a body) and the static files. **Headers** are sent with every request, for example an authorization.
+- **Preview what would be sent** reads the log and sends nothing. It shows the number of requests, the time they take, the highest and the average rate, the format, the lines that were not read, what was left out and why, and the paths with their counts.
+- **Start load test** replays it. The results, the pass/fail rules, the history and the safeguards are those of every load test: a host that is not local needs **Allow remote hosts**, and an environment marked as production asks first.
+
+**For an AI agent.** The MCP tool `load_test` takes the log in its plan: `{ "plan": { "accessLog": { "file": "logs/access.log", "baseUrl": "http://localhost:8080", "speed": 2, "maxRequests": 500, "methods": ["GET"], "allowWrites": false, "include": ["/api/**"], "exclude": ["/api/admin"], "dryRun": true } } }`. Only `file` and `baseUrl` are needed. The file is inside the workspace. With `dryRun: true` the answer is the JSON below and nothing is sent. Without it the log is replayed and the answer is that of any load test, with `accessLog: { file, format, read, requests, durationSec, notes }`. The limits of the tool stay: local hosts only, at most 50 requests in flight, at most 60 seconds. A longer log is refused with the `speed` that makes it fit.
 
 `--dry-run` prints the requests, the time they take, the highest and the average rate, the paths with their counts and what was left out. With `--json <file>` (or `--json -` for the terminal) it is JSON: `{ file, format, lines, read, skipped, skippedCount, baseUrl, durationSec, stages, summary: { requests, durationMs, peakRps, meanRps, byMethod, byPath, dropped }, notes, sent: false }`.
 

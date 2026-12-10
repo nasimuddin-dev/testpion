@@ -105,7 +105,7 @@ export interface RpcParamTypes {
   'debug.bodyView': RpcCommonParams & { id: string; view: string; side?: string };
   'debug.certificate': RpcCommonParams & { action?: string };
   'debug.columns': RpcCommonParams & { columns?: unknown[] };
-  'debug.createFlow': RpcCommonParams & { ids?: string[]; since?: string; name?: string; drop?: string[]; keepNoise?: boolean; noiseHosts?: string[]; dryRun?: boolean; overwrite?: boolean; thinkTimes?: boolean };
+  'debug.createFlow': RpcCommonParams & { ids?: string[]; since?: string; name?: string; drop?: string[]; keepNoise?: boolean; noiseHosts?: string[]; dryRun?: boolean; overwrite?: boolean; thinkTimes?: boolean; thinkGap?: string; thinkMax?: string };
   'debug.decrypt': RpcCommonParams & { on?: boolean; noDecrypt?: string[] };
   'debug.delete': RpcCommonParams & { ids: string[] };
   'debug.deleteSession': RpcCommonParams & { name: string };
@@ -257,9 +257,12 @@ export interface RpcParamTypes {
   'kafka.connect': RpcCommonParams & { url: string; reads?: unknown[] };
   'kinds.list': RpcCommonParams & { kind?: string; all?: boolean };
   'lib.save': RpcCommonParams & { kind: string; library: Record<string, unknown> };
+  'load.accessLogPick': RpcCommonParams;
+  'load.accessLogPreview': RpcCommonParams & { file?: string; path?: string; baseUrl: string; speed?: number; maxRequests?: number; methods?: string[]; allowWrites?: boolean; include?: string[]; exclude?: string[]; keepStatic?: boolean };
+  'load.exportJmx': RpcCommonParams & { config: Record<string, unknown>; collection?: Record<string, unknown>; plan?: Record<string, unknown>; feed?: Record<string, unknown>; name?: string; includeSecrets?: boolean; file?: string; force?: boolean; save?: boolean };
   'load.importJtl': RpcCommonParams & { path?: string };
   'load.plan': RpcCommonParams & { plan: Record<string, unknown>; users?: number; durationSec?: number; rampUpSec?: number; rampDownSec?: number };
-  'load.start': RpcCommonParams & { config: Record<string, unknown>; collection?: Record<string, unknown>; plan?: Record<string, unknown>; feed?: Record<string, unknown>; setup?: string; teardown?: string; observe?: Record<string, unknown>; agents?: string; agentWaitSec?: number };
+  'load.start': RpcCommonParams & { config: Record<string, unknown>; collection?: Record<string, unknown>; plan?: Record<string, unknown>; feed?: Record<string, unknown>; setup?: string; teardown?: string; observe?: Record<string, unknown>; agents?: string; agentWaitSec?: number; accessLog?: Record<string, unknown> };
   'load.thresholds': RpcCommonParams & { rules: string[]; snapshot: Record<string, unknown> };
   'mcp.approve': RpcCommonParams & { serverId: string };
   'mcp.check': RpcCommonParams & { serverId: string };
@@ -468,4 +471,4 @@ export interface RpcParamTypes {
   'wsock.connect': RpcCommonParams & { url: string; protocols?: string[]; headers?: unknown[] };
 }
 
-export const RPC_METHOD_COUNT = 451;
+export const RPC_METHOD_COUNT = 454;

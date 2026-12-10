@@ -342,6 +342,16 @@ A recording knows when each request was made. With **Keep think times** in the d
 - A **transaction** starts at each page that was opened and at each call made after a pause of more than a second (`--gap`). What the page loads belongs to it. Each step says so with `load: { transaction: /checkout }`, and [under load](/performance/load-testing#what-a-step-does-under-load) the results have one row per transaction beside the rows of the steps.
 - The **pause before each transaction** becomes a delay step (`type: delay`, `ms`), rounded to 100 ms and at most 30 s (`--max-think`); pauses under 250 ms are left out. The steps of the transaction wait for the delay.
 
+Both limits can be set where the flow is made:
+
+| | Pause that starts a new transaction | Longest pause kept |
+| --- | --- | --- |
+| The dialog, while **Keep think times** is on | **New transaction after a pause of** (`1s`) | **Longest pause kept** (`30s`) |
+| `testpion flow from-har --think-times` | `--gap 2s` | `--max-think 10s` |
+| MCP tool `flow_from_exchanges` | `think_gap_ms: 2000` | `think_max_ms: 10000` |
+
+The two fields of the dialog take a duration as the command does (`500ms`, `2s`, `2m`; a number alone is seconds), and an empty field is the default. The line beside the toggle (*4 transactions, 12.5 s of pauses*) follows what you type, so you see the grouping before the flow is made. A text that is not a duration is said under its field, and **Create** waits until it is one. For an agent the two numbers are milliseconds, and giving either one asks for think times without `think_times: true`.
+
 A transaction is named by the path that started it (`/checkout`, `POST /api/orders`; ids are written `{id}`): the page title is not in a recording. Rename one by changing `load.transaction` on its steps. Page loads themselves are left out of a recorded flow as before (they still mark where a transaction starts).
 
 ```yaml

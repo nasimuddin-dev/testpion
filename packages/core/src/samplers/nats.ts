@@ -23,6 +23,7 @@ import { connect as netConnect, type Socket } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
 import { ApsError } from '../errors.js';
 import { assertUrlAllowed } from '../net/policy.js';
+import { tlsTrustOptions } from '../net/proxy.js';
 import { currentSourceAddress } from '../net/source-address.js';
 import type { CheckResult, TestBase } from '../model/types.js';
 import type { Sampler, SamplerResult } from '../runner/samplers.js';
@@ -311,7 +312,8 @@ async function run(test: NatsTest, scope: VariableScope, svc: ExecServices, span
       plainSocket.removeAllListeners('data');
       plainSocket.removeAllListeners('close');
       pending = Buffer.alloc(0);
-      socket = tlsConnect({ socket: plainSocket, servername: tlsServerName(to.host), rejectUnauthorized: !test.insecure });
+      // (host: what the certificate is checked against; a connection handed to node:tls has no name of its own, and the check would be against "localhost")
+      socket = tlsConnect({ socket: plainSocket, host: to.host, servername: tlsServerName(to.host), ...tlsTrustOptions(), rejectUnauthorized: !test.insecure });
       socket.once('secureConnect', () => inbox.push({ op: 'secure' }));
       listen(socket);
       await next('secure');
