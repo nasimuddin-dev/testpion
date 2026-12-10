@@ -79,9 +79,8 @@ export async function changedTestFiles(root: string, files: string[], ref?: stri
   const env = deps.env ?? process.env;
   const read = deps.read ?? ((p) => (existsSync(p) ? readFileSync(p, 'utf8') : undefined));
   const everything = (why: string, more: Partial<ChangedSelection> = {}): ChangedSelection => ({ changed: [], ...more, files: files.map((file) => ({ file, why })), all: why });
-  let top: string;
   try {
-    top = (await git(root, ['rev-parse', '--show-toplevel'])).trim();
+    await git(root, ['rev-parse', '--show-toplevel']);
   } catch {
     return everything('this folder is not in a git repository, so what changed is not known');
   }
@@ -107,12 +106,12 @@ export async function changedTestFiles(root: string, files: string[], ref?: stri
     const dir = dirname(resolve(root, r));
     return [dir, dirname(dir)].some((d) => d.length >= root.length && existsSync(join(d, 'results.jsonl')));
   };
-  const list = async (args: string[]) => (await git(top, args).catch(() => '')).split('\0').filter(Boolean);
-  const names = new Set([...(await list(['diff', '--name-only', '-z', base])), ...(await list(['ls-files', '--others', '--exclude-standard', '-z']))]);
+  // asked from the workspace folder, relative to it: git's own spelling of the repository's path (a long path where the
+  // folder was opened by its 8.3 short name, the target of a link or a subst drive) then never has to match ours
+  const list = async (args: string[]) => (await git(root, args).catch(() => '')).split('\0').filter(Boolean);
+  const names = new Set([...(await list(['diff', '--name-only', '--relative', '-z', base])), ...(await list(['ls-files', '--others', '--exclude-standard', '-z']))]);
   const inside = [...names]
-    .map((n) => relative(root, resolve(top, n)))
-    .filter((r) => r && !r.startsWith('..') && !isAbsolute(r))
-    .map(posix)
+    .filter((r) => r && !r.startsWith('../') && !isAbsolute(r))
     .filter((r) => !IGNORED.test(r) && !inRunOutput(r))
     .sort();
   const found = { base, ref: used, changed: inside };
