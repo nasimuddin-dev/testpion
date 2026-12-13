@@ -26,6 +26,8 @@ export function definitionKind(text: string, name = ''): DefinitionKind {
   const head = t.slice(0, 20_000);
   if (/^\s*(openapi|swagger)\s*:/m.test(head)) return 'openapi';
   if (/^\s*syntax\s*=\s*["']proto[23]["']\s*;/m.test(head) || (/^\s*(message|service)\s+\w+\s*\{/m.test(head) && /^\s*(package\s+[\w.]+\s*;|rpc\s+\w+\s*\()/m.test(head))) return 'proto';
+  // a proto file without a syntax line and a package: its fields and enum values end in `= 3;`, which no GraphQL schema has
+  if (/^\s*(message|enum)\s+\w+\s*\{/m.test(head) && /=\s*-?\d+\s*(\[[^\]\n]*\]\s*)?;/.test(head)) return 'proto';
   if (/^\s*(extend\s+)?(type|schema|interface|input|enum|union|scalar|directive)\s+@?\w*/m.test(head) && !/^\s*paths\s*:/m.test(head)) return 'graphql';
   return 'openapi';
 }
@@ -133,7 +135,29 @@ function protoShape(text: string, side: string): ProtoShape {
 
 /** A type name as written, without a leading dot (the same type may be written with or without its package). */
 const typeName = (t: string): string => t.replace(/^\./, '');
-const sameType = (a: string, b: string): boolean => typeName(a) === typeName(b) || typeName(a).split('.').pop() === typeName(b).split('.').pop();
+const SCALARS = new Set(['double', 'float', 'int32', 'int64', 'uint32', 'uint64', 'sint32', 'sint64', 'fixed32', 'fixed64', 'sfixed32', 'sfixed64', 'bool', 'string', 'bytes']);
+/** The message or enum a type name stands for where it is written (a field's message, a method's service), by its full name; undefined for a scalar and for a type of another file. */
+function fullTypeName(at: protobuf.ReflectionObject, type: string): string | undefined {
+  if (SCALARS.has(type)) return undefined;
+  const pb = protobufLib();
+  try {
+    return (at.parent as protobuf.NamespaceBase | null)?.lookup(type, [pb.Type, pb.Enum])?.fullName.replace(/^\./, '');
+  } catch {
+    return undefined;
+  }
+}
+/**
+ * Whether two type names, each where it is written, are one type. Types of the file are compared by their full names
+ * (`billing.Money` is not `common.Money`, `Order.Status` is not `Payment.Status`); a type of another file is known by its
+ * name only, which may be written with or without its package.
+ */
+function sameType(a: string, at: protobuf.ReflectionObject, b: string, bt: protobuf.ReflectionObject): boolean {
+  if (SCALARS.has(a) || SCALARS.has(b)) return a === b;
+  const fa = fullTypeName(at, a);
+  const fb = fullTypeName(bt, b);
+  if (fa !== undefined && fb !== undefined) return fa === fb;
+  return typeName(a) === typeName(b) || typeName(a).split('.').pop() === typeName(b).split('.').pop();
+}
 const label = (f: protobuf.Field): string => (f instanceof protobufLib().MapField ? `map<${(f as protobuf.MapField).keyType}, ${f.type}>` : `${f.repeated ? 'repeated ' : ''}${f.type}`);
 
 /**
@@ -168,7 +192,7 @@ export function diffProto(oldText: string, newText: string): OpenApiDiff {
         continue;
       }
       if (g.name !== f.name) br('field-renamed', at, `field ${f.id} renamed to ${g.name} (JSON and generated code use the name)`);
-      if (!sameType(f.type, g.type) || f.repeated !== g.repeated || f instanceof protobufLib().MapField !== g instanceof protobufLib().MapField) br('field-type-changed', at, `type changed from ${label(f)} to ${label(g)}`);
+      if (!sameType(f.type, f, g.type, g) || f.repeated !== g.repeated || f instanceof protobufLib().MapField !== g instanceof protobufLib().MapField) br('field-type-changed', at, `type changed from ${label(f)} to ${label(g)}`);
       if (!f.required && g.required) br('field-required', at, 'field is now required');
       if ((f.partOf?.name ?? '') !== (g.partOf?.name ?? '')) br('field-oneof-changed', at, g.partOf ? `moved into oneof ${g.partOf.name}` : `moved out of oneof ${f.partOf!.name}`);
       if (!f.options?.deprecated && g.options?.deprecated) ok('field-deprecated', at, 'deprecated');
@@ -208,8 +232,8 @@ export function diffProto(oldText: string, newText: string): OpenApiDiff {
       if (b.services.has(name.slice(0, name.lastIndexOf('.')))) br('method-removed', name, 'method removed');
       continue;
     }
-    if (!sameType(m.requestType, n.requestType)) br('method-request-changed', name, `request changed from ${typeName(m.requestType)} to ${typeName(n.requestType)}`);
-    if (!sameType(m.responseType, n.responseType)) br('method-response-changed', name, `response changed from ${typeName(m.responseType)} to ${typeName(n.responseType)}`);
+    if (!sameType(m.requestType, m, n.requestType, n)) br('method-request-changed', name, `request changed from ${typeName(m.requestType)} to ${typeName(n.requestType)}`);
+    if (!sameType(m.responseType, m, n.responseType, n)) br('method-response-changed', name, `response changed from ${typeName(m.responseType)} to ${typeName(n.responseType)}`);
     if (!!m.requestStream !== !!n.requestStream) br('method-streaming-changed', name, n.requestStream ? 'the request is now a stream' : 'the request is no longer a stream');
     if (!!m.responseStream !== !!n.responseStream) br('method-streaming-changed', name, n.responseStream ? 'the response is now a stream' : 'the response is no longer a stream');
     if (!m.options?.deprecated && n.options?.deprecated) ok('method-deprecated', name, 'deprecated');

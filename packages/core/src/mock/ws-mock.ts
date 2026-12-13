@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import type { AddressInfo, Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { ApsError } from '../errors.js';
 import { encodeFrame } from '../debugger/ws-relay.js';
-import { isLoopbackHostHeader } from '../net/local-guard.js';
+import { isLoopbackHostHeader, isLoopbackOrigin } from '../net/local-guard.js';
 import { compileUserRegex, safeTest } from '../util/safe-regex.js';
 import { dynamicValue } from '../vars/dynamic.js';
 import { parseYaml } from '../util/lazy-yaml.js';
@@ -25,7 +25,11 @@ import { parseYaml } from '../util/lazy-yaml.js';
  *     close: { code: 1000, reason: done }
  * every: { ms: 1000, send: '{"type":"tick","at":{{$timestamp}}}' }   # pushed to every client
  * echo: true                      # a message no rule matches comes back as it was sent
+ * origins: [https://app.example]  # pages that may connect, besides the ones served from this computer ('*': any page)
  * ```
+ *
+ * A page of another site is refused (its Origin header): any site a person visits can open a WebSocket to localhost.
+ * A client that is not a browser sends no Origin and connects as before.
  */
 export interface WsMockRule {
   /** What a message must be: `equals`, `contains`, `matches` (a regular expression), or `json` (fields the JSON message has). No `when`: every message. */
@@ -44,6 +48,8 @@ export interface WsMockDefinition {
   rules?: WsMockRule[];
   every?: { ms: number; send: string };
   echo?: boolean;
+  /** Origins of web pages that may connect besides pages served from this computer (`https://app.example`; `*`: any). */
+  origins?: string[];
 }
 
 export interface WsMockServer {
@@ -67,6 +73,8 @@ export interface WsMockOptions {
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
 const MAX_MESSAGE = 1024 * 1024;
 const MAX_CLIENTS = 200;
+/** How long a client has to close its side after a close frame, before the connection is cut. */
+const CLOSE_GRACE_MS = 2000;
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
 const asList = (v: unknown, what: string): string[] => {
@@ -90,8 +98,11 @@ export function loadWsMock(text: string): WsMockDefinition {
   }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ApsError('ValidationError', 'A WebSocket mock is an object with `onConnect`, `rules`, `every` and `echo`');
   const d = raw as Record<string, unknown>;
-  const unknown = Object.keys(d).filter((k) => !['name', 'onConnect', 'rules', 'every', 'echo'].includes(k));
-  if (unknown.length) throw new ApsError('ValidationError', `A WebSocket mock has no "${unknown[0]}": its fields are name, onConnect, rules, every and echo`);
+  const unknown = Object.keys(d).filter((k) => !['name', 'onConnect', 'rules', 'every', 'echo', 'origins'].includes(k));
+  if (unknown.length) throw new ApsError('ValidationError', `A WebSocket mock has no "${unknown[0]}": its fields are name, onConnect, rules, every, echo and origins`);
+  if (d.origins !== undefined && !(Array.isArray(d.origins) && d.origins.every((x) => typeof x === 'string' && x.trim())))
+    throw new ApsError('ValidationError', '`origins` is a list of the pages that may connect, e.g. [https://app.example], or ["*"] for any page');
+  const origins = ((d.origins as string[] | undefined) ?? []).map((x) => x.trim().replace(/\/+$/, '').toLowerCase());
   if (d.rules !== undefined && !Array.isArray(d.rules)) throw new ApsError('ValidationError', '`rules` is a list of { when, reply }');
   const rules = ((d.rules as unknown[] | undefined) ?? []).map((r, i): WsMockRule => {
     const what = `Rule ${i + 1}`;
@@ -131,11 +142,20 @@ export function loadWsMock(text: string): WsMockDefinition {
   if (d.every !== undefined) {
     const e = d.every as { ms?: unknown; send?: unknown };
     const ms = Number(e?.ms);
-    if (!e || typeof e !== 'object' || !(ms >= 50 && ms <= 3_600_000) || e.send === undefined)
+    // (`send:` with nothing after it is null, `send: []` is no message: neither is something to push)
+    const send = e && typeof e === 'object' ? asList(e.send, '`every.send`')[0] : undefined;
+    if (!e || typeof e !== 'object' || !(ms >= 50 && ms <= 3_600_000) || send === undefined || send === '')
       throw new ApsError('ValidationError', '`every` is { ms, send }: a message pushed to every client each `ms` (50 ms to an hour)');
-    every = { ms, send: asList(e.send, '`every.send`')[0]! };
+    every = { ms, send };
   }
-  return { ...(d.name !== undefined ? { name: String(d.name) } : {}), onConnect: asList(d.onConnect, '`onConnect`'), rules, ...(every ? { every } : {}), echo: d.echo === true };
+  return {
+    ...(d.name !== undefined ? { name: String(d.name) } : {}),
+    onConnect: asList(d.onConnect, '`onConnect`'),
+    rules,
+    ...(every ? { every } : {}),
+    echo: d.echo === true,
+    ...(origins.length ? { origins } : {}),
+  };
 }
 
 /** Every field of `part` is in `whole` with the same value (objects recursively). */
@@ -206,6 +226,8 @@ interface Client {
   /** A message that comes in pieces (continuation frames). */
   parts: Buffer[];
   partsSize: number;
+  /** What the message being read is: 1 text, 2 binary, 0 when none is under way. */
+  kind: number;
   closed: boolean;
 }
 
@@ -215,7 +237,10 @@ export async function startWsMockServer(def: WsMockDefinition, opts: WsMockOptio
   if (!LOCAL_HOSTS.has(host)) throw new ApsError('ConfigurationError', `The WebSocket mock only listens on localhost, not ${host}`);
   const rules = def.rules ?? [];
   const clients = new Set<Client>();
+  // every connection that was upgraded, also one that was told to close and has not gone yet: `close` cuts them all
+  const sockets = new Set<Duplex>();
   let nextId = 1;
+  const allowedOrigins = new Set((def.origins ?? []).map((o) => o.replace(/\/+$/, '').toLowerCase()));
 
   const sendText = (c: Client, text: string, rule?: number) => {
     if (c.closed) return;
@@ -228,21 +253,36 @@ export async function startWsMockServer(def: WsMockDefinition, opts: WsMockOptio
     clients.delete(c);
     opts.onEvent?.({ kind: 'close', client: c.id, ...(code !== undefined ? { code } : {}) });
   };
-  const closeClient = (c: Client, code = 1000, reason = '') => {
+  /** End a connection: our side is closed, and the socket is cut when the other side does not close its own in time (`now`: at once, when what was written has gone out). */
+  const hangUp = (socket: Duplex, now = false) => {
+    if (socket.destroyed) return;
+    if (now) return void ((socket as Socket).destroySoon ? (socket as Socket).destroySoon() : socket.destroy());
+    socket.end();
+    const t = setTimeout(() => socket.destroy(), CLOSE_GRACE_MS);
+    t.unref();
+    socket.once('close', () => clearTimeout(t));
+  };
+  const closeClient = (c: Client, code = 1000, reason = '', now = false) => {
     if (c.closed) return;
+    // (a code that cannot be sent, from a definition or from the client's own close frame, is answered as a normal close)
+    const sent = Number.isInteger(code) && code >= 1000 && code <= 4999 && ![1004, 1005, 1006, 1015].includes(code) ? code : 1000;
     const body = Buffer.alloc(2 + Buffer.byteLength(reason));
-    body.writeUInt16BE(code, 0);
+    body.writeUInt16BE(sent, 0);
     body.write(reason, 2);
     c.socket.write(encodeFrame(0x8, body.subarray(0, 125), false));
-    c.socket.end();
+    hangUp(c.socket, now);
     drop(c, code);
   };
 
-  const onMessage = async (c: Client, text: string) => {
+  const onMessage = async (c: Client, text: string, binary?: Buffer) => {
     opts.onEvent?.({ kind: 'message', client: c.id, text });
     const i = matchWsRule(rules, text);
     if (i < 0) {
-      if (def.echo) sendText(c, text);
+      // a binary message comes back as the bytes it was, in a binary frame
+      if (def.echo && binary && !c.closed) {
+        c.socket.write(encodeFrame(0x2, binary, false));
+        opts.onEvent?.({ kind: 'reply', client: c.id, text });
+      } else if (def.echo) sendText(c, text);
       return;
     }
     const rule = rules[i]!;
@@ -257,6 +297,8 @@ export async function startWsMockServer(def: WsMockDefinition, opts: WsMockOptio
       const b = c.buffered;
       if (b.length < 2) return;
       const fin = (b[0]! & 0x80) !== 0;
+      // (no extension is agreed in the handshake, so the reserved bits mean nothing a mock can read)
+      if (b[0]! & 0x70) return closeClient(c, 1002, 'reserved bits');
       const opcode = b[0]! & 0x0f;
       const masked = (b[1]! & 0x80) !== 0;
       let len = b[1]! & 0x7f;
@@ -280,21 +322,31 @@ export async function startWsMockServer(def: WsMockDefinition, opts: WsMockOptio
       const payload = Buffer.from(b.subarray(at + 4, at + 4 + len));
       for (let i = 0; i < payload.length; i++) payload[i] = payload[i]! ^ key[i & 3]!;
       c.buffered = b.subarray(at + 4 + len);
-      if (opcode === 0x8) return closeClient(c, payload.length >= 2 ? payload.readUInt16BE(0) : 1000);
-      if (opcode === 0x9) {
-        c.socket.write(encodeFrame(0xa, payload.subarray(0, 125), false));
-        continue;
+      if (opcode >= 0x8) {
+        // a control frame is whole and short (RFC 6455 5.5)
+        if (!fin || len > 125) return closeClient(c, 1002, 'control frame');
+        if (opcode === 0x8) return closeClient(c, payload.length >= 2 ? payload.readUInt16BE(0) : 1000);
+        if (opcode === 0x9) {
+          c.socket.write(encodeFrame(0xa, payload, false));
+          continue;
+        }
+        if (opcode === 0xa) continue;
+        return closeClient(c, 1002, 'unknown frame');
       }
-      if (opcode === 0xa) continue;
       if (opcode !== 0x0 && opcode !== 0x1 && opcode !== 0x2) return closeClient(c, 1002, 'unknown frame');
+      // a message starts with a text or binary frame and goes on with continuation frames, nothing else in between
+      if (opcode === 0x0 ? !c.kind : !!c.kind) return closeClient(c, 1002, opcode === 0x0 ? 'continuation of nothing' : 'message not finished');
+      if (opcode !== 0x0) c.kind = opcode;
       c.parts.push(payload);
       c.partsSize += payload.length;
       if (c.partsSize > MAX_MESSAGE) return closeClient(c, 1009, 'message too large');
       if (!fin) continue;
       const whole = c.parts.length === 1 ? c.parts[0]! : Buffer.concat(c.parts);
+      const binary = c.kind === 0x2;
       c.parts = [];
       c.partsSize = 0;
-      void onMessage(c, whole.toString('utf8')).catch(() => closeClient(c, 1011, 'mock error'));
+      c.kind = 0;
+      void onMessage(c, whole.toString('utf8'), binary ? whole : undefined).catch(() => closeClient(c, 1011, 'mock error'));
     }
   };
 
@@ -304,9 +356,14 @@ export async function startWsMockServer(def: WsMockDefinition, opts: WsMockOptio
   });
   server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const key = req.headers['sec-websocket-key'];
-    const refuse = (status: string) => socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
+    // (answered, then cut: a refused connection is not kept open by a client that does not close)
+    const refuse = (status: string) => void socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`, () => socket.destroy());
+    socket.on('error', () => undefined);
     // DNS rebinding: a page on another name that resolves to this computer sends its own Host header
     if (!isLoopbackHostHeader(req.headers.host)) return refuse('421 Misdirected Request');
+    // a page of another site: any site a person visits can open a WebSocket to localhost, and read what the mock sends
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim().replace(/\/+$/, '').toLowerCase() : '';
+    if (origin && !isLoopbackOrigin(origin) && !allowedOrigins.has('*') && !allowedOrigins.has(origin)) return refuse('403 Forbidden');
     if (!key || String(req.headers.upgrade).toLowerCase() !== 'websocket') return refuse('400 Bad Request');
     if (clients.size >= MAX_CLIENTS) return refuse('503 Service Unavailable');
     const accept = createHash('sha1')
@@ -316,14 +373,16 @@ export async function startWsMockServer(def: WsMockDefinition, opts: WsMockOptio
       .split(',')[0]
       ?.trim();
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n${wanted ? `Sec-WebSocket-Protocol: ${wanted}\r\n` : ''}\r\n`);
-    const c: Client = { id: nextId++, socket, buffered: Buffer.alloc(0), parts: [], partsSize: 0, closed: false };
+    const c: Client = { id: nextId++, socket, buffered: Buffer.alloc(0), parts: [], partsSize: 0, kind: 0, closed: false };
     clients.add(c);
+    sockets.add(socket);
     opts.onEvent?.({ kind: 'open', client: c.id });
     socket.on('data', (d: Buffer) => {
+      if (c.closed) return; // told to close: what still comes in is not read
       c.buffered = c.buffered.length ? Buffer.concat([c.buffered, d]) : d;
       read(c);
     });
-    socket.on('close', () => drop(c));
+    socket.on('close', () => (sockets.delete(socket), drop(c)));
     socket.on('error', () => drop(c));
     for (const m of def.onConnect ?? []) sendText(c, fillWsReply(m, ''));
     // what the client sent right behind its handshake
@@ -341,10 +400,19 @@ export async function startWsMockServer(def: WsMockDefinition, opts: WsMockOptio
   });
   const port = (server.address() as AddressInfo).port;
   const broadcast = (text: string) => {
-    for (const c of clients) sendText(c, fillWsReply(text, ''));
+    // (filled per client: {{$guid}} is another one for each)
+    for (const c of clients) sendText(c, fillWsReply(String(text ?? ''), ''));
     return clients.size;
   };
-  const timer = def.every ? setInterval(() => broadcast(def.every!.send), def.every.ms) : undefined;
+  // (a timer's error would be an uncaught one, which ends the process: a push that fails is skipped)
+  const push = () => {
+    try {
+      if (typeof def.every!.send === 'string' && def.every!.send) broadcast(def.every!.send);
+    } catch {
+      /* the next tick tries again */
+    }
+  };
+  const timer = def.every ? setInterval(push, def.every.ms) : undefined;
   timer?.unref();
   return {
     url: `ws://${host.includes(':') ? `[${host}]` : host}:${port}`,
@@ -354,7 +422,9 @@ export async function startWsMockServer(def: WsMockDefinition, opts: WsMockOptio
     close: () =>
       new Promise((ok) => {
         if (timer) clearInterval(timer);
-        for (const c of [...clients]) closeClient(c, 1001, 'mock stopped');
+        // the close frame goes out, then every connection is cut: a client that never closes its side must not keep the server (and `close`) waiting
+        for (const c of [...clients]) closeClient(c, 1001, 'mock stopped', true);
+        for (const s of [...sockets]) hangUp(s, true);
         server.close(() => ok());
         server.closeAllConnections?.();
       }),

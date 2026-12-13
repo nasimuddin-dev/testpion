@@ -9,7 +9,7 @@
  */
 import { Script, createContext } from 'node:vm';
 import { ApsError } from '../errors.js';
-import { MAX_PATTERN, MAX_REGEX_INPUT, analyzeRegex } from '../util/safe-regex.js';
+import { MAX_PATTERN, MAX_REGEX_INPUT, analyzeRegex, plainLimit } from '../util/safe-regex.js';
 
 /** An error in the schema itself (or something this validator does not read), with the line when it is known. */
 export const schemaError = (message: string, line?: number): ApsError =>
@@ -423,8 +423,38 @@ export function patternSource(src: string): string {
 
 /** Longest pattern of a schema that is read. */
 const MAX_XSD_PATTERN = 10_000;
-/** Patterns whose shape can be slow: they run with a deadline. */
-const slow = new WeakSet<RegExp>(); // bounded: weak, one entry per live pattern of a compiled schema
+/** Patterns whose shape can be slow, each with the longest text it is run on directly: a longer text runs with a deadline. */
+const slow = new WeakMap<RegExp, number>(); // bounded: weak, one entry per live pattern of a compiled schema
+
+/**
+ * The longest text a pattern is run on without a deadline, from its shape (as XML Schema writes it). A repeated group may
+ * hide a repetition inside (`((a+)b?)+c` takes minutes on forty characters): never. Without one, `k` repetitions in a row
+ * cost about n^k / k! steps on n characters, so the text may be as long as a few milliseconds allow (any length for one
+ * repetition, 2000 characters for two, 83 for four). `?` counts: `a?a?a?…aaa` doubles with each one.
+ */
+function directLimit(src: string): number {
+  let repeats = 0;
+  let depth = 0;
+  let afterGroup = false;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i]!;
+    const group = afterGroup;
+    afterGroup = false;
+    if (c === '\\') {
+      // (the braces of \p{Lu} are not a repetition)
+      const cat = /^\\[pP]\{[^}]*\}/.exec(src.slice(i, i + 40));
+      i += cat ? cat[0].length - 1 : 1;
+    } else if (c === '[') depth++;
+    else if (c === ']') depth = Math.max(0, depth - 1);
+    else if (depth > 0) continue;
+    else if (c === ')') afterGroup = true;
+    else if (c === '*' || c === '+' || c === '?' || c === '{') {
+      if (group) return 0;
+      repeats++;
+    }
+  }
+  return repeats <= 1 ? Infinity : plainLimit(repeats, false);
+}
 // (made with the first slow pattern that meets a long text, not when the engine starts)
 let sandbox: ReturnType<typeof createContext> | undefined; // bounded: one context, holds the pattern and text of the call in hand only
 let testScript: Script | undefined; // bounded: one compiled script
@@ -441,14 +471,17 @@ export function compilePattern(src: string): RegExp {
   } catch (e) {
     throw new Error(`the pattern ${show(src)} cannot be read: ${(e as Error).message}`);
   }
-  if (a.watch || /\{\d/.test(src)) slow.add(re);
+  // (the shape decides, also for a pattern too long for the guard to read)
+  const limit = a.watch ? 0 : directLimit(src);
+  if (limit < MAX_REGEX_INPUT) slow.set(re, limit);
   return re;
 }
 
 /** Does the text match; 'slow' when the pattern ran past its deadline. */
 function testPattern(re: RegExp, text: string): boolean | 'slow' {
   if (text.length > MAX_REGEX_INPUT) return 'slow';
-  if (!slow.has(re) || text.length <= 64) return re.test(text);
+  const direct = slow.get(re);
+  if (direct === undefined || text.length <= direct) return re.test(text);
   sandbox ??= createContext({ re: undefined as RegExp | undefined, text: '' });
   testScript ??= new Script('re.test(text)');
   const s = sandbox as { re?: RegExp; text: string };

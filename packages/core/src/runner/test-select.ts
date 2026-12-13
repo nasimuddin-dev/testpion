@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { kindOfPath } from '@testpion/shared';
 import { ApsError } from '../errors.js';
 import { runGit } from '../git/git.js';
 import { discoverFiles } from './loader.js';
@@ -64,6 +65,8 @@ const posix = (p: string) => p.split(sep).join('/');
 const IGNORED = /^(runs|reports|traces|baselines|testpion-results|node_modules|\.git)\//;
 /** What every test may use: a change there runs everything. */
 const EVERYWHERE = /^(environments\/|workspace\.json$|providers\.json$|mcp-servers\.json$|\.env)/;
+/** What tests are made of: a change there that no test file names may still reach a test through another file. */
+const isContent = (r: string): boolean => /^(scripts|payloads)\//.test(r) || ['collection', 'dataset', 'proto', 'spec'].includes(kindOfPath(r, { raw: true })?.kind ?? '');
 
 /**
  * The test files a change touches. `ref`: what to compare with (a branch, tag or commit); without it the pull request's base
@@ -108,8 +111,14 @@ export async function changedTestFiles(root: string, files: string[], ref?: stri
   };
   // asked from the workspace folder, relative to it: git's own spelling of the repository's path (a long path where the
   // folder was opened by its 8.3 short name, the target of a link or a subst drive) then never has to match ours
-  const list = async (args: string[]) => (await git(root, args).catch(() => '')).split('\0').filter(Boolean);
-  const names = new Set([...(await list(['diff', '--name-only', '--relative', '-z', base])), ...(await list(['ls-files', '--others', '--exclude-standard', '-z']))]);
+  const list = async (args: string[]) => (await git(root, args)).split('\0').filter(Boolean);
+  let names: Set<string>;
+  try {
+    names = new Set([...(await list(['diff', '--name-only', '--relative', '-z', base])), ...(await list(['ls-files', '--others', '--exclude-standard', '-z']))]);
+  } catch {
+    // careful, not clever: a change that cannot be listed (git timed out on a big repository, a broken index) runs everything
+    return everything('git could not list what changed, so every file runs', { base, ref: used });
+  }
   const inside = [...names]
     .filter((r) => r && !r.startsWith('../') && !isAbsolute(r))
     .filter((r) => !IGNORED.test(r) && !inRunOutput(r))
@@ -140,12 +149,18 @@ export async function changedTestFiles(root: string, files: string[], ref?: stri
       }
       return { r, marks: [...out].map((m) => m.toLowerCase()) };
     });
+    const named = new Set<string>();
     for (const f of files) {
-      if (picked.has(f)) continue;
       const text = (read(f) ?? '').toLowerCase().replace(/\\/g, '/');
-      const hit = marks.find((m) => m.marks.some((mark) => text.includes(mark)));
-      if (hit) picked.set(f, `it names ${hit.r}, which changed`);
+      const hits = marks.filter((m) => m.marks.some((mark) => text.includes(mark)));
+      if (!hits.length) continue;
+      for (const h of hits) named.add(h.r);
+      if (!picked.has(f)) picked.set(f, `it names ${hits[0]!.r}, which changed`);
     }
+    // a changed collection, script, payload … that no test names (a script a collection uses) may still be used through
+    // another file: what it touches is not known, so every file runs
+    const unnamed = others.find((r) => isContent(r) && !named.has(r));
+    if (unnamed) return everything(`${unnamed} changed and no test file names it: it may be used through another file`, found);
   }
   return { ...found, files: files.filter((f) => picked.has(f)).map((file) => ({ file, why: picked.get(file)! })) };
 }

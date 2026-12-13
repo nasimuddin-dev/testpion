@@ -69,6 +69,8 @@ interface FakeFtps {
   dataWire: Buffer[];
   /** Data connections whose TLS handshake finished. */
   dataHandshakes: number;
+  /** For each of them: whether it took up the TLS session of the control connection, and the TLS version. */
+  dataSessions: Array<{ reused: boolean; protocol: string | null }>;
   files: Map<string, Buffer>;
   close(): Promise<void>;
 }
@@ -81,11 +83,14 @@ interface Options {
   prot?: string;
   /** Bytes sent in the clear right after the answer to AUTH TLS, in the same packet. */
   afterAuth?: string;
+  /** The highest TLS version the server speaks (default: the newest). */
+  maxVersion?: 'TLSv1.2' | 'TLSv1.3';
 }
 
 async function startFtps(o: Options = {}): Promise<FakeFtps> {
-  const controlContext = tls.createSecureContext(o.control ?? SERVER);
-  const dataContext = tls.createSecureContext(o.data ?? o.control ?? SERVER);
+  const controlContext = tls.createSecureContext({ ...(o.control ?? SERVER), ...(o.maxVersion ? { maxVersion: o.maxVersion } : {}) });
+  // (one context for both when they have one certificate, as a server has: a session of the control connection is known on the data connection)
+  const dataContext = o.data ? tls.createSecureContext(o.data) : controlContext;
   const sockets = new Set<Socket>();
   const servers = new Set<Server>();
   const me: FakeFtps = {
@@ -95,6 +100,7 @@ async function startFtps(o: Options = {}): Promise<FakeFtps> {
     controlWire: [],
     dataWire: [],
     dataHandshakes: 0,
+    dataSessions: [],
     files: new Map([['hello.txt', Buffer.from(HELLO)]]),
     close: async () => {
       for (const s of sockets) s.destroy();
@@ -129,7 +135,10 @@ async function startFtps(o: Options = {}): Promise<FakeFtps> {
           }
           const t = new tls.TLSSocket(tapped(s, me.dataWire), { isServer: true, secureContext: dataContext });
           t.on('error', () => undefined);
-          t.on('secure', () => me.dataHandshakes++);
+          t.on('secure', () => {
+            me.dataHandshakes++;
+            me.dataSessions.push({ reused: t.isSessionReused(), protocol: t.getProtocol() });
+          });
           ok(t);
         }),
       );
@@ -260,6 +269,19 @@ describe('ftp steps over TLS (ftps://, tls: true)', () => {
     expect(list.ctx.body).toMatchObject({ entries: [{ name: 'hello.txt', type: 'file', size: 27 }] });
     expect(ftp.dataHandshakes).toBe(2);
     nothingInTheClear(ftp, 'hello.txt');
+  });
+
+  it('the data connection takes up the TLS session of the control connection, with TLS 1.3 and with TLS 1.2 (servers ask for it)', async () => {
+    // (TLS 1.3 gives its session after the handshake; by the time of a transfer the control connection has it)
+    ftp = await startFtps();
+    const r = await run({ url: url(), insecure: true, get: 'hello.txt' });
+    expect(r.ctx.body).toMatchObject({ text: HELLO });
+    expect(ftp.dataSessions).toEqual([{ reused: true, protocol: 'TLSv1.3' }]);
+    await ftp.close();
+    ftp = await startFtps({ maxVersion: 'TLSv1.2' });
+    const old = await run({ url: url(), insecure: true, put: { path: 'up.txt', content: 'x' } });
+    expect(old.ctx.status).toBe(200);
+    expect(ftp.dataSessions).toEqual([{ reused: true, protocol: 'TLSv1.2' }]);
   });
 
   it('a certificate that is not trusted ends the step before the sign-in: nothing but AUTH TLS was sent', async () => {

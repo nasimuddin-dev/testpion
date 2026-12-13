@@ -303,6 +303,7 @@ export function registerRunCommands(program: Command): void {
       try {
       const headers = ((o.header as string[]) ?? []).map((h) => {
         const i = h.indexOf(':');
+        if (i < 1 || !h.slice(0, i).trim()) throw new CliError(`--header is "Name: value", not "${h}"`, EXIT.CONFIG_ERROR);
         return { key: h.slice(0, i).trim(), value: h.slice(i + 1).trim() };
       });
       const settings = new WorkspaceManager().loadSettings();

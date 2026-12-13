@@ -1,9 +1,14 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { createServer as createTcpServer, type AddressInfo, type Socket } from 'node:net';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fakeServices } from '../helpers.js';
+import { setNetworkPolicy } from '../../packages/core/src/net/policy.js';
+import { setTlsTrust } from '../../packages/core/src/net/proxy.js';
+import { kafkaSocketFactory, kafkaTls } from '../../packages/core/src/protocols/kafka/kafka.js';
 import { closeKafkaProducers, kafkaSampler, setKafkaClientFactory, type KafkaClientLike, type KafkaClientOptions } from '../../packages/core/src/samplers/kafka.js';
-import { SchemaRegistry, encodeFramed } from '../../packages/core/src/protocols/kafka/schema-registry.js';
+import { SchemaRegistry, avroDecode, encodeFramed, parseAvroSchema } from '../../packages/core/src/protocols/kafka/schema-registry.js';
 
 /* A Kafka cluster in this process: topics that keep their messages, producers and consumers that record what was done. */
 interface Stored {
@@ -16,6 +21,9 @@ interface Stored {
 const topics = new Map<string, Stored[]>();
 const events: string[] = [];
 const made: KafkaClientOptions[] = [];
+/** Where a consumer said its group stands, and how each consumer was told to run. */
+const commits: string[] = [];
+const autoCommits: Array<boolean | undefined> = [];
 const waiting = new Set<(topic: string) => void>();
 
 function put(topic: string, value: Buffer | string | null, key?: string, headers?: Record<string, unknown>, partition = 0): Stored {
@@ -61,7 +69,8 @@ function fakeClient(o: KafkaClientOptions): KafkaClientLike {
           at = s.fromBeginning ? 0 : (topics.get(topic)?.length ?? 0);
           events.push(`subscribe ${topic}${s.fromBeginning ? ' from the beginning' : ''}`);
         },
-        run: async ({ eachMessage }) => {
+        run: async ({ eachMessage, autoCommit }) => {
+          autoCommits.push(autoCommit);
           let busy = false;
           const pump = async () => {
             if (busy) return;
@@ -80,6 +89,7 @@ function fakeClient(o: KafkaClientOptions): KafkaClientLike {
           at = Number(offset);
           events.push(`seek ${offset}`);
         },
+        commitOffsets: async (positions) => void commits.push(...positions.map((p) => `${groupId} ${p.topic}/${p.partition}@${p.offset}`)),
         disconnect: async () => {
           open = false;
           if (wake) waiting.delete(wake);
@@ -149,6 +159,8 @@ beforeEach(() => {
   topics.clear();
   events.length = 0;
   made.length = 0;
+  commits.length = 0;
+  autoCommits.length = 0;
   restore = setKafkaClientFactory(fakeClient);
 });
 afterEach(async () => {
@@ -536,5 +548,130 @@ describe('kafka step: secrets', () => {
     expect(token.error).toBeUndefined();
     expect(registryCalls.at(-1)!.authorization).toBe('Bearer bearer-token-4242');
     expect(token.all).not.toContain('bearer-token-4242');
+  });
+});
+
+describe('kafka step: a group that is given', () => {
+  it('reads on from where the group stopped: only the group of the step itself starts at the end', async () => {
+    put('g2', 'old');
+    setTimeout(() => put('g2', 'new'), 60);
+    const r = await run({ brokers: 'a:9092', consume: { topic: 'g2', groupId: 'team' } });
+    expect(r.error).toBeUndefined();
+    // (no seek to the end of the topic: that would move the group past what it has not read)
+    expect(events.filter((e) => e.startsWith('seek'))).toEqual([]);
+    expect(events).toEqual(['consumer team connect', 'subscribe g2', 'consumer team disconnect']);
+  });
+
+  it('moves the group on past what the step read, not past what came after it had enough', async () => {
+    for (const v of ['a', 'b', 'c', 'd', 'e']) put('g3', v);
+    const r = await run({ brokers: 'a:9092', consume: { topic: 'g3', fromBeginning: true, groupId: 'team', messages: 2 } });
+    expect(r.body.messages!.map((m) => m.value)).toEqual(['a', 'b']);
+    // the client does not commit by itself (it would count every message it was handed); the step says: the next one is 2
+    expect(autoCommits).toEqual([false]);
+    expect(commits).toEqual(['team g3/0@2']);
+    // messages that did not match were read too: the group is past them
+    commits.length = 0;
+    put('g4', 'no', 'x');
+    put('g4', 'yes', 'k');
+    put('g4', 'later', 'k');
+    await run({ brokers: 'a:9092', consume: { topic: 'g4', fromBeginning: true, groupId: 'team', match: { key: 'k' } } });
+    expect(commits).toEqual(['team g4/0@2']);
+    // the group of the step itself is removed: nothing is said about where it stands
+    commits.length = 0;
+    await run({ brokers: 'a:9092', consume: { topic: 'g3', fromBeginning: true } });
+    expect(commits).toEqual([]);
+  });
+
+  it('changes data (the group moves on), and a forMs that is not shorter than the time limit is refused', async () => {
+    const own = { name: 'c', type: 'kafka', ...read({ brokers: 'a:9092', consume: { topic: 't' } }) };
+    const given = { name: 'c', type: 'kafka', ...read({ brokers: 'a:9092', consume: { topic: 't', groupId: 'billing' } }) };
+    expect(kafkaSampler.production!(own as never, undefined as never)).toEqual({ action: 'Kafka topic read by "c"', changesData: false });
+    expect(kafkaSampler.production!(given as never, undefined as never)).toEqual({ action: 'Kafka topic read by "c" in the group billing', changesData: true });
+    const r = await run({ brokers: 'a:9092', consume: { topic: 't', forMs: 400 } }, { timeoutMs: 300 });
+    expect(r.error).toMatchObject({ kind: 'ConfigurationError', message: 'consume.forMs of "k" is 400 ms, but the step may take 300 ms at most: raise timeoutMs above forMs' });
+    expect(events).toEqual([]);
+  });
+});
+
+describe('kafka step: what the review of the client found', () => {
+  it('does not repeat a user name and password written in a broker address, and says where they go', async () => {
+    const written = readError({ brokers: 'kafka://svc:s3cr3t,pw/x@host:9092', produce: { topic: 't', value: 'x' } });
+    expect(written).toMatch(/A Kafka broker is host:9092, without a user name and password before an @: those go in sasl: \{ mechanism, username, password \}/);
+    expect(written).not.toMatch(/s3cr3t|pw\/x|svc/);
+    const r = await run({ brokers: '{{b}}', produce: { topic: 't', value: 'x' } }, { vars: { b: 'svc:top-secret@broker:9092' } });
+    expect(r.error).toMatchObject({ kind: 'ConfigurationError', message: expect.stringMatching(/those go in sasl:/) });
+    expect(r.all).not.toContain('top-secret');
+    expect(made).toEqual([]);
+  });
+
+  it('asks the registry once for a schema id it does not have, not once for every message', async () => {
+    const framed = Buffer.concat([Buffer.from([0, 0, 0x0b, 0xdb, 0xa3]), Buffer.from('not written with a schema')]);
+    for (let i = 0; i < 4; i++) put('odd', framed);
+    registryCalls.length = 0;
+    const r = await run({ brokers: 'a:9092', registry: { url: registryUrl }, consume: { topic: 'odd', fromBeginning: true, messages: 4 } });
+    expect(r.error).toBeUndefined();
+    expect(r.body.messages!.map((m) => m.schemaId)).toEqual([777123, 777123, 777123, 777123]);
+    expect(r.body.messages!.every((m) => /answered 404/.test(String(m.decodeError)))).toBe(true);
+    expect(registryCalls.filter((c) => c.url === '/schemas/ids/777123')).toHaveLength(1);
+  });
+
+  it('reads an Avro field or map key whatever its name', () => {
+    const type = parseAvroSchema({ type: 'record', name: 'R', fields: [{ name: '__proto__', type: 'string' }, { name: 'm', type: { type: 'map', values: 'int' } }] });
+    // "x", then a map of one entry: "__proto__" → 1
+    const bytes = Buffer.concat([Buffer.from([2]), Buffer.from('x'), Buffer.from([2, 18]), Buffer.from('__proto__'), Buffer.from([2, 0])]);
+    const value = avroDecode(type, bytes) as Record<string, unknown>;
+    expect(Object.entries(value)).toEqual([
+      ['__proto__', 'x'],
+      ['m', expect.anything()],
+    ]);
+    expect(Object.entries(value.m as object)).toEqual([['__proto__', 1]]);
+    expect(Object.getPrototypeOf(value)).toBe(Object.prototype);
+  });
+});
+
+describe('the connections of a Kafka client', () => {
+  const sockets = new Set<Socket>();
+  const server = createTcpServer((s) => void sockets.add(s));
+  let port = 0;
+  beforeAll(async () => {
+    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+    port = (server.address() as AddressInfo).port;
+  });
+  afterAll(async () => {
+    setNetworkPolicy({ blockPrivateNetworks: false });
+    setTlsTrust({});
+    for (const s of sockets) s.destroy();
+    await new Promise((ok) => server.close(ok));
+  });
+  /** Open a connection the way the client library is told to: 'connected', or the error's code. */
+  const open = (host: string) =>
+    new Promise<string>((ok) => {
+      const socket = kafkaSocketFactory()({ host, port, ssl: undefined as never, onConnect: () => (socket.destroy(), ok('connected')) });
+      socket.on('error', (e: NodeJS.ErrnoException) => ok(e.code ?? e.message));
+    });
+
+  it('go through the network policy: also an address a broker advertises, by name or as it is', async () => {
+    expect(await open('127.0.0.1')).toBe('connected');
+    setNetworkPolicy({ blockPrivateNetworks: true });
+    try {
+      expect(await open('127.0.0.1')).toBe('EACCES');
+      expect(await open('localhost')).toBe('EACCES');
+    } finally {
+      setNetworkPolicy({ blockPrivateNetworks: false });
+    }
+    expect(await open('127.0.0.1')).toBe('connected');
+  });
+
+  it('trust the certificate authorities of Settings, as the other protocols do', () => {
+    expect(kafkaTls(false, false)).toBe(false);
+    expect(kafkaTls(true, false)).toEqual({ rejectUnauthorized: true });
+    setTlsTrust({ extraCa: readFileSync(join('tests/fixtures/tls', 'ca.crt'), 'utf8') });
+    try {
+      const tls = kafkaTls(true, true) as { ca?: string[]; rejectUnauthorized: boolean };
+      expect(tls.rejectUnauthorized).toBe(false);
+      expect(tls.ca?.some((c) => c.includes('BEGIN CERTIFICATE'))).toBe(true);
+    } finally {
+      setTlsTrust({});
+    }
   });
 });

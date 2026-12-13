@@ -85,6 +85,13 @@ describe('testpion load --access-log', () => {
     const alone = await runCli(['load', base, '--speed', '2'], { cwd: dir, home });
     expect(alone.status).not.toBe(0);
     expect(alone.err + alone.out).toMatch(/--speed goes with --access-log/);
+    const query = await runCli(['load', '--access-log', 'access.log', '--base-url', `${base}/api?v=1`, '--dry-run'], { cwd: dir, home });
+    expect(query.status).not.toBe(0);
+    expect(query.err + query.out).toMatch(/query or a fragment/);
+    const header = await runCli(['load', `${base}/api/pets`, '-H', 'X-Test', '--export-jmx', 'never.jmx'], { cwd: dir, home });
+    expect(header.status).not.toBe(0);
+    expect(header.err + header.out).toMatch(/--header is "Name: value", not "X-Test"/);
+    expect(existsSync(join(dir, 'never.jmx'))).toBe(false);
     expect(seen).toHaveLength(0);
   }, 60_000);
 

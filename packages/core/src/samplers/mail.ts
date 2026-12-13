@@ -36,6 +36,8 @@
  *                       fetch: uid | last                   body: the message (with uid)
  *                       waitFor: { subject | from | to | text, since, unseen, timeoutMs }   looks every second; body: the newest message that matches
  *                       delete: uid, markSeen: uid   (write: true)   body { deleted: uid } / { seen: uid }
+ *                                                           (`expungedAll: true` with it when the server has no UID EXPUNGE:
+ *                                                           every message that was marked as deleted went with this one)
  *
  * A message, wherever it is read: `{ from, to: [..], cc: [..], subject, date, messageId, text, html, headers: { … },
  * attachments: [{ name, contentType, size }], links: [..] }`. `links` are the http(s) addresses in the text and the HTML.
@@ -47,13 +49,13 @@
 import { connect as netConnect, type Socket } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
 import { ApsError } from '../errors.js';
-import { assertUrlAllowed } from '../net/policy.js';
+import { assertUrlAllowed, policyLookup } from '../net/policy.js';
 import { tlsTrustOptions } from '../net/proxy.js';
 import { currentSourceAddress } from '../net/source-address.js';
 import type { TestBase } from '../model/types.js';
 import type { Sampler, SamplerResult } from '../runner/samplers.js';
 import { tlsServerName } from './tcp.js';
-import { splitAddresses, type MailAttachment } from './mail-message.js';
+import { MAX_MESSAGE_BYTES, splitAddresses, type MailAttachment } from './mail-message.js';
 import { smtpSend } from './mail-smtp.js';
 import { pop3Run } from './mail-pop3.js';
 import { imapRun, type ImapCriteria } from './mail-imap.js';
@@ -122,6 +124,8 @@ const SCHEMES: Record<string, { protocol: MailProtocol; tls: boolean; port: numb
 
 /** The longest line a server may send. */
 const MAX_LINE = 1024 * 1024;
+/** The most bytes of a server kept before they are read: the largest message, and room for the lines around it. */
+const MAX_BUFFERED = MAX_MESSAGE_BYTES + 2 * MAX_LINE;
 
 export interface MailAddress {
   scheme: string;
@@ -196,8 +200,16 @@ export class MailConn {
     o.signal.addEventListener('abort', c.onAbort, { once: true });
     const from = currentSourceAddress(); // under load: this user's own address
     const socket = o.tls
-      ? tlsConnect({ host: o.host, port: o.port, ...(from ? { localAddress: from } : {}), servername: tlsServerName(o.host), ...tlsTrustOptions(), rejectUnauthorized: !o.insecure })
-      : netConnect({ host: o.host, port: o.port, ...(from ? { localAddress: from } : {}) });
+      ? tlsConnect({
+          host: o.host,
+          port: o.port,
+          lookup: policyLookup as never,
+          ...(from ? { localAddress: from } : {}),
+          servername: tlsServerName(o.host),
+          ...tlsTrustOptions(),
+          rejectUnauthorized: !o.insecure,
+        })
+      : netConnect({ host: o.host, port: o.port, lookup: policyLookup as never, ...(from ? { localAddress: from } : {}) });
     try {
       await c.ready(socket, o.tls ? 'secureConnect' : 'connect', 'connect');
     } catch (e) {
@@ -235,6 +247,8 @@ export class MailConn {
 
   private onData(d: Buffer): void {
     this.buf = this.buf.length ? Buffer.concat([this.buf, d]) : d;
+    // (a server that keeps sending what nobody reads does not fill the memory)
+    if (this.buf.length > MAX_BUFFERED) return this.fail(new ApsError('ProtocolError', `${this.o.name} sent more than ${MAX_BUFFERED} bytes that the step did not ask for`));
     const w = this.waiter;
     if (!w) return;
     let got: Buffer | undefined;
@@ -320,7 +334,19 @@ export class MailConn {
     plain.removeAllListeners('close');
     plain.removeAllListeners('error');
     plain.on('error', () => undefined);
-    await this.ready(tlsConnect({ socket: plain, servername: tlsServerName(this.o.host), ...tlsTrustOptions(), rejectUnauthorized: !this.o.insecure }), 'secureConnect', 'finish the TLS handshake');
+    try {
+      // `host`: what the certificate is checked against when the url has an address (a connection handed to node:tls has
+      // no name of its own: the check would be against "localhost")
+      await this.ready(
+        tlsConnect({ socket: plain, host: this.o.host, servername: tlsServerName(this.o.host), ...tlsTrustOptions(), rejectUnauthorized: !this.o.insecure }),
+        'secureConnect',
+        'finish the TLS handshake',
+      );
+    } catch (e) {
+      // the connection is gone: a goodbye after this (QUIT, LOGOUT) fails at once, it does not wait for the time limit
+      this.failed ??= e as ApsError;
+      throw e;
+    }
     this.secure = true;
   }
 
@@ -504,9 +530,12 @@ const sampler = {
     if (!at) throw config(`The url of "${test.name}" is not smtp://, pop3:// or imap:// with a host (imap://user:password@host:143): ${urlText.replace(/\/\/.*@/, '//***@').slice(0, 80)}`);
     const user = test.user !== undefined ? resolve(test.user) : at.user;
     const password = test.password !== undefined ? resolve(test.password) : at.password;
-    if (password) svc.redactor.addSecret(password);
-    // (a short password is not one the redactor keeps: it is taken out here as well)
-    const clean = (s: string) => svc.redactor.redactString(password ? s.split(password).join('***') : s);
+    // SMTP sends the password as base64 (AUTH PLAIN with the user, AUTH LOGIN alone): a server may repeat that too.
+    // (A short password is not one the redactor keeps: it is taken out here as well.)
+    const b64 = (s: string) => Buffer.from(s, 'utf8').toString('base64');
+    const secrets = !password ? [] : at.protocol === 'smtp' ? [b64(`\0${user ?? ''}\0${password}`), password, b64(password)] : [password];
+    for (const secret of secrets) svc.redactor.addSecret(secret);
+    const clean = (s: string) => svc.redactor.redactString(secrets.reduce((text, secret) => text.split(secret).join('***'), s));
     const op = checkOperation(at.protocol, at.scheme, operationsOf(test as unknown as Record<string, unknown>), !!test.write, `in "${test.name}"`);
     const name = shown(at);
     const timeoutMs = test.timeoutMs ?? svc.defaultTimeoutMs;

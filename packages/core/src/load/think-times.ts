@@ -226,10 +226,14 @@ export function applyThinkTimes(text: string, steps: Array<{ id: string; exchang
   /** The delay before the transaction being written, with the step it waits for. */
   let delay: { id: string; after?: string } | undefined;
   let row: ThinkTimeResult['transactions'][number] | undefined;
+  const written = new Set<Transaction>();
   for (let i = 0; i < seq.items.length; i++) {
     const item = seq.items[i];
     const id = idOf(item);
-    const tx = id ? txOfStep.get(id) : undefined;
+    let tx = id ? txOfStep.get(id) : undefined;
+    // What a page loads late (after the person moved on) belongs to that page in the grouping, but its step stands
+    // among the steps of the transaction that runs then: it is timed there, so no transaction is written twice.
+    if (tx && previous && tx !== previous && written.has(tx)) tx = previous;
     const node = item as unknown as Step;
     if (!isMap(item) || !id || !tx) {
       if (id) previousStep = id;
@@ -243,6 +247,7 @@ export function applyThinkTimes(text: string, steps: Array<{ id: string; exchang
       delay = undefined;
       row = { name: tx.name, thinkMs: ms, steps: [] };
       result.transactions.push(row);
+      written.add(tx);
       if (ms > 0) {
         let delayId = `think-${result.delays.length + 1}`;
         for (let n = 2; taken.has(delayId); n++) delayId = `think-${result.delays.length + 1}-${n}`;

@@ -213,6 +213,24 @@ describe('the Allure report', () => {
     expect(history(a.files)[0]).toMatch(/^[0-9a-f]{32}$/);
   });
 
+  it('two tests of one name in one suite are two tests: a failed one is not shown as a retry of the passed one', async () => {
+    const twins = [result({ id: 'a', name: 'Get user', file: 'users.yaml', status: 'failed', checks: [check('status', false, 'expected 200, got 500')] }), result({ id: 'b', name: 'Get user', file: 'users.yaml' }), result({ id: 'c', name: 'Get user', file: 'users.yaml' })];
+    const history = (files: AllureFile[]) => files.filter((f) => f.name.endsWith('-result.json')).map((f) => JSON.parse(f.content).historyId as string);
+    const first = history((await allureResults(summary(), twins, opts())).files);
+    expect(new Set(first).size).toBe(3);
+    // the same in the next run, and the first of them keeps the id a single test of that name has
+    expect(history((await allureResults(summary({ runId: 'run-2' }), twins, opts())).files)).toEqual(first);
+    expect(history((await allureResults(summary(), twins.slice(0, 1), opts())).files)).toEqual(first.slice(0, 1));
+  });
+
+  it('gives each file to `write` as it is made, and then keeps none', async () => {
+    const all = (await allureResults(summary(), four, opts())).files;
+    const taken: AllureFile[] = [];
+    const streamed = await allureResults(summary(), four, { ...opts(), write: async (f) => void taken.push(f) });
+    expect(streamed.files).toEqual([]);
+    expect(taken).toEqual(all);
+  });
+
   it('a data-driven test: the row and the iteration are parameters, and each row has its own history', async () => {
     const rows: TestResult[] = [
       result({ id: 'r1', name: '#1 Create user', metadata: { row: { user: 'ada', admin: true } } }),

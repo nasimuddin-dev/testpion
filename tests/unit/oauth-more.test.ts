@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { createPublicKey, generateKeyPairSync, verify } from 'node:crypto';
+import { constants, createPublicKey, generateKeyPairSync, verify } from 'node:crypto';
 import { applyAuth, clearTokenCache, fetchOAuth2Token, Redactor, signJwtWithKey, type AuthConfig, type DeviceCodeNotice } from '../../packages/core/src/index.js';
 
 type OAuth2 = Extract<AuthConfig, { type: 'oauth2' }>;
@@ -36,7 +36,7 @@ beforeAll(async () => {
         const a = deviceAnswers.length > 1 ? deviceAnswers.shift()! : deviceAnswers[0]!;
         return json(a.status, a.body);
       }
-      json(200, { access_token: 'access-secret-1', token_type: 'bearer', expires_in: 300 });
+      json(200, { access_token: 'access-secret-1', token_type: 'bearer', expires_in: form.get('scope') === 'odd-expiry' ? 'never' : 300 });
     });
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -93,7 +93,40 @@ describe('the issuer instead of each URL', () => {
   });
 });
 
+describe('what a provider answers is not trusted blindly', () => {
+  const doc = (endpoint: string) => ({
+    fetchImpl: (async (url: string | URL) =>
+      String(url).includes('/.well-known/') ? new Response(JSON.stringify({ issuer: 'https://login.example.com', token_endpoint: endpoint }), { status: 200 }) : new Response(JSON.stringify({ access_token: 'access-secret-2', expires_in: 60 }), { status: 200 })) as typeof fetch,
+  });
+  const auth: OAuth2 = { type: 'oauth2', grantType: 'client_credentials', tokenUrl: '', issuer: 'https://login.example.com', clientId: 'c', clientSecret: 's' };
+
+  it('an https issuer that names a plain http token address is not used; https and this computer are', async () => {
+    await expect(send(auth, doc('http://login.example.com/token'))).rejects.toThrow(/names an address without https for token_endpoint \(http:\/\/login\.example\.com\)/);
+    clearTokenCache();
+    expect(await send(auth, doc('https://tokens.example.com/token'))).toBe('Bearer access-secret-2');
+    clearTokenCache();
+    expect(await send(auth, doc('http://localhost:8080/token'))).toBe('Bearer access-secret-2');
+  });
+
+  it('an expires_in that is not a number counts as an hour, and Get token still answers', async () => {
+    const info = await fetchOAuth2Token({ type: 'oauth2', grantType: 'client_credentials', tokenUrl: `${base}/realm/token`, clientId: 'c', scope: 'odd-expiry' }, {});
+    expect(info.expiresInSeconds).toBeGreaterThan(3590);
+    expect(info.expiresInSeconds).toBeLessThanOrEqual(3600);
+    // the token is kept: the next request asks for none
+    await send({ type: 'oauth2', grantType: 'client_credentials', tokenUrl: `${base}/realm/token`, clientId: 'c', scope: 'odd-expiry' });
+    expect(seen).toHaveLength(1);
+  });
+});
+
 describe('a signed assertion instead of a client secret', () => {
+  it('an RSA-PSS key signs PS256 with a salt as long as the hash', () => {
+    const { privateKey, publicKey } = generateKeyPairSync('rsa-pss', { modulusLength: 2048 });
+    const jwt = signJwtWithKey({ sub: 'c' }, privateKey.export({ type: 'pkcs8', format: 'pem' }) as string);
+    const [h, b, sig] = jwt.split('.');
+    expect(JSON.parse(Buffer.from(h!, 'base64url').toString()).alg).toBe('PS256');
+    expect(verify('sha256', Buffer.from(`${h}.${b}`), { key: publicKey, padding: constants.RSA_PKCS1_PSS_PADDING, saltLength: constants.RSA_PSS_SALTLEN_DIGEST }, Buffer.from(sig!, 'base64url'))).toBe(true);
+  });
+
   const parts = (jwt: string) => jwt.split('.').map((p, i) => (i < 2 ? JSON.parse(Buffer.from(p, 'base64url').toString()) : p));
 
   it('RSA: the token URL gets an RS256 assertion for itself, and no secret', async () => {
@@ -150,7 +183,10 @@ describe('the device code grant', () => {
     const opened: string[] = [];
     const redactor = new Redactor();
     const ctx = { redactor, onDeviceCode: (n: DeviceCodeNotice) => notices.push(n), openExternal: (u: string) => void opened.push(u) };
+    const t0 = Date.now();
     expect(await send(device(), ctx)).toBe('Bearer device-access-1');
+    // the provider named an interval of 0.05 s: the token URL is still asked once a second at most
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(2900);
     expect(notices).toEqual([{ userCode: 'WDJB-MJHT', verificationUri: 'https://login.example.com/device', verificationUriComplete: 'https://login.example.com/device?user_code=WDJB-MJHT', expiresInSec: 600, opened: true }]);
     expect(opened).toEqual(['https://login.example.com/device?user_code=WDJB-MJHT']);
     expect(seen.map((s) => s.path)).toEqual(['/realm/device', '/realm/token', '/realm/token', '/realm/token']);

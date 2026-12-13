@@ -146,14 +146,16 @@ export async function accessLogReplay(o: Options, url: string | undefined): Prom
   const stages = formatStages(plan.config.stages ?? []);
   const json = typeof o.json === 'string' ? o.json : undefined;
   const quiet = !!o.dryRun && json === '-';
+  // `--json -` is the answer on stdout: what is said about the log goes to stderr then, so stdout stays one JSON document
+  const say = json === '-' ? (text: string) => console.error(text) : (text: string) => console.log(text);
   if (!quiet) {
-    console.log(
+    say(
       dim(
         `Access log ${file}: ${log.format} format, ${log.lines} lines, ${log.entries.length} requests read${log.skippedCount ? `, ${log.skippedCount} lines not read` : ''}${log.truncated ? ' (the log has more: the rest was not read)' : ''}`,
       ),
     );
-    for (const k of log.skipped.slice(0, 5)) console.log(dim(`  line ${k.line}: ${k.reason}`));
-    console.log(
+    for (const k of log.skipped.slice(0, 5)) say(dim(`  line ${k.line}: ${k.reason}`));
+    say(
       `${o.dryRun ? bold('Would replay') : 'Replaying'} ${s.requests} requests over ${plan.config.durationSec} s to ${String(o.baseUrl)}: at most ${s.peakRps} a second, ${s.meanRps} on average (${Object.entries(
         s.byMethod,
       )
@@ -161,7 +163,7 @@ export async function accessLogReplay(o: Options, url: string | undefined): Prom
         .join(', ')})`,
     );
     const left = Object.entries(s.dropped).map(([why, n]) => `${n} ${why}`);
-    if (left.length) console.log(dim(`  left out: ${left.join(', ')}`));
+    if (left.length) say(dim(`  left out: ${left.join(', ')}`));
     if (o.dryRun) {
       console.log(bold('\nPaths'));
       for (const p of s.byPath) console.log(`  ${String(p.count).padStart(7)}  ${p.path}`);
@@ -219,6 +221,7 @@ export async function exportLoadJmx(o: Options, url: string | undefined, scenari
   }
   const headers = list(o.header).map((h) => {
     const i = h.indexOf(':');
+    if (i < 1 || !h.slice(0, i).trim()) throw new CliError(`--header is "Name: value", not "${h}"`, EXIT.CONFIG_ERROR);
     return { key: h.slice(0, i).trim(), value: h.slice(i + 1).trim() };
   });
   const result = await withWorkspace(o.workspace as string | undefined, async (store) => {

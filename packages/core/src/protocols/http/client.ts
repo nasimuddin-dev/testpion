@@ -98,8 +98,16 @@ subscribe('undici:client:connected', (message) => {
 
 /** A request's unix socket (or Windows named pipe): a way into this machine, so not where private networks are refused. */
 function localSocketPath(path: string): string {
-  if (getNetworkPolicy().blockPrivateNetworks) throw new ApsError('ConfigurationError', 'Blocked by the network policy: a request to a unix socket reaches this machine itself', { suggestions: ['This TestPion server only allows requests to public internet addresses.'] });
-  return path;
+  const policy = getNetworkPolicy();
+  if (policy.blockPrivateNetworks) throw new ApsError('ConfigurationError', 'Blocked by the network policy: a request to a unix socket reaches this machine itself', { suggestions: ['This TestPion server only allows requests to public internet addresses.'] });
+  // a socket is a way to a program of this machine (the Docker socket starts containers): not where programs are refused
+  if (!policy.allowProcesses) throw new ApsError('ConfigurationError', 'Blocked by the policy of this server: a request to a unix socket talks to a program on this machine', { suggestions: ['This TestPion server does not start or reach local programs.'] });
+  // Windows: a named pipe of this computer only. \\server\pipe\name is a pipe on another computer, reached over the network
+  // with the Windows account of the person (past the proxy and the network policy)
+  if (process.platform === 'win32' && !/^[\\/]{2}[.?][\\/]pipe[\\/][^\\/]/i.test(path))
+    throw new ApsError('ValidationError', `"${path.slice(0, 80)}" is not a named pipe of this computer`, { suggestions: ['On Windows the socket is a named pipe, written \\\\.\\pipe\\name.'] });
+  // a file of the host computer, like a certificate: only inside the user's own folder where local files are off
+  return assertHostPath(path, 'Unix socket');
 }
 
 /** Reuse connection pools per TLS / proxy / HTTP version configuration (the app-wide proxy settings apply; see net/proxy.ts). */
@@ -501,7 +509,8 @@ async function executeHttpAttemptOn(spec: HttpRequestSpec, opts: HttpExecOptions
   const { fetch: undiciFetch } = await undici();
   for (;;) {
     await assertUrlAllowed(current);
-    if (dpop && headers.has('authorization')) headers.set('dpop', dpopProof({ key: dpopKeyOf(dpop, opts.redactor), method: curMethod, url: current.href, accessToken: dpopToken, nonce: dpopNonce }));
+    // (only a token the server bound goes with a proof: one it gave as a plain Bearer token is sent as such)
+    if (dpop && /^dpop\s/i.test(headers.get('authorization') ?? '')) headers.set('dpop', dpopProof({ key: dpopKeyOf(dpop, opts.redactor), method: curMethod, url: current.href, accessToken: dpopToken, nonce: dpopNonce }));
     else if (dpop) headers.delete('dpop');
     try {
       res = await undiciFetch(current, {

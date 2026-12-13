@@ -346,10 +346,10 @@ export async function writeReports(
     if (f === 'ctrf') await writeCtrfReport(p, summary, results());
     if (f === 'allure') {
       // a folder with one file per test: what `allure generate allure-results` reads. The files of an earlier run go first (Allure would show both).
-      const { files } = await allureResults(summary, results(), { env: process.env });
       mkdirSync(p, { recursive: true });
       for (const old of readdirSync(p)) if (/-(result|container)\.json$|-attachment\.(txt|json)$/.test(old)) rmSync(join(p, old), { force: true });
-      for (const file of files) atomicWrite(join(p, file.name), file.content);
+      // (each file is written as it is made: a long run is not held in memory)
+      await allureResults(summary, results(), { env: process.env, write: (file) => atomicWrite(join(p, file.name), file.content) });
     }
     paths[f] = p;
   }

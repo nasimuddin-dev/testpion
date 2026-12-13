@@ -115,4 +115,28 @@ describe('only what a change touches', () => {
     expect(asked).toEqual(['origin/release']);
     expect(sel).toMatchObject({ base: 'abc123', ref: 'origin/release', files: [] });
   });
+  it('a change git cannot list runs everything, and so does a changed collection or script no test names', async () => {
+    const files = ['tests/a.yaml', 'tests/b.yaml'].map((f) => join(dir, f));
+    const fake = (diff: string | Error) => async (_cwd: string, args: string[]) => {
+      if (args[0] === 'rev-parse') return dir;
+      if (args[0] === 'merge-base') return 'abc123';
+      if (args[0] === 'diff') {
+        if (diff instanceof Error) throw diff;
+        return diff;
+      }
+      return '';
+    };
+    const read = (p: string) => (p.endsWith('a.yaml') ? 'collection: collections/shop.json' : 'tests: []');
+    const failed = await changedTestFiles(dir, files, 'main', { git: fake(new Error('timed out')), read });
+    expect(failed.all).toMatch(/git could not list what changed/);
+    expect(failed.files).toHaveLength(2);
+    // a script that only a collection uses: no test names it
+    const script = await changedTestFiles(dir, files, 'main', { git: fake('scripts/auth.js\0'), read });
+    expect(script.all).toMatch(/scripts\/auth\.js changed and no test file names it/);
+    expect(script.files).toHaveLength(2);
+    // a named collection picks the file that names it; a README beside the tests picks nothing
+    const named = await changedTestFiles(dir, files, 'main', { git: fake('collections/shop.json\0README.md\0'), read });
+    expect(named.all).toBeUndefined();
+    expect(named.files.map((f) => f.file)).toEqual([files[0]]);
+  });
 });

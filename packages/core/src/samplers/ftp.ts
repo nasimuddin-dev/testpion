@@ -28,7 +28,7 @@
 import { connect as netConnect, type Socket } from 'node:net';
 import { connect as tlsConnect, type TLSSocket } from 'node:tls';
 import { ApsError } from '../errors.js';
-import { assertUrlAllowed } from '../net/policy.js';
+import { assertUrlAllowed, policyLookup } from '../net/policy.js';
 import { tlsTrustOptions } from '../net/proxy.js';
 import { currentSourceAddress } from '../net/source-address.js';
 import type { CheckResult, TestBase } from '../model/types.js';
@@ -101,8 +101,8 @@ export function parseFtpUrl(text: string): { host: string; port: number; tls: bo
   };
 }
 
-/** A URL for a message: without the user and password. */
-const withoutUser = (url: string) => url.replace(/\/\/[^@/]*@/, '//***@');
+/** A URL for a message: without the user and password (to the last @: a password may have / or @ in it). */
+const withoutUser = (url: string) => url.replace(/\/\/.*@/, '//***@');
 
 /** A listing as entries. MLSD lines are `type=file;size=12;modify=20240102030405; name`; LIST lines are what `ls -l` or DOS `dir` prints. */
 export function parseFtpListing(raw: string, mlsd: boolean): FtpEntry[] {
@@ -401,6 +401,8 @@ export const ftpSampler: Sampler = {
     const user = oneLine(test.user !== undefined ? scope.resolve(test.user) : (at.user ?? 'anonymous'), 'The user');
     const password = oneLine(test.password !== undefined ? scope.resolve(test.password) : (at.password ?? (user === 'anonymous' ? 'anonymous@' : '')), 'The password', true);
     svc.redactor.addSecret(password === 'anonymous@' ? undefined : password);
+    // (a short password is not one the redactor keeps: it is taken out here as well)
+    const short = password && password.length < 4 ? password : undefined;
     const folder = at.folder ? oneLine(at.folder, 'The folder in the url') : undefined;
     const path =
       kind === 'put'
@@ -415,13 +417,15 @@ export const ftpSampler: Sampler = {
     const hostPort = `${at.host.includes(':') ? `[${at.host}]` : at.host}:${at.port}`;
     const name = `${secure ? 'ftps' : 'ftp'}://${hostPort}`;
     const redact = (s: string) => svc.redactor.redactString(s);
+    /** The words of the server: they may repeat the password. */
+    const said = (s: string) => redact(short ? s.split(short).join('***') : s);
     await assertUrlAllowed(new URL(`http://${hostPort}`));
     if (signal.aborted) throw new ApsError('CancelledError', 'Cancelled');
     const timeoutMs = test.timeoutMs ?? svc.defaultTimeoutMs;
     const s = span.child(`${name} ${kind}`, 'internal', { attributes: { server: name, operation: kind, ...(path ? { path } : {}) } });
     const from = currentSourceAddress(); // under load: this user's own address
     const t0 = performance.now();
-    const ctl = new Conn(netConnect({ host: at.host, port: at.port, ...(from ? { localAddress: from } : {}) }), name);
+    const ctl = new Conn(netConnect({ host: at.host, port: at.port, lookup: policyLookup as never, ...(from ? { localAddress: from } : {}) }), name);
     const conns = [ctl];
     let stage = 'connect';
     const failAll = (e: Error) => conns.forEach((c) => c.fail(e));
@@ -442,22 +446,27 @@ export const ftpSampler: Sampler = {
     /** The port of a passive data connection. The address a PASV reply names is not used: the data goes where the control connection goes. */
     const passive = async (): Promise<number> => {
       const e = await cmd('EPSV');
+      const isPort = (n: number) => n >= 1 && n <= 65535;
       const em = e.code === 229 ? /\((.)\1\1(\d{1,5})\1\)/.exec(e.text) : null;
       if (em) {
+        // (a port that is none is the server's mistake: a failed result with its words, like any refusal)
+        if (!isPort(Number(em[2]))) throw new Refused('Passive mode (EPSV names a port that is not one)', e);
         meta.passive = 'EPSV';
         return Number(em[2]);
       }
       const p = await cmd('PASV');
       const pm = /(\d{1,3}),(\d{1,3}),(\d{1,3}),(\d{1,3}),(\d{1,3}),(\d{1,3})/.exec(p.text);
       if (p.code !== 227 || !pm) throw new Refused('Passive mode (EPSV, PASV)', p);
+      const port = Number(pm[5]) * 256 + Number(pm[6]);
+      if (Number(pm[5]) > 255 || Number(pm[6]) > 255 || !isPort(port)) throw new Refused('Passive mode (PASV names a port that is not one)', p);
       meta.passive = 'PASV';
-      return Number(pm[5]) * 256 + Number(pm[6]);
+      return port;
     };
     /** One transfer on a data connection of its own: a listing or a file down, or `send` up. */
     const transfer = async (line: string, what: string, send?: Buffer): Promise<{ data: Buffer; over: boolean }> => {
       const port = await passive();
       stage = 'open the data connection';
-      const data = new Conn(netConnect({ host: ctl.socket.remoteAddress ?? at.host, port, ...(from ? { localAddress: from } : {}) }), `${name} (data)`);
+      const data = new Conn(netConnect({ host: ctl.socket.remoteAddress ?? at.host, port, lookup: policyLookup as never, ...(from ? { localAddress: from } : {}) }), `${name} (data)`);
       conns.push(data);
       try {
         await data.ready('connect');
@@ -588,11 +597,11 @@ export const ftpSampler: Sampler = {
           if (r.code !== 213 || !n) throw new Refused(`The size of ${path}`, r);
           body = { path, size: Number(n[1]) };
         }
-        if (!text && kind !== 'get') text = redact(last.text);
+        if (!text && kind !== 'get') text = said(last.text);
       } catch (e) {
         if (!(e instanceof Refused)) throw e;
         // the server said no: a failed result with its code and its words
-        const message = redact(e.reply.text);
+        const message = said(e.reply.text);
         status = e.reply.code;
         body = { code: e.reply.code, message };
         text = message;

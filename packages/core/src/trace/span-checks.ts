@@ -3,6 +3,7 @@ import { ApsError } from '../errors.js';
 import { registerCheck, res, type CheckContext } from '../eval/check-registry.js';
 import type { CheckConfig } from '../model/types.js';
 import { startOtlpReceiver, type OtlpReceiver } from '../eval/rag/otel-receiver.js';
+import { compileUserRegex, safeTest } from '../util/safe-regex.js';
 
 /**
  * Checks of what a request caused INSIDE the system, not only of what came back: the request carries a W3C `traceparent`
@@ -64,13 +65,16 @@ const nanos = (v: unknown): bigint => {
 /** The spans of OTLP batches (`{ resourceSpans }`, from JSON or decoded protobuf). */
 export function seenSpans(batches: Rec[]): SeenSpan[] {
   const out: SeenSpan[] = [];
-  for (const b of batches)
-    for (const rs of (b.resourceSpans as Rec[] | undefined) ?? []) {
-      const service = String(attrsOf((rs.resource as Rec | undefined)?.attributes)['service.name'] ?? '');
-      for (const ss of ((rs.scopeSpans ?? rs.instrumentationLibrarySpans) as Rec[] | undefined) ?? [])
-        for (const s of (ss.spans as Rec[] | undefined) ?? []) {
+  // (what an exporter sends is not trusted to have the right shape: a part that is not a list of objects is passed over)
+  const list = (v: unknown): Rec[] => (Array.isArray(v) ? v.filter((x): x is Rec => !!x && typeof x === 'object' && !Array.isArray(x)) : []);
+  const rec = (v: unknown): Rec | undefined => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Rec) : undefined);
+  for (const b of list(batches))
+    for (const rs of list(b.resourceSpans)) {
+      const service = String(attrsOf(rec(rs.resource)?.attributes)['service.name'] ?? '');
+      for (const ss of list(rs.scopeSpans ?? rs.instrumentationLibrarySpans))
+        for (const s of list(ss.spans)) {
           if (!s.traceId || !s.spanId) continue;
-          const code = (s.status as Rec | undefined)?.code;
+          const code = rec(s.status)?.code;
           const kind = typeof s.kind === 'number' ? (KINDS[s.kind] ?? 'unspecified') : String(s.kind ?? 'unspecified').replace(/^SPAN_KIND_/i, '').toLowerCase();
           out.push({
             traceId: hexId(s.traceId, 16),
@@ -106,7 +110,7 @@ export class TraceSink {
   start(port = 4318): Promise<OtlpReceiver> {
     return (this.receiver ??= startOtlpReceiver({
       port,
-      onBatch: () => void this.receiver?.then((r) => this.take(r)),
+      onBatch: () => void this.receiver?.then((r) => this.take(r)).catch(() => undefined),
     }).then(
       (r) => ((this.port = r.port), r),
       (e) => {
@@ -122,13 +126,17 @@ export class TraceSink {
     const batches = r.batches();
     if (!batches.length) return;
     const now = Date.now();
-    for (const s of seenSpans(batches)) {
-      const t = this.traces.get(s.traceId);
-      if (!t) continue; // someone else's trace
-      t.last = now;
-      if (t.spans.length < MAX_SPANS_PER_TRACE) t.spans.push(s);
+    try {
+      for (const s of seenSpans(batches)) {
+        const t = this.traces.get(s.traceId);
+        if (!t) continue; // someone else's trace
+        t.last = now;
+        if (t.spans.length < MAX_SPANS_PER_TRACE) t.spans.push(s);
+      }
+    } finally {
+      // read: the receiver's memory is for what has not been looked at yet (and a batch that could not be read is not tried again)
+      batches.length = 0;
     }
-    batches.length = 0; // read: the receiver's memory is for what has not been looked at yet
   }
 
   /** A new trace for a request: its ids, and the header that carries them. */
@@ -190,31 +198,73 @@ export interface SpanRule {
   maxDurationMs?: number;
 }
 
-function textMatches(pattern: unknown, value: unknown): boolean {
-  if (pattern === true) return value !== undefined;
-  const v = value === undefined || value === null ? '' : String(value);
-  const p = String(pattern);
-  const re = /^\/(.+)\/([a-z]*)$/.exec(p);
-  if (re) {
-    try {
-      return new RegExp(re[1]!, re[2]!.replace(/[^imsu]/g, '')).test(v.slice(0, 10_000));
-    } catch {
-      return false;
-    }
-  }
-  if (p.includes('*')) return new RegExp(`^${p.split('*').map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 's').test(v.slice(0, 10_000));
-  return v === p;
+/** A pattern written as /expression/flags: the text between the slashes has no slash of its own (a path like /users/active is a text), and the flags are of i, m, s and u, each once. */
+function regexLiteral(p: string): { source: string; flags: string } | undefined {
+  const m = /^\/((?:[^/\\]|\\.)+)\/([imsu]*)$/s.exec(p);
+  if (!m || new Set(m[2]).size !== m[2]!.length) return undefined;
+  return { source: m[1]!, flags: m[2]! };
 }
 
-const ruleMatches = (r: SpanRule, s: SeenSpan): boolean =>
-  (r.name === undefined || textMatches(r.name, s.name)) &&
-  (r.service === undefined || textMatches(r.service, s.service)) &&
+/** A text against a pattern with `*` (any run of characters), without an expression: the parts between the stars are looked for in order. */
+function wildcardMatches(parts: string[], v: string): boolean {
+  const first = parts[0]!;
+  const last = parts[parts.length - 1]!;
+  if (v.length < first.length + last.length || !v.startsWith(first) || !v.endsWith(last)) return false;
+  let at = first.length;
+  const end = v.length - last.length;
+  for (const part of parts.slice(1, -1)) {
+    const found = v.indexOf(part, at);
+    if (found < 0 || found + part.length > end) return false;
+    at = found + part.length;
+  }
+  return true;
+}
+
+type Matcher = (value: unknown) => boolean;
+
+/** What a pattern of a rule matches: `true` (the value is there), /an expression/, a text with `*`, or the text itself. Throws when the expression is refused or wrong. */
+function matcherOf(pattern: unknown): Matcher {
+  if (pattern === true) return (value) => value !== undefined;
+  const text = (value: unknown): string => (value === undefined || value === null ? '' : String(value));
+  const p = String(pattern);
+  const lit = regexLiteral(p);
+  if (lit) {
+    // (the same guard as every expression a person writes: the shapes that take minutes are refused, the slow ones run with a deadline)
+    const re = compileUserRegex(lit.source, lit.flags, `The pattern ${p.length > 80 ? `${p.slice(0, 77)}...` : p}`);
+    return (value) => safeTest(re, text(value).slice(0, 10_000)).matched;
+  }
+  if (p.includes('*')) {
+    const parts = p.split('*');
+    return (value) => wildcardMatches(parts, text(value));
+  }
+  return (value) => text(value) === p;
+}
+
+interface RuleMatchers {
+  name?: Matcher;
+  service?: Matcher;
+  attributes: Array<[string, Matcher]>;
+}
+
+/** The patterns of a rule, read once (not once a span). */
+const matchersOf = (r: SpanRule): RuleMatchers => ({
+  ...(r.name !== undefined ? { name: matcherOf(r.name) } : {}),
+  ...(r.service !== undefined ? { service: matcherOf(r.service) } : {}),
+  attributes: Object.entries(r.attributes && typeof r.attributes === 'object' ? r.attributes : {}).map(([k, v]) => [k, matcherOf(v)]),
+});
+
+const ruleMatches = (r: SpanRule, m: RuleMatchers, s: SeenSpan): boolean =>
+  (!m.name || m.name(s.name)) &&
+  (!m.service || m.service(s.service)) &&
   (r.kind === undefined || s.kind === String(r.kind).toLowerCase()) &&
   (r.status === undefined || s.status === r.status) &&
-  Object.entries(r.attributes ?? {}).every(([k, v]) => textMatches(v, s.attributes[k]));
+  m.attributes.every(([k, match]) => match(Object.hasOwn(s.attributes, k) ? s.attributes[k] : undefined));
+
+/** A whole number a rule names, also when it came as text (from a variable); undefined when there is none, NaN when it is not one. */
+const wholeNumber = (v: unknown): number | undefined => (v === undefined || v === null ? undefined : typeof v === 'number' ? v : typeof v === 'string' && /^\s*\d+(\.\d+)?\s*$/.test(v) ? Number(v) : NaN);
 
 const ruleText = (r: SpanRule): string =>
-  [r.name !== undefined ? `"${r.name}"` : 'spans', r.service ? `of ${r.service}` : '', r.kind ? `(${r.kind})` : '', r.status ? `with status ${r.status}` : '', ...Object.entries(r.attributes ?? {}).map(([k, v]) => `${k}=${v === true ? '(set)' : String(v)}`)].filter(Boolean).join(' ');
+  [r.name !== undefined ? `"${r.name}"` : 'spans', r.service ? `of ${r.service}` : '', r.kind ? `(${r.kind})` : '', r.status ? `with status ${r.status}` : '', ...Object.entries(r.attributes && typeof r.attributes === 'object' ? r.attributes : {}).map(([k, v]) => `${k}=${v === true ? '(set)' : String(v)}`)].filter(Boolean).join(' ');
 
 export interface SpanVerdict {
   passed: boolean;
@@ -234,22 +284,43 @@ export function checkSpans(cfg: { expect?: unknown; noErrors?: unknown; maxSpans
       problems.push('a rule of expect is not an object ({ name, service, count … })');
       continue;
     }
-    const found = spans.filter((s) => ruleMatches(r, s));
-    const c = r.count;
-    const min = typeof c === 'number' ? c : (c?.min ?? (c?.max === undefined ? 1 : 0));
-    const max = typeof c === 'number' ? c : c?.max;
-    if (found.length < min) problems.push(`${ruleText(r)}: ${found.length} found, ${typeof c === 'number' ? `${c} expected` : `at least ${min} expected`}`);
-    else if (max !== undefined && found.length > max) problems.push(`${ruleText(r)}: ${found.length} found, ${typeof c === 'number' ? `${c} expected` : `at most ${max} allowed`}`);
-    if (typeof r.maxDurationMs === 'number') {
-      const slow = found.filter((s) => s.durationMs > r.maxDurationMs!).sort((a, b) => b.durationMs - a.durationMs)[0];
-      if (slow) problems.push(`${ruleText(r)}: "${slow.name}" took ${slow.durationMs} ms, more than ${r.maxDurationMs} ms`);
+    let matchers: RuleMatchers;
+    try {
+      matchers = matchersOf(r);
+    } catch (e) {
+      problems.push(`${ruleText(r)}: ${(e as Error).message}`);
+      continue;
+    }
+    // count: a number (also as text, from a variable), or { min, max }
+    const range = r.count && typeof r.count === 'object' ? (r.count as { min?: unknown; max?: unknown }) : undefined;
+    const exact = range ? undefined : wholeNumber(r.count);
+    const lo = wholeNumber(range?.min);
+    const hi = wholeNumber(range?.max);
+    const limit = wholeNumber(r.maxDurationMs);
+    if ([exact, lo, hi, limit].some((n) => n !== undefined && Number.isNaN(n))) {
+      problems.push(`${ruleText(r)}: count is a number or { min, max }, and maxDurationMs a number`);
+      continue;
+    }
+    const found = spans.filter((s) => ruleMatches(r, matchers, s));
+    const min = exact ?? lo ?? (hi === undefined ? 1 : 0);
+    const max = exact ?? hi;
+    if (found.length < min) problems.push(`${ruleText(r)}: ${found.length} found, ${exact !== undefined ? `${exact} expected` : `at least ${min} expected`}`);
+    else if (max !== undefined && found.length > max) problems.push(`${ruleText(r)}: ${found.length} found, ${exact !== undefined ? `${exact} expected` : `at most ${max} allowed`}`);
+    if (limit !== undefined) {
+      const slow = found.filter((s) => s.durationMs > limit).sort((a, b) => b.durationMs - a.durationMs)[0];
+      if (slow) problems.push(`${ruleText(r)}: "${slow.name}" took ${slow.durationMs} ms, more than ${limit} ms`);
     }
   }
-  if (cfg.noErrors === true) {
+  // (true and a number also as text, as a variable gives them; anything else is said, not passed over)
+  const noErrors = cfg.noErrors === true || cfg.noErrors === 'true' ? true : cfg.noErrors === undefined || cfg.noErrors === null || cfg.noErrors === false || cfg.noErrors === 'false' ? false : undefined;
+  if (noErrors === undefined) problems.push('noErrors is true or false');
+  const maxSpans = wholeNumber(cfg.maxSpans);
+  if (maxSpans !== undefined && Number.isNaN(maxSpans)) problems.push('maxSpans is a number');
+  if (noErrors === true) {
     const failed = spans.filter((s) => s.status === 'error');
     if (failed.length) problems.push(`${failed.length} span${failed.length === 1 ? '' : 's'} ended with an error: ${failed.slice(0, 3).map((s) => `"${s.name}"${s.service ? ` (${s.service})` : ''}`).join(', ')}${failed.length > 3 ? ' …' : ''}`);
   }
-  if (typeof cfg.maxSpans === 'number' && spans.length > cfg.maxSpans) problems.push(`the request caused ${spans.length} spans, more than ${cfg.maxSpans}`);
+  if (maxSpans !== undefined && spans.length > maxSpans) problems.push(`the request caused ${spans.length} spans, more than ${maxSpans}`);
   return { passed: !problems.length, problems };
 }
 

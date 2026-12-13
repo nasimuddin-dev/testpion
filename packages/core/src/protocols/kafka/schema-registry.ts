@@ -57,6 +57,8 @@ export interface SchemaRegistryOptions {
 }
 
 const CONTENT_TYPE = 'application/vnd.schemaregistry.v1+json';
+/** How long "the registry has no schema with this id" is remembered. */
+const MISSING_TTL_MS = 30_000;
 
 /** The client of one registry. Schemas by id never change, so they are remembered. */
 export class SchemaRegistry {
@@ -71,6 +73,9 @@ export class SchemaRegistry {
   private readonly latest = new BoundedMap<string, { at: number; schema: RegisteredSchema }>(200);
   // bounded: the subject a schema id was first registered under (null: the registry does not say)
   private readonly subjectOfId = new BoundedMap<number, string | null>(500);
+  // bounded: ids the registry said it does not have, each for MISSING_TTL_MS (a topic of bytes that only look like framed
+  // messages would otherwise ask the registry once for every message)
+  private readonly missing = new BoundedMap<number, { at: number; error: ApsError }>(500);
 
   constructor(o: SchemaRegistryOptions) {
     let u: URL;
@@ -160,7 +165,17 @@ export class SchemaRegistry {
     if (!Number.isInteger(id) || id < 0 || id > 0xffffffff) throw new ApsError('ValidationError', `A schema id is a whole number, not ${String(id).slice(0, 40)}`);
     const have = this.byId.get(id);
     if (have) return have;
-    return this.keep(await this.request<Record<string, unknown>>('GET', `/schemas/ids/${id}`, undefined, signal), id);
+    const gone = this.missing.get(id);
+    if (gone && Date.now() - gone.at < MISSING_TTL_MS) throw gone.error;
+    try {
+      const raw = await this.request<Record<string, unknown>>('GET', `/schemas/ids/${id}`, undefined, signal);
+      this.missing.delete(id);
+      return this.keep(raw, id);
+    } catch (e) {
+      // (only the registry's own "not found": an answer that did not come may come the next time)
+      if (e instanceof ApsError && e.kind === 'ValidationError' && / answered 404 /.test(e.message)) this.missing.set(id, { at: Date.now(), error: e });
+      throw e;
+    }
   }
 
   /** The newest schema of a subject (the subject of a topic's values is usually `<topic>-value`). */
@@ -684,9 +699,10 @@ function avroRead(t: AvroType, r: AvroReader, path: string, depth: number): unkn
       return symbol;
     }
     case 'record': {
-      const out: Record<string, unknown> = {};
+      // (no prototype while it is filled: a field named __proto__ is a field like any other)
+      const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
       for (const f of t.fields) out[f.name] = avroRead(f.type, r, `${path}.${f.name}`, depth + 1);
-      return out;
+      return { ...out };
     }
     case 'union': {
       const i = Number(r.long(path));
@@ -697,7 +713,7 @@ function avroRead(t: AvroType, r: AvroReader, path: string, depth: number): unkn
     case 'array':
     case 'map': {
       const list: unknown[] = [];
-      const map: Record<string, unknown> = {};
+      const map: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
       for (;;) {
         let count = Number(r.long(path));
         if (count === 0) break;
@@ -715,7 +731,7 @@ function avroRead(t: AvroType, r: AvroReader, path: string, depth: number): unkn
           }
         }
       }
-      return t.kind === 'array' ? list : map;
+      return t.kind === 'array' ? list : { ...map };
     }
   }
 }

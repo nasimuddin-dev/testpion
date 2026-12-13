@@ -6,7 +6,7 @@ import { ApsError } from '../../errors.js';
 import type { Redactor } from '../../util/redact.js';
 import { BoundedMap } from '../../util/collections.js';
 import { netFetch } from '../../net/proxy.js';
-import { createDpopKey, dpopProof, readDpopKey, tokenExchange, withDpop, type DpopKey } from './oauth-dpop.js';
+import { createDpopKey, dpopProof, readDpopKey, tokenExchange, tokenLifetimeSec, withDpop, type DpopKey } from './oauth-dpop.js';
 import { clearDiscoveryCache, clientAssertionFields, DEVICE_GRANT, discoverEndpoints, pause, requestDeviceCode, type DeviceCodeNotice } from './oauth-more.js';
 
 export interface AuthContext {
@@ -34,12 +34,13 @@ const tokenCache = new BoundedMap<string, CachedToken>(500);
 const dpopKeys = new BoundedMap<string, DpopKey>(500);
 
 /** The key the proofs of this auth are signed with: its own (`dpopKey`), else one made once and kept as long as the cached token. */
-export function dpopKeyOf(auth: Extract<AuthConfig, { type: 'oauth2' }>, redactor?: Redactor): DpopKey {
+export function dpopKeyOf(auth: Extract<AuthConfig, { type: 'oauth2' }>, redactor?: Redactor, cacheKey?: string): DpopKey {
   if (auth.dpopKey?.trim()) {
     redactor?.addSecret(auth.dpopKey);
     return readDpopKey(auth.dpopKey);
   }
-  const k = oauth2Key(auth);
+  // (the auth as it was given: the token call knows it with the URLs its issuer filled in, the request without them)
+  const k = cacheKey ?? oauth2Key(auth);
   let key = dpopKeys.get(k);
   if (!key) dpopKeys.set(k, (key = createDpopKey()));
   return key;
@@ -128,8 +129,9 @@ export async function applyAuth(auth: AuthConfig | undefined, headers: Headers, 
     case 'oauth2': {
       const tok = await getOAuth2Token(auth, ctx);
       r?.addSecret(tok.accessToken);
-      // a bound token goes with the DPoP scheme; its proof is added by the HTTP client, which knows the method and the address
-      headers.set('Authorization', `${auth.dpop ? 'DPoP' : tok.tokenType || 'Bearer'} ${tok.accessToken}`);
+      // a bound token goes with the DPoP scheme; its proof is added by the HTTP client, which knows the method and the address.
+      // A server that did not bind the token (it answered token_type Bearer) gets a plain Bearer request.
+      headers.set('Authorization', `${auth.dpop && !/^bearer$/i.test(tok.tokenType) ? 'DPoP' : tok.tokenType || 'Bearer'} ${tok.accessToken}`);
       return;
     }
   }
@@ -158,7 +160,9 @@ export function signJwt(payloadJson: string, secret: string, alg: 'HS256' | 'HS3
   return `${header}.${body}.${sig}`;
 }
 
-const oauth2Key = (auth: Extract<AuthConfig, { type: 'oauth2' }>) => [auth.grantType, auth.tokenUrl, auth.clientId, auth.scope ?? '', auth.username ?? '', auth.audience ?? '', auth.issuer ?? '', auth.subjectToken ?? '', auth.resource ?? '', auth.dpop ? 'dpop' : ''].join('|');
+// (a token is bound to the key it was asked with: another DPoP key is another token; the key itself is not kept in the name)
+const dpopMark = (auth: Extract<AuthConfig, { type: 'oauth2' }>) => (!auth.dpop ? '' : auth.dpopKey?.trim() ? `dpop:${createHash('sha256').update(auth.dpopKey.trim()).digest('hex').slice(0, 16)}` : 'dpop');
+const oauth2Key = (auth: Extract<AuthConfig, { type: 'oauth2' }>) => [auth.grantType, auth.tokenUrl, auth.clientId, auth.scope ?? '', auth.username ?? '', auth.audience ?? '', auth.issuer ?? '', auth.subjectToken ?? '', auth.resource ?? '', dpopMark(auth)].join('|');
 
 /** What "Get token" shows: whether the token call works, when the token ends, its scope, and the token itself masked. */
 export interface OAuth2TokenInfo {
@@ -238,7 +242,7 @@ async function getOAuth2Token(given: Extract<AuthConfig, { type: 'oauth2' }>, ct
         clientSecret: auth.clientSecret || undefined,
         clientAuth: auth.clientAuth === 'header' ? 'basic' : 'body',
       },
-      { redactor: ctx.redactor, signal: ctx.signal, fetchImpl: ctx.fetchImpl, ...(auth.dpop ? { dpop: dpopKeyOf(auth, ctx.redactor) } : {}) },
+      { redactor: ctx.redactor, signal: ctx.signal, fetchImpl: ctx.fetchImpl, ...(auth.dpop ? { dpop: dpopKeyOf(auth, ctx.redactor, key) } : {}) },
     );
     const tok: CachedToken = { accessToken: t.accessToken, tokenType: t.tokenType, expiresAt: t.expiresAt, ...(t.refreshToken ? { refreshToken: t.refreshToken } : {}) };
     tokenCache.set(key, tok);
@@ -310,7 +314,7 @@ async function requestToken(auth: Extract<AuthConfig, { type: 'oauth2' }>, form:
   const post = (nonce?: string) =>
     f(auth.tokenUrl, {
       method: 'POST',
-      headers: auth.dpop ? { ...headers, dpop: dpopProof({ key: dpopKeyOf(auth, ctx.redactor), method: 'POST', url: auth.tokenUrl, nonce }) } : headers,
+      headers: auth.dpop ? { ...headers, dpop: dpopProof({ key: dpopKeyOf(auth, ctx.redactor, key), method: 'POST', url: auth.tokenUrl, nonce }) } : headers,
       body: form.toString(),
       signal: ctx.signal,
       redirect: 'manual',
@@ -338,8 +342,10 @@ async function requestToken(auth: Extract<AuthConfig, { type: 'oauth2' }>, form:
   ctx.redactor?.addSecret(refreshToken);
   const tok: CachedToken = {
     accessToken,
-    tokenType: String(data.token_type ?? 'Bearer').replace(/^bearer$/i, 'Bearer'),
-    expiresAt: Date.now() + Number(data.expires_in ?? 3600) * 1000,
+    tokenType: String(data.token_type ?? 'Bearer')
+      .replace(/^bearer$/i, 'Bearer')
+      .replace(/^dpop$/i, 'DPoP'),
+    expiresAt: Date.now() + tokenLifetimeSec(data.expires_in) * 1000,
     ...(refreshToken ? { refreshToken } : {}),
   };
   tokenCache.set(key, tok);

@@ -777,6 +777,35 @@ describe('patterns', () => {
     expect(r.valid).toBe(false);
     expect(Date.now() - started).toBeLessThan(5000);
   });
+
+  it('a repeated group with a repetition inside has the deadline on a short text too', () => {
+    // (forty characters once ran without one: minutes)
+    const s = valueSchema(`<xs:simpleType><xs:restriction base="xs:string"><xs:pattern value="((a+)b?)+c"/></xs:restriction></xs:simpleType>`);
+    const started = Date.now();
+    const r = check(s, `<v>${'a'.repeat(40)}</v>`);
+    expect(r.valid).toBe(false);
+    expect(r.errors[0]!.message).toMatch(/could not be checked against the pattern .* in time/);
+    expect(Date.now() - started).toBeLessThan(5000);
+    ok(s, '<v>aabac</v>');
+    // a pattern too long for the guard to read its shape is watched the same way
+    const long = valueSchema(`<xs:simpleType><xs:restriction base="xs:string"><xs:pattern value="${'x?'.repeat(260)}((a+)b?)+c"/></xs:restriction></xs:simpleType>`);
+    const t1 = Date.now();
+    expect(check(long, `<v>${'a'.repeat(40)}</v>`).valid).toBe(false);
+    expect(Date.now() - t1).toBeLessThan(5000);
+  });
+
+  it('a few open-ended repetitions in a row have the deadline on a long text', () => {
+    const s = valueSchema(String.raw`<xs:simpleType><xs:restriction base="xs:string"><xs:pattern value=".*@.*\..*"/></xs:restriction></xs:simpleType>`);
+    ok(s, '<v>someone@example.com</v>');
+    const started = Date.now();
+    const r = check(s, `<v>${'@'.repeat(60_000)}</v>`);
+    expect(r.valid).toBe(false);
+    expect(Date.now() - started).toBeLessThan(5000);
+    // the usual counted patterns on short values run as before
+    const code = valueSchema(String.raw`<xs:simpleType><xs:restriction base="xs:string"><xs:pattern value="[A-Z]{2}\d{4}"/></xs:restriction></xs:simpleType>`);
+    ok(code, '<v>AB1234</v>');
+    expect(check(code, '<v>AB12345</v>').errors[0]!.message).toMatch(/does not match the pattern/);
+  });
 });
 
 describe('ID and IDREF', () => {

@@ -167,8 +167,11 @@ const hashTree = (items: T[]): X => ({ tag: 'hashTree', kids: items.flatMap((t) 
 
 /* ------------------------------------------------------------------ the export */
 
-const SECRET_HEADER = /^(authorization|proxy-authorization|cookie|x-api-key|api-key|x-auth-token|x-access-token)$/i;
-const SECRET_NAME = /(pass(word)?|secret|token|api[-_]?key|apikey|credential|private[-_]?key)$/i;
+const SECRET_HEADER = /^(authorization|proxy-authorization|cookie)$|token|secret|passw(or)?d|api[-_]?key|^x-auth|subscription-key|functions-key/i;
+/** A query value or a form field that holds a credential, by its name. */
+const SECRET_FIELD = /token|secret|passw(or)?d|^pwd$|signature|^sig$|api[-_]?key|^key$|jwt|credential|private[-_]?key/i;
+/** A variable that holds a credential, by its name: the word at its end, or before a mark of where it is used (tokenProd, PASSWORD_2). */
+const SECRET_NAME = /(pass(word)?|pwd|secret|token|api[-_]?key|apikey|credential|private[-_]?key)([-_]?(\d+|v\d+|dev|test|qa|stag(e|ing)?|prod(uction)?|live|local|old|new))?$/i;
 const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH']);
 const CONTENT_TYPES: Record<string, string> = { json: 'application/json', xml: 'application/xml', text: 'text/plain', html: 'text/html' };
 const ON_ERROR: Record<string, string> = { continue: 'continue', nextIteration: 'startnextloop', stopUser: 'stopthread', stopTest: 'stoptest' };
@@ -221,13 +224,26 @@ export function loadPlanToJmx(plan: JmxPlan, opts: JmxExportOptions = {}): JmxEx
       return `\${${inner}}`;
     });
   };
-  /** A credential: a {{variable}} stays one; a literal becomes a variable to set (unless secrets are to be written). */
-  const secret = (raw: string, variable: string, what: string): string => {
-    if (!raw || raw.includes('{{') || opts.includeSecrets) return v(raw, what);
-    toSet.add(variable);
-    note(`${what} is not written to the file: set the variable ${variable} (jmeter -J${variable}=…).`);
-    return `\${${variable}}`;
+  /** The names the plan has already: a variable made for a credential takes none of them. */
+  const namesInUse = new Set<string>([...Object.keys(known), ...secretNames]);
+  for (const m of JSON.stringify(plan.scenarios).matchAll(/\{\{\s*([^{}$][^{}]*?)\s*\}\}/g)) namesInUse.add(m[1]!);
+  /** The credential each variable made here stands for: two different ones never share a variable. */
+  const hiddenAs = new Map<string, string>();
+  /**
+   * A credential as the plan's text (before `v`): a {{variable}} stays one; a literal becomes a {{variable}} to set
+   * (unless secrets are to be written), with a name of its own.
+   */
+  const secretText = (raw: string, variable: string, what: string): string => {
+    if (!raw || raw.includes('{{') || opts.includeSecrets) return raw;
+    let name = variable;
+    for (let n = 2; namesInUse.has(name) || (hiddenAs.has(name) && hiddenAs.get(name) !== raw); n++) name = `${variable}${n}`;
+    hiddenAs.set(name, raw);
+    toSet.add(name);
+    note(`${what} is not written to the file: set the variable ${name} (jmeter -J${name}=…).`);
+    return `{{${name}}}`;
   };
+  /** The same, as JMeter reads it. */
+  const secret = (raw: string, variable: string, what: string): string => v(secretText(raw, variable, what), what);
 
   /* ---- the address of a request */
   interface Address {
@@ -260,15 +276,23 @@ export function loadPlanToJmx(plan: JmxPlan, opts: JmxExportOptions = {}): JmxEx
       if (!lead || typeof value !== 'string' || !/^(https?:\/\/|\{\{)/i.test(value.trim())) break;
       url = value.trim().replace(/\/+$/, '') + url.slice(lead[0].length);
     }
+    // a user name and password before the server: a sampler has no place for them, and they are credentials
+    const userinfo = /^(https?:\/\/)[^/?#@]*@/i.exec(url);
+    if (userinfo) {
+      url = userinfo[1]! + url.slice(userinfo[0].length);
+      note(`"${where}": the user name and password in its address are not written: add an HTTP Authorization Manager with them.`);
+    }
+    // a query value named like a credential (api_key, access_token …) is one
+    const queryValue = (k: string, value: string): [string, string] => [k, SECRET_FIELD.test(k) ? secretText(value, camel(k), `The query value ${k} of "${where}"`) : value];
     const q = url.indexOf('?');
     const query: Array<[string, string]> = (q >= 0 ? url.slice(q + 1) : '')
       .split('&')
       .filter(Boolean)
       .map((pair) => {
         const i = pair.indexOf('=');
-        return [decode(i < 0 ? pair : pair.slice(0, i)), i < 0 ? '' : decode(pair.slice(i + 1))] as [string, string];
+        return queryValue(decode(i < 0 ? pair : pair.slice(0, i)), i < 0 ? '' : decode(pair.slice(i + 1)));
       });
-    for (const p of on(r.params)) query.push([String(p.key), String(p.value ?? '')]);
+    for (const p of on(r.params)) query.push(queryValue(String(p.key), String(p.value ?? '')));
     const base = q >= 0 ? url.slice(0, q) : url;
     const m = /^(https?):\/\/([^/:]+|\[[^\]]+\])(?::(\d+|\{\{[^{}]+\}\}))?(\/.*)?$/i.exec(base);
     if (m) return { protocol: m[1]!.toLowerCase(), domain: m[2]!, port: m[3] ?? '', path: m[4] ?? '/', query };
@@ -542,9 +566,10 @@ export function loadPlanToJmx(plan: JmxPlan, opts: JmxExportOptions = {}): JmxEx
     if (!a || a.type === 'none' || a.type === 'inherit') return [];
     if (a.type === 'bearer') headers.push(['Authorization', `${a.prefix ?? 'Bearer'} ${secret(a.token, 'token', `The bearer token of "${step}"`)}`]);
     else if (a.type === 'apiKey') {
-      const value = secret(a.value, camel(a.key) || 'apiKey', `The API key of "${step}"`);
+      // (the query is plan text still: it is made JMeter's with the rest of the address)
+      const value = secretText(a.value, camel(a.key) || 'apiKey', `The API key of "${step}"`);
       if (a.in === 'query') query.push([a.key, value]);
-      else headers.push([v(a.key, step), value]);
+      else headers.push([v(a.key, step), v(value, step)]);
     } else if (a.type === 'basic') {
       return [
         {
@@ -595,6 +620,8 @@ export function loadPlanToJmx(plan: JmxPlan, opts: JmxExportOptions = {}): JmxEx
     const body: BodyConfig | undefined = r.body && r.body.type !== 'none' ? r.body : undefined;
     const args: X[] = [];
     const files: X[] = [];
+    /** The value of a form field: one named like a credential (password, client_secret …) is one. */
+    const field = (f: KeyValue): string => (SECRET_FIELD.test(String(f.key)) ? secret(String(f.value ?? ''), camel(String(f.key)), `The field ${f.key} of "${where}"`) : v(f.value, where));
     let raw = false;
     let multipart = false;
     if (body && 'content' in body) {
@@ -602,7 +629,7 @@ export function loadPlanToJmx(plan: JmxPlan, opts: JmxExportOptions = {}): JmxEx
       args.push(argument('', v(body.content, where), false));
       if (!headers.some(([k]) => k.toLowerCase() === 'content-type')) headers.push(['Content-Type', CONTENT_TYPES[body.type] ?? 'text/plain']);
     } else if (body?.type === 'form-urlencoded') {
-      for (const f of on(body.fields)) args.push(argument(v(f.key, where), v(f.value, where), true));
+      for (const f of on(body.fields)) args.push(argument(v(f.key, where), field(f), true));
     } else if (body?.type === 'multipart') {
       multipart = true;
       for (const f of on(body.fields)) {
@@ -612,7 +639,7 @@ export function loadPlanToJmx(plan: JmxPlan, opts: JmxExportOptions = {}): JmxEx
             attrs: { name: v(f.value, where), elementType: 'HTTPFileArg' },
             kids: [sp('File.path', v(f.value, where)), sp('File.paramname', v(f.key, where)), sp('File.mimetype', f.contentType ?? '')],
           });
-        else args.push(argument(v(f.key, where), v(f.value, where), false));
+        else args.push(argument(v(f.key, where), field(f), false));
       }
       if (files.length) note(`"${where}" uploads ${files.length === 1 ? 'a file' : 'files'}: the path is read on the machine that runs JMeter (relative to the .jmx file).`);
     } else if (body?.type === 'binary') {
@@ -908,7 +935,12 @@ export function jmxStepsOfTests(tests: TestCase[]): JmxStep[] {
   return tests.map((test): JmxStep => {
     const t = test as unknown as Record<string, unknown> & { name?: string; type?: string };
     const name = String(t.name ?? t.id ?? 'step');
-    if (t.type === 'delay') return { delayMs: Number(t.ms) || 0, name };
+    if (t.type === 'delay') {
+      const ms = t.ms === undefined || t.ms === null || t.ms === '' ? 0 : Number(t.ms);
+      // (a pause that is not a number, {{think}} say, is named: nothing is left out without a note)
+      if (!Number.isFinite(ms)) return { unsupported: `"${name}" pauses for ${String(t.ms)}, which is not a number of ms: the pause is not in the JMeter plan. Add a timer for it.` };
+      return { delayMs: ms, name };
+    }
     let request: HttpRequestSpec | undefined;
     const pairs = (h: unknown): KeyValue[] =>
       Array.isArray(h) ? (h as KeyValue[]) : h && typeof h === 'object' ? Object.entries(h as Record<string, unknown>).map(([key, value]) => ({ key, value: String(value ?? '') })) : [];

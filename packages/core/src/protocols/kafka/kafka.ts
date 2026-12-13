@@ -1,6 +1,9 @@
-import type { Admin, Consumer, Kafka, Producer, SASLOptions } from 'kafkajs';
+import { connect as netConnect, isIP, Socket } from 'node:net';
+import { connect as tlsConnect, type ConnectionOptions } from 'node:tls';
+import type { Admin, Consumer, ISocketFactory, Kafka, Producer, SASLOptions } from 'kafkajs';
 import { ApsError } from '../../errors.js';
-import { assertUrlAllowed } from '../../net/policy.js';
+import { assertUrlAllowed, policyLookup, refusedAddress } from '../../net/policy.js';
+import { tlsTrustOptions } from '../../net/proxy.js';
 import { shortId } from '../../util/ids.js';
 import { SessionEvents } from '../session-events.js';
 import { flattenHeaders } from '../../util/headers.js';
@@ -55,6 +58,31 @@ export function parseKafkaUrl(url: string): { brokers: string[]; tls: boolean } 
   return { brokers, tls };
 }
 
+/** The TLS settings of a Kafka client: the certificate authorities of Settings are trusted, as with every other protocol. */
+export const kafkaTls = (tls: boolean, insecure: boolean): false | ConnectionOptions => (tls ? { ...tlsTrustOptions(), rejectUnauthorized: !insecure } : false);
+
+/**
+ * How a Kafka client opens its connections. The client connects to the brokers the step names, and then to whatever
+ * addresses those brokers advertise: every one of them goes through the network policy here (a name when it is looked
+ * up, an address as it is), so a broker cannot send the client to a private address a shared server forbids.
+ * `from`: the local address to connect from (under load: the virtual user's own).
+ */
+export function kafkaSocketFactory(from?: string): ISocketFactory {
+  return ({ host, port, ssl, onConnect }) => {
+    const refused = isIP(host) ? refusedAddress(host, host) : undefined;
+    if (refused) {
+      // (a socket that fails as one that could not connect would: the client reports it like any broker it cannot reach)
+      const none = new Socket();
+      none.destroy(refused);
+      return none;
+    }
+    const to = { host, port, lookup: policyLookup, ...(from ? { localAddress: from } : {}) };
+    const socket = ssl ? tlsConnect({ ...to, ...(isIP(host) ? {} : { servername: host }), ...ssl } as ConnectionOptions, onConnect) : netConnect(to, onConnect);
+    socket.setKeepAlive(true, 60_000);
+    return socket;
+  };
+}
+
 // the client library loads on the first connection (not at startup)
 let kafkaMod: Promise<typeof import('kafkajs')> | undefined;
 const kafkajs = () => (kafkaMod ??= import('kafkajs'));
@@ -90,7 +118,8 @@ export class KafkaSession extends SessionEvents<KafkaMessage> {
     this.kafka = new Kafka({
       clientId: this.opts.clientId || 'testpion',
       brokers,
-      ssl: tls ? { rejectUnauthorized: !this.opts.insecure } : false,
+      ssl: kafkaTls(tls, !!this.opts.insecure),
+      socketFactory: kafkaSocketFactory(),
       sasl,
       connectionTimeout: this.opts.timeoutMs ?? 10_000,
       requestTimeout: Math.max(this.opts.timeoutMs ?? 10_000, 10_000),

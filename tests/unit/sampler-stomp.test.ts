@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createServer, type AddressInfo, type Server, type Socket } from 'node:net';
 import { fakeServices, waitFor } from '../helpers.js';
+import { setDnsResolverForTests } from '../../packages/core/src/net/policy.js';
 import { escapeStompHeader, stompFrame, stompSampler, takeStompFrame } from '../../packages/core/src/samplers/stomp.js';
 
 // ── A small broker. It reads the frames with code of its own (not the client's), and keeps each frame as it came. ──
@@ -418,11 +419,93 @@ describe('stomp steps against a broker', () => {
     });
   });
 
+  it('on a queue only the messages the step gives are acknowledged: what the broker sent along stays', async () => {
+    const b = await broker({ queues: { '/queue/many': [{ body: 'one' }, { body: 'two' }, { body: 'three' }] } });
+    const r = await run({ url: `stomp://127.0.0.1:${b.port}`, subscribe: { destination: '/queue/many', messages: 1 } });
+    await waitFor(() => commands(b.last()).includes('DISCONNECT'), 5000, 'the DISCONNECT');
+    const got = b.last();
+    // (the broker's own auto would have taken all three off the queue)
+    expect(got[1]!.lines).toEqual(['id:sub-0', 'destination:/queue/many', 'ack:client-individual']);
+    expect(got.filter((f) => f.command === 'ACK').map((f) => f.raw)).toEqual(['ACK\nid:a-1\n\n\0']);
+    expect((r.ctx.body as { messages: Array<{ body: string }> }).messages.map((m) => m.body)).toEqual(['one']);
+    // a 1.0 broker has no client-individual: client, acknowledged by message-id
+    const old = await broker({ version: '1.0', queues: { '/queue/many': [{ body: 'one' }, { body: 'two' }] } });
+    await run({ url: `stomp://127.0.0.1:${old.port}`, subscribe: '/queue/many' });
+    await waitFor(() => commands(old.last()).includes('DISCONNECT'), 5000, 'the DISCONNECT');
+    expect(old.last()[1]!.lines).toEqual(['id:sub-0', 'destination:/queue/many', 'ack:client']);
+    expect(old.last().filter((f) => f.command === 'ACK').map((f) => f.raw)).toEqual(['ACK\nsubscription:sub-0\nmessage-id:m-1\n\n\0']);
+  });
+
+  it('a SEND without a receipt that the broker refuses is a failed step too', async () => {
+    const b = await broker();
+    const r = await run({ url: `stomp://127.0.0.1:${b.port}`, send: { destination: '/queue/denied', body: 'x', receipt: false } });
+    expect(r.ctx.status).toBe(500);
+    expect(r.ctx.body).toEqual({ error: { message: 'not allowed: /queue/denied', body: 'The user may not write to /queue/denied' } });
+    const fine = await run({ url: `stomp://127.0.0.1:${b.port}`, send: { destination: '/queue/a', body: 'x', receipt: false } });
+    expect(fine.ctx.body).toEqual({ sent: true });
+  });
+
+  it('refuses a line break in what CONNECT says and a NUL in any header, without repeating the value', async () => {
+    expect(() => stompFrame('CONNECT', [['host', 'a\nlogin:admin']])).toThrow(/The host of the connection has a line break in it/);
+    expect(() => stompFrame('SEND', [['destination', '/queue/a\0SEND\ndestination:/queue/b\n\n']])).toThrow(/The destination header of the SEND frame has a NUL byte in it/);
+    // (a line break in another frame is escaped, as before)
+    expect(stompFrame('SEND', [['note', 'a\nb']]).toString()).toBe('SEND\nnote:a\\nb\n\n\0');
+    const b = await broker();
+    const err = await run({ url: `stomp://app@127.0.0.1:${b.port}`, password: '{{pw}}', send: { destination: '/queue/a' } }, { pw: 'top-secret\nhost:other' }).catch((e: Error) => e);
+    expect(err).toMatchObject({ kind: 'ConfigurationError', message: expect.stringMatching(/The passcode of the connection has a line break in it/) });
+    expect((err as Error).message).not.toContain('top-secret');
+    expect(b.seen.flat()).toEqual([]);
+    const nul = await run({ url: `stomp://127.0.0.1:${b.port}`, send: { destination: '/queue/{{d}}' } }, { d: 'a\0b' }).catch((e: Error) => e);
+    expect(nul).toMatchObject({ kind: 'ConfigurationError', message: expect.stringMatching(/destination header of the SEND frame has a NUL byte/) });
+    expect(commands(b.last())).not.toContain('SEND');
+  });
+
+  it('keeps a header of the broker whatever its name, and does not repeat a password with a / in a url that cannot be read', async () => {
+    const got = takeStompFrame(Buffer.from('MESSAGE\nconstructor:c\n__proto__:p\ntoString:t\ndestination:/queue/a\n\nbody\0'));
+    expect(Object.entries(got!.frame!.headers)).toEqual([
+      ['constructor', 'c'],
+      ['__proto__', 'p'],
+      ['toString', 't'],
+      ['destination', '/queue/a'],
+    ]);
+    const err = await run({ url: '{{u}}', subscribe: '/queue/a' }, { u: 'stomp://app:Zm9v/YmFy@mq.example:61613' }).catch((e: Error) => e);
+    expect(err).toMatchObject({ kind: 'ConfigurationError', message: expect.stringMatching(/is not stomp:\/\/user:password@host:61613: stomp:\/\/mq\.example:61613/) });
+    expect((err as Error).message).not.toMatch(/Zm9v|YmFy/);
+  });
+
+  it('a forMs that is not shorter than the time limit of the step is refused before anything is sent', async () => {
+    const b = await broker();
+    await expect(run({ url: `stomp://127.0.0.1:${b.port}`, subscribe: { destination: '/queue/a', forMs: 400 }, timeoutMs: 400 })).rejects.toMatchObject({
+      kind: 'ConfigurationError',
+      message: 'subscribe.forMs of "t" is 400 ms, but the step may take 400 ms at most: raise timeoutMs above forMs',
+    });
+    expect(b.seen).toHaveLength(0);
+  });
+
   it('stops when the run is cancelled', async () => {
     const b = await broker();
     const c = new AbortController();
     const p = run({ url: `stomp://127.0.0.1:${b.port}`, subscribe: '/queue/empty' }, {}, c.signal);
     setTimeout(() => c.abort(), 150);
     await expect(p).rejects.toMatchObject({ kind: 'CancelledError' });
+  });
+});
+
+describe('the connection of a stomp step', () => {
+  it('looks its host up through the network policy (the answer the policy checked is the one it connects to)', async () => {
+    const asked: string[] = [];
+    setDnsResolverForTests((host, options, cb) => {
+      asked.push(host);
+      if ((options as { all?: boolean }).all) cb(null, [{ address: '127.0.0.1', family: 4 }] as never);
+      else cb(null, '127.0.0.1', 4);
+    });
+    try {
+      const b = await broker();
+      const r = await run({ url: `stomp://mq.internal.test:${b.port}`, send: { destination: '/queue/a', body: 'x' } });
+      expect(asked).toContain('mq.internal.test');
+      expect(r.ctx.body).toEqual({ sent: true, receipt: true });
+    } finally {
+      setDnsResolverForTests();
+    }
   });
 });

@@ -279,9 +279,13 @@ export function policyLookup(hostname: string, options: object, callback: (err: 
   }) as never);
 }
 
-/** For an address a host map names (net/host-map.ts): the error when the policy refuses it, as a name that resolved to it would be. */
+/**
+ * For an address a host map names (net/host-map.ts): the error when the policy refuses it, as a name that resolved to it
+ * would be. The allow-list is asked about the address, not about the name in the URL: the administrator allowed a host, and
+ * a user's map that sends its name elsewhere (`localhost=169.254.169.254`) must not carry the permission along.
+ */
 export function refusedAddress(hostname: string, address: string): NodeJS.ErrnoException | undefined {
-  if (!current.blockPrivateNetworks || allowed(hostname) || !isPrivateAddress(address)) return undefined;
+  if (!current.blockPrivateNetworks || !isPrivateAddress(address) || allowed(address)) return undefined;
   return Object.assign(blockedError(hostname, address), { code: 'EACCES' }) as unknown as NodeJS.ErrnoException;
 }
 

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createServer, type AddressInfo, type Server, type Socket } from 'node:net';
 import { fakeServices, waitFor } from '../helpers.js';
+import { setDnsResolverForTests } from '../../packages/core/src/net/policy.js';
 import { Tracer } from '../../packages/core/src/index.js';
 import { natsSampler, parseNats, parseNatsHeaders, parseNatsUrl } from '../../packages/core/src/samplers/nats.js';
 
@@ -512,5 +513,49 @@ describe('nats steps against a server', () => {
       kind: 'ValidationError',
       message: expect.stringMatching(/did not answer in the NATS protocol/),
     });
+  });
+});
+
+describe('nats steps: what the review of the client found', () => {
+  it('keeps a header whatever its name', () => {
+    const { headers } = parseNatsHeaders(Buffer.from('NATS/1.0\r\nconstructor: c\r\n__proto__: p\r\ntoString: t\r\ntoString: u\r\n\r\n'));
+    expect(Object.entries(headers)).toEqual([
+      ['constructor', 'c'],
+      ['__proto__', 'p'],
+      ['toString', 't, u'],
+    ]);
+  });
+
+  it('a subscription in a queue group takes messages from the other members: it changes data', () => {
+    const production = (raw: Record<string, unknown>) => natsSampler.production!({ name: 's', type: 'nats', ...natsSampler.read(raw, 'in the step') } as never, fakeServices({}).vars);
+    expect(production({ url: 'nats://h:1', subscribe: { subject: 'a' } })).toEqual({ action: 'NATS subscription "s"', changesData: false });
+    expect(production({ url: 'nats://h:1', subscribe: { subject: 'a', queue: 'workers' } })).toEqual({ action: 'NATS subscription "s" in the queue group workers', changesData: true });
+  });
+
+  it('a forMs that is not shorter than the time limit of the step is refused before anything is sent', async () => {
+    const before = received.length;
+    await expect(run({ url: url(), subscribe: { subject: 'a', forMs: 300 } }, { timeoutMs: 300 })).rejects.toMatchObject({
+      kind: 'ConfigurationError',
+      message: 'subscribe.forMs of "step" is 300 ms, but the step may take 300 ms at most: raise timeoutMs above forMs',
+    });
+    expect(received.length).toBe(before);
+  });
+});
+
+describe('the connection of a nats step', () => {
+  it('looks its host up through the network policy (the answer the policy checked is the one it connects to)', async () => {
+    const asked: string[] = [];
+    setDnsResolverForTests((host, options, cb) => {
+      asked.push(host);
+      if ((options as { all?: boolean }).all) cb(null, [{ address: '127.0.0.1', family: 4 }] as never);
+      else cb(null, '127.0.0.1', 4);
+    });
+    try {
+      const r = await run({ url: `nats://bus.internal.test:${port}`, publish: { subject: 'a.b', data: 'x' } });
+      expect(asked).toContain('bus.internal.test');
+      expect(r.body).toEqual({ published: true });
+    } finally {
+      setDnsResolverForTests();
+    }
   });
 });

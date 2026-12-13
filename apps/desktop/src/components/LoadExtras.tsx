@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { FileDown } from 'lucide-react';
 import { asError, call } from '../api';
 import { deliverSave, hasNativeDialogs, type SaveResult } from '../lib/files';
@@ -42,14 +42,29 @@ export const ACCESS_LOG_DEFAULTS = {
 /** A path on this computer (C:\…, /var/…, ~/…) rather than a file of the workspace. */
 const onThisComputer = (file: string) => /^([A-Za-z]:[\\/]|[\\/]|~)/.test(file);
 
+/** A number field of the draft: its number, or the text as typed when it is not one above 0 (the backend then says so: it is never left out without a word). */
+const numberOf = (text: string | undefined): number | string | undefined => {
+  const t = (text ?? '').trim();
+  return !t ? undefined : Number(t) > 0 ? Number(t) : t;
+};
+
+/** What is wrong with the speed or the most requests of a draft, as a sentence; undefined when both read. */
+export function accessLogProblem(d: AccessLogDraft): string | undefined {
+  if (typeof numberOf(d.logSpeed) === 'string') return `The speed is a number above 0 (1 is as recorded, 2 twice as fast), not ${d.logSpeed!.trim()}`;
+  if (typeof numberOf(d.logMaxRequests) === 'string') return `The most requests is a number above 0, not ${d.logMaxRequests!.trim()}`;
+  return undefined;
+}
+
 /** The draft as the `accessLog` of load.start (and the parameters of load.accessLogPreview). */
 export function accessLogOf(d: AccessLogDraft) {
   const file = (d.logFile ?? '').trim();
+  const speed = numberOf(d.logSpeed);
+  const maxRequests = numberOf(d.logMaxRequests);
   return {
     ...(onThisComputer(file) ? { path: file } : { file }),
     baseUrl: (d.logBaseUrl ?? '').trim(),
-    ...(Number(d.logSpeed) > 0 ? { speed: Number(d.logSpeed) } : {}),
-    ...(Number(d.logMaxRequests) > 0 ? { maxRequests: Number(d.logMaxRequests) } : {}),
+    ...(speed !== undefined ? { speed } : {}),
+    ...(maxRequests !== undefined ? { maxRequests } : {}),
     ...(d.logMethods?.length ? { methods: d.logMethods.map((m) => m.toUpperCase()) } : {}),
     allowWrites: !!d.logAllowWrites,
     ...(d.logInclude?.length ? { include: d.logInclude } : {}),
@@ -79,8 +94,12 @@ export function AccessLogFields({ value: d, onChange }: { value: AccessLogDraft;
   const [error, setError] = useState<string>();
   const [reading, setReading] = useState(false);
   const ready = !!d.logFile?.trim() && !!d.logBaseUrl?.trim();
+  const problem = accessLogProblem(d);
+  /** Counts the changes of the fields: an answer to a preview asked before the last one is not shown. */
+  const edits = useRef(0);
   const set = (patch: AccessLogDraft) => {
     // (what is shown was read with the fields as they were)
+    edits.current++;
     setPreview(undefined);
     setError(undefined);
     onChange(patch);
@@ -94,11 +113,15 @@ export function AccessLogFields({ value: d, onChange }: { value: AccessLogDraft;
     }
   };
   const read = async () => {
+    const asked = ++edits.current;
     setReading(true);
     try {
-      setPreview(await call<AccessLogPreview>('load.accessLogPreview', accessLogOf(d)));
+      const r = await call<AccessLogPreview>('load.accessLogPreview', accessLogOf(d));
+      if (asked !== edits.current) return;
+      setPreview(r);
       setError(undefined);
     } catch (e) {
+      if (asked !== edits.current) return;
       setPreview(undefined);
       setError(asError(e).message);
     } finally {
@@ -170,13 +193,13 @@ export function AccessLogFields({ value: d, onChange }: { value: AccessLogDraft;
         </div>
       </Field>
       <div>
-        <Button size="sm" data-access-log-read="" loading={reading} disabled={!ready} reason="Give the log and where its requests are sent first" onClick={() => void read()}>
+        <Button size="sm" data-access-log-read="" loading={reading} disabled={!ready || !!problem} reason={problem ?? 'Give the log and where its requests are sent first'} onClick={() => void read()}>
           Preview what would be sent
         </Button>
       </div>
-      {error && (
+      {(problem ?? error) && (
         <Callout tone="bad" block className="rounded-md p-2 text-xs" data-access-log-error="">
-          {error}
+          {problem ?? error}
         </Callout>
       )}
       {p && (
@@ -240,22 +263,27 @@ export function JmxExportButton({ request, reason }: { request(): Record<string,
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<JmxResult>();
   const [error, setError] = useState<string>();
+  /** Counts the times the dialog was closed: the answer to an export asked before that is not shown when it opens again. */
+  const closed = useRef(0);
   const close = () => {
+    closed.current++;
     setOpen(false);
     setDone(undefined);
     setError(undefined);
   };
   const save = async () => {
+    if (busy) return;
     const params = request();
-    if (!params || busy) return;
+    if (!params) return setError('There is no load test to export yet: give its target first.');
+    const asked = closed.current;
     setBusy(true);
     setError(undefined);
     try {
       const r = await call<JmxResult>('load.exportJmx', { ...params, includeSecrets: secrets, save: true });
       // (a cancelled save dialog: nothing was written, the dialog stays as it was)
-      if (deliverSave(r.saved)) setDone(r);
+      if (deliverSave(r.saved) && asked === closed.current) setDone(r);
     } catch (e) {
-      setError(asError(e).message);
+      if (asked === closed.current) setError(asError(e).message);
     } finally {
       setBusy(false);
     }

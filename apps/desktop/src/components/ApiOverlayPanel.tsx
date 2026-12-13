@@ -2,7 +2,7 @@ import { Layers, Play, Save } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { refOfWorkspacePath } from '@testpion/shared';
 import { call } from '../api';
-import { toastError, useApp } from '../store';
+import { confirmAction, toastError, useApp } from '../store';
 import { CodeBlock } from './CodeBlock';
 import { CodeEditor } from './CodeEditor';
 import { Badge, Button, Empty, Field, Input, Split, Toggle } from './ui';
@@ -40,7 +40,16 @@ export function ApiOverlayPanel({ spec, onSaved }: { spec: string; onSaved?(path
   const apply = async (save?: { overlay?: boolean; result?: boolean }) => {
     setBusy(true);
     try {
-      const r = await call<OverlayResult>('openapi.overlay.apply', { path: spec, overlay: text, strict, saveOverlay: save?.overlay || undefined, saveAs: save?.result ? saveAs : undefined });
+      const send = (overwrite?: boolean) =>
+        call<OverlayResult>('openapi.overlay.apply', { path: spec, overlay: text, strict, saveOverlay: save?.overlay || undefined, saveAs: save?.result ? saveAs : undefined, overwrite });
+      const r = await send().catch(async (e: { details?: { exists?: boolean; path?: string } }) => {
+        // another definition has that name: it is replaced only when the person says so
+        if (!e?.details?.exists) throw e;
+        const there = e.details.path ?? saveAs;
+        if (!(await confirmAction({ title: `Replace ${there}?`, message: `${there} is another API definition in this workspace. The result of the overlay replaces what it holds.`, confirmLabel: 'Replace', danger: true }))) return undefined;
+        return send(true);
+      });
+      if (!r) return;
       setResult(r);
       setProblem(undefined);
       if (r.savedAs) {

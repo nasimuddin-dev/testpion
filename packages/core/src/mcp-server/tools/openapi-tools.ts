@@ -91,7 +91,7 @@ export function openApiTools(d: { store: WorkspaceStore; readSpecRef(ref: string
       name: 'api_fuzz',
       write: true,
       description:
-        "Fuzz an API from its OpenAPI document: per operation, the valid example, then requests that each break one schema rule (required field missing, wrong type, value outside enum, range or format, body not JSON, wrong-type parameter). Reports 5xx, invalid input accepted, undocumented statuses, operations not authorized. Real requests that may change data: local or private hosts only, no DELETE unless includeDelete. {{variables}} (tokens, {{baseUrl}}) resolve from `environment`; production environments are refused. stateful: per-resource CRUD sequences instead.",
+        "Fuzz an API from its OpenAPI document: per operation, the valid example, then requests that each break one schema rule (required field missing, wrong type, value outside enum, range or format, body not JSON, wrong-type parameter). Reports 5xx, invalid input accepted, undocumented statuses, operations not authorized. Real requests that may change data: local or private hosts only, no DELETE unless includeDelete. {{variables}} (tokens, {{baseUrl}}) resolve from `environment`; production environments are refused. stateful: CRUD runs (needs includeDelete).",
       inputSchema: {
         type: 'object',
         properties: {
@@ -116,6 +116,8 @@ export function openApiTools(d: { store: WorkspaceStore; readSpecRef(ref: string
           const envBase = ctx ? ctx.vars.resolve('{{baseUrl}}') : undefined;
           const baseUrl = a.baseUrl ? String(a.baseUrl) : envBase && !envBase.includes('{{') ? envBase : undefined;
           if (a.stateful === true) {
+            // a sequence changes and deletes what it created: the same opt-in as DELETE in the single requests
+            if (a.includeDelete !== true) throw new ApsError('ValidationError', 'A stateful run changes and deletes the resources it creates: pass includeDelete: true to allow it');
             const r = await runStatefulFuzz(text, { baseUrl, operations: Array.isArray(a.operations) ? a.operations.map(String) : undefined, resolve });
             // what an answer said may hold a secret of the environment
             for (const s of r.sequences) for (const x of s.steps) if (x.bodyPreview) x.bodyPreview = ctx ? ctx.redactor.redactString(x.bodyPreview) : x.bodyPreview;

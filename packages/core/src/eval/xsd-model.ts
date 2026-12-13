@@ -224,8 +224,14 @@ export interface CompiledXsd {
 }
 
 export interface XsdCompileOptions {
-  /** Gives the text of a schema named by xs:include or xs:import (its schemaLocation as written); undefined when there is none. */
+  /**
+   * Gives the text of a schema named by xs:include or xs:import; undefined when there is none. It gets the schemaLocation as
+   * a path from the folder of the schema given (a document in `common/` that names `base.xsd` asks for `common/base.xsd`);
+   * a URL comes as it is written.
+   */
   resolve?: (schemaLocation: string) => string | undefined;
+  /** The name of the schema given, in its folder (`order.xsd`): a document that includes or imports it back then finds it read. */
+  location?: string;
 }
 
 export interface XsdError {

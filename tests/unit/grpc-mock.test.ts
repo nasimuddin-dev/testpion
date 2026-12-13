@@ -1,4 +1,5 @@
 // A gRPC mock: every method of the proto files answered with fake, correctly typed data, on localhost.
+import { Client, credentials, Metadata } from '@grpc/grpc-js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { executeGrpc, startGrpcMockServer, type GrpcMockServer, type ProtoFile } from '../../packages/core/src/index.js';
 
@@ -75,6 +76,42 @@ describe('fake data for every method', () => {
     const echo = await call('PetService/Echo', [{ name: 'a' }, { name: 'b' }]);
     expect(echo.messages!.map((m) => (m.data as any).name)).toEqual(['a', 'b']);
     expect(seen).toEqual(['ListPets OK 1>3', 'CreatePets OK 2>1', 'Echo OK 2>2']);
+  });
+});
+
+describe('a conversation', () => {
+  it('a bidirectional stream is answered message by message, before the client ends its stream', async () => {
+    const seen: string[] = [];
+    mock = await startGrpcMockServer(FILES, { onCall: (e) => seen.push(`${e.codeName} ${e.requests.length}>${e.responses}`) });
+    const client = new Client(mock.address, credentials.createInsecure());
+    try {
+      // (a Pet with only its name, field 2, written by hand: the client waits for each answer before it sends the next)
+      const pet = (name: string) => Buffer.concat([Buffer.from([0x12, name.length]), Buffer.from(name)]);
+      const stream = client.makeBidiStreamRequest<Buffer, Buffer>('/vet.v1.PetService/Echo', (b) => b, (b) => b);
+      const next = () => new Promise<Buffer>((ok, fail) => (stream.once('data', ok), stream.once('error', fail)));
+      for (const name of ['first', 'second', 'third']) {
+        const answer = next();
+        stream.write(pet(name));
+        expect((await answer).includes(name)).toBe(true);
+      }
+      const ended = new Promise<void>((ok) => stream.once('end', () => ok()));
+      stream.end();
+      await ended;
+      for (let i = 0; i < 100 && !seen.length; i++) await new Promise((r) => setTimeout(r, 10));
+      expect(seen).toEqual(['OK 3>3']);
+      // a call that fails on purpose fails at its first message, not at an end that a waiting client never sends
+      const failing = client.makeBidiStreamRequest<Buffer, Buffer>('/vet.v1.PetService/Echo', (b) => b, (b) => b, (() => {
+        const md = new Metadata();
+        md.set('x-mock-fault', 'error=NOT_FOUND');
+        return md;
+      })());
+      const failed = new Promise<{ code?: number }>((ok) => failing.once('error', ok));
+      failing.on('data', () => undefined);
+      failing.write(pet('x'));
+      expect((await failed).code).toBe(5);
+    } finally {
+      client.close();
+    }
   });
 });
 

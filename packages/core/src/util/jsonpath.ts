@@ -1,4 +1,6 @@
+import { ApsError } from '../errors.js';
 import { nodeRequire } from './lazy-require.js';
+import { unsafeRegexReason } from './safe-regex.js';
 
 // jsonpath-plus loads with the first query, not at startup (see lazy-require.ts)
 let jsonPathMod: typeof import('jsonpath-plus') | undefined;
@@ -26,8 +28,71 @@ export function queryAll(data: unknown, path: string): unknown[] {
 export function queryLocations(data: object, path: string): Array<{ parent: object | null; key: string | number | null; value: unknown }> {
   const p = normalizePath(path);
   if (p === '$') return [{ parent: null, key: null, value: data }];
+  const unsafe = unsafeJsonPathReason(p);
+  if (unsafe) throw new ApsError('ValidationError', `The JSONPath ${p.slice(0, 80)} is refused: ${unsafe}`);
   const found = jsonPathLib().JSONPath({ path: p, json: data, resultType: 'all', wrap: true }) as Array<{ parent: object | null; parentProperty: string | number | null; value: unknown }>;
   return found.map((f) => ({ parent: f.parent ?? null, key: f.parent === null || f.parent === undefined ? null : Array.isArray(f.parent) ? Number(f.parentProperty) : String(f.parentProperty), value: f.value }));
+}
+
+/** What can start a regular expression literal in a filter: the character before it (spaces aside), or nothing. */
+const BEFORE_REGEX = '(,=!&|~:?[+-*%<>{;';
+/** String methods that make a regular expression of a text they are given. */
+const PATTERN_CALL = /\.\s*(match|matchAll|search)\s*$/;
+
+/**
+ * Why a JSONPath is not evaluated, or undefined when it is fine. A filter (`?(@property.match(/^\/internal/))`) runs its
+ * regular expressions on the thread that serves everyone, with no deadline, so one that can take minutes on a short text
+ * (`(a+)+$`) is refused, like every other pattern a person types (safe-regex.ts). So is a pattern that is not written out
+ * (`.match(@.pattern)`, a method called by a computed name): what cannot be read cannot be checked.
+ */
+export function unsafeJsonPathReason(path: string): string | undefined {
+  const pattern = (text: string) => {
+    const why = unsafeRegexReason(text);
+    return why ? `the pattern ${text.length > 40 ? `${text.slice(0, 40)}…` : text} in its filter is not run, because ${why}` : undefined;
+  };
+  let prev = '';
+  for (let i = 0; i < path.length; i++) {
+    const c = path[i]!;
+    if (/\s/.test(c)) continue;
+    if (c === "'" || c === '"' || c === '`') {
+      // a text: up to its closing quote
+      let j = i + 1;
+      while (j < path.length && path[j] !== c) j += path[j] === '\\' ? 2 : 1;
+      // the text given to .match( … ) is a pattern too
+      if (prev === '(' && PATTERN_CALL.test(path.slice(0, path.lastIndexOf('(', i)))) {
+        const why = pattern(path.slice(i + 1, j));
+        if (why) return why;
+        if (!/^\s*\)/.test(path.slice(j + 1))) return 'the pattern of match or search in its filter must be written out: one regular expression or one text';
+      }
+      i = j;
+      prev = c;
+      continue;
+    }
+    if (c === '/' && (prev === '' || BEFORE_REGEX.includes(prev))) {
+      let j = i + 1;
+      let inClass = false;
+      for (; j < path.length; j++) {
+        const d = path[j]!;
+        if (d === '\\') j++;
+        else if (d === '[') inClass = true;
+        else if (d === ']') inClass = false;
+        else if (d === '/' && !inClass) break;
+      }
+      if (j >= path.length) return 'a regular expression in its filter does not end (write it as /pattern/)';
+      const why = pattern(path.slice(i + 1, j));
+      if (why) return why;
+      i = j;
+      prev = '/';
+      continue;
+    }
+    if (c === '(') {
+      if (prev === ']') return 'its filter calls a method by a computed name (write the call as .name( … ))';
+      // .match( … ) takes a pattern that is written out: a regular expression or a text, both read above
+      if (PATTERN_CALL.test(path.slice(0, i)) && !/^\s*[/'"`]/.test(path.slice(i + 1))) return 'the pattern of match or search in its filter must be written out: one regular expression or one text';
+    }
+    prev = c;
+  }
+  return undefined;
 }
 
 /** First match, or undefined. Use `exists()` to distinguish "missing" from `undefined` values. */

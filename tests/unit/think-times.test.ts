@@ -265,3 +265,44 @@ describe('a recorded flow gets its transactions and think times', () => {
     expect(() => harFlowWithThinkTimes('{"log":{"entries":[]}}')).toThrow(/No entries/);
   });
 });
+
+describe('what a page loads late (review fix)', () => {
+  it('is timed in the transaction that runs then: no transaction is written twice', () => {
+    const exchanges: TimedExchange[] = [
+      { id: '1', startedAt: 0, method: 'GET', url: 'http://s.test/a', resourceType: 'document', durationMs: 100 },
+      { id: '2', startedAt: 5000, method: 'GET', url: 'http://s.test/b', resourceType: 'document', durationMs: 100 },
+      { id: '3', startedAt: 5200, method: 'GET', url: 'http://s.test/late.png', resourceType: 'image', initiator: 'http://s.test/a' },
+      { id: '4', startedAt: 9000, method: 'POST', url: 'http://s.test/api/buy', resourceType: 'fetch' },
+    ];
+    const tx = groupTransactions(exchanges);
+    // the grouping still says whose it is
+    expect(tx.map((t) => [t.name, t.exchangeIds])).toEqual([
+      ['/a', ['1', '3']],
+      ['/b', ['2']],
+      ['POST /api/buy', ['4']],
+    ]);
+    const text = 'tests:\n  - id: a\n  - id: b\n  - id: late\n  - id: buy\n';
+    const r = applyThinkTimes(
+      text,
+      [
+        { id: 'a', exchangeId: '1' },
+        { id: 'b', exchangeId: '2' },
+        { id: 'late', exchangeId: '3' },
+        { id: 'buy', exchangeId: '4' },
+      ],
+      tx,
+    );
+    expect(r.transactions.map((t) => [t.name, t.steps])).toEqual([
+      ['/a', ['a']],
+      ['/b', ['b', 'late']],
+      ['POST /api/buy', ['buy']],
+    ]);
+    const steps = (parse(r.text) as { tests: Array<{ id: string; load?: { transaction: string } }> }).tests;
+    expect(steps.filter((s) => s.load).map((s) => [s.id, s.load!.transaction])).toEqual([
+      ['a', '/a'],
+      ['b', '/b'],
+      ['late', '/b'],
+      ['buy', 'POST /api/buy'],
+    ]);
+  });
+});

@@ -140,6 +140,7 @@ rules:                            # the first rule whose `when` matches a messag
     close: { code: 1000, reason: done }
 every: { ms: 1000, send: '{"type":"tick","at":{{$timestamp}}}' }   # pushed to every client
 echo: true                        # a message no rule matches comes back as it was sent
+origins: [https://app.example]    # web pages allowed to connect (pages of this computer always are; ["*"] = any)
 ```
 
 ```bash

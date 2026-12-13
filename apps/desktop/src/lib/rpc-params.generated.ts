@@ -303,7 +303,7 @@ export interface RpcParamTypes {
   'openapi.generateFlows': RpcCommonParams & { path?: string; overwrite?: boolean };
   'openapi.lint': RpcCommonParams & { path?: string; text?: string; disable?: string[] };
   'openapi.outline': RpcCommonParams & { path?: string; text?: string };
-  'openapi.overlay.apply': RpcCommonParams & { path: string; overlay: string; strict?: boolean; saveOverlay?: boolean; saveAs?: string };
+  'openapi.overlay.apply': RpcCommonParams & { path: string; overlay: string; strict?: boolean; saveOverlay?: boolean; saveAs?: string; overwrite?: boolean };
   'openapi.overlay.read': RpcCommonParams & { path: string };
   'openapi.replaceSpec': RpcCommonParams & { kept: string; original: string };
   'openapi.spec.delete': RpcCommonParams & { path: string };

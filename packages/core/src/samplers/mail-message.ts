@@ -295,8 +295,9 @@ export function decodeWords(value: string): string {
 
 /** `text/plain; charset="utf-8"; name*=UTF-8''a%20b`: the value and its parameters (names in lower case). */
 export function parseHeaderParams(value: string): { value: string; params: Record<string, string> } {
-  const params: Record<string, string> = {};
-  const parts: Record<string, Array<{ n: number; text: string; encoded: boolean }>> = {};
+  // (maps, not objects: a parameter may be named constructor or __proto__)
+  const params = new Map<string, string>();
+  const parts = new Map<string, Array<{ n: number; text: string; encoded: boolean }>>();
   const semi = value.indexOf(';');
   const main = (semi < 0 ? value : value.slice(0, semi)).trim().toLowerCase();
   const re = /;\s*([^\s=;]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;]*))/g;
@@ -307,10 +308,13 @@ export function parseHeaderParams(value: string): { value: string; params: Recor
     const text = m[2] !== undefined ? m[2].replace(/\\(.)/g, '$1') : (m[3] ?? '').trim();
     // RFC 2231: name*=charset'lang'percent-encoded, and name*0=, name*1= for a value in pieces
     const ext = /^([^*]+)(?:\*(\d+))?(\*)?$/.exec(key);
-    if (ext && (ext[2] !== undefined || ext[3])) (parts[ext[1]!] ??= []).push({ n: Number(ext[2] ?? 0), text, encoded: !!ext[3] });
-    else if (!(key in params)) params[key] = decodeWords(text);
+    if (ext && (ext[2] !== undefined || ext[3])) {
+      const list = parts.get(ext[1]!) ?? [];
+      list.push({ n: Number(ext[2] ?? 0), text, encoded: !!ext[3] });
+      parts.set(ext[1]!, list);
+    } else if (!params.has(key)) params.set(key, decodeWords(text));
   }
-  for (const [key, list] of Object.entries(parts)) {
+  for (const [key, list] of parts) {
     list.sort((a, b) => a.n - b.n);
     let charset: string | undefined;
     const bytes: Buffer[] = [];
@@ -332,9 +336,9 @@ export function parseHeaderParams(value: string): { value: string; params: Recor
         );
       } else bytes.push(Buffer.from(text, 'utf8'));
     });
-    params[key] = decodeCharset(Buffer.concat(bytes), charset);
+    params.set(key, decodeCharset(Buffer.concat(bytes), charset));
   }
-  return { value: main, params };
+  return { value: main, params: Object.fromEntries(params) };
 }
 
 interface Entity {
@@ -399,7 +403,10 @@ function splitParts(body: Buffer, boundary: string): Buffer[] {
     const atLineStart = i === 0 || body[i - 1] === 0x0a;
     const after = i + mark.length;
     const closing = body[after] === 0x2d && body[after + 1] === 0x2d;
-    if (!atLineStart) {
+    // the boundary is the whole line (spaces may follow it): "--abc" does not end a part at the line "--abcdef" of a multipart inside
+    const next = body[after];
+    const wholeLine = closing || after >= body.length || next === 0x0d || next === 0x0a || next === 0x20 || next === 0x09;
+    if (!atLineStart || !wholeLine) {
       at = after;
       continue;
     }
@@ -442,57 +449,97 @@ function walk(e: Entity, into: Collected, depth: number): void {
   else into.attachments.push({ name: name ?? '', contentType: type.value || 'application/octet-stream', size: data.length });
 }
 
+/** `&#x41;` / `&#65;` as its character; a number that is no character stays as it is written. */
+const charOf = (all: string, code: number) => (Number.isInteger(code) && code >= 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : all);
 const unescapeHtml = (s: string) =>
   s
     .replace(/&amp;/gi, '&')
-    .replace(/&#x([0-9a-f]+);/gi, (_m, h: string) => String.fromCodePoint(parseInt(h, 16)))
-    .replace(/&#(\d+);/g, (_m, d: string) => String.fromCodePoint(Number(d)))
+    .replace(/&#x([0-9a-f]{1,8});/gi, (m, h: string) => charOf(m, parseInt(h, 16)))
+    .replace(/&#(\d{1,8});/g, (m, d: string) => charOf(m, Number(d)))
     .replace(/&quot;/gi, '"')
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>');
 
-/** The http(s) links of a text and of an HTML (href values first, then what is written out), each once, in order. */
-export function linksOf(text: string, html: string): string[] {
+/** The text of an HTML without its tags, in one pass (a `<` that no `>` follows is text). */
+function withoutTags(html: string): string {
+  let out = '';
+  let at = 0;
+  for (;;) {
+    const open = html.indexOf('<', at);
+    const close = open < 0 ? -1 : html.indexOf('>', open + 1);
+    if (close < 0) return out + html.slice(at);
+    out += `${html.slice(at, open)} `;
+    at = close + 1;
+  }
+}
+
+/** The punctuation a sentence puts after a link is not part of it. */
+function withoutTrailingPunctuation(url: string): string {
+  let end = url.length;
+  while (end > 0 && '.,;:!?)]}>\'"'.includes(url[end - 1]!)) end--;
+  return url.slice(0, end);
+}
+
+/** The longest address read as a link. */
+const MAX_LINK_CHARS = 4096;
+
+/**
+ * The http(s) links of a text and of an HTML (href values first, then what is written out), each once, in order. Only
+ * the first `MAX_PART_CHARS` of each are looked at, and every step is linear in their length: a message is not trusted.
+ */
+export function linksOf(fullText: string, fullHtml: string): string[] {
+  const text = fullText.slice(0, MAX_PART_CHARS);
+  const html = fullHtml.slice(0, MAX_PART_CHARS);
   const seen = new Set<string>();
   const add = (url: string) => {
-    const u = url.replace(/[.,;:!?)\]}>'"]+$/, '');
+    const u = withoutTrailingPunctuation(url);
     if (/^https?:\/\/[^/]/i.test(u) && seen.size < MAX_LINKS) seen.add(u);
   };
   const bare = /https?:\/\/[^\s<>"'`\\^{}|]+/gi;
   for (const m of text.match(bare) ?? []) add(m);
-  for (const m of html.matchAll(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) add(unescapeHtml((m[1] ?? m[2] ?? m[3] ?? '').trim()));
-  for (const m of html.replace(/<[^>]*>/g, ' ').match(bare) ?? []) add(unescapeHtml(m));
+  // (bounded: an opening quote that nothing closes is not looked for to the end of the message, once for every href)
+  const href = new RegExp(`\\bhref\\s{0,20}=\\s{0,20}(?:"([^"]{0,${MAX_LINK_CHARS}})"|'([^']{0,${MAX_LINK_CHARS}})'|([^\\s>]{1,${MAX_LINK_CHARS}}))`, 'gi');
+  for (const m of html.matchAll(href)) add(unescapeHtml((m[1] ?? m[2] ?? m[3] ?? '').trim()));
+  for (const m of withoutTags(html).match(bare) ?? []) add(unescapeHtml(m));
   return [...seen];
 }
 
 /** The headers of a message (or the whole message) as what a test reads. `headersOnly`: there is no body to look at. */
 export function parseMessage(raw: Buffer, headersOnly = false): ParsedMail {
   const e = splitEntity(raw);
-  const headers: Record<string, string> = {};
+  // (a map, not an object: a header may be named constructor or __proto__)
+  const byName = new Map<string, string>();
   for (const [k, v] of e.headers) {
     const value = decodeWords(v);
-    headers[k] = k in headers ? `${headers[k]}, ${value}` : value;
+    const before = byName.get(k);
+    byName.set(k, before !== undefined ? `${before}, ${value}` : value);
   }
+  // the addresses are split as they are written, then decoded: a comma inside an encoded name does not split it
+  const addresses = (name: string) =>
+    splitAddresses(
+      e.headers
+        .filter(([k]) => k === name)
+        .map(([, v]) => v)
+        .join(', '),
+    ).map(decodeWords);
   const into: Collected = { attachments: [] };
   if (!headersOnly) walk(e, into, 0);
-  let text = into.text ?? '';
-  let html = into.html ?? '';
-  const truncated = text.length > MAX_PART_CHARS || html.length > MAX_PART_CHARS;
+  const truncated = (into.text ?? '').length > MAX_PART_CHARS || (into.html ?? '').length > MAX_PART_CHARS;
+  const text = (into.text ?? '').slice(0, MAX_PART_CHARS);
+  const html = (into.html ?? '').slice(0, MAX_PART_CHARS);
   const links = linksOf(text, html);
-  text = text.slice(0, MAX_PART_CHARS);
-  html = html.slice(0, MAX_PART_CHARS);
-  const dateText = headers.date ?? '';
+  const dateText = byName.get('date') ?? '';
   const date = dateText ? new Date(dateText.replace(/\s*\([^)]*\)\s*$/, '')) : undefined;
   return {
-    from: headers.from ?? '',
-    to: splitAddresses(headers.to ?? ''),
-    cc: splitAddresses(headers.cc ?? ''),
-    subject: headers.subject ?? '',
+    from: byName.get('from') ?? '',
+    to: addresses('to'),
+    cc: addresses('cc'),
+    subject: byName.get('subject') ?? '',
     date: date && !isNaN(date.getTime()) ? date.toISOString() : dateText,
-    messageId: headers['message-id'] ?? '',
+    messageId: byName.get('message-id') ?? '',
     text,
     html,
-    headers,
+    headers: Object.fromEntries(byName),
     attachments: into.attachments,
     links,
     ...(truncated ? { truncated: true as const } : {}),

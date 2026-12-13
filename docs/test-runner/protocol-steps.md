@@ -467,7 +467,7 @@ tests:
     search:
       base: "ou=people,dc=example,dc=org"
       scope: sub                          # base | one | sub (the default)
-      filter: "(&(objectClass=person)(uid=jo*))"
+      filter: "(&(objectClass=person)(uid=jo*))"   # a variable in a value is taken as text: ( ) * \ in it are not filter syntax
       attributes: [cn, mail]
       sizeLimit: 100                      # the default; at most 1000
     extract: { dn: "$.entries[0].dn" }

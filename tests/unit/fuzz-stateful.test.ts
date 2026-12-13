@@ -2,7 +2,8 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createdId, lostWrites, runStatefulFuzz, statefulFuzzMarkdown, statefulResources } from '../../packages/core/src/index.js';
+import { openApiTools } from '../../packages/core/src/mcp-server/tools/openapi-tools.js';
+import { confirmsWrite, createdId, createdIdOf, lostWrites, runStatefulFuzz, statefulFuzzMarkdown, statefulResources } from '../../packages/core/src/index.js';
 
 const SPEC = (base: string) => `openapi: 3.0.3
 info: { title: Clinic, version: 1.0.0 }
@@ -38,7 +39,7 @@ paths:
 `;
 
 /** What the API does wrong, switched per test. */
-const bugs = { softDelete: false, crashOnSecondDelete: false, resurrect: false, lowercases: false, noId: false, readNeedsAuth: false };
+const bugs = { softDelete: false, crashOnSecondDelete: false, resurrect: false, lowercases: false, noId: false, readNeedsAuth: false, foreignId: false, renamedId: false };
 let server: Server;
 let base = '';
 const seen: string[] = [];
@@ -69,6 +70,12 @@ beforeAll(async () => {
       if (req.method === 'POST' && !id) {
         const pet = { petId: String(next++), ...body, ...(bugs.lowercases ? { name: String(body.name).toLowerCase() } : {}) };
         pets.set(pet.petId, pet);
+        // the answer names another resource's id (the owner's), which is the id of a pet that was there before
+        if (bugs.foreignId) {
+          pets.set('55', { petId: '55', name: 'Old', age: 12 });
+          return send(201, { number: 'A1', ownerId: '55' });
+        }
+        if (bugs.renamedId) return send(201, { animalId: pet.petId, name: pet.name });
         return send(201, bugs.noId ? { created: true } : pet);
       }
       if (!id) return send(200, [...pets.values()]);
@@ -122,6 +129,23 @@ describe('the resources of a document', () => {
     expect(createdId(r, { data: { id: 5 } })).toBe('5');
     expect(createdId(r, undefined, 'https://api.example/pets/a%20b/?x=1')).toBe('a b');
     expect(createdId(r, { created: true })).toBeUndefined();
+    // a Location header that cannot be decoded is taken as it is written
+    expect(createdId(r, undefined, '/pets/%zz')).toBe('%zz');
+  });
+
+  it('says when the id is only a guess: a field that ends in id, one of several wrapped objects', () => {
+    const r = { collection: '/orders', item: '/orders/{orderId}', idParam: 'orderId', read: true, delete: true };
+    expect(createdIdOf(r, { orderId: 3, customerId: 7 })).toEqual({ id: '3', guessed: false, from: 'orderId' });
+    expect(createdIdOf(r, { orderNumber: 'A1', customerId: 7 })).toEqual({ id: '7', guessed: true, from: 'customerId' });
+    expect(createdIdOf(r, { paid: 12 })).toEqual({ id: '12', guessed: true, from: 'paid' });
+    // the Location header before a guess; one wrapped object is the resource, one of two is a guess
+    expect(createdIdOf(r, { orderNumber: 'A1', customerId: 7 }, '/orders/A1')).toEqual({ id: 'A1', guessed: false, from: 'Location' });
+    expect(createdIdOf(r, { data: { id: 5 } })).toEqual({ id: '5', guessed: false, from: 'id' });
+    expect(createdIdOf(r, { owner: { id: 5 }, order: { id: 9 } })).toEqual({ id: '5', guessed: true, from: 'id' });
+    // what was read is what was sent: a value came back, none came back changed
+    expect(confirmsWrite({ name: 'Rex', age: 3 }, { id: 1, name: 'Rex', age: '3' })).toBe(true);
+    expect(confirmsWrite({ name: 'Rex', age: 3 }, { id: 1, name: 'Old', age: 3 })).toBe(false);
+    expect(confirmsWrite({ name: 'Rex' }, { id: 1 })).toBe(false);
   });
 
   it('a field sent and returned with another value is a lost write; what the API adds or nests is not', () => {
@@ -200,10 +224,46 @@ describe('a run', () => {
     expect(auth.findings).toBe(0);
   });
 
+  it('an id that is only a guess: nothing is changed or deleted unless the read shows what was sent', async () => {
+    reset();
+    bugs.foreignId = true;
+    const r = await runStatefulFuzz(SPEC(base), { operations: ['/pets'] });
+    // the pet that was there before is read, and left alone
+    expect(seen).toEqual(['POST /pets', 'GET /pets/55']);
+    expect(verdicts(r)).toEqual(['create: ok', 'read: no-id']);
+    expect(r.sequences[0]!.steps[1]!.message).toMatch(/the id is only a guess \(55, from "ownerId"\) and what was read is not what was sent, so nothing was changed or deleted$/);
+    expect(r.findings).toBe(0);
+    // a guess the read confirms (the id under another name) runs the whole sequence
+    reset();
+    bugs.renamedId = true;
+    const ok = await runStatefulFuzz(SPEC(base), { operations: ['/pets'] });
+    expect(verdicts(ok)).toHaveLength(8);
+    expect(ok.findings).toBe(0);
+  });
+
+  it('a run that is stopped sends nothing more and counts no step it did not finish', async () => {
+    reset();
+    const stop = new AbortController();
+    const r = await runStatefulFuzz(SPEC(base), { signal: stop.signal, onStep: (s) => s.step === 'read' && stop.abort() });
+    expect(seen).toEqual(['POST /pets', 'GET /pets/' + r.sequences[0]!.id]);
+    expect(r.sequences.map((s) => s.steps.map((x) => `${x.step}: ${x.verdict}`))).toEqual([['create: ok', 'read: ok']]);
+    expect(r.findings).toBe(0);
+  });
+
   it('is refused for a remote host without the opt-in, and for a document without a resource', async () => {
     await expect(runStatefulFuzz(SPEC('https://api.example.com'))).rejects.toThrow(/Fuzzing the remote host "api\.example\.com" needs explicit opt-in/);
     await expect(runStatefulFuzz(`openapi: 3.0.3\ninfo: { title: t, version: '1' }\npaths:\n  /health:\n    get: { responses: { '200': { description: ok } } }\n`)).rejects.toThrow(
       /describes no resource to run a sequence on/,
     );
+  });
+
+  it('from an agent: a sequence deletes what it creates, so it needs the same opt-in as DELETE', async () => {
+    reset();
+    const fuzz = openApiTools({ store: { getEnvironment: () => undefined } as never, readSpecRef: async () => SPEC(base) }).find((t) => t.name === 'api_fuzz')!;
+    await expect(fuzz.run({ spec: 'specs/clinic.yaml', stateful: true, operations: ['/pets'] })).rejects.toThrow(/A stateful run changes and deletes the resources it creates: pass includeDelete: true/);
+    expect(seen).toEqual([]);
+    const r = (await fuzz.run({ spec: 'specs/clinic.yaml', stateful: true, includeDelete: true, operations: ['/pets'] })) as { stateful: boolean; findings: number };
+    expect([r.stateful, r.findings]).toEqual([true, 0]);
+    expect(seen).toContain('DELETE /pets/' + seen[1]!.split('/').pop());
   });
 });

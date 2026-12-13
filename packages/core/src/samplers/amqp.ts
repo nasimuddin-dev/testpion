@@ -30,13 +30,13 @@
  * redelivered, properties }], purged?, queue?: { name, messageCount, consumerCount } }`.
  *
  * `get` without `forMs` waits for its messages until the step's time limit (then it fails); with `forMs` it takes what
- * came in that time. When the broker closes the channel or the connection (404 no such queue, 403 access refused …)
+ * came in that time (`forMs` is shorter than the step's time limit). When the broker closes the channel or the connection (404 no such queue, 403 access refused …)
  * the step fails with the broker's code and text: the status is the code, the body `{ error: { code, text } }`.
  */
 import { connect as netConnect, type Socket } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
 import { ApsError } from '../errors.js';
-import { assertUrlAllowed } from '../net/policy.js';
+import { assertUrlAllowed, policyLookup } from '../net/policy.js';
 import { tlsTrustOptions } from '../net/proxy.js';
 import { currentSourceAddress } from '../net/source-address.js';
 import type { CheckResult, TestBase } from '../model/types.js';
@@ -143,9 +143,10 @@ type SamplerFor<T> = Pick<Sampler, 'type' | 'aliases' | 'summary' | 'read'> & {
   targets(test: T, resolve: (text: string) => string): string[];
 };
 
+/** The frame size asked of the broker, and so the largest frame taken from it (it may not send more than the size agreed). */
 const MAX_FRAME = 131072;
-/** The largest frame taken from the broker (it may not send more than the size agreed; this is the guard). */
-const MAX_INCOMING = 16 * 1024 * 1024;
+/** The largest message taken from the broker. */
+const MAX_BODY = 64 * 1024 * 1024;
 const MAX_MESSAGES = 1000;
 /** The most text of one message kept in the body. */
 const MAX_BODY_TEXT = 1024 * 1024;
@@ -257,7 +258,7 @@ class AmqpClient {
         );
       }
       for (;;) {
-        const f = takeFrame(this.buf, MAX_INCOMING);
+        const f = takeFrame(this.buf, MAX_FRAME);
         if (!f) break;
         this.buf = this.buf.subarray(f.length);
         this.frame(f.type, f.channel, f.payload);
@@ -273,6 +274,8 @@ class AmqpClient {
     if (type === FRAME_HEADER) {
       if (!this.content) return;
       const h = readContentHeader(payload);
+      // (the size is the broker's word: a message is not kept in memory beyond this)
+      if (!(h.bodySize <= MAX_BODY)) throw new ApsError('NetworkError', `${this.name} sent a message of ${h.bodySize} bytes, more than the ${MAX_BODY} this step takes`);
       this.content.msg.properties = h.properties;
       this.content.size = h.bodySize;
       this.content.header = true;
@@ -283,6 +286,7 @@ class AmqpClient {
       if (!this.content?.header) return;
       this.content.chunks.push(payload);
       this.content.got += payload.length;
+      if (this.content.got > this.content.size) throw new ApsError('NetworkError', `${this.name} sent more of a message than its header said (${this.content.got} of ${this.content.size} bytes)`);
       if (this.content.got >= this.content.size) this.complete();
       return;
     }
@@ -387,7 +391,8 @@ class AmqpClient {
 
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const hasVars = (v: unknown) => typeof v === 'string' && /\{\{/.test(v);
-const withoutCredentials = (url: string) => url.replace(/\/\/[^@/]*@/, '//');
+/** A url for a message: without everything up to its last @ (a password may hold / or @ itself). */
+const withoutCredentials = (url: string) => url.replace(/\/\/.*@/, '//');
 
 /** The keys of a map of the step, or a ConfigurationError that names the ones it does not have. */
 function mapOf(v: unknown, key: string, allowed: string[], example: string, where: string): Record<string, unknown> {
@@ -401,7 +406,10 @@ const flag = (m: Record<string, unknown>, k: string) => (m[k] === true || m[k] =
 const text = (m: Record<string, unknown>, k: string) => (m[k] !== undefined && m[k] !== null ? { [k]: String(m[k]) } : {});
 
 /** Where the step connects and as whom, with its variables filled in. */
-function connectionOf(test: AmqpTest, resolve: (text: string) => string): { host: string; port: number; tls: boolean; vhost: string; username: string; password: string; shown: string } {
+function connectionOf(
+  test: AmqpTest,
+  resolve: (text: string) => string,
+): { host: string; port: number; tls: boolean; vhost: string; username: string; password: string; passwordGiven: boolean; shown: string } {
   const raw = resolve(test.url).trim();
   let u: URL;
   try {
@@ -432,6 +440,8 @@ function connectionOf(test: AmqpTest, resolve: (text: string) => string): { host
     vhost,
     username,
     password,
+    // (the password nobody wrote, guest, is no secret)
+    passwordGiven: test.password !== undefined || !!(u.username || u.password),
     shown: `${secure ? 'amqps' : 'amqp'}://${host.includes(':') ? `[${host}]` : host}:${port}/${vhost === '/' ? '' : encodeURIComponent(vhost)}`,
   };
 }
@@ -575,7 +585,7 @@ export const amqpSampler: SamplerFor<AmqpTest> = {
   async run(test, scope, svc, span, signal) {
     const to = connectionOf(test, (t) => scope.resolve(t));
     // the password is masked wherever the broker or an error repeats it
-    svc.redactor.addSecret(to.password);
+    if (to.passwordGiven) svc.redactor.addSecret(to.password);
     await assertUrlAllowed(new URL(`http://${to.host.includes(':') ? `[${to.host}]` : to.host}:${to.port}`));
     const declare = test.declare ? scope.resolveDeep(test.declare) : undefined;
     const publish = test.publish ? scope.resolveDeep(test.publish) : undefined;
@@ -583,12 +593,14 @@ export const amqpSampler: SamplerFor<AmqpTest> = {
     const purge = test.purge !== undefined ? scope.resolve(test.purge) : undefined;
     const operation = publish ? 'publish' : get ? 'get' : purge !== undefined ? 'purge' : 'declare';
     const timeoutMs = test.timeoutMs ?? svc.defaultTimeoutMs;
+    if (get?.forMs !== undefined && Number(get.forMs) >= timeoutMs)
+      throw new ApsError('ConfigurationError', `get.forMs of "${test.name}" is ${get.forMs} ms, but the step may take ${timeoutMs} ms at most: raise timeoutMs above forMs`);
     const s = span.child(`amqp ${operation}`, 'internal', { attributes: { broker: to.shown } });
     const t0 = performance.now();
     const from = currentSourceAddress(); // under load: this user's own address
     const socket: Socket = to.tls
-      ? tlsConnect({ host: to.host, port: to.port, ...(from ? { localAddress: from } : {}), servername: tlsServerName(to.host), ...tlsTrustOptions(), rejectUnauthorized: !test.insecure })
-      : netConnect({ host: to.host, port: to.port, ...(from ? { localAddress: from } : {}) });
+      ? tlsConnect({ host: to.host, port: to.port, lookup: policyLookup, ...(from ? { localAddress: from } : {}), servername: tlsServerName(to.host), ...tlsTrustOptions(), rejectUnauthorized: !test.insecure })
+      : netConnect({ host: to.host, port: to.port, lookup: policyLookup, ...(from ? { localAddress: from } : {}) });
     socket.setNoDelay(true);
     const client = new AmqpClient(socket, to.shown);
     const timer = setTimeout(() => {
@@ -758,8 +770,10 @@ export const amqpSampler: SamplerFor<AmqpTest> = {
         });
         clearTimeout(waiting);
         notify = undefined;
-        if (ack && messages.length) client.write(methodFrame(1, M.basicAck, (w) => w.longlong(messages[messages.length - 1]!.deliveryTag ?? 0).bits(true)));
+        // the consumer ends first: an acknowledgement before it would let the broker send the next messages, which then
+        // went back to the queue marked as delivered once
         await client.rpc(1, M.basicCancel, M.basicCancelOk, 'Basic.Cancel-Ok', (w) => w.shortstr(tag).bits(false));
+        if (ack && messages.length) client.write(methodFrame(1, M.basicAck, (w) => w.longlong(messages[messages.length - 1]!.deliveryTag ?? 0).bits(true)));
         // (messages that were not acknowledged go back to the queue when the channel closes)
         await client.rpc(1, M.channelClose, M.channelCloseOk, 'Channel.Close-Ok', (w) => w.short(200).shortstr('bye').short(0).short(0));
         body.messages = messages.map(shown);
@@ -840,7 +854,12 @@ export const amqpSampler: SamplerFor<AmqpTest> = {
 
   production: (test) => ({
     action: `AMQP ${test.publish ? 'message published' : test.get ? `messages read${test.get.ack === false ? '' : ' and taken off the queue'}` : test.purge !== undefined ? 'queue emptied' : 'declaration'} by "${test.name}"`,
-    changesData: !!test.publish || test.purge !== undefined || (!!test.get && test.get.ack !== false),
+    // (a declaration makes a queue, an exchange or a binding, unless it only asks: passive)
+    changesData:
+      !!test.publish ||
+      test.purge !== undefined ||
+      (!!test.get && test.get.ack !== false) ||
+      (!!test.declare && ((!!test.declare.queue && !test.declare.queue.passive) || (!!test.declare.exchange && !test.declare.exchange.passive) || !!test.declare.bind)),
   }),
 
   targets(test, resolve) {

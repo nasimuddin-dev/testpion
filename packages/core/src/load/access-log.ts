@@ -62,6 +62,8 @@ export interface AccessLogParseOptions {
   durationUnit?: 's' | 'ms' | 'us';
   /** The most entries kept (default 1,000,000). */
   maxEntries?: number;
+  /** Keep only what a replay reads of an entry (time, method, path), as texts of their own: a large log then takes a fraction of the memory. */
+  slim?: boolean;
 }
 
 const MAX_SKIPPED = 50;
@@ -383,8 +385,15 @@ function w3cLine(line: string, fields: string[], o: AccessLogParseOptions): Pars
 export interface AccessLogParser {
   /** One line of the log (without its line break). */
   push(line: string): void;
+  /** A line that is not given (one too long to hold): counted, and named with the reason. */
+  skip(reason: string): void;
+  /** The most entries are read: more lines add nothing (a reader may stop). */
+  readonly full: boolean;
   end(): AccessLogResult;
 }
+
+/** A text of its own: a part cut from a line keeps the whole line in memory otherwise. */
+const own = (s: string): string => Buffer.from(s, 'utf8').toString('utf8');
 
 /** A parser that takes the log a line at a time (a file read through `readline`, a stream of any size). */
 export function accessLogParser(opts: AccessLogParseOptions = {}): AccessLogParser {
@@ -396,7 +405,18 @@ export function accessLogParser(opts: AccessLogParseOptions = {}): AccessLogPars
   let format: AccessLogFormat = 'unknown';
   let fields: string[] | undefined;
   let truncated = false;
+  const skip = (reason: string) => {
+    skippedCount++;
+    if (skipped.length < MAX_SKIPPED) skipped.push({ line: lines, reason });
+  };
   return {
+    get full() {
+      return truncated;
+    },
+    skip(reason) {
+      lines++;
+      if (!truncated) skip(reason);
+    },
     push(raw) {
       lines++;
       if (truncated) return;
@@ -414,12 +434,8 @@ export function accessLogParser(opts: AccessLogParseOptions = {}): AccessLogPars
         return;
       }
       const r = s[0] === '{' ? jsonLine(s, opts) : ALB_LINE.test(s) ? albLine(s) : fields ? w3cLine(s, fields, opts) : clfLine(s, opts);
-      if (typeof r === 'string') {
-        skippedCount++;
-        if (skipped.length < MAX_SKIPPED) skipped.push({ line: lines, reason: r });
-        return;
-      }
-      entries.push(r.entry);
+      if (typeof r === 'string') return skip(r);
+      entries.push(opts.slim ? { time: r.entry.time, method: own(r.entry.method), path: own(r.entry.path) } : r.entry);
       if (format === 'unknown' || (format === 'common' && r.format === 'combined')) format = r.format;
     },
     end: () => ({ entries, format, skipped, skippedCount, lines, ...(truncated ? { truncated: true as const } : {}) }),
@@ -450,7 +466,11 @@ export function parseAccessLog(input: string | Iterable<string>, opts: AccessLog
 /** A log from a stream of lines (`readline.createInterface({ input: createReadStream(file) })`). */
 export async function parseAccessLogLines(lines: AsyncIterable<string>, opts: AccessLogParseOptions = {}): Promise<AccessLogResult> {
   const p = accessLogParser(opts);
-  for await (const line of lines) p.push(line);
+  for await (const line of lines) {
+    p.push(line);
+    // (the rest of a log that has more than the most entries is not read)
+    if (p.full) break;
+  }
   return p.end();
 }
 
@@ -512,6 +532,13 @@ const WRITE_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE'];
 const STATIC_PATH = /\.(png|jpe?g|gif|svg|ico|webp|avif|bmp|tiff?|css|js|mjs|map|woff2?|ttf|otf|eot|mp4|webm|ogg|mp3|wav|m4a|wasm)$/i;
 const SECRET_PARAM = /(token|secret|passw(or)?d|pwd|signature|^sig$|api[-_]?key|^key$|auth|session|^sid$|^code$|jwt|credential)/i;
 const MAX_STAGES = 200;
+/** A request this far from the middle one in time is not part of the same log. */
+const FAR_MS = 366 * 86_400_000;
+const FAR_REASON = 'a time far from the others';
+/** A replay longer than this is said in the notes. */
+const LONG_REPLAY_SEC = 24 * 3600;
+/** A path as the text it is: no {{template}} is left in it for a variable scope to fill in. */
+const literalPath = (path: string): string => (path.includes('{') || path.includes('}') ? path.replace(/\{/g, '%7B').replace(/\}/g, '%7D') : path);
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function matcher(patterns: Array<string | RegExp> | undefined): ((path: string) => boolean) | undefined {
@@ -577,6 +604,9 @@ export function accessLogToPlan(entries: Iterable<AccessLogEntry>, opts: AccessL
         suggestions: ['Give an http or https address (http://localhost:8080), or one variable ({{baseUrl}}).'],
       });
     if (u.username || u.password) throw new ApsError('ValidationError', 'The base URL must not hold a user name or password', { suggestions: ['Set the authorization on the load test instead.'] });
+    // (the logged path and its query come after it)
+    if (u.search || u.hash || base.includes('?') || base.includes('#'))
+      throw new ApsError('ValidationError', `The base URL must not hold a query or a fragment: "${opts.baseUrl}"`, { suggestions: ['Give the address up to the path (http://localhost:8080/api): the path and the query of each logged request come after it.'] });
   }
   const speed = opts.speed ?? 1;
   if (!Number.isFinite(speed) || speed <= 0) throw new ApsError('ValidationError', `The speed is a number above 0 (1 is as recorded, 2 twice as fast), not ${String(opts.speed)}`);
@@ -595,7 +625,8 @@ export function accessLogToPlan(entries: Iterable<AccessLogEntry>, opts: AccessL
   const dropped: Record<string, number> = {};
   const drop = (why: string) => void (dropped[why] = (dropped[why] ?? 0) + 1);
   let secrets = 0;
-  const kept: Array<{ time: number; method: string; path: string }> = [];
+  let templates = 0;
+  let kept: Array<{ time: number; method: string; path: string }> = [];
   let sorted = true;
   for (const e of entries) {
     const method = (e.method ?? '').toUpperCase();
@@ -618,8 +649,11 @@ export function accessLogToPlan(entries: Iterable<AccessLogEntry>, opts: AccessL
     }
     const clean = withoutSecrets(e.path.replace(/#.*$/, ''));
     if (clean.removed) secrets++;
+    // A logged path is text, never a template: whoever sent a request to the logged server chose it, so {{name}} in
+    // it must not be filled in with a variable or a secret of the workspace. Braces are sent percent-encoded.
+    if (clean.path.includes('{{')) templates++;
     if (kept.length && e.time < kept[kept.length - 1]!.time) sorted = false;
-    kept.push({ time: e.time, method, path: clean.path });
+    kept.push({ time: e.time, method, path: literalPath(clean.path) });
   }
   if (!kept.length) {
     const why = Object.entries(dropped).map(([k, n]) => `${n} ${k}`);
@@ -629,6 +663,13 @@ export function accessLogToPlan(entries: Iterable<AccessLogEntry>, opts: AccessL
   }
   // (several workers write a log: its lines are near time order, not in it)
   if (!sorted) kept.sort((a, b) => a.time - b.time);
+  // a time far from the others (a counter read as a date, a clock that was not set) would stretch the replay over years
+  const middle = kept[Math.floor(kept.length / 2)]!.time;
+  const near = kept.filter((k) => Math.abs(k.time - middle) <= FAR_MS);
+  if (near.length < kept.length) {
+    dropped[FAR_REASON] = kept.length - near.length;
+    kept = near;
+  }
   if (kept.length > maxRequests) {
     dropped['over the most requests'] = kept.length - maxRequests;
     kept.length = maxRequests;
@@ -658,7 +699,8 @@ export function accessLogToPlan(entries: Iterable<AccessLogEntry>, opts: AccessL
   const stages: LoadStage[] = [];
   perStage.forEach((count, i) => {
     const sec = Math.min(width, durationSec - i * width);
-    const rate = Math.round((count / sec) * 1000) / 1000;
+    // never rounded down: a stage starts all of its requests (a rate rounded to 0 would start none of a sparse log)
+    const rate = count ? Math.ceil((count / sec) * 1e6 - 1e-9) / 1e6 : 0;
     const last = stages[stages.length - 1];
     if (last && last.target === rate) last.durationSec += sec;
     else stages.push({ durationSec: sec, target: rate, mode: 'step' });
@@ -677,6 +719,11 @@ export function accessLogToPlan(entries: Iterable<AccessLogEntry>, opts: AccessL
   if (writes.length) notes.push(`${writes.join(', ')} are replayed without a body: expect the server to refuse some of them.`);
   if (dropped['over the most requests'])
     notes.push(`Only the first ${maxRequests} requests are replayed (${dropped['over the most requests']} more are in the log): raise maxRequests, or narrow the paths.`);
+  if (templates) notes.push(`${templates} ${templates === 1 ? 'request has' : 'requests have'} {{…}} in the path: it is sent as that text (its braces percent-encoded), not filled in from a variable.`);
+  if (dropped[FAR_REASON])
+    notes.push(`${dropped[FAR_REASON]} ${dropped[FAR_REASON] === 1 ? 'request has' : 'requests have'} a time more than a year from the others: ${dropped[FAR_REASON] === 1 ? 'it is' : 'they are'} left out.`);
+  if (durationSec > LONG_REPLAY_SEC)
+    notes.push(`The replay lasts ${Math.round(durationSec / 3600)} hours, as the log does: give a speed above 1 to shorten it, or narrow the requests.`);
   if (variable) notes.push(`The base URL is the variable ${base}: the requests are made from the rows once the environment gives it a value.`);
 
   return {

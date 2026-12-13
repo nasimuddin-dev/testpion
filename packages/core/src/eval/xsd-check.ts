@@ -23,7 +23,8 @@ registerCheck('xml-schema', (cfg, ctx) => {
     const key = `${file ?? ''}\n${text}`;
     let compiled = xsdCache.get(key);
     if (!compiled) {
-      // xs:include and xs:import: files beside the schema file (readFile refuses what is outside the workspace)
+      // xs:include and xs:import: files beside the schema file (readFile refuses what is outside the workspace); a file in
+      // another folder names its own includes from that folder, which the compiler has worked out
       const dir = file ? file.replace(/[^/\\]*$/, '') : '';
       const read = ctx.readFile;
       let readOthers = false;
@@ -36,7 +37,7 @@ registerCheck('xml-schema', (cfg, ctx) => {
           return undefined;
         }
       };
-      compiled = compileXsd(text, read ? { resolve } : {});
+      compiled = compileXsd(text, read ? { resolve, ...(file ? { location: file.slice(dir.length) } : {}) } : {});
       // (a schema made of several files is compiled each time: one of the other files may have changed)
       if (!readOthers) {
         if (xsdCache.size >= 16) xsdCache.delete(xsdCache.keys().next().value!);

@@ -9,7 +9,8 @@ import { WebSocket } from 'ws';
 import { Backend } from '../../apps/desktop/backend/backend.js';
 
 const home = mkdtempSync(join(tmpdir(), 'tp-extra-mocks-'));
-const be = new Backend({ appDir: home, emit: () => undefined });
+const emitted: string[] = [];
+const be = new Backend({ appDir: home, emit: (channel: string) => void emitted.push(channel) });
 let api: Server;
 let base = '';
 
@@ -100,6 +101,50 @@ describe('the WebSocket mock', () => {
   });
 });
 
+describe('starts, stops and what the window hears', () => {
+  it('two starts at once leave one mock running, and none that nobody can stop', async () => {
+    const text = 'echo: true\n';
+    const first = (await be.invoke('mock.ws.start', { text })) as { url: string };
+    const [a, b] = (await Promise.all([be.invoke('mock.ws.start', { text }), be.invoke('mock.ws.start', { text })])) as Array<{ url: string }>;
+    const now = (await be.invoke('mock.ws.status', {})) as { url: string };
+    expect(now.url).toBe(b!.url);
+    const open = (url: string) =>
+      new Promise<boolean>((ok) => {
+        const ws = new WebSocket(url);
+        ws.once('open', () => (ws.terminate(), ok(true)));
+        ws.once('error', () => ok(false));
+      });
+    // the one before them and the first of the two are closed; only the last answers
+    expect([await open(first.url), await open(a!.url), await open(b!.url)]).toEqual([false, false, true]);
+    await be.invoke('mock.ws.stop', {});
+    expect(await open(b!.url)).toBe(false);
+    // the same for the gRPC mock: what the status names is the only one
+    const [g1, g2] = (await Promise.all([be.invoke('mock.grpc.start', { protos: [PROTO] }), be.invoke('mock.grpc.start', { protos: [PROTO] })])) as Array<{ address: string }>;
+    expect(((await be.invoke('mock.grpc.status', {})) as { address: string }).address).toBe(g2!.address);
+    expect(g1!.address).not.toBe(g2!.address);
+    await be.invoke('mock.grpc.stop', {});
+  });
+
+  it('the window hears of a busy mock a few times a second, not once per message', async () => {
+    const started = (await be.invoke('mock.ws.start', { text: 'echo: true\n' })) as { url: string };
+    const ws = new WebSocket(started.url);
+    await new Promise<void>((ok) => ws.once('open', () => ok()));
+    let got = 0;
+    ws.on('message', () => got++);
+    emitted.length = 0;
+    for (let i = 0; i < 200; i++) ws.send(`m${i}`);
+    for (let i = 0; i < 300 && got < 200; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(got).toBe(200);
+    await new Promise((r) => setTimeout(r, 300));
+    const told = emitted.filter((c) => c === 'mock.ws.event').length;
+    // 400 log entries (a message and its echo each); the last one is always told
+    expect(told).toBeGreaterThanOrEqual(1);
+    expect(told).toBeLessThan(20);
+    ws.terminate();
+    await be.invoke('mock.ws.stop', {});
+  });
+});
+
 const SPEC = () => `openapi: 3.0.3
 info: { title: Clinic, version: 1.0.0 }
 servers: [{ url: ${base} }]
@@ -133,6 +178,15 @@ describe('an overlay for a definition', () => {
     expect([saved.overlayPath, saved.savedAs]).toEqual(['overlays/clinic.overlay.yaml', 'specs/clinic-public.yaml']);
     expect(readFileSync(be.ws.safePath('specs/clinic-public.yaml'), 'utf8')).not.toContain('/internal/metrics');
     expect(((await be.invoke('openapi.overlay.read', { path: 'specs/clinic.yaml' })) as { saved: boolean }).saved).toBe(true);
+
+    // another definition that is there is not replaced unless that is asked for
+    await be.invoke('openapi.spec.save', { path: 'specs/billing.yaml', text: SPEC() });
+    const refused = await be.invoke('openapi.overlay.apply', { path: 'specs/clinic.yaml', overlay: sample.text, saveAs: 'billing' }).catch((e: unknown) => e as { message: string; details?: { exists?: boolean; path?: string } });
+    expect(refused).toMatchObject({ message: 'specs/billing.yaml is already there: another API definition would be replaced', details: { exists: true, path: 'specs/billing.yaml' } });
+    expect(readFileSync(be.ws.safePath('specs/billing.yaml'), 'utf8')).toBe(SPEC());
+    const replaced = (await be.invoke('openapi.overlay.apply', { path: 'specs/clinic.yaml', overlay: sample.text, saveAs: 'billing', overwrite: true })) as { savedAs: string };
+    expect(replaced.savedAs).toBe('specs/billing.yaml');
+    expect(readFileSync(be.ws.safePath('specs/billing.yaml'), 'utf8')).not.toContain('/internal/metrics');
 
     await expect(be.invoke('openapi.overlay.apply', { path: 'specs/clinic.yaml', overlay: sample.text, saveAs: 'clinic.yaml' })).rejects.toThrow(/under another name/);
     await expect(be.invoke('openapi.overlay.apply', { path: 'specs/clinic.yaml', overlay: sample.text, saveAs: '../out' })).rejects.toThrow(/not a file name for specs/);

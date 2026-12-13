@@ -244,13 +244,36 @@ class Validator {
       memo.set(k, out);
       return out;
     };
+    /**
+     * In a choice (or a sequence of one part) that repeats without limit, an element that may itself repeat without limit
+     * need not: its further occurrences are further rounds of the group (`(item+)+` is `(item)+`; with minOccurs 2, rounds of
+     * two or three make every number from two on). Such a round is `short`: a long list then takes a step for each child,
+     * not one for each pair of them.
+     */
+    const isShort = (p: Particle, g: Group): boolean => p.max === Infinity && (g.kind === 'choice' || (g.kind === 'sequence' && g.parts.length === 1));
+    const endsIn = (q: Particle, i: number, short: boolean): number[] => {
+      const t = q.term;
+      if (!short || q.max !== Infinity || (t.kind !== 'element' && t.kind !== 'any')) return ends(q, i);
+      const k = -(q.id * (n + 1) + i) - 1;
+      const known = memo.get(k);
+      if (known) return known;
+      tick();
+      const most = Math.max(1, 2 * q.min - 1);
+      let c = 0;
+      while (c < most && leaf(t, i + c)) c++;
+      tick(c);
+      const out: number[] = [];
+      for (let m = q.min; m <= c; m++) out.push(i + m);
+      memo.set(k, out);
+      return out;
+    };
     /** A sequence from child `j`: after each part, the positions reached, each with the position its part started at. */
-    const sequence = (g: Group, j: number): Array<Map<number, number>> | undefined => {
+    const sequence = (g: Group, j: number, short: boolean): Array<Map<number, number>> | undefined => {
       const stages: Array<Map<number, number>> = [];
       let cur: number[] = [j];
       for (const q of g.parts) {
         const next = new Map<number, number>();
-        for (const x of cur) for (const e of ends(q, x)) if (!next.has(e)) next.set(e, x);
+        for (const x of cur) for (const e of endsIn(q, x, short)) if (!next.has(e)) next.set(e, x);
         tick(cur.length);
         if (!next.size) return undefined;
         stages.push(next);
@@ -274,14 +297,14 @@ class Validator {
       return { ends: out, took };
     };
     /** One round of a group from child `j`: where it can end. */
-    const once = (g: Group, j: number): Iterable<number> => {
+    const once = (g: Group, j: number, short: boolean): Iterable<number> => {
       if (g.kind === 'choice') {
         const out = new Set<number>();
-        for (const q of g.parts) for (const e of ends(q, j)) out.add(e);
+        for (const q of g.parts) for (const e of endsIn(q, j, short)) out.add(e);
         return out;
       }
       if (g.kind === 'all') return allOf(g, j, true).ends;
-      const stages = sequence(g, j);
+      const stages = sequence(g, j, short);
       return !stages ? [] : stages.length ? stages[stages.length - 1]!.keys() : [j];
     };
     /**
@@ -290,7 +313,8 @@ class Validator {
      * up the number), so only rounds that take a child are counted.
      */
     const rounds = (p: Particle, g: Group, i: number): { out: Set<number>; layers: Array<Map<number, number>>; min: number } => {
-      const first = [...once(g, i)];
+      const short = isShort(p, g);
+      const first = [...once(g, i, short)];
       const min = first.includes(i) ? 0 : p.min;
       const out = new Set<number>();
       if (min === 0) out.add(i);
@@ -298,7 +322,7 @@ class Validator {
       let layer = [i];
       for (let k = 1; k <= p.max && layer.length; k++) {
         const next = new Map<number, number>();
-        for (const j of layer) for (const e of k === 1 ? first : once(g, j)) if (e !== j && !next.has(e)) next.set(e, j);
+        for (const j of layer) for (const e of k === 1 ? first : once(g, j, short)) if (e !== j && !next.has(e)) next.set(e, j);
         tick(layer.length);
         if (k >= min) {
           // (without a limit on the rounds, a position reached before leads nowhere new)
@@ -320,6 +344,7 @@ class Validator {
       }
       if (e === i) return;
       const { layers, min } = rounds(p, t, i);
+      const short = isShort(p, t);
       const last = layers.findIndex((m, k) => k + 1 >= min && m.has(e));
       const chain = [e];
       for (let k = last; k >= 0; k--) chain.push(layers[k]!.get(chain[chain.length - 1]!)!);
@@ -328,7 +353,7 @@ class Validator {
         const b = chain[r - 1]!;
         if (t.kind === 'choice')
           assign(
-            t.parts.find((q) => ends(q, a).includes(b))!,
+            t.parts.find((q) => endsIn(q, a, short).includes(b))!,
             a,
             b,
           );
@@ -337,7 +362,7 @@ class Validator {
             .took.slice(0, b - a)
             .forEach((d, k) => (picks[a + k] = d));
         else {
-          const stages = sequence(t, a)!;
+          const stages = sequence(t, a, short)!;
           const cuts = [b];
           for (let s = stages.length - 1; s >= 0; s--) cuts.unshift(stages[s]!.get(cuts[0]!)!);
           t.parts.forEach((q, s) => assign(q, cuts[s]!, cuts[s + 1]!));
@@ -373,7 +398,8 @@ class Validator {
     const out = new Set<XNode>();
     for (const p of paths) {
       let cur: XNode[] = [el];
-      if (p.deep) for (let k = 0; k < cur.length; k++) cur.push(...elementsOf(cur[k]!));
+      // (one by one: a list of a hundred thousand children is too long to spread into a call)
+      if (p.deep) for (let k = 0; k < cur.length; k++) for (const c of elementsOf(cur[k]!)) cur.push(c);
       for (const s of p.steps) {
         const next: XNode[] = [];
         for (const n of cur) for (const c of s.attr ? attrsOf(n) : elementsOf(n)) if ((s.local === '*' || c.localName === s.local) && (s.ns === null || (c.namespaceURI ?? '') === s.ns)) next.push(c);

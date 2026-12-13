@@ -24,11 +24,17 @@ export interface SmtpSendBody {
   messageId: string;
 }
 
+/** The longest answer read (a line of SMTP has at most 512 characters; an answer has a handful of lines). */
+const MAX_REPLY_CHARS = 64 * 1024;
+
 /** One answer: lines `250-…` and a last line `250 …`. */
 async function reply(conn: MailConn): Promise<SmtpReply> {
   const lines: string[] = [];
+  let size = 0;
   for (;;) {
     const line = (await conn.readLine()).toString('utf8');
+    size += line.length;
+    if (size > MAX_REPLY_CHARS) throw new ApsError('ProtocolError', `${conn.name} sent an answer of more than ${MAX_REPLY_CHARS} characters`);
     const m = /^(\d{3})([ -]?)(.*)$/.exec(line);
     if (!m) throw new ApsError('ProtocolError', `${conn.name} did not answer like a mail server (SMTP): ${line.slice(0, 120)}`);
     lines.push(m[3]!);

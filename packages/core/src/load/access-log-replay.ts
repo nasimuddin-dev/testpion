@@ -8,13 +8,13 @@
  *  - `replayOverrides` is what the replay sets on the test, with a short tail so the last arrival is started;
  *  - `accessLogDryRun` is the description of a replay that sends nothing.
  */
-import { createReadStream, existsSync } from 'node:fs';
+import { createReadStream, statSync } from 'node:fs';
 import { basename } from 'node:path';
-import { createInterface } from 'node:readline';
+import { StringDecoder } from 'node:string_decoder';
 import { createGunzip } from 'node:zlib';
 import { ApsError } from '../errors.js';
 import type { HttpRequestSpec } from '../model/types.js';
-import { accessLogToPlan, parseAccessLogLines, type AccessLogPlan, type AccessLogResult } from './access-log.js';
+import { accessLogParser, accessLogToPlan, type AccessLogPlan, type AccessLogResult } from './access-log.js';
 import { FEED_MAX_ROWS } from './feed.js';
 import type { LoadFeed, LoadTestConfig } from './load.js';
 import { formatStages } from './profile.js';
@@ -64,18 +64,82 @@ export interface AccessLogDryRun {
   sent: false;
 }
 
-/** The lines of a log file as entries; a .gz file is unpacked as it is read (never whole in memory). */
-export async function readAccessLogFile(file: string): Promise<AccessLogResult> {
-  if (!existsSync(file)) throw new ApsError('ValidationError', `No such access log: ${file}`);
+/** What reading a log file is held to (the defaults; a test gives smaller ones). */
+export interface AccessLogReadLimits {
+  /** A longer line is not read (default 64 KiB): no log line is, and a file without line breaks must not fill the memory. */
+  maxLineLength?: number;
+  /** The most bytes read, unpacked (default 2 GiB): the rest is not read, as with the most entries. */
+  maxBytes?: number;
+}
+const MAX_LINE_LENGTH = 64 * 1024;
+const MAX_LOG_BYTES = 2 * 1024 ** 3;
+
+/**
+ * The lines of a log file as entries; a .gz file is unpacked as it is read. Never whole in memory: the file is read in
+ * pieces, a line is at most `maxLineLength` long, only the time, method and path of an entry are kept, and reading
+ * stops at the most entries or bytes (`truncated`). A folder, a file that cannot be read and a damaged .gz file are
+ * errors here, not in the stream.
+ */
+export async function readAccessLogFile(file: string, limits: AccessLogReadLimits = {}): Promise<AccessLogResult> {
+  const stat = statSync(file, { throwIfNoEntry: false });
+  if (!stat) throw new ApsError('ValidationError', `No such access log: ${file}`);
+  if (!stat.isFile()) throw new ApsError('ValidationError', `The access log is a file, not a folder: ${file}`);
+  const maxLine = Math.max(1, limits.maxLineLength ?? MAX_LINE_LENGTH);
+  const maxBytes = Math.max(1, limits.maxBytes ?? MAX_LOG_BYTES);
   const raw = createReadStream(file);
-  const input = /\.gz$/i.test(file) ? raw.pipe(createGunzip()) : raw;
+  const gunzip = /\.gz$/i.test(file) ? createGunzip() : undefined;
+  if (gunzip) {
+    // (pipe does not hand on an error of the file: the reader below must see it)
+    raw.on('error', (e) => gunzip.destroy(e));
+    raw.pipe(gunzip);
+  }
+  const parser = accessLogParser({ slim: true });
+  const decoder = new StringDecoder('utf8');
+  const tooLong = `longer than ${maxLine} characters`;
+  /** The start of a line whose end has not come yet; `over`: it passed the limit, and the rest of it is passed by. */
+  let pending = '';
+  let over = false;
+  const take = (text: string): void => {
+    let from = 0;
+    for (let at = text.indexOf('\n', from); at >= 0; at = text.indexOf('\n', from)) {
+      if (over || pending.length + (at - from) > maxLine) parser.skip(tooLong);
+      else parser.push(pending + text.slice(from, at));
+      pending = '';
+      over = false;
+      from = at + 1;
+    }
+    if (over) return;
+    pending += text.slice(from);
+    if (pending.length > maxLine) {
+      pending = '';
+      over = true;
+    }
+  };
+  let bytes = 0;
+  let cut = false;
   try {
-    return await parseAccessLogLines(createInterface({ input, crlfDelay: Infinity }));
+    for await (const chunk of (gunzip ?? raw) as AsyncIterable<Buffer>) {
+      bytes += chunk.length;
+      take(decoder.write(chunk));
+      if (parser.full) break;
+      if (bytes >= maxBytes) {
+        cut = true;
+        break;
+      }
+    }
+    if (!parser.full && !cut) {
+      take(decoder.end());
+      if (over) parser.skip(tooLong);
+      else if (pending) parser.push(pending);
+    }
   } catch (e) {
     throw new ApsError('ValidationError', `Could not read the access log ${file}: ${(e as Error).message}`);
   } finally {
     raw.destroy();
+    gunzip?.destroy();
   }
+  const result = parser.end();
+  return cut ? { ...result, truncated: true } : result;
 }
 
 const texts = (v: unknown): string[] =>

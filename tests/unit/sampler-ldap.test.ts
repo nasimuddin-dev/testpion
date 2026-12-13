@@ -3,7 +3,8 @@ import { createServer, type AddressInfo, type Socket } from 'node:net';
 import { fakeServices, waitFor } from '../helpers.js';
 import { Tracer } from '../../packages/core/src/trace/tracer.js';
 import { ber, berBool, berChildren, berInt, berRead, berText, berToInt } from '../../packages/core/src/samplers/ber.js';
-import { encodeLdapFilter, ldapResultName, ldapSampler, parseLdapFilter, parseLdapUrl } from '../../packages/core/src/samplers/ldap.js';
+import { setDnsResolverForTests, setNetworkPolicy } from '../../packages/core/src/net/policy.js';
+import { encodeLdapFilter, formatLdapFilter, ldapResultName, ldapSampler, parseLdapFilter, parseLdapUrl } from '../../packages/core/src/samplers/ldap.js';
 
 /* A BER reader and writer of the test's own (not the client's ber.ts): the fake server proves the client's bytes with it. */
 interface Tlv {
@@ -241,7 +242,8 @@ describe('BER', () => {
     for (let cut = 0; cut < msg.length; cut += 7) expect(berRead(msg.subarray(0, cut))).toBeUndefined();
     expect(() => berRead(Buffer.from([0x30, 0x80, 0x00, 0x00]))).toThrow(/not an LDAP message/);
     expect(() => berRead(Buffer.from([0x1f, 0x81, 0x00]))).toThrow(/not an LDAP message/);
-    expect(() => berRead(Buffer.from([0x04, 0x84, 0x7f, 0xff, 0xff, 0xff]))).toThrow(/bytes/);
+    // more than is read is said as that, not as "this is not LDAP"
+    expect(() => berRead(Buffer.from([0x04, 0x84, 0x7f, 0xff, 0xff, 0xff]))).toThrow(/sent an LDAP value of 2147483647 bytes, and the most the step reads is 4194304 bytes: ask for fewer attributes/);
     expect(() => berChildren({ tag: 0x30, value: Buffer.from([0x04, 0x05, 0x61]) })).toThrow(/ends before/);
     // the test's own reader agrees
     expect(dec(msg)!.tlv.kids[1]!.kids[0]!.value.toString()).toBe('dc=x');
@@ -288,6 +290,32 @@ describe('LDAP filters (RFC 4515)', () => {
     expect(hex('(!(cn=a))')).toBe('a209a3070402636e040161');
     expect(hex('(&(cn=a)(cn>=a))')).toBe('a012a3070402636e040161a5070402636e040161');
     expect(hex('(|(cn<=a)(cn~=a))')).toBe('a112a6070402636e040161a8070402636e040161');
+  });
+
+  it('fills in variables after the filter is taken apart: a value is text, never part of the filter', () => {
+    const vars: Record<string, string> = { user: '*)(|(uid=*', star: '*', esc: '\\2a', attr: 'mail', whole: '(|(a=1)(b=2))', fn: 'x' };
+    const resolve = (t: string) => t.replace(/\{\{\s*([^}]*?)\s*\}\}/g, (_m, k: string) => vars[k.replace(/\(.*$/, '')] ?? '');
+    const f = (text: string) => filterTree(dec(encodeLdapFilter(parseLdapFilter(text, resolve)))!.tlv);
+    expect(f('(&(uid={{user}})(active=TRUE))')).toEqual({ and: [{ equal: ['uid', '*)(|(uid=*'] }, { equal: ['active', 'TRUE'] }] });
+    // a star of the filter is a wildcard, a star of a variable is a star; an escape in a variable is a backslash and two characters
+    expect(f('(cn={{star}}*{{star}})')).toEqual({ substring: ['cn', 'initial:*', 'final:*'] });
+    expect(f('(cn={{star}})')).toEqual({ equal: ['cn', '*'] });
+    expect(f('(cn=a{{esc}}\\2a)')).toEqual({ equal: ['cn', 'a\\2a*'] });
+    expect(f('({{attr}}>={{ star }})')).toEqual({ gte: ['mail', '*'] });
+    // a variable's own brackets (a function) are not the filter's
+    expect(f('(cn={{fn(1, 2)}})')).toEqual({ equal: ['cn', 'x'] });
+    // the whole filter from one variable is a filter
+    expect(f(' {{whole}} ')).toEqual({ or: [{ equal: ['a', '1'] }, { equal: ['b', '2'] }] });
+    expect(f('uid={{user}}')).toEqual({ equal: ['uid', '*)(|(uid=*'] });
+    expect(() => parseLdapFilter('(&{{whole}})', resolve)).toThrow(/a variable where an item in brackets belongs/);
+    expect(() => parseLdapFilter('({{user}}=x)', resolve)).toThrow(/needs an attribute name/);
+    // without a resolver the braces are characters, as before
+    expect(tree('(cn={{x}})')).toEqual({ equal: ['cn', '{{x}}'] });
+    // and the filter written out again says what is sent
+    const text = (t: string) => formatLdapFilter(parseLdapFilter(t, resolve));
+    expect(text('(&(uid={{user}})(!(cn=a*b*))(mail=*)(n>=1)(m<=2)(k~=3))')).toBe('(&(uid=\\2a\\29\\28|\\28uid=\\2a)(!(cn=a*b*))(mail=*)(n>=1)(m<=2)(k~=3))');
+    expect(text('(|(g=\\ff\\00)(cn=*x))')).toBe('(|(g=\\ff\\00)(cn=*x))');
+    expect(parseLdapFilter(text('(uid={{user}})'))).toEqual(parseLdapFilter('(uid={{user}})', resolve));
   });
 
   it('says what is wrong with a filter', () => {
@@ -457,7 +485,7 @@ describe('ldap steps: against a server', () => {
     ldap = await startLdap({ halves: true });
     const r = await run(
       { url: 'ldap://127.0.0.1:{{port}}', search: { base: '{{base}}', scope: 'base', filter: '(uid={{uid}})', sizeLimit: 1000, timeLimit: 30 } },
-      { vars: { port: String(ldap.port), base: 'dc=example,dc=org', uid: 'j\\2ao' } },
+      { vars: { port: String(ldap.port), base: 'dc=example,dc=org', uid: 'j*o' } },
     );
     // (the answers came cut in two: they are put together)
     expect(r.ctx.status).toBe(200);
@@ -465,6 +493,8 @@ describe('ldap steps: against a server', () => {
     await unbound();
     expect(ldap.seen.map((s) => s.op)).toEqual(['search', 'unbind']);
     expect(ldap.seen[0]).toMatchObject({ id: 1, base: 'dc=example,dc=org', scope: 0, sizeLimit: 1000, timeLimit: 30, filter: { equal: ['uid', 'j*o'] }, attributes: [] });
+    // (the star came from a variable: it is the character, not a wildcard, and the step says what it sent)
+    expect(r.input).toContain('(uid=j\\2ao)');
     const all = await run({ url: url(), search: { base: '', scope: 'one' } });
     expect(all.ctx.status).toBe(200);
     expect(ldap.seen.find((s) => s.base === '')).toMatchObject({ scope: 1, filter: { present: 'objectClass' } });
@@ -659,10 +689,85 @@ describe('ldap steps: against a server', () => {
 
   it('a filter that is wrong once its variables are in is said so, before connecting', async () => {
     ldap = await startLdap();
-    await expect(run({ url: url(), search: { base: 'dc=x', filter: '(uid={{uid}})' } }, { vars: { uid: 'a)(b' } })).rejects.toMatchObject({
+    // (a variable that is the whole filter is read as a filter)
+    await expect(run({ url: url(), search: { base: 'dc=x', filter: '{{f}}' } }, { vars: { f: '(uid=a)(b' } })).rejects.toMatchObject({
       kind: 'ConfigurationError',
       message: expect.stringMatching(/LDAP filter/),
     });
+    await expect(run({ url: url(), search: { base: 'dc=x', filter: '(&(a=b){{more}})' } }, { vars: { more: '(c=d)' } })).rejects.toMatchObject({
+      kind: 'ConfigurationError',
+      message: expect.stringMatching(/a variable where an item in brackets belongs/),
+    });
+    await expect(run({ url: url(), search: { base: 'dc=x', filter: '({{attr}}=x)' } }, { vars: { attr: 'cn=*)(uid' } })).rejects.toMatchObject({
+      kind: 'ConfigurationError',
+      message: expect.stringMatching(/needs an attribute name/),
+    });
     expect(ldap.seen).toEqual([]);
+  });
+
+  it('what a variable holds cannot change the filter: brackets, stars and backslashes in it are sent as characters', async () => {
+    ldap = await startLdap();
+    const attack = '*)(|(uid=*';
+    const r = await run({ url: url(), search: { base: 'dc=x', filter: '(&(uid={{user}})(active=TRUE)(cn={{start}}*))' } }, { vars: { user: attack, start: 'a\\2a(b' } });
+    expect(r.ctx.status).toBe(200);
+    await unbound();
+    expect(ldap.seen[0]).toMatchObject({ filter: { and: [{ equal: ['uid', attack] }, { equal: ['active', 'TRUE'] }, { substring: ['cn', 'initial:a\\2a(b'] }] } });
+    expect(r.input).toContain('search dc=x sub (&(uid=\\2a\\29\\28|\\28uid=\\2a)(active=TRUE)(cn=a\\5c2a\\28b*))');
+  });
+});
+
+describe('ldap steps: what is kept out of the results, and the network policy', () => {
+  it('a password too short for the redactor is taken out of what the server says', async () => {
+    ldap = await startLdap();
+    const r = await run({ url: url(), bind: { dn: ADMIN, password: 'pw1' } });
+    expect(r.ctx.status).toBe(49);
+    expect(failed(r)).toMatch(/invalidCredentials \(49\): 80090308: wrong password "\*\*\*"/);
+    expect(JSON.stringify(r)).not.toContain('pw1');
+  });
+
+  it('a url that is refused is shown without what stands before its last @', () => {
+    let message = '';
+    try {
+      read({ url: 'ldap://cn=admin:se/cr@t-w0rd@ldap.example.org', search: { base: 'dc=x' } });
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    expect(message).toMatch(/not "ldap:\/\/\*\*\*@ldap\.example\.org"/);
+    expect(message).not.toMatch(/se\/|w0rd/);
+  });
+
+  it('the name is looked up under the network policy when the connection is made: a name that answers differently then is refused', async () => {
+    ldap = await startLdap();
+    const asked: string[] = [];
+    try {
+      // without the policy the name is this computer, through the engine's own lookup
+      setDnsResolverForTests((host, options, cb) => {
+        asked.push(host);
+        if ((options as { all?: boolean }).all) cb(null, [{ address: '127.0.0.1', family: 4 }]);
+        else cb(null, '127.0.0.1', 4);
+      });
+      const ok = await run({ url: `ldap://ldap.tp-test.example:${ldap.port}`, search: { base: 'dc=example,dc=org' } });
+      expect(ok.ctx.status).toBe(200);
+      expect(asked).toContain('ldap.tp-test.example');
+      await unbound();
+      // with it: a public address when the url is checked, a private one when the connection is made (DNS rebinding)
+      let calls = 0;
+      setDnsResolverForTests((_host, options, cb) => {
+        const address = calls++ ? '127.0.0.1' : '93.184.216.34';
+        if ((options as { all?: boolean }).all) cb(null, [{ address, family: 4 }]);
+        else cb(null, address, 4);
+      });
+      setNetworkPolicy({ blockPrivateNetworks: true });
+      ldap.seen.length = 0;
+      await expect(run({ url: `ldap://ldap.tp-test.example:${ldap.port}`, search: { base: 'dc=example,dc=org' } })).rejects.toMatchObject({
+        kind: 'NetworkError',
+        message: expect.stringMatching(/Blocked by the network policy: ldap\.tp-test\.example \(127\.0\.0\.1\)/),
+      });
+      expect(calls).toBeGreaterThanOrEqual(2);
+      expect(ldap.seen).toEqual([]);
+    } finally {
+      setNetworkPolicy({ blockPrivateNetworks: false });
+      setDnsResolverForTests();
+    }
   });
 });

@@ -281,3 +281,12 @@ describe('a load test as a JMeter plan', () => {
     await expect(be.invoke('load.exportJmx', { config: {} })).rejects.toThrow(/config.target is missing/);
   });
 });
+
+describe('an access log in the app (review fixes)', () => {
+  it('refuses a speed that is not a number (the Load view sends the text as typed, never leaves it out), a folder, and a base URL with a query', async () => {
+    const config = { target: { kind: 'http', request: { method: 'GET', url: '' } }, virtualUsers: 1, durationSec: 1 };
+    await expect(be.invoke('load.start', { config, accessLog: { file: 'logs/access.log', baseUrl: base, speed: '1.2.3' } })).rejects.toThrow(/speed is a number above 0, not 1\.2\.3/);
+    await expect(be.invoke('load.accessLogPreview', { file: 'logs', baseUrl: base })).rejects.toThrow(/a file, not a folder/);
+    await expect(be.invoke('load.accessLogPreview', { file: 'logs/access.log', baseUrl: `${base}/api?v=1` })).rejects.toThrow(/query or a fragment/);
+  });
+});

@@ -30,6 +30,9 @@ describe('telling the three kinds apart', () => {
     expect(definitionKind('syntax = "proto3";\npackage shop;\nmessage A {}')).toBe('proto');
     expect(definitionKind('// no syntax line\npackage shop;\nservice S { rpc Get (A) returns (A); }\nmessage A {}')).toBe('proto');
     expect(definitionKind('anything', 'api/shop.proto')).toBe('proto');
+    // a proto file with neither a syntax line nor a package is still one (its enum once read as a GraphQL enum)
+    expect(definitionKind('enum Status {\n  UNKNOWN = 0;\n  PAID = 1;\n}\nmessage Order {\n  string id = 1;\n  Status status = 2 [deprecated = true];\n}')).toBe('proto');
+    expect(definitionKind('enum Tag { DOG CAT }\ntype Query { pets(first: Int = 10): [String] }')).toBe('graphql');
     expect(definitionKind('anything', 'schema.graphqls')).toBe('graphql');
     // an OpenAPI document that describes a "type" field is still OpenAPI
     expect(definitionKind('openapi: 3.0.0\ninfo:\n  title: x\npaths:\n  /a:\n    get:\n      responses: {}\ncomponents:\n  schemas:\n    A:\n      type: object')).toBe('openapi');
@@ -139,6 +142,22 @@ describe('Protocol Buffers', () => {
     expect(d.nonBreaking.map((c) => `${c.kind} ${c.where}`).sort()).toEqual(['enum-value-added shop.v1.Status.CLOSED', 'field-added shop.v1.Order.currency', 'message-added shop.v1.OrderView', 'method-added shop.v1.Billing.Charge', 'method-added shop.v1.Orders.List', 'service-added shop.v1.Billing'].sort());
     // the methods of a removed service are said by the service
     expect(d.operations).toEqual({ old: 4, new: 4, added: 2, removed: 2 });
+  });
+
+  it('two types with the same last name are not one type; a type of another file is known by its name', () => {
+    const file = (money: string, status: string, rpc: string) => `syntax = "proto3";
+package shop;
+import "common.proto";
+message Billing { message Money { int64 cents = 1; } message Status { bool paid = 1; } }
+message Common { message Money { string text = 1; } message Status { int32 code = 1; } }
+message Order { ${money} total = 1; ${status} status = 2; other.Thing thing = 3; int32 n = 4; }
+service Orders { rpc Get (${rpc}) returns (Order); }`;
+    const d = diffProto(file('Billing.Money', 'Billing.Status', 'Billing.Money'), file('Common.Money', 'shop.Common.Status', 'Common.Money'));
+    expect(d.breaking.map((c) => `${c.kind} ${c.where}`).sort()).toEqual(['field-type-changed shop.Order.status', 'field-type-changed shop.Order.total', 'method-request-changed shop.Orders.Get']);
+    // the same type written with and without its package, and a type the file imports, are no change
+    expect(diffProto(file('Billing.Money', 'Billing.Status', 'Billing.Money'), file('shop.Billing.Money', '.shop.Billing.Status', 'shop.Billing.Money').replace('other.Thing', 'Thing')).breaking).toEqual([]);
+    // a scalar that becomes a message of that name's end is a change
+    expect(diffProto('syntax = "proto3"; message A { string v = 1; }', 'syntax = "proto3"; message A { x.string v = 1; }').breaking.map((c) => c.kind)).toEqual(['field-type-changed']);
   });
 
   it('the same file twice has no changes; a removed field without a reservation says to reserve it', () => {

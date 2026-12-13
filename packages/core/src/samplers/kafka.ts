@@ -29,20 +29,19 @@
  * is that JSON as text and `schemaId` says which schema). Offsets are text, as Kafka gives them.
  *
  * A reading step waits until its messages came: up to the step's time limit (then it fails), or with `forMs:` for that
- * long (then it gives what came, and a failed check when it was fewer than asked for; `messages: 0` with `forMs:`
- * collects everything). It reads in a consumer group of its own, which it leaves and removes, so it never takes
- * messages from a real consumer; `groupId:` reads in a group that is given (and keeps its offsets).
+ * long (shorter than the step's time limit; then it gives what came, and a failed check when it was fewer than asked
+ * for; `messages: 0` with `forMs:` collects everything). It reads in a consumer group of its own, which it leaves and
+ * removes, so it never takes messages from a real consumer; `groupId:` reads in a group that is given: from where that
+ * group stopped, and the group moves on past the messages the step read (not past those that came after it had enough).
  *
  * Producing changes data: a production environment asks first. Producers stay connected for a short while between
  * steps (under load the virtual users share them).
  */
 import { createHash } from 'node:crypto';
-import { connect as netConnect, isIP } from 'node:net';
-import { connect as tlsConnect, type ConnectionOptions } from 'node:tls';
 import { ApsError } from '../errors.js';
 import { assertUrlAllowed } from '../net/policy.js';
 import { currentSourceAddress } from '../net/source-address.js';
-import { parseKafkaUrl } from '../protocols/kafka/kafka.js';
+import { kafkaSocketFactory, kafkaTls, parseKafkaUrl } from '../protocols/kafka/kafka.js';
 import { SchemaRegistry, decodeFramed, encodeFramed, isFramed } from '../protocols/kafka/schema-registry.js';
 import { flattenHeaders } from '../util/headers.js';
 import { shortId } from '../util/ids.js';
@@ -128,8 +127,10 @@ export interface KafkaProducerLike {
 export interface KafkaConsumerLike {
   connect(): Promise<void>;
   subscribe(o: { topic: string; fromBeginning: boolean }): Promise<void>;
-  run(o: { eachMessage: (p: { topic: string; partition: number; message: WireMessage & { offset: string } }) => Promise<void> }): Promise<void>;
+  run(o: { autoCommit?: boolean; eachMessage: (p: { topic: string; partition: number; message: WireMessage & { offset: string } }) => Promise<void> }): Promise<void>;
   seek?(o: { topic: string; partition: number; offset: string }): void;
+  /** Say where the group stands: `offset` is the next message to read. */
+  commitOffsets?(positions: Array<{ topic: string; partition: number; offset: string }>): Promise<void>;
   disconnect(): Promise<void>;
   on?(event: string, listener: (e: { payload?: { error?: Error; restart?: boolean } }) => void): unknown;
   events?: Record<string, string>;
@@ -162,27 +163,18 @@ const kafkajs = () => (kafkaMod ??= import('kafkajs'));
 
 const realKafkaClient: KafkaClientFactory = async (o) => {
   const { Kafka, logLevel } = await kafkajs();
-  const from = currentSourceAddress(); // under load: this user's own address
   return new Kafka({
     clientId: o.clientId,
     brokers: o.brokers,
-    ssl: o.tls ? { rejectUnauthorized: !o.insecure } : false,
+    ssl: kafkaTls(o.tls, o.insecure),
     sasl: o.sasl as never,
     connectionTimeout: Math.min(o.timeoutMs, 10_000),
     requestTimeout: Math.max(o.timeoutMs, 10_000),
     retry: { retries: 1, initialRetryTime: 200 },
     logLevel: logLevel.NOTHING,
-    ...(from
-      ? {
-          socketFactory: ({ host, port, ssl, onConnect }) => {
-            const socket = ssl
-              ? tlsConnect({ host, port, localAddress: from, ...(isIP(host) ? {} : { servername: host }), ...ssl } as ConnectionOptions, onConnect)
-              : netConnect({ host, port, localAddress: from }, onConnect);
-            socket.setKeepAlive(true, 60_000);
-            return socket;
-          },
-        }
-      : {}),
+    // every connection (also to the addresses the brokers advertise) goes through the network policy; under load from
+    // this user's own address
+    socketFactory: kafkaSocketFactory(currentSourceAddress()),
   }) as unknown as KafkaClientLike;
 };
 
@@ -278,12 +270,18 @@ function unknownKeys(o: Record<string, unknown>, known: string[], what: string, 
 function brokersOf(test: KafkaTest, resolve: (text: string) => string): { brokers: string[]; tls: boolean } {
   const brokers: string[] = [];
   let tls = !!test.tls;
+  let login = false;
   for (const entry of test.brokers) {
-    const one = parseKafkaUrl(resolve(entry));
+    const written = resolve(entry);
+    login ||= written.includes('@');
+    const one = parseKafkaUrl(written);
     tls ||= one.tls;
     brokers.push(...one.brokers);
   }
   const bad = brokers.find((b) => !/^(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9._-]+):\d{1,5}$/.test(b));
+  // (an address with user:password@ in it is not repeated, in whole or in part: a password may hold a comma or a slash)
+  if (bad && login)
+    throw new ApsError('ConfigurationError', `A Kafka broker is host:9092, without a user name and password before an @: those go in sasl: { mechanism, username, password } (step "${test.name}")`);
   if (bad) throw new ApsError('ConfigurationError', `A Kafka broker is host:9092, not "${bad.slice(0, 80)}" (step "${test.name}")`);
   return { brokers: [...new Set(brokers)], tls };
 }
@@ -632,6 +630,8 @@ export const kafkaSampler: Sampler = {
 
       const c = test.consume!;
       const want = c.messages ?? 1;
+      if (c.forMs !== undefined && c.forMs >= timeoutMs)
+        throw new ApsError('ConfigurationError', `consume.forMs of "${test.name}" is ${c.forMs} ms, but the step may take ${timeoutMs} ms at most: raise timeoutMs above forMs`);
       const match = c.match ? scope.resolveDeep(c.match) : undefined;
       const ownGroup = !c.groupId;
       const groupId = c.groupId ? scope.resolve(c.groupId) : `testpion-${shortId('g-')}`;
@@ -649,9 +649,14 @@ export const kafkaSampler: Sampler = {
       let consumer: KafkaConsumerLike | undefined;
       let admin: KafkaAdminLike | undefined;
       let adminConnected = false;
+      // where a group that was given stands after the step: behind the last message the step read on each partition (the
+      // client's own commits would also count the messages it was handed after the step had enough)
+      const readTo = new Map<number, bigint>(); // bounded: one entry for each partition of the topic, for the time of the step
       // leave the group, and remove it when it was made for this step
       const leave = async () => {
         closed = true;
+        if (!ownGroup && readTo.size && consumer?.commitOffsets)
+          await briefly(consumer.commitOffsets([...readTo].map(([partition, offset]) => ({ topic, partition, offset: (offset + 1n).toString() }))), 3000);
         await briefly(consumer?.disconnect());
         if (!admin) return;
         const a = admin;
@@ -673,7 +678,8 @@ export const kafkaSampler: Sampler = {
         // when it first fetches, and a message produced in between would be skipped)
         admin = client.admin?.();
         let ends: Array<{ partition: number; high: string }> | undefined;
-        if (admin && !c.fromBeginning) {
+        // (a group that is given reads on from where it stopped: only the step's own group starts at the end)
+        if (admin && !c.fromBeginning && ownGroup) {
           const a = admin;
           ends = await limit.race(
             a
@@ -688,12 +694,20 @@ export const kafkaSampler: Sampler = {
         stage = `start reading "${topic}"`;
         await limit.race(
           consumer.run({
+            // (the step says itself how far the group read: see readTo)
+            autoCommit: false,
             eachMessage: async ({ topic: from, partition, message }) => {
               if (closed) return;
               try {
                 const m = await shape(from, partition, message, registry, redact, signal);
                 if (closed) return;
                 seen++;
+                try {
+                  const at = BigInt(message.offset);
+                  if (at > (readTo.get(partition) ?? -1n)) readTo.set(partition, at);
+                } catch {
+                  // (an offset that is not a number: nothing to commit for it)
+                }
                 if (matches(m, match)) {
                   collected.push(m);
                   if ((want > 0 && collected.length >= want) || collected.length >= MAX_MESSAGES) finish();
@@ -747,7 +761,12 @@ export const kafkaSampler: Sampler = {
   },
   production: (step) => {
     const test = step as unknown as KafkaTest;
-    return { action: test.produce ? `Kafka message produced by "${test.name}"` : `Kafka topic read by "${test.name}"`, changesData: !!test.produce };
+    // (reading in a group that is given moves that group on: its real consumers do not get those messages)
+    const group = test.consume?.groupId;
+    return {
+      action: test.produce ? `Kafka message produced by "${test.name}"` : `Kafka topic read by "${test.name}"${group ? ` in the group ${group}` : ''}`,
+      changesData: !!test.produce || !!group,
+    };
   },
   targets(step, resolve) {
     const test = step as unknown as KafkaTest;

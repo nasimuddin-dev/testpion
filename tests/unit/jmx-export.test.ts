@@ -307,7 +307,7 @@ describe('a load plan as a JMeter test plan', () => {
     expect(literal.xml).toContain('Bearer ${authorization}');
     const all = elements(literal.xml);
     expect(of(all, 'AuthManager')[0]!.props).toMatchObject({ 'AuthManager.auth_list//Authorization.username': 'ann', 'AuthManager.auth_list//Authorization.password': '${password}' });
-    expect(of(all, 'HTTPSamplerProxy')[2]!.props['HTTPsampler.Arguments/Arguments.arguments/api_key/Argument.value']).toBe('${apiKey}');
+    expect(of(all, 'HTTPSamplerProxy')[2]!.props['HTTPsampler.Arguments/Arguments.arguments/api_key/Argument.value']).toBe('${apiKey2}'); // (another key than A's X-Api-Key: a variable of its own)
     expect(literal.notes.join('\n')).toContain('The Authorization header of "A" is not written to the file: set the variable authorization');
     expect(literal.notes.join('\n')).toContain('"D": its authorization (oauth2)');
   });
@@ -658,5 +658,103 @@ describe('a load plan as a JMeter test plan', () => {
     const single = jmxPlanOf({ target: { kind: 'http', request: { method: 'GET', url: '{{baseUrl}}/health?deep=1' } }, virtualUsers: 2, durationSec: 5 });
     expect(single.scenarios[0]!.steps[0]).toMatchObject({ name: 'GET /health' });
     expect(() => jmxPlanOf({ target: { kind: 'grpc', request: {} as never }, virtualUsers: 1, durationSec: 1 })).toThrow(/no JMeter form/);
+  });
+});
+
+describe('credentials and pauses in an exported plan (review fixes)', () => {
+  const one = (request: Record<string, unknown>, extra: Partial<JmxPlan> = {}, opts = {}) =>
+    loadPlanToJmx({ scenarios: [{ name: 'S', steps: [{ name: 'A', request: request as never }] }], ...extra }, opts);
+
+  it('keeps an API key of the query a JMeter variable on a request with a body', () => {
+    const r = one({ method: 'POST', url: 'http://a.test/orders', body: { type: 'json', content: '{}' }, auth: { type: 'apiKey', key: 'api_key', value: '{{apiKey}}', in: 'query' } });
+    expect(of(elements(r.xml), 'HTTPSamplerProxy')[0]!.props['HTTPSampler.path']).toBe('/orders?api_key=${apiKey}');
+    expect(r.xml).not.toContain('%24%7B');
+    const literal = one({ method: 'POST', url: 'http://a.test/orders', body: { type: 'json', content: '{}' }, auth: { type: 'apiKey', key: 'api_key', value: 'k-777', in: 'query' } });
+    expect(of(elements(literal.xml), 'HTTPSamplerProxy')[0]!.props['HTTPSampler.path']).toBe('/orders?api_key=${apiKey}');
+    expect(literal.xml).not.toContain('k-777');
+    // on a request without a body it is an argument, and no note about ${…} is made for it
+    const get = one({ method: 'GET', url: 'http://a.test/orders', auth: { type: 'apiKey', key: 'api_key', value: '{{apiKey}}', in: 'query' } });
+    expect(of(elements(get.xml), 'HTTPSamplerProxy')[0]!.props['HTTPsampler.Arguments/Arguments.arguments/api_key/Argument.value']).toBe('${apiKey}');
+    expect(get.notes.join('\n')).not.toContain('holds ${');
+  });
+
+  it('writes no credential of a query, a form field, a header or the address', () => {
+    const r = loadPlanToJmx({
+      scenarios: [
+        {
+          name: 'S',
+          steps: [
+            { name: 'Q', request: { method: 'GET', url: 'http://a.test/x?access_token=tok-111&page=2', params: [{ key: 'api_key', value: 'key-222' }] } },
+            { name: 'F', request: { method: 'POST', url: 'http://a.test/login', body: { type: 'form-urlencoded', fields: [{ key: 'user', value: 'ann' }, { key: 'password', value: 'pw-333' }] } } },
+            { name: 'H', request: { method: 'GET', url: 'http://a.test/h', headers: [{ key: 'Private-Token', value: 'glpat-444' }, { key: 'X-Amz-Security-Token', value: 'sts-555' }] } },
+            { name: 'U', request: { method: 'GET', url: 'https://bob:pw-666@a.test:8443/u' } },
+          ],
+        },
+      ],
+      variables: { tokenProd: 'tp-777', PASSWORD_2: 'pw-888', pageSize: '20' },
+    } as JmxPlan);
+    for (const s of ['tok-111', 'key-222', 'pw-333', 'glpat-444', 'sts-555', 'pw-666', 'bob']) expect(r.xml).not.toContain(s);
+    const samplers = of(elements(r.xml), 'HTTPSamplerProxy');
+    expect(samplers[0]!.props).toMatchObject({
+      'HTTPsampler.Arguments/Arguments.arguments/access_token/Argument.value': '${accessToken}',
+      'HTTPsampler.Arguments/Arguments.arguments/page/Argument.value': '2',
+      'HTTPsampler.Arguments/Arguments.arguments/api_key/Argument.value': '${apiKey}',
+    });
+    expect(samplers[1]!.props).toMatchObject({ 'HTTPsampler.Arguments/Arguments.arguments/user/Argument.value': 'ann', 'HTTPsampler.Arguments/Arguments.arguments/password/Argument.value': '${password}' });
+    expect(samplers[3]!.props).toMatchObject({ 'HTTPSampler.domain': 'a.test', 'HTTPSampler.port': '8443', 'HTTPSampler.protocol': 'https', 'HTTPSampler.path': '/u' });
+    const notes = r.notes.join('\n');
+    expect(notes).toContain('The query value access_token of "Q" is not written to the file: set the variable accessToken');
+    expect(notes).toContain('The field password of "F" is not written to the file');
+    expect(notes).toContain('The Private-Token header of "H" is not written to the file');
+    expect(notes).toContain('"U": the user name and password in its address are not written');
+    // with includeSecrets they are written as they are (the address still has no place for a user name)
+    const open = loadPlanToJmx({ scenarios: [{ name: 'S', steps: [{ name: 'Q', request: { method: 'GET', url: 'http://a.test/x?access_token=tok-111' } }] }] }, { includeSecrets: true });
+    expect(open.xml).toContain('tok-111');
+    // a variable named like a credential with a mark after it is not written either
+    const used = one({ method: 'GET', url: 'http://a.test/x', headers: [{ key: 'X-A', value: '{{tokenProd}} {{PASSWORD_2}} {{pageSize}}' }] }, { variables: { tokenProd: 'tp-777', PASSWORD_2: 'pw-888', pageSize: '20' } });
+    expect(used.xml).not.toContain('tp-777');
+    expect(used.xml).not.toContain('pw-888');
+    expect(used.xml).toContain('${__P(tokenProd,)}');
+    expect(of(elements(used.xml), 'TestPlan')[0]!.props['TestPlan.user_defined_variables/Arguments.arguments/pageSize/Argument.value']).toBe('20');
+  });
+
+  it('gives two different credentials a variable each, and takes no name the plan uses', () => {
+    const r = loadPlanToJmx({
+      scenarios: [
+        {
+          name: 'S',
+          steps: [
+            { name: 'A', request: { method: 'GET', url: 'http://a.test/a', auth: { type: 'bearer', token: 'first-1' } } },
+            { name: 'B', request: { method: 'GET', url: 'http://a.test/b', auth: { type: 'bearer', token: 'second-2' } } },
+            { name: 'C', request: { method: 'GET', url: 'http://a.test/c', auth: { type: 'bearer', token: 'first-1' } } },
+            { name: 'D', request: { method: 'GET', url: 'http://a.test/d', headers: [{ key: 'X-Page', value: '{{token}}' }] } },
+          ],
+        },
+      ],
+      variables: { token: 'page-token-of-the-user' },
+    } as JmxPlan);
+    const headers = of(elements(r.xml), 'HeaderManager').map((h) => h.raw);
+    // {{token}} is the plan's own: the credentials are token2 (A and C, the same one) and token3
+    expect(headers[0]).toContain('Bearer ${token2}');
+    expect(headers[1]).toContain('Bearer ${token3}');
+    expect(headers[2]).toContain('Bearer ${token2}');
+    expect(headers[3]).toContain('${token}');
+    for (const s of ['first-1', 'second-2']) expect(r.xml).not.toContain(s);
+    expect(r.notes.join('\n')).toContain('The bearer token of "B" is not written to the file: set the variable token3');
+  });
+
+  it('names a pause that is not a number of ms instead of leaving it out', () => {
+    const steps = jmxStepsOfTests([
+      { name: 'Wait', type: 'delay', ms: '{{think}}' },
+      { name: 'Short', type: 'delay', ms: '250' },
+      { name: 'None', type: 'delay' },
+      { name: 'Go', type: 'http', request: { method: 'GET', url: 'http://a.test/' } },
+    ] as unknown as TestCase[]);
+    expect(steps[0]).toEqual({ unsupported: '"Wait" pauses for {{think}}, which is not a number of ms: the pause is not in the JMeter plan. Add a timer for it.' });
+    expect(steps[1]).toEqual({ delayMs: 250, name: 'Short' });
+    expect(steps[2]).toEqual({ delayMs: 0, name: 'None' });
+    const r = loadPlanToJmx({ scenarios: [{ name: 'S', steps }] });
+    expect(r.notes.join('\n')).toContain('"Wait" pauses for {{think}}');
+    expect(of(elements(r.xml), 'ConstantTimer').map((t) => t.props['ConstantTimer.delay'])).toEqual(['250']);
   });
 });

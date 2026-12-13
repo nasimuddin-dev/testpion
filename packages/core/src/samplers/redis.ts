@@ -20,12 +20,13 @@
  * and `messages` (`[{ channel, message, pattern? }]`) for a subscription. A text is text, a number a number, a list a
  * list, nothing is null; bytes that are not text are `{ base64, binary: true }`; an error the server answered is
  * `{ error }`, with status 500 and a failed check of the step. A subscription ends when its `messages` came (default
- * 1), or after `forMs` with what came by then. Every step opens a connection of its own.
+ * 1), or after `forMs` with what came by then (`forMs` is shorter than the step's time limit). Every step opens a
+ * connection of its own.
  */
 import { connect as netConnect, type Socket } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
 import { ApsError } from '../errors.js';
-import { assertUrlAllowed } from '../net/policy.js';
+import { assertUrlAllowed, policyLookup } from '../net/policy.js';
 import { tlsTrustOptions } from '../net/proxy.js';
 import { currentSourceAddress } from '../net/source-address.js';
 import type { CheckResult, TestBase } from '../model/types.js';
@@ -61,17 +62,56 @@ export class RespError {
 const MAX_REPLY = 32 * 1024 * 1024;
 const MAX_MESSAGES = 1000;
 const MAX_DEPTH = 64;
+/** The longest line of an answer (a simple text, an error, a length): bulk texts are not lines. */
+const MAX_LINE = 64 * 1024;
+
+/** A list, a map or an attribute of an answer whose parts are still coming. */
+interface RespOpen {
+  kind: 'list' | 'map' | 'attribute';
+  /** How many parts are still to come. */
+  left: number;
+  items: unknown[];
+}
+
+/** The parts of a map (key, value, key, value …) as a map. */
+function respMap(items: unknown[]): Record<string, unknown> {
+  // (no prototype while it is filled: a key named __proto__ is a key like any other)
+  const map: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+  for (let i = 0; i + 1 < items.length; i += 2) {
+    const key = plain(items[i]);
+    map[typeof key === 'string' ? key : JSON.stringify(key)] = items[i + 1];
+  }
+  return { ...map };
+}
+
+/** A part is whole: it goes into the list or map that is open (which may be whole with it), or it is an answer. */
+function respGive(open: RespOpen[], value: unknown, done: (v: unknown) => void): void {
+  let v = value;
+  for (;;) {
+    const top = open[open.length - 1];
+    if (!top) return done(v);
+    if (top.kind !== 'attribute') top.items.push(v);
+    if (--top.left > 0) return;
+    open.pop();
+    // an attribute says something about the reply after it: that reply is the answer
+    if (top.kind === 'attribute') return;
+    v = top.kind === 'map' ? respMap(top.items) : top.items;
+  }
+}
 
 /**
- * One reply at `at`, and where the next one starts; `undefined` when it is not all there yet. RESP2 whole (simple
- * text, error, integer, bulk, array, the nulls) and the RESP3 kinds (null, boolean, double, big number, blob error,
- * verbatim text, map, set, push; an attribute is skipped). A bulk text is a Buffer here.
+ * Read one part at `at`: a simple value (given to the list that is open, or as an answer), or the head of a list or map
+ * (which is opened: its parts are read by the next calls). Answers where the next part starts; a negative number when
+ * the part is not all there yet: so many bytes from `at` are needed at least.
  */
-export function parseResp(buf: Buffer, at = 0, depth = 0): { value: unknown; next: number } | undefined {
-  if (at >= buf.length) return undefined;
-  if (depth > MAX_DEPTH) throw new ApsError('ValidationError', 'The Redis answer is nested too deep to read');
+function respStep(buf: Buffer, at: number, open: RespOpen[], done: (v: unknown) => void): number {
+  if (at >= buf.length) return -1;
+  if (open.length > MAX_DEPTH) throw new ApsError('ValidationError', 'The Redis answer is nested too deep to read');
   const eol = buf.indexOf('\r\n', at);
-  if (eol < 0) return undefined;
+  if (eol < 0 || eol - at > MAX_LINE) {
+    if (eol >= 0 || buf.length - at > MAX_LINE) throw new ApsError('ValidationError', 'The server did not answer in the Redis protocol (a line that never ends)');
+    return -(buf.length - at + 1);
+  }
   const kind = String.fromCharCode(buf[at]!);
   const line = buf.toString('utf8', at + 1, eol);
   const after = eol + 2;
@@ -80,66 +120,116 @@ export function parseResp(buf: Buffer, at = 0, depth = 0): { value: unknown; nex
     if (!Number.isInteger(n)) throw new ApsError('ValidationError', `The Redis answer has a length that is not a number: ${kind}${line.slice(0, 40)}`);
     return n;
   };
+  const give = (v: unknown) => {
+    respGive(open, v, done);
+    return after;
+  };
   switch (kind) {
     case '+':
-      return { value: line, next: after };
+      return give(line);
     case '-':
-      return { value: new RespError(line), next: after };
+      return give(new RespError(line));
     case ':':
     case '(': {
       const n = Number(line);
-      return { value: Number.isSafeInteger(n) ? n : line, next: after };
+      return give(Number.isSafeInteger(n) ? n : line);
     }
     case '_':
-      return { value: null, next: after };
+      return give(null);
     case '#':
-      return { value: line === 't', next: after };
+      return give(line === 't');
     case ',':
-      return { value: line === 'inf' ? Infinity : line === '-inf' ? -Infinity : Number(line), next: after };
+      return give(line === 'inf' ? Infinity : line === '-inf' ? -Infinity : Number(line));
     case '$':
     case '!':
     case '=': {
       const n = count();
-      if (n < 0) return { value: null, next: after };
-      if (buf.length < after + n + 2) return undefined;
+      if (n < 0) return give(null);
+      if (n > MAX_REPLY) throw new ApsError('ValidationError', `The Redis answer has a text of ${n} bytes, more than the ${MAX_REPLY} this step takes: ask for less (a range)`);
+      if (buf.length < after + n + 2) return -(after + n + 2 - at);
       const data = buf.subarray(after, after + n);
       // (a verbatim text opens with its format and a colon: "txt:")
-      return { value: kind === '!' ? new RespError(data.toString('utf8')) : kind === '=' ? data.subarray(Math.min(4, data.length)) : data, next: after + n + 2 };
+      respGive(open, kind === '!' ? new RespError(data.toString('utf8')) : kind === '=' ? data.subarray(Math.min(4, data.length)) : data, done);
+      return after + n + 2;
     }
     case '*':
     case '~':
     case '>': {
       const n = count();
-      if (n < 0) return { value: null, next: after };
-      const items: unknown[] = [];
-      let next = after;
-      for (let i = 0; i < n; i++) {
-        const r = parseResp(buf, next, depth + 1);
-        if (!r) return undefined;
-        items.push(r.value);
-        next = r.next;
-      }
-      return { value: items, next };
+      if (n < 0) return give(null);
+      if (n === 0) return give([]);
+      open.push({ kind: 'list', left: n, items: [] });
+      return after;
     }
-    case '%':
+    case '%': {
+      const n = count();
+      if (n <= 0) return give({});
+      open.push({ kind: 'map', left: n * 2, items: [] });
+      return after;
+    }
     case '|': {
       const n = count();
-      const map: Record<string, unknown> = {};
-      let next = after;
-      for (let i = 0; i < n * 2; i += 2) {
-        const k = parseResp(buf, next, depth + 1);
-        if (!k) return undefined;
-        const v = parseResp(buf, k.next, depth + 1);
-        if (!v) return undefined;
-        const key = plain(k.value);
-        map[typeof key === 'string' ? key : JSON.stringify(key)] = v.value;
-        next = v.next;
-      }
-      // an attribute says something about the reply after it: that reply is the answer
-      return kind === '|' ? parseResp(buf, next, depth + 1) : { value: map, next };
+      if (n > 0) open.push({ kind: 'attribute', left: n * 2, items: [] });
+      return after;
     }
     default:
       throw new ApsError('ValidationError', `The server did not answer in the Redis protocol (the answer starts with ${JSON.stringify(buf.toString('latin1', at, Math.min(buf.length, at + 20)))})`);
+  }
+}
+
+/**
+ * One reply at `at`, and where the next one starts; `undefined` when it is not all there yet. RESP2 whole (simple
+ * text, error, integer, bulk, array, the nulls) and the RESP3 kinds (null, boolean, double, big number, blob error,
+ * verbatim text, map, set, push; an attribute is skipped). A bulk text is a Buffer here.
+ */
+export function parseResp(buf: Buffer, at = 0): { value: unknown; next: number } | undefined {
+  const open: RespOpen[] = [];
+  const out: unknown[] = [];
+  for (let p = at; ; ) {
+    const next = respStep(buf, p, open, (v) => void out.push(v));
+    if (next < 0) return undefined;
+    p = next;
+    if (out.length) return { value: out[0], next: p };
+  }
+}
+
+/**
+ * The replies of a connection, as its bytes come in pieces. What was read stays read: a list of a million entries that
+ * comes in a thousand pieces is read once, not a thousand times from its start (and a long text is put together once,
+ * when all of it is there).
+ */
+export class RespReader {
+  private chunks: Buffer[] = [];
+  private size = 0;
+  /** How many bytes must be there before reading on is worth it. */
+  private need = 1;
+  private open: RespOpen[] = [];
+  /** The bytes of the reply that is not whole yet: those already read into its lists, and those that wait. */
+  held = 0;
+
+  /** More bytes of the server: the replies that are whole with them. */
+  push(d: Buffer): unknown[] {
+    this.chunks.push(d);
+    this.size += d.length;
+    this.held += d.length;
+    const out: unknown[] = [];
+    if (this.size < this.need) return out;
+    const buf = this.chunks.length === 1 ? this.chunks[0]! : Buffer.concat(this.chunks, this.size);
+    let at = 0;
+    for (;;) {
+      const before = out.length;
+      const next = respStep(buf, at, this.open, (v) => void out.push(v));
+      if (next < 0) {
+        this.need = -next;
+        break;
+      }
+      at = next;
+      if (out.length > before) this.held = buf.length - at;
+    }
+    const rest = buf.subarray(at);
+    this.chunks = rest.length ? [rest] : [];
+    this.size = rest.length;
+    return out;
   }
 }
 
@@ -352,6 +442,8 @@ async function run(test: RedisTest, scope: VariableScope, svc: ExecServices, spa
   const channels = (sub?.channels ?? []).map((c) => scope.resolve(c));
   const patterns = (sub?.patterns ?? []).map((c) => scope.resolve(c));
   const want = sub ? (sub.messages ?? (sub.forMs ? MAX_MESSAGES : 1)) : 0;
+  if (sub?.forMs !== undefined && sub.forMs >= timeoutMs)
+    throw new ApsError('ConfigurationError', `subscribe.forMs of "${test.name}" is ${sub.forMs} ms, but the step may take ${timeoutMs} ms at most: raise timeoutMs above forMs`);
   const what = sub ? `subscribe ${[...channels, ...patterns].join(' ')}` : commands.length > 1 ? `pipeline of ${commands.length}` : (commands[0]![0] ?? '').toUpperCase();
 
   const s = span.child(`redis ${what}`.slice(0, 120), 'internal', { attributes: { address: name } });
@@ -364,26 +456,24 @@ async function run(test: RedisTest, scope: VariableScope, svc: ExecServices, spa
   const inbox = new Inbox<unknown>();
   let waitingFor = 'connect';
   let connectMs: number | undefined;
-  let pending: Buffer = Buffer.alloc(0);
+  const reader = new RespReader();
+  let unreadable = false;
   const from = currentSourceAddress(); // under load: this user's own address
   const socket: Socket = to.tls
-    ? tlsConnect({ host: to.host, port: to.port, ...(from ? { localAddress: from } : {}), servername: tlsServerName(to.host), ...tlsTrustOptions(), rejectUnauthorized: !test.insecure })
-    : netConnect({ host: to.host, port: to.port, ...(from ? { localAddress: from } : {}) });
+    ? tlsConnect({ host: to.host, port: to.port, lookup: policyLookup, ...(from ? { localAddress: from } : {}), servername: tlsServerName(to.host), ...tlsTrustOptions(), rejectUnauthorized: !test.insecure })
+    : netConnect({ host: to.host, port: to.port, lookup: policyLookup, ...(from ? { localAddress: from } : {}) });
   socket.setNoDelay(true);
   socket.once(to.tls ? 'secureConnect' : 'connect', () => inbox.push(CONNECTED));
   socket.on('data', (d: Buffer) => {
-    pending = pending.length ? Buffer.concat([pending, d]) : d;
+    // (after bytes that are not the protocol nothing that follows can be read)
+    if (unreadable) return;
     try {
-      for (;;) {
-        const r = parseResp(pending);
-        if (!r) break;
-        pending = pending.subarray(r.next);
-        inbox.push(r.value);
-      }
+      for (const v of reader.push(d)) inbox.push(v);
     } catch (e) {
+      unreadable = true;
       inbox.fail(e as Error);
     }
-    if (pending.length > MAX_REPLY) inbox.fail(new ApsError('ValidationError', `${name} answered more than ${MAX_REPLY} bytes in one reply: ask for less (a range, a SCAN with COUNT)`));
+    if (reader.held > MAX_REPLY) inbox.fail(new ApsError('ValidationError', `${name} answered more than ${MAX_REPLY} bytes in one reply: ask for less (a range, a SCAN with COUNT)`));
   });
   socket.on('error', (e) => inbox.fail(new ApsError('NetworkError', `${name}: ${safe(e.message)}`)));
   socket.once('close', () => inbox.fail(new ApsError('NetworkError', `${name} closed the connection before it could ${waitingFor}`)));

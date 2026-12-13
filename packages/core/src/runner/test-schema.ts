@@ -2,6 +2,7 @@ import type { Node, Pair } from 'yaml';
 import { isMap, isSeq, isScalar, lineCounter, parseDocument } from '../util/lazy-yaml.js';
 import { checkTypes } from '../eval/checks.js';
 import { delayMsOf, loopOf, normalizeTest, whenOf } from './loader.js';
+import { isKafkaStep, samplerTypeOf } from './samplers.js';
 import { slugify } from '../util/ids.js';
 import { levenshtein } from '../util/text-distance.js';
 import { parseExpose } from './exposed-flows.js';
@@ -600,7 +601,8 @@ export function lintTestFile(text: string, opts: { file?: string; suite?: boolea
     }
   const typeOf = (raw: Record<string, unknown>): string | undefined => {
     const t = raw.type ?? defaults.type;
-    if (typeof t === 'string') return t === 'rest' || t === 'wait' ? 'http' : t === 'prompt' ? 'llm' : ['ws', 'socketio', 'mqtt', 'kafka'].includes(t) ? 'websocket' : t === 'jdbc' ? 'sql' : t === 'exec' ? 'command' : t;
+    if (typeof t === 'string')
+      return t === 'rest' || t === 'wait' ? 'http' : t === 'prompt' ? 'llm' : t === 'kafka' && isKafkaStep({ ...defaults, ...raw }) ? 'kafka' : ['ws', 'socketio', 'mqtt', 'kafka'].includes(t) ? 'websocket' : (samplerTypeOf(t) ?? t);
     return raw.request || raw.url ? 'http' : raw.query ? 'graphql' : raw.protos || raw.proto ? 'grpc' : raw.tool ? 'mcp' : raw.prompt ? 'llm' : undefined;
   };
   const types = new Set(COMMON.find((k) => k.key === 'type')!.values!);

@@ -30,7 +30,7 @@ afterAll(async () => {
   }
   rmSync(dir, { recursive: true, force: true });
 });
-afterEach(() => void setNetworkPolicy({ blockPrivateNetworks: false, allowHosts: undefined }));
+afterEach(() => void setNetworkPolicy({ blockPrivateNetworks: false, allowHosts: undefined, allowProcesses: true, allowLocalFiles: undefined, localFileRoots: undefined }));
 
 describe('reading a host map', () => {
   it('name=address entries, curl’s name:port:address, comments and wildcards', () => {
@@ -81,6 +81,15 @@ describe('reading a host map', () => {
     const [err] = await new Promise<[NodeJS.ErrnoException | null]>((ok) => lookup('a.example', {}, (e) => ok([e])));
     expect(err?.code).toBe('EACCES');
   });
+
+  it('an allowed name does not carry its permission to the address a map sends it to', () => {
+    setNetworkPolicy({ blockPrivateNetworks: true, allowHosts: ['localhost', '10.0.0.9'] });
+    // the administrator allowed localhost, not the cloud metadata address a user maps it to
+    expect(refusedAddress('localhost', '169.254.169.254')?.message).toMatch(/Blocked by the network policy: localhost \(169\.254\.169\.254\)/);
+    expect(refusedAddress('localhost', '10.0.0.5')?.code).toBe('EACCES');
+    // an address that is allowed itself stays reachable, under any name
+    expect(refusedAddress('a.example', '10.0.0.9')).toBeUndefined();
+  });
 });
 
 describe('a request under a host map', () => {
@@ -123,5 +132,19 @@ describe('a request to a unix socket', () => {
   it('is refused where private networks are', async () => {
     setNetworkPolicy({ blockPrivateNetworks: true, allowHosts: ['docker.local'] });
     await expect(executeHttp({ method: 'GET', url: 'http://docker.local/v1.44/info', settings: { socketPath } }, { timeoutMs: 8000 })).rejects.toThrow(/a request to a unix socket reaches this machine itself/);
+  });
+
+  it('is refused where local programs or local files are', async () => {
+    const send = () => executeHttp({ method: 'GET', url: 'http://docker.local/v1.44/info', settings: { socketPath } }, { timeoutMs: 8000 });
+    setNetworkPolicy({ allowProcesses: false });
+    await expect(send()).rejects.toThrow(/a request to a unix socket talks to a program on this machine/);
+    // files off: the socket is a file of the host computer, outside the user's folder
+    setNetworkPolicy({ allowProcesses: true, allowLocalFiles: false, localFileRoots: [join(dir, 'user')] });
+    await expect(send()).rejects.toThrow(/does not read or write files on its own computer/);
+  });
+
+  it.runIf(process.platform === 'win32')('Windows: only a named pipe of this computer, never one on another computer', async () => {
+    for (const path of ['\\\\files.example\\pipe\\x', '\\\\10.0.0.5\\pipe\\x', 'C:\\temp\\api.sock'])
+      await expect(executeHttp({ method: 'GET', url: 'http://docker.local/', settings: { socketPath: path } }, { timeoutMs: 8000 })).rejects.toThrow(/is not a named pipe of this computer/);
   });
 });

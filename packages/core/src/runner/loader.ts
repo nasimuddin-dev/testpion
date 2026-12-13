@@ -15,7 +15,7 @@ import { dbKindOf } from './db-datasets.js';
 import { compileUserRegex } from '../util/safe-regex.js';
 import { parseExpose } from './exposed-flows.js';
 import { parseWebhook } from './flow-webhook-config.js';
-import { samplerOf } from './samplers.js';
+import { isKafkaStep, samplerList, samplerOf } from './samplers.js';
 import { controlProblems, finallyOf, paceOf, parallelOf, setScopeOf, untilOf } from './control-keys.js';
 import { loadOf, type StepLoad } from './load-keys.js';
 
@@ -233,6 +233,7 @@ export function normalizeTest(raw: Record<string, unknown>, file?: string, index
     case 'socketio':
     case 'mqtt':
     case 'kafka': {
+      if (type === 'kafka' && isKafkaStep(raw)) return { ...base, ...samplerOf('kafka')!.read(raw, where), type: 'kafka', variables: vars } as unknown as TestCase;
       const send = raw.send ?? raw.messages ?? raw.message ?? raw.publish ?? raw.produce;
       const subscribe = raw.subscribe;
       return {
@@ -365,7 +366,7 @@ export function normalizeTest(raw: Record<string, unknown>, file?: string, index
       const sampler = samplerOf(String(type));
       if (sampler) return { ...base, ...sampler.read(raw, where), type: sampler.type, variables: vars } as unknown as TestCase;
       throw new ApsError('ConfigurationError', `Unknown or missing test type "${type}" in ${file ?? 'test'} (${name})`, {
-        suggestions: ['Set `type:` to one of http, graphql, grpc, websocket, mcp, llm, rag, agent, sql, tcp, command, delay, condition, script, flow, log, set, assert (or wait: a request polled with until:).'],
+        suggestions: [`Set \`type:\` to one of http, graphql, grpc, websocket, mcp, llm, rag, agent, ${samplerList().map((s) => s.type).join(', ')}, delay, condition, script, flow, log, set, assert (or wait: a request polled with until:).`],
       });
     }
   }

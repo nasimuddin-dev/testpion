@@ -124,3 +124,31 @@ describe('what is refused', () => {
     expect(() => apply(o('  - target: $\n    remove: true'))).toThrow(/the whole document \(\$\) cannot be removed/);
   });
 });
+
+describe('what an overlay may not do', () => {
+  const o = (actions: string) => `overlay: 1.0.0\ninfo: { title: o, version: '1' }\nactions:\n${actions}`;
+  it('a field named __proto__ reaches no object but the one it is merged into', () => {
+    // (JSON and YAML both read "__proto__" as a field of its own)
+    expect(() => loadOverlay(o('  - target: $.info\n    update: { "__proto__": { polluted: yes } }'))).toThrow(/Action 1: `update` has a field named "__proto__"/);
+    expect(() => loadOverlay(JSON.stringify({ overlay: '1.0.0', actions: [{ target: '$.info', update: { contact: JSON.parse('{"__proto__":{"polluted":true}}') } }] }))).toThrow(/a field named "__proto__"/);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    // constructor is a field name like any other: it becomes a field of the target, and nothing every object shares changes
+    const r = parseYaml(apply(o('  - target: $.info\n    update: { constructor: { prototype: { polluted: true } }, toString: text }')).text) as { info: Record<string, unknown> };
+    expect(Object.hasOwn(r.info, 'constructor')).toBe(true);
+    expect(r.info.toString).toBe('text');
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(typeof {}.toString).toBe('function');
+  });
+
+  it('a target whose filter holds a pattern that can take minutes is refused', () => {
+    expect(() => loadOverlay(o('  - target: $.paths[?(@property.match(/^(a+)+$/))]\n    remove: true'))).toThrow(/Action 1: the target is refused: the pattern \^\(a\+\)\+\$ in its filter is not run, because it repeats a group/);
+    // the same pattern as a text, which match() makes a regular expression of
+    expect(() => loadOverlay(o("  - target: $.paths[?(@property.match('(a+)+$'))]\n    remove: true"))).toThrow(/the target is refused/);
+    // a pattern that is not written out cannot be checked
+    expect(() => loadOverlay(o('  - target: $.paths[?(@property.match(@.pattern))]\n    remove: true'))).toThrow(/must be written out/);
+    expect(() => loadOverlay(o("  - target: $.paths[?(@property['match'](@.pattern))]\n    remove: true"))).toThrow(/a method by a computed name/);
+    // what people write stays: a pattern with slashes, a path in quotes, a comparison
+    const r = apply(o("  - target: $.paths[?(@property.match(/^\\/pets$/))]\n    remove: true\n  - target: $.paths['/pets/{id}'].get\n    update: { summary: One pet }"));
+    expect(r.actions.map((a) => a.matched)).toEqual([1, 1]);
+  });
+});

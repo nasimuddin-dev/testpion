@@ -56,8 +56,9 @@ class Compiler {
   private readonly elements = new Map<string, ElementDecl>();
   private readonly types = new Map<string, Type>();
   private readonly attributes = new Map<string, AttrDecl>();
-  /** null: being read (a group that contains itself). */
-  private readonly groups = new Map<string, Group | null>();
+  private readonly groups = new Map<string, Group>();
+  /** The groups being read whose own model the reader is in: a reference to one of them is a group that contains itself. An element's type starts anew (a group may hold an element whose type holds the group). */
+  private openGroups = new Set<string>();
   private readonly attrGroups = new Map<string, AttrSet | null>();
   private readonly building = new Set<string>();
   private readonly complexTypes: ComplexType[] = [];
@@ -143,9 +144,27 @@ class Compiler {
 
   /* ---------------------------------------------------------------- documents */
 
-  /** Reads one schema document: its top-level definitions are kept by name, its includes and imports are read too. */
-  load(text: string, location?: string, expect: { ns?: string; includer?: Doc } = {}): Doc {
-    const where = location ? ` "${location}"` : '';
+  /**
+   * Where a schemaLocation leads, from the document that names it: a path from the folder of the first schema document
+   * (`common/types.xsd` naming `base.xsd` means `common/base.xsd`). A URL and a path from a root stay as they are written.
+   */
+  private locate(loc: string, from: string | undefined): string {
+    if (/^[a-z][a-z0-9+.-]*:/i.test(loc) || /^[\\/]/.test(loc)) return loc;
+    const parts = (from ?? '').split(/[\\/]/).slice(0, -1);
+    for (const p of loc.split(/[\\/]/)) {
+      if (!p || p === '.') continue;
+      if (p === '..' && parts.length && parts[parts.length - 1] !== '..') parts.pop();
+      else parts.push(p);
+    }
+    return parts.join('/');
+  }
+
+  /**
+   * Reads one schema document: its top-level definitions are kept by name, its includes and imports are read too.
+   * `location` is where the document is (see `locate`); `expect.named` is its schemaLocation as it was written, for messages.
+   */
+  load(text: string, location?: string, expect: { ns?: string; includer?: Doc; named?: string } = {}): Doc {
+    const where = expect.named ? ` "${expect.named}"` : '';
     if (++this.documents > MAX_SCHEMA_DOCUMENTS) throw schemaError(`more than ${MAX_SCHEMA_DOCUMENTS} schema documents are included or imported`);
     if (Buffer.byteLength(text, 'utf8') > MAX_SCHEMA_BYTES) throw schemaError(`the schema${where} is larger than 1 MiB`);
     if (!text.trim()) throw schemaError(`the schema${where} is empty`);
@@ -181,16 +200,19 @@ class Compiler {
       chameleon: !!inc && !own && !!inc.tns,
     };
     doc.block = this.blockOf(a.blockDefault, doc, root);
+    // (known from here on: a document that names this one again, directly or in a circle, has it already)
+    if (location !== undefined) this.loaded.add(`${doc.tns} ${location}`);
     for (const k of kids) {
       if (k.localName === 'include' || k.localName === 'import') {
         const r = this.read(k, k.localName === 'include' ? 'schemaLocation' : 'namespace schemaLocation').a;
         const loc = r.schemaLocation?.trim();
         if (k.localName === 'include') {
           if (!loc) throw schemaError('xs:include needs a schemaLocation', line(k));
-          const mark = `include ${doc.tns} ${loc}`;
+          const path = this.locate(loc, location);
+          const mark = `${doc.tns} ${path}`;
           if (this.loaded.has(mark)) continue;
           this.loaded.add(mark);
-          this.load(this.readOther(loc, k), loc, { includer: doc });
+          this.load(this.readOther(path, loc, k), path, { includer: doc, named: loc });
         } else {
           const ns = r.namespace ?? '';
           if (ns === doc.tns) throw schemaError(`xs:import names the schema's own namespace (${ns || 'none'}): use xs:include`, line(k));
@@ -200,10 +222,11 @@ class Compiler {
             this.withoutLocation.add(ns);
             continue;
           }
-          const mark = `import ${ns} ${loc}`;
+          const path = this.locate(loc, location);
+          const mark = `${ns} ${path}`;
           if (this.loaded.has(mark)) continue;
           this.loaded.add(mark);
-          this.load(this.readOther(loc, k), loc, { ns });
+          this.load(this.readOther(path, loc, k), path, { ns, named: loc });
         }
         continue;
       }
@@ -217,13 +240,13 @@ class Compiler {
     return doc;
   }
 
-  private readOther(loc: string, at: XNode): string {
+  private readOther(path: string, loc: string, at: XNode): string {
     if (!this.opts.resolve)
       throw schemaError(
         `xs:${at.localName} of schemaLocation "${loc}" cannot be read here: give the schema as a file of the workspace (schemaFile), or put the definitions of "${loc}" into the schema`,
         line(at),
       );
-    const text = this.opts.resolve(loc);
+    const text = this.opts.resolve(path);
     if (text === undefined) throw schemaError(`the schema "${loc}" (schemaLocation of xs:${at.localName}) was not found`, line(at));
     return text;
   }
@@ -420,8 +443,14 @@ class Compiler {
       if (a.ref === undefined) throw schemaError('xs:group here needs a ref', line(node));
       return this.occurs(a, node, this.group(this.qname(node, a.ref, doc), node));
     }
+    return this.modelGroup(node, doc, { kind: local as Group['kind'], parts: [] });
+  }
+
+  /** An xs:sequence, xs:choice or xs:all: its parts are read into `term`. */
+  private modelGroup(node: XNode, doc: Doc, term: Group): Particle {
+    const local = node.localName;
     const { a, kids } = this.read(node, 'minOccurs maxOccurs', local === 'all' ? 'element' : 'element group choice sequence any');
-    const term: Group = { kind: local as Group['kind'], parts: kids.map((k) => this.particle(k, doc)) };
+    term.parts = kids.map((k) => this.particle(k, doc));
     const p = this.occurs(a, node, term);
     if (local === 'all') {
       if (p.max !== 1) throw schemaError('xs:all occurs once at most', line(node));
@@ -431,18 +460,25 @@ class Compiler {
   }
 
   private group(q: { local: string; key: string }, at: XNode): Group {
+    if (this.openGroups.has(q.key)) throw schemaError(`the group ${q.local} contains itself`, line(at));
     const done = this.groups.get(q.key);
     if (done) return done;
-    if (done === null) throw schemaError(`the group ${q.local} contains itself`, line(at));
     const r = this.raw.group.get(q.key);
     if (!r) throw schemaError(`the group ${q.local} is not defined`, line(at));
-    this.groups.set(q.key, null);
     const { kids } = this.read(r.node, 'name', 'all choice sequence');
     if (kids.length !== 1) throw schemaError(`the group ${q.local} has one xs:sequence, xs:choice or xs:all`, line(r.node));
-    const inner = this.particle(kids[0]!, r.doc);
-    if (inner.min !== 1 || inner.max !== 1) throw schemaError(`minOccurs and maxOccurs go on the reference to the group ${q.local}, not inside its definition`, line(kids[0]!));
-    this.groups.set(q.key, inner.term as Group);
-    return inner.term as Group;
+    const model = kids[0]!;
+    // (kept before its parts are read: an element inside may have a type that holds the group)
+    const g: Group = { kind: model.localName as Group['kind'], parts: [] };
+    this.groups.set(q.key, g);
+    this.openGroups.add(q.key);
+    try {
+      const inner = this.modelGroup(model, r.doc, g);
+      if (inner.min !== 1 || inner.max !== 1) throw schemaError(`minOccurs and maxOccurs go on the reference to the group ${q.local}, not inside its definition`, line(model));
+    } finally {
+      this.openGroups.delete(q.key);
+    }
+    return g;
   }
 
   private wildcard(a: Attrs, doc: Doc, at: XNode): Wildcard {
@@ -501,8 +537,15 @@ class Compiler {
     this.allElements.push(decl);
     const inline = kids.filter((k) => k.localName === 'complexType' || k.localName === 'simpleType');
     if (inline.length > 1 || (inline.length && a.type !== undefined)) throw schemaError(`the element ${name} names its type or holds one, not both`, line(node));
-    if (a.type !== undefined) decl.type = this.typeNamed(this.qname(node, a.type, doc), node);
-    else if (inline[0]) decl.type = inline[0].localName === 'complexType' ? this.complexType(inline[0], doc) : this.simpleType(inline[0], doc);
+    // (the type of an element is not the model of the group the element is in: a group it refers to may be that group)
+    const open = this.openGroups;
+    this.openGroups = new Set();
+    try {
+      if (a.type !== undefined) decl.type = this.typeNamed(this.qname(node, a.type, doc), node);
+      else if (inline[0]) decl.type = inline[0].localName === 'complexType' ? this.complexType(inline[0], doc) : this.simpleType(inline[0], doc);
+    } finally {
+      this.openGroups = open;
+    }
     if (a.substitutionGroup !== undefined) decl.headKey = this.qname(node, a.substitutionGroup, doc).key;
     else decl.type ??= this.anyType;
     const constraints = kids.filter((k) => k.localName !== 'complexType' && k.localName !== 'simpleType').map((k) => this.identity(k, doc));
@@ -774,5 +817,5 @@ class Compiler {
  */
 export function compileXsd(schemaText: string, opts: XsdCompileOptions = {}): CompiledXsd {
   const c = new Compiler(opts);
-  return c.finish(c.load(schemaText));
+  return c.finish(c.load(schemaText, opts.location?.trim() ? opts.location.trim().replace(/\\/g, '/') : undefined));
 }

@@ -1,4 +1,6 @@
 // A WebSocket mock: the other side of a conversation from a short definition, on localhost.
+import { createHash, randomBytes } from 'node:crypto';
+import { connect as netConnect, type Socket } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { fillWsReply, loadWsMock, matchWsRule, startWsMockServer, type WsMockServer } from '../../packages/core/src/index.js';
@@ -55,11 +57,15 @@ describe('the definition', () => {
 
   it('says what is wrong', () => {
     expect(() => loadWsMock('- a')).toThrow(/A WebSocket mock is an object/);
-    expect(() => loadWsMock('routes: []')).toThrow(/has no "routes": its fields are name, onConnect, rules, every and echo/);
+    expect(() => loadWsMock('routes: []')).toThrow(/has no "routes": its fields are name, onConnect, rules, every, echo and origins/);
     expect(() => loadWsMock('rules: [{ when: { startsWith: a }, reply: b }]')).toThrow(/Rule 1: `when` is one of \{ equals \}, \{ contains \}, \{ matches \}, \{ json \}, not "startsWith"/);
     expect(() => loadWsMock('rules: [{ when: { contains: a } }]')).toThrow(/Rule 1 does nothing/);
     expect(() => loadWsMock('rules: [{ when: { matches: "(a+)+$" }, reply: b }]')).toThrow(/Rule 1: the pattern is refused/);
     expect(() => loadWsMock('every: { ms: 5, send: x }')).toThrow(/`every` is \{ ms, send \}/);
+    // nothing to push: `send:` left empty (null), or an empty list
+    expect(() => loadWsMock('every:\n  ms: 1000\n  send:\n')).toThrow(/`every` is \{ ms, send \}/);
+    expect(() => loadWsMock('every: { ms: 1000, send: [] }')).toThrow(/`every` is \{ ms, send \}/);
+    expect(() => loadWsMock('origins: https://app.example')).toThrow(/`origins` is a list of the pages that may connect/);
     expect(() => loadWsMock('rules: [{ reply: a, delayMs: -4 }]')).toThrow(/`delayMs` is 0 to 60000/);
   });
 
@@ -135,5 +141,113 @@ describe('a running mock', () => {
     await mock.close();
     mock = undefined;
     expect((await c.closed())?.code).toBe(1001);
+  });
+});
+
+/** A client written by hand: the handshake, then whatever frames a test sends (also wrong ones), and what comes back. */
+async function raw(url: string) {
+  const u = new URL(url);
+  const socket: Socket = netConnect(Number(u.port), u.hostname);
+  let buffered = Buffer.alloc(0);
+  let closed = false;
+  socket.on('data', (d: Buffer) => (buffered = Buffer.concat([buffered, d])));
+  socket.on('close', () => (closed = true));
+  socket.on('error', () => undefined);
+  await new Promise<void>((ok) => socket.once('connect', () => ok()));
+  socket.write(`GET / HTTP/1.1\r\nHost: ${u.host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${randomBytes(16).toString('base64')}\r\nSec-WebSocket-Version: 13\r\n\r\n`);
+  const until = async (done: () => boolean, ms = 3000) => {
+    for (let i = 0; i < ms / 10 && !done(); i++) await new Promise((r) => setTimeout(r, 10));
+    return done();
+  };
+  await until(() => buffered.includes('\r\n\r\n'));
+  buffered = buffered.subarray(buffered.indexOf('\r\n\r\n') + 4);
+  /** One masked frame. */
+  const frame = (opcode: number, payload: Buffer | string, fin = true) => {
+    const data = Buffer.from(payload);
+    const key = randomBytes(4);
+    const head = data.length < 126 ? Buffer.from([(fin ? 0x80 : 0) | opcode, 0x80 | data.length]) : Buffer.from([(fin ? 0x80 : 0) | opcode, 0x80 | 126, data.length >> 8, data.length & 0xff]);
+    socket.write(Buffer.concat([head, key, Buffer.from(data.map((x, i) => x ^ key[i & 3]!))]));
+  };
+  /** The frames received so far (the server never masks, and these tests stay under 126 bytes a frame). */
+  const frames = () => {
+    const out: Array<{ opcode: number; payload: Buffer }> = [];
+    for (let at = 0; at + 2 <= buffered.length; ) {
+      const len = buffered[at + 1]! & 0x7f;
+      out.push({ opcode: buffered[at]! & 0x0f, payload: buffered.subarray(at + 2, at + 2 + len) });
+      at += 2 + len;
+    }
+    return out;
+  };
+  return { socket, frame, frames, until, isClosed: () => closed };
+}
+
+describe('a client that does not behave', () => {
+  const sha = (s: string) => createHash('sha1').update(s).digest('hex');
+
+  it('stopping does not wait for a client that never closes its side; a rule\'s close cuts it too', async () => {
+    mock = await startWsMockServer(loadWsMock('rules:\n  - when: { equals: bye }\n    close: true\necho: true'));
+    const a = await raw(mock.url);
+    const b = await raw(mock.url);
+    // b is told to close by a rule and ignores it (a hand-written client answers no close frame)
+    b.frame(0x1, 'bye');
+    expect(await b.until(() => b.frames().some((f) => f.opcode === 0x8))).toBe(true);
+    expect(mock.clients()).toBe(1);
+    const t0 = Date.now();
+    await mock.close();
+    mock = undefined;
+    expect(Date.now() - t0).toBeLessThan(1500);
+    // a got its close frame (1001) and both connections are gone
+    expect(await a.until(() => a.isClosed() && b.isClosed())).toBe(true);
+    expect(a.frames().find((f) => f.opcode === 0x8)?.payload.readUInt16BE(0)).toBe(1001);
+  });
+
+  it('a binary message comes back as the same bytes in a binary frame; a message in pieces is joined', async () => {
+    mock = await startWsMockServer({ echo: true });
+    const c = await raw(mock.url);
+    const bytes = Buffer.from([0x00, 0xff, 0xfe, 0x80, 0x41]);
+    c.frame(0x2, bytes.subarray(0, 2), false);
+    c.frame(0x9, 'still there'); // a ping between the pieces is allowed
+    c.frame(0x0, bytes.subarray(2));
+    c.frame(0x1, 'te', false);
+    c.frame(0x0, 'xt');
+    expect(await c.until(() => c.frames().length >= 3)).toBe(true);
+    const got = c.frames();
+    expect(got.map((f) => f.opcode)).toEqual([0xa, 0x2, 0x1]);
+    expect(sha(got[1]!.payload.toString('hex'))).toBe(sha(bytes.toString('hex')));
+    expect(got[2]!.payload.toString()).toBe('text');
+  });
+
+  it('frames out of order end the connection with 1002', async () => {
+    mock = await startWsMockServer({ echo: true });
+    const code = async (send: (c: Awaited<ReturnType<typeof raw>>) => void) => {
+      const c = await raw(mock!.url);
+      send(c);
+      await c.until(() => c.frames().some((f) => f.opcode === 0x8));
+      return c.frames().find((f) => f.opcode === 0x8)?.payload.readUInt16BE(0);
+    };
+    // a continuation of nothing; a new message inside one that is not finished; a ping in pieces; a ping too long
+    expect(await code((c) => c.frame(0x0, 'x'))).toBe(1002);
+    expect(await code((c) => (c.frame(0x1, 'a', false), c.frame(0x1, 'b')))).toBe(1002);
+    expect(await code((c) => c.frame(0x9, 'x', false))).toBe(1002);
+    expect(await code((c) => c.frame(0x9, 'x'.repeat(130)))).toBe(1002);
+  });
+
+  it('a page of another site is refused; one served from this computer, or one the definition names, connects', async () => {
+    mock = await startWsMockServer(loadWsMock('echo: true\norigins: [https://app.example/]'));
+    await expect(connect(mock.url, { headers: { origin: 'https://evil.example' } })).rejects.toThrow(/403/);
+    await expect(connect(mock.url, { headers: { origin: 'null' } })).rejects.toThrow(/403/);
+    for (const origin of ['http://localhost:5173', 'https://app.example']) expect((await connect(mock.url, { headers: { origin } })).ws.readyState).toBe(WebSocket.OPEN);
+    await mock.close();
+    mock = await startWsMockServer(loadWsMock('echo: true\norigins: ["*"]'));
+    expect((await connect(mock.url, { headers: { origin: 'https://anything.example' } })).ws.readyState).toBe(WebSocket.OPEN);
+  });
+
+  it('a push that cannot be made does not end the process', async () => {
+    // (a definition built in code, past loadWsMock: the timer must still not throw)
+    mock = await startWsMockServer({ every: { ms: 50, send: undefined as unknown as string }, echo: true });
+    const c = await connect(mock.url);
+    await new Promise((r) => setTimeout(r, 160));
+    c.ws.send('still here');
+    expect(await c.next(1)).toEqual(['still here']);
   });
 });

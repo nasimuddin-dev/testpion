@@ -1,5 +1,5 @@
 import { Play, Send, Square } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { call, on } from '../api';
 import { copyQuietly } from '../lib/clipboard';
 import { plural } from '../lib/format';
@@ -26,24 +26,47 @@ export function WsMockDialog({ onClose, onUse }: { onClose(): void; onUse(url: s
   const [push, setPush] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const refresh = () => void call<WsMockStatus | null>('mock.ws.status').then(setStatus, () => undefined);
+  // one status question at a time: an event that comes while one is out asks once more when it is back, so the answers
+  // arrive in the order they were asked and a busy mock does not queue a question per message
+  const asking = useRef({ out: false, again: false, gone: false });
+  const refresh = () => {
+    const a = asking.current;
+    if (a.out) return void (a.again = true);
+    a.out = true;
+    const done = () => {
+      a.out = false;
+      if (a.again && !a.gone) ((a.again = false), refresh());
+    };
+    void call<WsMockStatus | null>('mock.ws.status').then((r) => (a.gone || setStatus(r), done()), done);
+  };
   useEffect(() => {
-    void call<{ text: string; path: string }>('mock.ws.read').then((r) => (setText(r.text), setPath(r.path)), toastError);
+    const a = asking.current;
+    a.gone = false;
+    void call<{ text: string; path: string }>('mock.ws.read').then((r) => a.gone || (setText(r.text), setPath(r.path)), toastError);
     refresh();
-    return on('mock.ws.event', refresh);
+    const off = on('mock.ws.event', refresh);
+    return () => {
+      a.gone = true;
+      off();
+    };
   }, []);
   // the definition is checked as it is typed: the problem is said before Start is pressed
   useEffect(() => {
     if (text === undefined) return;
+    // (an answer about a text that was typed over since is not shown: it would say the old text's problem)
+    let stale = false;
     const t = setTimeout(
       () =>
         void call<{ rules: number; onConnect: number; every?: number; echo: boolean }>('mock.ws.check', { text }).then(
-          (r) => (setSummary(r), setProblem(undefined)),
-          (e: { message?: string }) => (setSummary(undefined), setProblem(e?.message ?? 'The definition cannot be read')),
+          (r) => stale || (setSummary(r), setProblem(undefined)),
+          (e: { message?: string }) => stale || (setSummary(undefined), setProblem(e?.message ?? 'The definition cannot be read')),
         ),
       300,
     );
-    return () => clearTimeout(t);
+    return () => {
+      stale = true;
+      clearTimeout(t);
+    };
   }, [text]);
 
   const start = async () => {
@@ -60,6 +83,10 @@ export function WsMockDialog({ onClose, onUse }: { onClose(): void; onUse(url: s
     }
   };
   const stop = () => void call('mock.ws.stop').then(() => setStatus(null), toastError);
+  const pushNow = () => {
+    if (!push || !status?.clients) return;
+    void call<{ sent: number }>('mock.ws.broadcast', { text: push }).then((r) => useApp.getState().toast(`Sent to ${plural(r.sent, 'client')}`, 'success'), toastError);
+  };
 
   return (
     <Modal
@@ -117,12 +144,24 @@ export function WsMockDialog({ onClose, onUse }: { onClose(): void; onUse(url: s
         {status && (
           <>
             <div className="flex items-center gap-2">
-              <Input className="mono flex-1" value={push} onChange={(e) => setPush(e.target.value)} placeholder="A message to push to every client" aria-label="Message to push" />
+              <Input
+                className="mono flex-1"
+                value={push}
+                onChange={(e) => setPush(e.target.value)}
+                // Enter here pushes the message: the dialog's own Enter restarts the mock, which disconnects every client
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+                  e.preventDefault();
+                  pushNow();
+                }}
+                placeholder="A message to push to every client"
+                aria-label="Message to push"
+              />
               <Button
                 icon={<Send size={13} />}
                 disabled={!push || !status.clients}
                 reason={!push ? 'Type the message first' : 'No client is connected'}
-                onClick={() => void call<{ sent: number }>('mock.ws.broadcast', { text: push }).then((r) => useApp.getState().toast(`Sent to ${plural(r.sent, 'client')}`, 'success'), toastError)}
+                onClick={pushNow}
               >
                 Push
               </Button>

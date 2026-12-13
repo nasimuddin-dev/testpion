@@ -62,6 +62,36 @@ describe('the rules', () => {
     expect(checkSpans({ expect: [{ name: '/(/' }] }, spans).passed).toBe(false);
   });
 
+  it('a name or an attribute that is a path is a text, not an expression', () => {
+    const routes = [
+      span({ name: '/api/v1/users', attributes: { 'http.route': '/users/active' } }),
+      span({ name: '/api/v1/orders', attributes: { 'http.route': '/users/active/today' } }),
+      span({ name: 'GET /Users', attributes: { 'http.route': '/USERS/1' } }),
+    ];
+    // (once read as the expression "api\/v1" with the flags "users", which is no expression at all: nothing was found)
+    expect(checkSpans({ expect: [{ name: '/api/v1/users', count: 1 }] }, routes)).toEqual({ passed: true, problems: [] });
+    // (once read as /users/i, which took every route with "users" in it)
+    expect(checkSpans({ expect: [{ attributes: { 'http.route': '/users/active' }, count: 1 }] }, routes)).toEqual({ passed: true, problems: [] });
+    // an expression still is one: its flags are of i, m, s, u, each once, and a slash inside is written \/
+    expect(checkSpans({ expect: [{ attributes: { 'http.route': '/^\\/users\\//i' }, count: 3 }, { name: '/users/i', count: 2 }] }, routes)).toEqual({ passed: true, problems: [] });
+    expect(checkSpans({ expect: [{ name: '/users/ii', count: 0 }] }, routes).passed).toBe(true);
+  });
+
+  it('an expression that can take minutes is refused, and many stars do not hold the run', () => {
+    const long = [span({ name: `${'a'.repeat(9000)}!` })];
+    expect(checkSpans({ expect: [{ name: '/(a+)+$/' }] }, long).problems[0]).toMatch(/is refused: it repeats a group that ends with a repetition/);
+    const t0 = Date.now();
+    expect(checkSpans({ expect: [{ name: '*a*a*a*a*a*a*a*b*', count: 0 }, { name: 'a*a*!', count: 1 }, { name: '*', count: 1 }, { name: 'a*aa', count: 0 }] }, long)).toEqual({ passed: true, problems: [] });
+    expect(Date.now() - t0).toBeLessThan(1000);
+  });
+
+  it('numbers and true that came as text (from a variable) count; anything else is said', () => {
+    expect(checkSpans({ expect: [{ name: 'cache.get', count: '0' }, { name: 'SELECT order_lines', count: { min: '2', max: '2' } }] }, spans).passed).toBe(true);
+    expect(checkSpans({ expect: [{ name: 'GET /orders', count: '0' }] }, spans).problems).toEqual(['"GET /orders": 1 found, 0 expected']);
+    expect(checkSpans({ noErrors: 'true', maxSpans: '4' }, spans).problems).toEqual(['1 span ended with an error: "POST /charge" (payment)', 'the request caused 5 spans, more than 4']);
+    expect(checkSpans({ expect: [{ name: 'GET /orders', count: 'many' }], noErrors: 'yes', maxSpans: 'few' }, spans).problems).toEqual(['"GET /orders": count is a number or { min, max }, and maxDurationMs a number', 'noErrors is true or false', 'maxSpans is a number']);
+  });
+
   it('no hop longer than it may, no errors inside, and a ceiling on the work', () => {
     expect(checkSpans({ expect: [{ kind: 'client', maxDurationMs: 50 }] }, spans).problems).toEqual(['spans (client): "SELECT order_lines" took 90 ms, more than 50 ms']);
     expect(checkSpans({ noErrors: true }, spans).problems).toEqual(['1 span ended with an error: "POST /charge" (payment)']);
@@ -131,6 +161,18 @@ describe('the receiver of a run', () => {
       const spans = await sink.spansOf(t.traceId, t.spanId, { waitMs: 5000, settleMs: 100 });
       expect(spans.map((s) => s.name)).toEqual(['GET /orders', 'SELECT order_lines', 'SELECT order_lines']);
       expect(Date.now() - t0).toBeLessThan(3000);
+      // a batch that is not what OTLP says is passed over, and the ones after it are still read
+      expect(seenSpans([{ resourceSpans: [null, { scopeSpans: [null, { spans: [null, 5, 'x'] }, { spans: 5 }] }, { scopeSpans: {} }] }, null] as never)).toEqual([]);
+      const after = sink.expect();
+      const [, afterTrace, afterParent] = after.traceparent.split('-');
+      const post = (body: unknown) =>
+        new Promise<number>((done) => {
+          const q = httpRequest({ host: '127.0.0.1', port: r.port, path: '/v1/traces', method: 'POST', headers: { 'content-type': 'application/json' } }, (res) => (res.resume(), res.on('end', () => done(res.statusCode ?? 0))));
+          q.end(JSON.stringify(body));
+        });
+      expect(await post({ resourceSpans: [{ scopeSpans: [{ spans: [null] }, { spans: 5 }] }] })).toBe(200);
+      expect(await post({ resourceSpans: [{ scopeSpans: [{ spans: [{ traceId: afterTrace, spanId: 'b7ad6b7169203331', parentSpanId: afterParent, name: 'after', startTimeUnixNano: '1', endTimeUnixNano: '2' }] }] }] })).toBe(200);
+      expect((await sink.spansOf(after.traceId, after.spanId, { waitMs: 2000, settleMs: 50 })).map((s) => s.name)).toEqual(['after']);
       // a trace nothing arrives for: the wait ends
       const none = sink.expect();
       expect(await sink.spansOf(none.traceId, none.spanId, { waitMs: 200 })).toEqual([]);

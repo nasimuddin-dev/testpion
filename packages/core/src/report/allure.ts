@@ -9,8 +9,12 @@
  * "not passed"). The two categories of the report follow that: failed checks, and errors of the request.
  *
  * Nothing is read again: the request and the response attached are the result's `input` and `output`, which the runner
- * already cut short and redacted. The function writes nothing either; it returns the files and the caller writes them.
- * With the same results, uuid function and clock it returns the same files.
+ * already cut short and redacted. The function writes nothing either; it returns the files and the caller writes them
+ * (or takes them one by one, with `write`). With the same results, uuid function and clock it returns the same files.
+ *
+ * Two results with the same suite, name and parameters (two requests of one name in a folder, the rows of a data file)
+ * are different tests: the second and later ones get their place in that order in their history id. Allure reads results
+ * with one history id as retries of one test and shows only the last, which would hide a failed one.
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
@@ -39,6 +43,8 @@ export interface AllureOptions {
   locationOf?: (r: TestResult) => string[] | undefined;
   /** The data row of a data-driven test, when the caller knows it (else `metadata.row`). */
   rowOf?: (r: TestResult) => Record<string, unknown> | undefined;
+  /** Takes each file as it is made (a long run is then not held in memory): `files` comes back empty. */
+  write?: (file: AllureFile) => void | Promise<void>;
 }
 
 type AllureStatus = 'passed' | 'failed' | 'broken' | 'skipped';
@@ -236,7 +242,13 @@ export async function allureResults(summary: RunSummary, results: Iterable<TestR
   const version = o.version ?? ENGINE_VERSION;
   const host = o.host ?? hostname();
   const files: AllureFile[] = [];
+  const emit = async (file: AllureFile): Promise<void> => {
+    if (o.write) await o.write(file);
+    else files.push(file);
+  };
   const containers = new Map<string, { name: string; children: string[]; start: number; stop: number }>();
+  /** How many results had a history id's base so far. One number per different test of the run, not per result. */
+  const occurrences = new Map<string, number>();
 
   for await (const r of results) {
     const id = uuid();
@@ -250,25 +262,28 @@ export async function allureResults(summary: RunSummary, results: Iterable<TestR
     const worker = r.metadata?.worker;
 
     const attachments: Array<{ name: string; source: string; type: string }> = [];
-    const attach = (title: string, text: string | undefined) => {
+    const attach = async (title: string, text: string | undefined) => {
       if (!text) return;
       const asJson = isJson(text);
       const source = `${uuid()}-attachment.${asJson ? 'json' : 'txt'}`;
-      files.push({ name: source, content: text });
+      await emit({ name: source, content: text });
       attachments.push({ name: title, source, type: asJson ? 'application/json' : 'text/plain' });
     };
 
-    attach('Request', r.input);
-    attach('Response', r.output);
+    await attach('Request', r.input);
+    await attach('Response', r.output);
 
     const steps = r.type === 'flow' && Array.isArray(r.metadata?.steps) ? flowSteps(r.metadata.steps, start) : [];
     for (const c of r.checks.slice(0, MAX_STEPS)) steps.push(checkStep(c, stop, stop));
 
     const statusDetails = details(r);
+    const historyBase = JSON.stringify([suites, name, params]);
+    const nth = (occurrences.get(historyBase) ?? 0) + 1;
+    occurrences.set(historyBase, nth);
     const result = {
       uuid: id,
-      // the same test has the same history id in every run: the suite path, its name and its parameters
-      historyId: md5(JSON.stringify([suites, name, params])),
+      // the same test has the same history id in every run: the suite path, its name and its parameters (and which one it is, when several are alike)
+      historyId: md5(nth === 1 ? historyBase : JSON.stringify([suites, name, params, nth])),
       testCaseId: md5(JSON.stringify([suites, name.replace(/^#\d+ /, '')])),
       name,
       fullName,
@@ -291,7 +306,7 @@ export async function allureResults(summary: RunSummary, results: Iterable<TestR
       attachments,
       links: [],
     };
-    files.push({ name: `${id}-result.json`, content: json(result) });
+    await emit({ name: `${id}-result.json`, content: json(result) });
 
     const c = containers.get(path);
     if (c) {
@@ -303,7 +318,7 @@ export async function allureResults(summary: RunSummary, results: Iterable<TestR
 
   for (const c of containers.values()) {
     const id = uuid();
-    files.push({ name: `${id}-container.json`, content: json({ uuid: id, name: c.name, children: c.children, befores: [], afters: [], start: c.start, stop: c.stop }) });
+    await emit({ name: `${id}-container.json`, content: json({ uuid: id, name: c.name, children: c.children, befores: [], afters: [], start: c.start, stop: c.stop }) });
   }
 
   const env: Array<[string, string]> = [];
@@ -311,8 +326,8 @@ export async function allureResults(summary: RunSummary, results: Iterable<TestR
   env.push(['TestPion', version]);
   if (o.baseUrl) env.push(['Base.URL', o.baseUrl]);
   env.push(['Run', summary.name]);
-  files.push({ name: 'environment.properties', content: env.map(([k, v]) => property(k, v)).join('\n') + '\n' });
-  files.push({ name: 'executor.json', content: json(allureExecutor(o.env ?? {}, version)) });
-  files.push({ name: 'categories.json', content: json(ALLURE_CATEGORIES) });
+  await emit({ name: 'environment.properties', content: env.map(([k, v]) => property(k, v)).join('\n') + '\n' });
+  await emit({ name: 'executor.json', content: json(allureExecutor(o.env ?? {}, version)) });
+  await emit({ name: 'categories.json', content: json(ALLURE_CATEGORIES) });
   return { files };
 }

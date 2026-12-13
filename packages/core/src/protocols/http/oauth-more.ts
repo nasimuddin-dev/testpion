@@ -1,4 +1,4 @@
-import { createPrivateKey, randomUUID, sign, type KeyObject } from 'node:crypto';
+import { constants, createPrivateKey, randomUUID, sign, type KeyObject } from 'node:crypto';
 import type { AuthConfig } from '../../model/types.js';
 import { ApsError } from '../../errors.js';
 import type { Redactor } from '../../util/redact.js';
@@ -96,7 +96,17 @@ export async function discoverEndpoints(auth: OAuth2, ctx: Ctx): Promise<OAuth2>
       throw new ApsError('AuthenticationError', `The discovery document of ${issuer} names another issuer (${String(doc.issuer ?? 'none').slice(0, 120)}): its addresses are not used`, {
         suggestions: ['Give the issuer exactly as the document names it, or fill in the token URL yourself.'],
       });
-    d = { tokenUrl: httpUrl(doc.token_endpoint), authUrl: httpUrl(doc.authorization_endpoint), deviceUrl: httpUrl(doc.device_authorization_endpoint), at: Date.now() };
+    // an issuer read over https names https addresses: a plain http one would carry the client's secret in the clear
+    const endpoint = (name: string): string | undefined => {
+      const url = httpUrl(doc![name]);
+      if (!url || base.protocol !== 'https:') return url;
+      const u = new URL(url);
+      if (u.protocol === 'https:' || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname) || u.hostname.endsWith('.localhost')) return url;
+      throw new ApsError('AuthenticationError', `The discovery document of ${issuer} names an address without https for ${name} (${u.origin}): it is not used`, {
+        suggestions: ['Fill in the URL yourself when the provider really answers there.'],
+      });
+    };
+    d = { tokenUrl: endpoint('token_endpoint'), authUrl: endpoint('authorization_endpoint'), deviceUrl: endpoint('device_authorization_endpoint'), at: Date.now() };
     discovered.set(issuer, d);
   }
   const out: OAuth2 = { ...auth, tokenUrl: auth.tokenUrl || d.tokenUrl || '', authUrl: auth.authUrl || d.authUrl, deviceUrl: auth.deviceUrl || d.deviceUrl };
@@ -128,7 +138,8 @@ export function signJwtWithKey(claims: Record<string, unknown>, privateKey: stri
   let make: (data: Buffer) => Buffer;
   const type = key.asymmetricKeyType;
   if (type === 'rsa') [alg, make] = ['RS256', (d) => sign('sha256', d, key)];
-  else if (type === 'rsa-pss') [alg, make] = ['PS256', (d) => sign('sha256', d, key)];
+  // PS256 (RFC 7518 §3.5): the salt is as long as the hash, not as long as the key allows (node's default)
+  else if (type === 'rsa-pss') [alg, make] = ['PS256', (d) => sign('sha256', d, { key, padding: constants.RSA_PKCS1_PSS_PADDING, saltLength: constants.RSA_PSS_SALTLEN_DIGEST })];
   else if (type === 'ed25519') [alg, make] = ['EdDSA', (d) => sign(null, d, key)];
   else if (type === 'ec') {
     const curve = key.asymmetricKeyDetails?.namedCurve;
@@ -218,7 +229,8 @@ export async function requestDeviceCode(auth: OAuth2, ctx: Ctx, clientAuth: (for
   if (ctx.onDeviceCode) ctx.onDeviceCode(n);
   else process.stderr.write(`\nOAuth 2.0 device code: open ${verificationUri} and enter the code ${userCode} (within ${Math.round(expiresInSec / 60) || 1} min). Waiting for the approvalâ€¦\n`);
   const interval = Number(data.interval);
-  return { deviceCode, intervalSec: Number.isFinite(interval) && interval > 0 ? Math.min(interval, 60) : 5, expiresAt: Date.now() + expiresInSec * 1000 };
+  // (between one second and a minute: a provider that names a fraction of a second is not asked a hundred times a second)
+  return { deviceCode, intervalSec: Number.isFinite(interval) && interval > 0 ? Math.min(Math.max(interval, 1), 60) : 5, expiresAt: Date.now() + expiresInSec * 1000 };
 }
 
 /** Wait, or end early when the run is stopped. */

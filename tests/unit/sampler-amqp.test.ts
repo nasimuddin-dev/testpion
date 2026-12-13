@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createServer, type AddressInfo, type Server, type Socket } from 'node:net';
 import { fakeServices, waitFor } from '../helpers.js';
+import { setDnsResolverForTests } from '../../packages/core/src/net/policy.js';
 import { amqpSampler } from '../../packages/core/src/samplers/amqp.js';
 import { AmqpReader, AmqpWriter, bodyFrames, contentHeaderFrame, methodFrame, M, readContentHeader, tableToJson } from '../../packages/core/src/samplers/amqp-codec.js';
 
@@ -133,7 +134,7 @@ interface BrokerOptions {
   /** Send a heartbeat after the consumer started. */
   beat?: boolean;
   /** Messages a consumer of a queue gets. */
-  queues?: Record<string, Array<{ body: Buffer; redelivered?: boolean; plain?: boolean }>>;
+  queues?: Record<string, Array<{ body: Buffer; redelivered?: boolean; plain?: boolean; claims?: number }>>;
 }
 
 // what the broker sets on the messages it delivers: content-type, headers, delivery-mode 2, correlation-id
@@ -291,7 +292,7 @@ async function broker(o: BrokerOptions = {}): Promise<{ port: number; seen: Seen
             const half = Math.ceil(m.body.length / 2);
             send(
               wireMethod(channel, 60, 60, sstr('ctag-1'), u64(i + 1), u8(m.redelivered ? 1 : 0), sstr('shop'), sstr(`order.${i + 1}`)),
-              wireFrame(2, channel, cat(u16(60), u16(0), u64(m.body.length), ...(m.plain ? [u16(0)] : [u16(DELIVERY_FLAGS), deliveryProps()]))),
+              wireFrame(2, channel, cat(u16(60), u16(0), u64(m.claims ?? m.body.length), ...(m.plain ? [u16(0)] : [u16(DELIVERY_FLAGS), deliveryProps()]))),
               // the body in two frames (none for an empty one)
               ...(m.body.length ? [wireFrame(3, channel, m.body.subarray(0, half)), ...(m.body.length > half ? [wireFrame(3, channel, m.body.subarray(half))] : [])] : []),
             );
@@ -425,7 +426,12 @@ describe('the amqp step as written', () => {
     expect(amqpSampler.production(t({ purge: 'q' }))).toEqual({ action: 'AMQP queue emptied by "t"', changesData: true });
     expect(amqpSampler.production(t({ get: { queue: 'q' } })).changesData).toBe(true);
     expect(amqpSampler.production(t({ get: { queue: 'q', ack: false } })).changesData).toBe(false);
-    expect(amqpSampler.production(t({ declare: { queue: { name: 'q' } } })).changesData).toBe(false);
+    // a declaration makes things, unless it only asks (passive)
+    expect(amqpSampler.production(t({ declare: { queue: { name: 'q' } } })).changesData).toBe(true);
+    expect(amqpSampler.production(t({ declare: { exchange: { name: 'e' } } })).changesData).toBe(true);
+    expect(amqpSampler.production(t({ declare: { queue: { name: 'q', passive: true }, exchange: { name: 'e', passive: true } } })).changesData).toBe(false);
+    expect(amqpSampler.production(t({ declare: { queue: { name: 'q', passive: true }, bind: { exchange: 'e' } } })).changesData).toBe(true);
+    expect(amqpSampler.production(t({ declare: { queue: { name: 'q', passive: true } }, get: { ack: false } })).changesData).toBe(false);
     expect(amqpSampler.targets(t({}), (x) => x)).toEqual(['http://mq.example:5671']);
     expect(amqpSampler.targets({ name: 't', type: 'amqp', url: '{{u}}' } as never, () => 'amqp://[::1]')).toEqual(['http://[::1]:5672']);
     expect(amqpSampler.targets({ name: 't', type: 'amqp', url: 'nonsense' } as never, (x) => x)).toEqual([]);
@@ -611,7 +617,8 @@ describe('amqp steps against a broker', () => {
       get: { messages: 2 },
     });
     const s = b.last();
-    expect(names(s)).toEqual(['10.11', '10.31', '10.40', '20.10', '40.10', '50.10', '50.20', '60.10', '60.20', '60.80', '60.30', '20.40', '10.50']);
+    // (the consumer is ended before the messages are acknowledged: the broker sends no more in between)
+    expect(names(s)).toEqual(['10.11', '10.31', '10.40', '20.10', '40.10', '50.10', '50.20', '60.10', '60.20', '60.30', '60.80', '20.40', '10.50']);
     expect(s.methods[2]).toMatchObject({ vhost: '/' });
     expect(s.methods[4]).toMatchObject({ exchange: 'shop', type: 'topic', passive: false, durable: true, autoDelete: false });
     expect(s.methods[5]).toMatchObject({ queue: 'orders', passive: false, durable: true, exclusive: false, autoDelete: false, args: [['x-message-ttl', 'I', 60000]] });
@@ -620,8 +627,8 @@ describe('amqp steps against a broker', () => {
     expect(s.methods[7]).toMatchObject({ prefetchSize: 0, prefetchCount: 2 });
     expect(s.methods[8]).toMatchObject({ queue: 'orders', noAck: false });
     // one acknowledgement for both
-    expect(s.methods[9]).toMatchObject({ deliveryTag: 2, multiple: true });
-    expect(s.methods[10]).toMatchObject({ tag: 'ctag-1' });
+    expect(s.methods[9]).toMatchObject({ tag: 'ctag-1' });
+    expect(s.methods[10]).toMatchObject({ deliveryTag: 2, multiple: true });
     expect(r.ctx.status).toBe(200);
     expect(r.ctx.body).toEqual({
       queue: { name: 'orders', messageCount: 3, consumerCount: 1 },
@@ -746,6 +753,39 @@ describe('amqp steps against a broker', () => {
     await expect(p).rejects.toMatchObject({ kind: 'CancelledError' });
   });
 
+  it('does not repeat a password with a / in it when the url cannot be read', async () => {
+    const err = await run({ url: '{{u}}', purge: 'q' }, { u: 'amqp://app:Zm9v/YmFy@mq.example:5672' }).catch((e: Error) => e);
+    expect(err).toMatchObject({ kind: 'ConfigurationError', message: expect.stringMatching(/is not amqp:\/\/user:password@host:5672\/vhost: amqp:\/\/mq\.example:5672/) });
+    expect((err as Error).message).not.toMatch(/Zm9v|YmFy/);
+  });
+
+  it('refuses a message the broker says is larger than the step keeps in memory', async () => {
+    const b = await broker({ queues: { huge: [{ body: Buffer.from('a few bytes'), plain: true, claims: 2 ** 40 }] } });
+    await expect(run({ url: `amqp://127.0.0.1:${b.port}`, get: { queue: 'huge' } })).rejects.toMatchObject({
+      kind: 'NetworkError',
+      message: expect.stringMatching(/sent a message of 1099511627776 bytes, more than the 67108864 this step takes/),
+    });
+  });
+
+  it('a forMs that is not shorter than the time limit of the step is refused before anything is sent', async () => {
+    const b = await broker();
+    await expect(run({ url: `amqp://127.0.0.1:${b.port}`, get: { queue: 'q', forMs: 500 }, timeoutMs: 400 })).rejects.toMatchObject({
+      kind: 'ConfigurationError',
+      message: 'get.forMs of "t" is 500 ms, but the step may take 400 ms at most: raise timeoutMs above forMs',
+    });
+    expect(b.seen).toHaveLength(0);
+  });
+
+  it('masks a password that was written, not the guest nobody wrote', async () => {
+    const b = await broker();
+    const svc = fakeServices({ timeoutMs: 4000 });
+    const go = (raw: Record<string, unknown>) => amqpSampler.run({ name: 't', type: 'amqp', ...amqpSampler.read(raw, WHERE) } as never, svc.vars, svc, span as never, new AbortController().signal);
+    await go({ url: `amqp://127.0.0.1:${b.port}`, purge: 'q' });
+    expect(svc.redactor.redactString('a guest came')).toBe('a guest came');
+    await go({ url: `amqp://app:written-pw@127.0.0.1:${b.port}`, purge: 'q' });
+    expect(svc.redactor.redactString('it said written-pw')).not.toContain('written-pw');
+  });
+
   it("sends heartbeats when the broker asks for them, and answers the broker's", async () => {
     const b = await broker({ heartbeat: 1, beat: true });
     const r = await run({ url: `amqp://127.0.0.1:${b.port}`, get: { queue: 'empty', forMs: 1300 } });
@@ -753,5 +793,24 @@ describe('amqp steps against a broker', () => {
     // one in answer to the broker's, and one every half second of its own
     expect(b.last().heartbeats).toBeGreaterThanOrEqual(2);
     expect(r.ctx.body).toEqual({ messages: [] });
+  });
+});
+
+describe('the connection of an amqp step', () => {
+  it('looks its host up through the network policy (the answer the policy checked is the one it connects to)', async () => {
+    const asked: string[] = [];
+    setDnsResolverForTests((host, options, cb) => {
+      asked.push(host);
+      if ((options as { all?: boolean }).all) cb(null, [{ address: '127.0.0.1', family: 4 }] as never);
+      else cb(null, '127.0.0.1', 4);
+    });
+    try {
+      const b = await broker();
+      const r = await run({ url: `amqp://mq.internal.test:${b.port}`, purge: 'q' });
+      expect(asked).toContain('mq.internal.test');
+      expect(r.ctx.body).toEqual({ purged: 5 });
+    } finally {
+      setDnsResolverForTests();
+    }
   });
 });

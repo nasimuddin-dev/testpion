@@ -249,6 +249,12 @@ function oauthError(text: string): { error?: string } {
   }
 }
 
+/** How long a token lives, from its `expires_in`: an hour when the answer has none or one that is not a number (at most ten years). */
+export function tokenLifetimeSec(expiresIn: unknown): number {
+  const n = typeof expiresIn === 'number' ? expiresIn : typeof expiresIn === 'string' && expiresIn.trim() ? Number(expiresIn) : NaN;
+  return Number.isFinite(n) && n >= 0 ? Math.min(n, 315_360_000) : 3600;
+}
+
 /** Where a redirect leads, as its host only (an address may carry a token in its path or query). */
 function redirectHost(location: string, base: string): string {
   try {
@@ -333,7 +339,7 @@ export async function tokenExchange(o: TokenExchangeInput, ctx: TokenExchangeCon
     tokenType: String(data.token_type ?? 'Bearer')
       .replace(/^bearer$/i, 'Bearer')
       .replace(/^dpop$/i, 'DPoP'),
-    expiresAt: Date.now() + Number(data.expires_in ?? 3600) * 1000,
+    expiresAt: Date.now() + tokenLifetimeSec(data.expires_in) * 1000,
     ...(refreshToken ? { refreshToken } : {}),
     ...(typeof data.issued_token_type === 'string' ? { issuedTokenType: data.issued_token_type } : {}),
     ...(typeof data.scope === 'string' ? { scope: data.scope } : {}),

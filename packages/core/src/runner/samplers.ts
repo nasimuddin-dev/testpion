@@ -64,6 +64,19 @@ export function registerSampler(s: Sampler<never>): void {
 }
 
 export const samplerOf = (type: string): Sampler | undefined => samplers.get(type);
+/** The step type a written type (or alias: jms, rabbitmq …) is run as; undefined for a type that is no sampler. */
+export const samplerTypeOf = (type: string): string | undefined => samplers.get(type)?.type;
+
+const isMap = (v: unknown): boolean => !!v && typeof v === 'object' && !Array.isArray(v);
+/**
+ * `type: kafka` is two things: the kafka step (brokers, produce / consume, sasl, registry) and, from before it, a realtime
+ * test over kafka:// (url with send / subscribe, like websocket and mqtt). The step is the one that says produce: or
+ * consume: as a map, or names its brokers; what has send, subscribe or mode stays the realtime test.
+ */
+export function isKafkaStep(raw: Record<string, unknown>): boolean {
+  if (raw.send !== undefined || raw.subscribe !== undefined || raw.messages !== undefined || raw.message !== undefined || raw.mode !== undefined) return false;
+  return isMap(raw.produce) || isMap(raw.consume) || raw.brokers !== undefined || raw.broker !== undefined || raw.bootstrapServers !== undefined;
+}
 /** The samplers, each once. */
 export const samplerList = (): Sampler[] => [...new Set(samplers.values())];
 

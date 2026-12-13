@@ -20,7 +20,7 @@
  * the selected nodes out of their parents. Actions are applied in order, each to the result of the one before.
  */
 import { ApsError } from '../errors.js';
-import { queryLocations } from '../util/jsonpath.js';
+import { queryLocations, unsafeJsonPathReason } from '../util/jsonpath.js';
 import { parseYaml, stringifyYaml } from '../util/lazy-yaml.js';
 
 type Json = Record<string, unknown>;
@@ -74,17 +74,35 @@ export function loadOverlay(text: string): OverlayDoc {
     if (a.remove !== undefined && typeof a.remove !== 'boolean') throw new ApsError('ValidationError', `${what}: \`remove\` is true or false`);
     if (a.remove !== true && a.update === undefined) throw new ApsError('ValidationError', `${what} does nothing: give it an \`update\` or \`remove: true\``);
     if (a.remove !== true && !isObject(a.update) && !Array.isArray(a.update)) throw new ApsError('ValidationError', `${what}: \`update\` is an object to merge in, or a list to append`);
+    const unsafe = unsafeJsonPathReason(a.target.trim());
+    if (unsafe) throw new ApsError('ValidationError', `${what}: the target is refused: ${unsafe}`, { suggestions: ['Write the pattern without nested repetition, or select the nodes by name.'] });
+    if (a.remove !== true && hasProtoKey(a.update)) throw new ApsError('ValidationError', `${what}: \`update\` has a field named "__proto__", which no API definition has`);
     return { target: a.target.trim(), ...(typeof a.description === 'string' ? { description: a.description } : {}), ...(a.remove === true ? { remove: true } : { update: a.update }) };
   });
   const info = isObject(d.info) ? { ...(d.info.title !== undefined ? { title: String(d.info.title) } : {}), ...(d.info.version !== undefined ? { version: String(d.info.version) } : {}) } : undefined;
   return { overlay: String(d.overlay), ...(info ? { info } : {}), ...(typeof d.extends === 'string' ? { extends: d.extends } : {}), actions };
 }
 
-/** `update` merged into `target`: objects field by field, a list appended to a list, anything else replaced. */
+/** A field named `__proto__` anywhere in a value: assigning it would change what the object inherits from, not add a field. */
+function hasProtoKey(v: unknown): boolean {
+  if (Array.isArray(v)) return v.some(hasProtoKey);
+  if (!isObject(v)) return false;
+  return Object.keys(v).some((k) => k === '__proto__' || hasProtoKey(v[k]));
+}
+
+/**
+ * `update` merged into `target`: objects field by field, a list appended to a list, anything else replaced. Only the
+ * target's own fields are merged into (`constructor` is a field name like any other, never the inherited one), and
+ * `__proto__` is never written: a merge must not reach Object.prototype, which every object of the process shares.
+ */
 function merge(target: unknown, update: unknown): unknown {
   if (Array.isArray(target) && Array.isArray(update)) return [...target, ...structuredClone(update)];
   if (isObject(target) && isObject(update)) {
-    for (const [k, v] of Object.entries(update)) target[k] = k in target ? merge(target[k], v) : structuredClone(v);
+    for (const [k, v] of Object.entries(update)) {
+      if (k === '__proto__') continue;
+      const next = Object.hasOwn(target, k) ? merge(target[k], v) : structuredClone(v);
+      Object.defineProperty(target, k, { value: next, writable: true, enumerable: true, configurable: true });
+    }
     return target;
   }
   return structuredClone(update);

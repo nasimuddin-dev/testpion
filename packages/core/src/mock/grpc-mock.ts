@@ -209,26 +209,33 @@ export async function startGrpcMockServer(files: ProtoFile[], opts: GrpcMockOpti
           : undefined;
       const streamLength = Array.isArray(fixed) ? fixed.length : fake.listLength;
 
+      /** How a call starts: its delay (the server's, a fault's), the failure it ends with whatever is sent (a fault, or the error `responses` fixes), and its line for `onCall`. */
+      const begin = (call: { metadata: grpc.Metadata }) => {
+        const t0 = Date.now();
+        const bad = callFault(opts, defaultCode, String(call.metadata.get('x-mock-fault')[0] ?? ''));
+        const wait = (opts.delayMs ?? 0) + bad.delayMs;
+        const failure = bad.code
+          ? { code: bad.code, details: `The gRPC mock answered ${names[bad.code]} on purpose (a fault)`, fault: true }
+          : fixedError
+            ? { code: statusOf(fixedError.code) || grpcJs().status.UNKNOWN, details: String(fixedError.message ?? `${m.method} fails in this mock`), fault: false }
+            : undefined;
+        const report = (requests: unknown[], code: number, responses: number, fault?: boolean) =>
+          opts.onCall?.({ method: m.name, code, codeName: names[code] ?? String(code), requests, responses, ...(fault ? { fault } : {}), ms: Date.now() - t0 });
+        return { ready: wait > 0 ? new Promise<void>((ok) => setTimeout(ok, wait)) : Promise.resolve(), failure, report };
+      };
+
       const run = async (
         call: { metadata: grpc.Metadata; request?: unknown; cancelled?: boolean },
         requests: unknown[],
         send: (messages: Array<Record<string, unknown>>) => void,
         fail: (code: number, details: string) => void,
       ) => {
-        const t0 = Date.now();
-        const bad = callFault(opts, defaultCode, String(call.metadata.get('x-mock-fault')[0] ?? ''));
-        const wait = (opts.delayMs ?? 0) + bad.delayMs;
-        if (wait) await new Promise((ok) => setTimeout(ok, wait));
-        const report = (code: number, responses: number, fault?: boolean) =>
-          opts.onCall?.({ method: m.name, code, codeName: names[code] ?? String(code), requests, responses, ...(fault ? { fault } : {}), ms: Date.now() - t0 });
-        if (bad.code) {
-          fail(bad.code, `The gRPC mock answered ${names[bad.code]} on purpose (a fault)`);
-          return report(bad.code, 0, true);
-        }
-        if (fixedError) {
-          const code = statusOf(fixedError.code) || grpcJs().status.UNKNOWN;
-          fail(code, String(fixedError.message ?? `${m.method} fails in this mock`));
-          return report(code, 0);
+        const { ready, failure, report: tell } = begin(call);
+        await ready;
+        const report = (code: number, responses: number, fault?: boolean) => tell(requests, code, responses, fault);
+        if (failure) {
+          fail(failure.code, failure.details);
+          return report(failure.code, 0, failure.fault);
         }
         // a server stream: one message per item; a client stream: one answer for all of it; both: one per message received
         const messages = m.serverStreaming
@@ -284,19 +291,42 @@ export async function startGrpcMockServer(files: ProtoFile[], opts: GrpcMockOpti
           );
         }) as grpc.UntypedHandleCall;
       } else {
+        // both streams: each message is answered when it comes, not when the client ends its stream (a client that
+        // waits for an answer before it sends the next message would wait for ever)
         handlers[m.method] = ((call: grpc.ServerDuplexStream<unknown, unknown>) => {
+          const { ready, failure, report } = begin(call);
           const got: unknown[] = [];
-          call.on('data', (d: unknown) => got.length < 10_000 && got.push(d));
-          call.on(
-            'end',
-            () =>
-              void run(
-                call,
-                got,
-                (ms) => (check(ms), ms.forEach((x) => call.write(x)), call.end()),
-                (code, details) => void call.emit('error', { code, details }),
-              ),
-          );
+          let count = 0;
+          let sent = 0;
+          let over = false;
+          const end = (code: number, details = '', fault?: boolean) => {
+            if (over) return;
+            over = true;
+            if (code) call.emit('error', { code, details });
+            else call.end();
+            report(got, code, code ? 0 : sent, fault);
+          };
+          const then = (what: () => void) =>
+            void ready.then(() => {
+              try {
+                if (!over) what();
+              } catch (e) {
+                end(grpcJs().status.INTERNAL, `The mock's response for ${m.name} is not a ${m.responseType}: ${(e as Error).message}`);
+              }
+            });
+          call.on('data', (d: unknown) => {
+            const i = count++;
+            if (got.length < 10_000) got.push(d); // (what `onCall` is told; every message is answered)
+            then(() => {
+              if (failure) return end(failure.code, failure.details, failure.fault);
+              const x = answer(d, i);
+              check([x]);
+              call.write(x);
+              sent++;
+            });
+          });
+          call.on('end', () => then(() => (failure ? end(failure.code, failure.details, failure.fault) : end(grpcJs().status.OK))));
+          call.on('cancelled', () => (over = true));
         }) as grpc.UntypedHandleCall;
       }
     }

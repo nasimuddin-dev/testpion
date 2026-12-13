@@ -28,7 +28,8 @@
  * `{ sent?, receipt?, messages?: [{ destination, body, json?, headers }], reply?: { destination, body, json?, headers } }`.
  *
  * `subscribe` without `forMs` waits for its messages until the step's time limit (then it fails); with `forMs` it takes
- * what came in that time. An ERROR frame of the broker fails the step with the broker's message: the status is 500, the
+ * what came in that time (`forMs` is shorter than the step's time limit). Only the messages the step gives are taken
+ * off a queue: what the broker sent along beyond `messages` stays there. An ERROR frame of the broker fails the step with the broker's message: the status is 500, the
  * body `{ error: { message, body } }`. The step speaks STOMP 1.2 (and 1.1 with a broker that only has that), without
  * heart-beats: a step is short.
  */
@@ -36,7 +37,7 @@ import { randomBytes } from 'node:crypto';
 import { connect as netConnect, type Socket } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
 import { ApsError } from '../errors.js';
-import { assertUrlAllowed } from '../net/policy.js';
+import { assertUrlAllowed, policyLookup } from '../net/policy.js';
 import { tlsTrustOptions } from '../net/proxy.js';
 import { currentSourceAddress } from '../net/source-address.js';
 import type { CheckResult, TestBase } from '../model/types.js';
@@ -63,7 +64,11 @@ export interface StompSubscribe {
   messages?: number;
   /** Stop after this long and take what came. */
   forMs?: number;
-  /** auto (default): the broker counts a message as taken when it is sent. client: the step acknowledges each message it read. */
+  /**
+   * auto (default): the messages the step gives are taken, as with client (on a queue the step acknowledges them one by
+   * one, so that a message the broker sent along beyond `messages` stays in the queue; on a /topic/ the broker's own
+   * auto is used). client, client-individual: the step acknowledges each message it gives in that mode.
+   */
   ack?: 'auto' | 'client' | 'client-individual';
   /** A JMS selector (ActiveMQ, Artemis): only messages it holds for. */
   selector?: string;
@@ -134,6 +139,12 @@ function unescapeStompHeader(s: string): string {
  */
 export function stompFrame(command: string, headers: Array<[string, string]>, body?: Buffer): Buffer {
   const plain = command === 'CONNECT';
+  for (const [k, v] of headers) {
+    // a NUL ends the frame, and what follows it would be read as a frame of its own; CONNECT is written as it is, so a
+    // line break there would be a header of its own (the value is not repeated: it may be the password)
+    if (k.includes('\0') || v.includes('\0')) throw new ApsError('ConfigurationError', `The ${k.replace(/\0/g, '').slice(0, 40)} header of the ${command} frame has a NUL byte in it once its variables are filled in`);
+    if (plain && /[\r\n]/.test(k + v)) throw new ApsError('ConfigurationError', `The ${k.replace(/[\r\n]/g, ' ').slice(0, 40)} of the connection has a line break in it once its variables are filled in`);
+  }
   const head = `${command}\n${headers.map(([k, v]) => (plain ? `${k}:${v}` : `${escapeStompHeader(k)}:${escapeStompHeader(v)}`)).join('\n')}${headers.length ? '\n' : ''}\n`;
   return Buffer.concat([Buffer.from(head, 'utf8'), body ?? Buffer.alloc(0), Buffer.from([0])]);
 }
@@ -161,17 +172,19 @@ export function takeStompFrame(buf: Buffer): { frame?: StompFrame; length: numbe
   }
   const command = lines[0]!;
   if (!/^[A-Z]+$/.test(command)) throw new ApsError('NetworkError', `The broker sent "${command.slice(0, 40)}" where a STOMP frame begins (is this a STOMP port?)`);
-  const headers: Record<string, string> = {};
+  // (no prototype while it is filled: a header named constructor or __proto__ is a header like any other)
+  const own: Record<string, string> = Object.create(null) as Record<string, string>;
   for (const line of lines.slice(1)) {
     const colon = line.indexOf(':');
     if (colon < 0) continue;
     const plain = command === 'CONNECTED';
     const k = plain ? line.slice(0, colon) : unescapeStompHeader(line.slice(0, colon));
     // (a header that comes twice: the first one counts)
-    if (!(k in headers)) headers[k] = plain ? line.slice(colon + 1) : unescapeStompHeader(line.slice(colon + 1));
+    if (!(k in own)) own[k] = plain ? line.slice(colon + 1) : unescapeStompHeader(line.slice(colon + 1));
   }
+  const headers: Record<string, string> = { ...own };
   let end: number;
-  const length = headers['content-length'] !== undefined ? Number(headers['content-length']) : undefined;
+  const length = own['content-length'] !== undefined ? Number(own['content-length']) : undefined;
   if (length !== undefined && Number.isInteger(length) && length >= 0) {
     if (length > MAX_INCOMING) throw new ApsError('NetworkError', `The broker sent a message of ${length} bytes, more than the ${MAX_INCOMING} this step takes`);
     end = pos + length;
@@ -245,7 +258,12 @@ class StompClient {
   }
 
   write(command: string, headers: Array<[string, string]>, body?: Buffer): void {
-    if (!this.socket.destroyed && this.socket.writable) this.socket.write(stompFrame(command, headers, body));
+    this.raw(stompFrame(command, headers, body));
+  }
+
+  /** A frame that is made already. */
+  raw(frame: Buffer): void {
+    if (!this.socket.destroyed && this.socket.writable) this.socket.write(frame);
   }
 
   connected(what: string): Promise<StompFrame> {
@@ -314,7 +332,8 @@ class StompClient {
 
 const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const hasVars = (v: unknown) => typeof v === 'string' && /\{\{/.test(v);
-const withoutCredentials = (url: string) => url.replace(/\/\/[^@/]*@/, '//');
+/** A url for a message: without everything up to its last @ (a password may hold / or @ itself). */
+const withoutCredentials = (url: string) => url.replace(/\/\/.*@/, '//');
 
 function mapOf(v: unknown, key: string, allowed: string[], example: string, where: string): Record<string, unknown> {
   if (!isMap(v)) throw new ApsError('ConfigurationError', `${key}: is a map, e.g. ${example} ${where}`);
@@ -490,12 +509,14 @@ export const stompSampler: SamplerFor<StompTest> = {
     const request = test.request ? scope.resolveDeep(test.request) : undefined;
     const operation = send ? 'send' : subscribe ? 'subscribe' : 'request';
     const timeoutMs = test.timeoutMs ?? svc.defaultTimeoutMs;
+    if (subscribe?.forMs !== undefined && Number(subscribe.forMs) >= timeoutMs)
+      throw new ApsError('ConfigurationError', `subscribe.forMs of "${test.name}" is ${subscribe.forMs} ms, but the step may take ${timeoutMs} ms at most: raise timeoutMs above forMs`);
     const s = span.child(`stomp ${operation}`, 'internal', { attributes: { broker: to.shown } });
     const t0 = performance.now();
     const from = currentSourceAddress(); // under load: this user's own address
     const socket: Socket = to.tls
-      ? tlsConnect({ host: to.host, port: to.port, ...(from ? { localAddress: from } : {}), servername: tlsServerName(to.host), ...tlsTrustOptions(), rejectUnauthorized: !test.insecure })
-      : netConnect({ host: to.host, port: to.port, ...(from ? { localAddress: from } : {}) });
+      ? tlsConnect({ host: to.host, port: to.port, lookup: policyLookup, ...(from ? { localAddress: from } : {}), servername: tlsServerName(to.host), ...tlsTrustOptions(), rejectUnauthorized: !test.insecure })
+      : netConnect({ host: to.host, port: to.port, lookup: policyLookup, ...(from ? { localAddress: from } : {}) });
     socket.setNoDelay(true);
     const client = new StompClient(socket, to.shown);
     const timer = setTimeout(() => {
@@ -519,14 +540,16 @@ export const stompSampler: SamplerFor<StompTest> = {
     try {
       await client.until<void>((ok) => socket.once(to.tls ? 'secureConnect' : 'connect', () => ok()));
       connectMs = performance.now() - t0;
-      const greeted = client.connected('CONNECTED');
-      client.write('CONNECT', [
+      // (the frame is made before anything waits for its answer: a line break in it is refused here)
+      const connect = stompFrame('CONNECT', [
         ['accept-version', '1.1,1.2'],
         ['host', to.vhost],
         ...(to.username !== undefined ? ([['login', to.username]] as Array<[string, string]>) : []),
         ...(to.password !== undefined ? ([['passcode', to.password]] as Array<[string, string]>) : []),
         ['heart-beat', '0,0'],
       ]);
+      const greeted = client.connected('CONNECTED');
+      client.raw(connect);
       const hello = await greeted;
       version = hello.headers.version ?? '1.0';
       server = hello.headers.server;
@@ -563,7 +586,11 @@ export const stompSampler: SamplerFor<StompTest> = {
         body.sent = true;
       } else if (subscribe) {
         const want = subscribe.messages ?? 1;
-        const ack = subscribe.ack ?? 'auto';
+        const asked = subscribe.ack ?? 'auto';
+        // a broker sends what it has, not only what is asked for: with its own auto every message it sent would be gone
+        // from a queue, also those the step does not give. So on a queue the step acknowledges the ones it gives, one by
+        // one (1.0 has no client-individual: there client, which takes all up to the last one given), and the rest stays.
+        const ack = asked === 'auto' && !/^\/topic\//.test(subscribe.destination) ? (version === '1.0' ? 'client' : 'client-individual') : asked;
         input = `${to.shown} · subscribe to ${subscribe.destination} for ${want} message${want === 1 ? '' : 's'}`;
         const extra = Object.entries(subscribe.headers ?? {})
           .filter(([k, v]) => v !== undefined && v !== null && !['id', 'destination', 'ack'].includes(k))
@@ -612,6 +639,8 @@ export const stompSampler: SamplerFor<StompTest> = {
         body.reply = shown(reply!);
       }
       await client.disconnect();
+      // without a receipt the broker's no to a SEND is only heard while the connection ends: it is still a no
+      if (send && send.receipt === false && client.failed instanceof BrokerError) throw client.failed;
     } catch (e) {
       clearTimeout(waiting);
       client.destroy();

@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createServer, type AddressInfo, type Server, type Socket } from 'node:net';
 import { fakeServices, waitFor } from '../helpers.js';
+import { setDnsResolverForTests } from '../../packages/core/src/net/policy.js';
 import { Tracer } from '../../packages/core/src/index.js';
-import { encodeCommands, isReadOnlyRedis, parseRedisAddress, parseResp, redisSampler, RespError, splitCommand } from '../../packages/core/src/samplers/redis.js';
+import { encodeCommands, isReadOnlyRedis, parseRedisAddress, parseResp, redisSampler, RespError, RespReader, splitCommand } from '../../packages/core/src/samplers/redis.js';
 
 /*
  * A small Redis: it reads what a client sends as Redis reads it (lists of bulk texts, by their lengths) and keeps every
@@ -498,5 +499,87 @@ describe('redis steps against a server', () => {
     expect(await run({ url: 'redis://127.0.0.1:1', command: 'PING' }).catch((e: Error) => e)).toMatchObject({ kind: 'NetworkError' });
     await expect(run({ url: '{{nowhere}}', command: 'PING' })).rejects.toMatchObject({ kind: 'ConfigurationError', message: expect.stringMatching(/is not redis:\/\/host:port/) });
     await expect(run({ url: url(), username: 'ada', command: 'PING' })).rejects.toMatchObject({ kind: 'ConfigurationError', message: expect.stringMatching(/username without a password/) });
+  });
+});
+
+describe('the replies of a Redis connection, as they come in pieces', () => {
+  it('gives in any pieces what reading the bytes whole gives', () => {
+    const buf = Buffer.from('*3\r\n%2\r\n+a\r\n:1\r\n$1\r\nb\r\n*2\r\n$5\r\nhello\r\n_\r\n|1\r\n+ttl\r\n:3\r\n$4\r\na\r\nb\r\n~0\r\n+next\r\n-ERR no\r\n');
+    const whole: unknown[] = [];
+    let at = 0;
+    for (let r = parseResp(buf, at); r; r = parseResp(buf, at)) {
+      whole.push(r.value);
+      at = r.next;
+    }
+    expect(at).toBe(buf.length);
+    expect(whole).toHaveLength(3);
+    expect(whole[0]).toEqual([{ a: 1, b: [Buffer.from('hello'), null] }, Buffer.from('a\r\nb'), []]);
+    for (const size of [1, 2, 3, 7, 1000]) {
+      const reader = new RespReader();
+      const got: unknown[] = [];
+      for (let i = 0; i < buf.length; i += size) got.push(...reader.push(Buffer.from(buf.subarray(i, i + size))));
+      expect(got).toEqual(whole);
+      expect(reader.held).toBe(0);
+    }
+  });
+
+  it('reads a long list that comes in a thousand pieces once, not a thousand times from its start', () => {
+    const entries = 200_000;
+    const buf = Buffer.from(`*${entries}\r\n${':7\r\n'.repeat(entries)}+after\r\n`);
+    const reader = new RespReader();
+    const got: unknown[] = [];
+    const t0 = Date.now();
+    const size = Math.ceil(buf.length / 1000);
+    for (let i = 0; i < buf.length; i += size) {
+      got.push(...reader.push(buf.subarray(i, i + size)));
+      // (what is read into the list still counts as held, so the limit of a reply holds for a list too)
+      if (!got.length) expect(reader.held).toBe(Math.min(buf.length, i + size));
+    }
+    expect(Date.now() - t0).toBeLessThan(5000);
+    expect(got).toHaveLength(2);
+    expect(got[0]).toHaveLength(entries);
+    expect(got[1]).toBe('after');
+  });
+
+  it('keeps a key whatever its name, and refuses a text or a line that is longer than the step takes', () => {
+    const map = parseResp(Buffer.from('%2\r\n+__proto__\r\n+x\r\n+constructor\r\n:1\r\n'))!.value as Record<string, unknown>;
+    expect(Object.entries(map)).toEqual([
+      ['__proto__', 'x'],
+      ['constructor', 1],
+    ]);
+    expect(Object.getPrototypeOf(map)).toBe(Object.prototype);
+    expect(() => new RespReader().push(Buffer.from('$99999999999\r\nabc'))).toThrow(/a text of 99999999999 bytes, more than the 33554432 this step takes/);
+    expect(() => new RespReader().push(Buffer.from(`+${'a'.repeat(70_000)}`))).toThrow(/a line that never ends/);
+    // a long text is waited for without reading its start again: nothing comes until it is whole
+    const reader = new RespReader();
+    expect(reader.push(Buffer.from('$10\r\n01234'))).toEqual([]);
+    expect(reader.push(Buffer.from('5678'))).toEqual([]);
+    expect(reader.push(Buffer.from('9\r\n:1\r\n'))).toEqual([Buffer.from('0123456789'), 1]);
+  });
+
+  it('a forMs that is not shorter than the time limit of the step is refused before anything is sent', async () => {
+    await expect(run({ url: url(), subscribe: { channels: ['c'], forMs: 300 } }, { timeoutMs: 200 })).rejects.toMatchObject({
+      kind: 'ConfigurationError',
+      message: 'subscribe.forMs of "step" is 300 ms, but the step may take 200 ms at most: raise timeoutMs above forMs',
+    });
+    expect(words()).toEqual([]);
+  });
+});
+
+describe('the connection of a redis step', () => {
+  it('looks its host up through the network policy (the answer the policy checked is the one it connects to)', async () => {
+    const asked: string[] = [];
+    setDnsResolverForTests((host, options, cb) => {
+      asked.push(host);
+      if ((options as { all?: boolean }).all) cb(null, [{ address: '127.0.0.1', family: 4 }] as never);
+      else cb(null, '127.0.0.1', 4);
+    });
+    try {
+      await run({ url: `redis://cache.internal.test:${port}`, command: 'GET nothing' });
+      expect(asked).toContain('cache.internal.test');
+      expect(words()).toEqual([['GET', 'nothing']]);
+    } finally {
+      setDnsResolverForTests();
+    }
   });
 });

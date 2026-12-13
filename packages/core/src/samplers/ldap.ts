@@ -19,6 +19,10 @@
  * `modify: { dn, changes: [{ operation: add | delete | replace, attribute, values: [...] }] }`, `delete: dn`.
  * A step with only `bind:` tests a sign-in.
  *
+ * A `{{variable}}` in a filter gives a value (or the name of an attribute) as text: brackets, stars and backslashes in
+ * what it holds are those characters, so a value cannot change what the filter asks. A `*` written in the filter itself
+ * is the wildcard. A filter that is one variable and nothing else (`filter: "{{peopleFilter}}"`) is that variable's filter.
+ *
  * The body the checks see: `{ entries: [{ dn, attributes: { name: [values] } }], count, resultCode, resultName,
  * message?, matchedDn?, matched? }`. A value that is not UTF-8 text is `{ base64: "…" }`. `matched` is the answer of
  * a compare. Result code 0 is success (5 and 6 for a compare); any other fails the step with the code's name and the
@@ -27,7 +31,7 @@
 import { connect as netConnect, type Socket } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
 import { ApsError } from '../errors.js';
-import { assertUrlAllowed } from '../net/policy.js';
+import { assertUrlAllowed, policyLookup } from '../net/policy.js';
 import { tlsTrustOptions } from '../net/proxy.js';
 import { currentSourceAddress } from '../net/source-address.js';
 import type { CheckResult, TestBase } from '../model/types.js';
@@ -74,6 +78,7 @@ export interface LdapTest extends Omit<TestBase, 'type'> {
   write?: boolean;
 }
 
+const utf8 = new TextDecoder('utf-8', { fatal: true });
 const SIZE_LIMIT = 100;
 const MAX_SIZE_LIMIT = 1000;
 /** The most bytes of entries kept (8 MiB): a search that brings more is cut there. */
@@ -153,21 +158,38 @@ export type LdapFilter =
  * A filter as written — `(&(objectClass=person)(|(uid=jo*)(!(mail=*))))` — as a tree. Values are bytes: `\XX` is the
  * byte with that hex code (`\2a` a star, `\28` and `\29` brackets, `\5c` a backslash). A filter without its outer
  * brackets (`uid=jo`) is taken as one item. Extensible match (`cn:caseExactMatch:=x`) is refused.
+ *
+ * `resolve`: the filter is given as the step writes it, its `{{variables}}` still in it, and they are filled in here,
+ * after the filter was taken apart. What a variable holds is then the text of a value (or the name of an attribute) and
+ * nothing else: brackets, stars and backslashes in it are those characters, they cannot add an item or a wildcard. Only
+ * a `*` the filter itself writes is a wildcard. A filter that is one variable and nothing else is that variable's filter.
  */
-export function parseLdapFilter(text: string): LdapFilter {
+export function parseLdapFilter(text: string, resolve?: (text: string) => string): LdapFilter {
   const src = text.trim();
   const bad = (what: string, at: number) => new ApsError('ConfigurationError', `The LDAP filter ${what} (character ${Math.min(at, src.length) + 1} of ${src.slice(0, 200)})`);
   if (!src) throw new ApsError('ConfigurationError', 'The LDAP filter is empty: write one like (objectClass=*)');
+  if (resolve && /^\{\{(?:(?!\}\})[^])*\}\}$/.test(src)) return parseLdapFilter(resolve(src));
   const s = src.startsWith('(') ? src : `(${src})`;
   const shift = s.length - src.length;
   let i = 0;
+  /** Where the {{variable}} that starts at `at` ends; -1 when none starts there. */
+  const variableEnd = (at: number): number => {
+    if (!resolve || s[at] !== '{' || s[at + 1] !== '{') return -1;
+    const end = s.indexOf('}}', at + 2);
+    return end < 0 ? -1 : end + 2;
+  };
   const spaces = () => {
     while (s[i] === ' ' || s[i] === '\n' || s[i] === '\t' || s[i] === '\r') i++;
   };
   const item = (): LdapFilter => {
     const start = i;
-    while (i < s.length && !'=~<>()'.includes(s[i]!)) i++;
-    const attribute = s.slice(start, i).trim();
+    while (i < s.length && !'=~<>()'.includes(s[i]!)) {
+      const v = variableEnd(i);
+      i = v > 0 ? v : i + 1;
+    }
+    const written = s.slice(start, i).trim();
+    // (a name from a variable is checked like one that is written: letters, digits, dots, dashes)
+    const attribute = resolve && written.includes('{{') ? resolve(written).trim() : written;
     if (attribute.includes(':'))
       throw new ApsError('ConfigurationError', `The LDAP filter uses an extensible match (${attribute.slice(0, 60)}=), which the ldap step does not send: write it with =, >=, <=, ~= or a substring`);
     if (!/^[A-Za-z0-9][A-Za-z0-9.;-]*$/.test(attribute)) throw bad('needs an attribute name here (like uid or objectClass)', start - shift);
@@ -183,6 +205,13 @@ export function parseLdapFilter(text: string): LdapFilter {
     const parts: Buffer[] = [];
     let cur: number[] = [];
     while (i < s.length && s[i] !== ')') {
+      const v = variableEnd(i);
+      if (v > 0) {
+        // what the variable holds, byte for byte: nothing in it is read as part of the filter
+        for (const b of Buffer.from(resolve!(s.slice(i, v)), 'utf8')) cur.push(b);
+        i = v;
+        continue;
+      }
       const ch = s[i]!;
       if (ch === '(') throw bad('has a ( inside a value: write it as \\28', i - shift);
       if (ch === '\\') {
@@ -214,6 +243,7 @@ export function parseLdapFilter(text: string): LdapFilter {
   };
   const filter = (depth: number): LdapFilter => {
     if (depth > 50) throw bad('is nested more than 50 deep', i - shift);
+    if (variableEnd(i) > 0) throw bad('has a variable where an item in brackets belongs: a variable gives the name of an attribute or a value, or it is the whole filter', i - shift);
     if (s[i] !== '(') throw bad('needs a ( here', i - shift);
     i++;
     let out: LdapFilter;
@@ -229,6 +259,7 @@ export function parseLdapFilter(text: string): LdapFilter {
       out = { op: 'not', filter: filter(depth + 1) };
       spaces();
     } else out = item();
+    if (variableEnd(i) > 0) throw bad('has a variable where an item in brackets belongs: a variable gives the name of an attribute or a value, or it is the whole filter', i - shift);
     if (s[i] !== ')') throw bad(i >= s.length ? 'is not closed: a ) is missing' : 'needs a ) here', i - shift);
     i++;
     return out;
@@ -236,6 +267,33 @@ export function parseLdapFilter(text: string): LdapFilter {
   const out = filter(0);
   if (i !== s.length) throw bad('has text after its last ): several filters go inside (&…) or (|…)', i - shift);
   return out;
+}
+
+/** The filter as text again (RFC 4515): a value's brackets, stars and backslashes as `\XX`, so it reads as what is sent. */
+export function formatLdapFilter(f: LdapFilter): string {
+  const value = (b: Buffer): string => {
+    let text: string | undefined;
+    try {
+      text = utf8.decode(b);
+    } catch {
+      // (bytes that are not text: every one by its code)
+    }
+    if (text === undefined) return [...b].map((x) => `\\${x.toString(16).padStart(2, '0')}`).join('');
+    return text.replace(/[\\*()\0]/g, (c) => `\\${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
+  };
+  switch (f.op) {
+    case 'and':
+    case 'or':
+      return `(${f.op === 'and' ? '&' : '|'}${f.filters.map(formatLdapFilter).join('')})`;
+    case 'not':
+      return `(!${formatLdapFilter(f.filter)})`;
+    case 'present':
+      return `(${f.attribute}=*)`;
+    case 'substring':
+      return `(${f.attribute}=${[f.initial ? value(f.initial) : '', ...f.any.map(value), f.final ? value(f.final) : ''].join('*')})`;
+    default:
+      return `(${f.attribute}${f.op === 'equal' ? '=' : f.op === 'gte' ? '>=' : f.op === 'lte' ? '<=' : '~='}${value(f.value)})`;
+  }
 }
 
 /** The filter as the bytes of a search request (RFC 4511, 4.5.1). */
@@ -487,7 +545,6 @@ const resultOf = (node: BerNode): LdapResult => {
 };
 
 /** A value as the body shows it: text when it is UTF-8, else `{ base64 }`. */
-const utf8 = new TextDecoder('utf-8', { fatal: true });
 function shown(value: Buffer): string | { base64: string } {
   try {
     return utf8.decode(value);
@@ -505,8 +562,9 @@ function requestOf(test: LdapTest, resolve: Resolve): { kind: string; op: Buffer
   if (test.search) {
     const s = test.search;
     const base = resolve(s.base);
-    const filterText = resolve(s.filter ?? '(objectClass=*)');
-    const filter = parseLdapFilter(filterText);
+    // the variables are filled in after the filter is taken apart: a value cannot change what the filter asks
+    const filter = parseLdapFilter(s.filter ?? '(objectClass=*)', resolve);
+    const filterText = formatLdapFilter(filter);
     const scope = s.scope ?? 'sub';
     const sizeLimit = Math.min(s.sizeLimit ?? SIZE_LIMIT, MAX_SIZE_LIMIT);
     const op = ber(
@@ -567,7 +625,7 @@ export const ldapSampler: Sampler = {
     if (!hasVars(url) && !at)
       throw new ApsError(
         'ConfigurationError',
-        `url: is ldap://host:port or ldaps://host:port (the base of a search goes in search.base, the user in bind:), not "${url.replace(/\/\/[^@/]*@/, '//***@')}" ${where}`,
+        `url: is ldap://host:port or ldaps://host:port (the base of a search goes in search.base, the user in bind:), not "${url.replace(/\/\/.*@/, '//***@')}" ${where}`,
       );
     const startTls = raw.startTls === true || raw.startTls === 'true' || raw.starttls === true;
     if (startTls && at?.tls) throw new ApsError('ConfigurationError', `startTls: is for ldap:// connections; ldaps:// is TLS from the start ${where}`);
@@ -614,10 +672,14 @@ export const ldapSampler: Sampler = {
       if (!bind.password) throw new ApsError('ValidationError', `The password of bind.dn in "${test.name}" is empty: set the variable it comes from, or leave bind: out for an anonymous session`);
       svc.redactor.addSecret(bind.password);
     }
+    // (a short password is not one the redactor keeps: it is taken out of the server's words here as well)
+    const short = bind && bind.password.length < 4 ? bind.password : undefined;
     const request = requestOf(test, resolve);
     const hostPort = `${at.host.includes(':') ? `[${at.host}]` : at.host}:${at.port}`;
     const name = `${at.tls ? 'ldaps' : 'ldap'}://${hostPort}`;
     const redact = (s: string) => svc.redactor.redactString(s);
+    /** The words of the server: they may repeat the password. */
+    const said = (s: string) => redact(short ? s.split(short).join('***') : s);
     await assertUrlAllowed(new URL(`http://${hostPort}`));
     if (signal.aborted) throw new ApsError('CancelledError', 'Cancelled');
     const timeoutMs = test.timeoutMs ?? svc.defaultTimeoutMs;
@@ -626,8 +688,16 @@ export const ldapSampler: Sampler = {
     const from = currentSourceAddress(); // under load: this user's own address
     const t0 = performance.now();
     const socket: Socket = at.tls
-      ? tlsConnect({ host: at.host, port: at.port, ...(from ? { localAddress: from } : {}), servername: tlsServerName(at.host), ...tlsTrustOptions(), rejectUnauthorized: !test.insecure })
-      : netConnect({ host: at.host, port: at.port, ...(from ? { localAddress: from } : {}) });
+      ? tlsConnect({
+          host: at.host,
+          port: at.port,
+          lookup: policyLookup as never,
+          ...(from ? { localAddress: from } : {}),
+          servername: tlsServerName(at.host),
+          ...tlsTrustOptions(),
+          rejectUnauthorized: !test.insecure,
+        })
+      : netConnect({ host: at.host, port: at.port, lookup: policyLookup as never, ...(from ? { localAddress: from } : {}) });
     const wire = new Wire(socket, name);
     let stage = 'connect';
     const timer = setTimeout(() => wire.fail(new ApsError('TimeoutError', `${name} did not ${stage} within ${timeoutMs} ms`)), timeoutMs);
@@ -648,7 +718,7 @@ export const ldapSampler: Sampler = {
         // message 0 is the server saying it ends the session
         if (mid === 0 && body.tag === 0x78) {
           const r = resultOf(body);
-          throw new ApsError('NetworkError', `${name} ended the session: ${ldapResultName(r.code)}${r.message ? `: ${redact(r.message)}` : ''}`);
+          throw new ApsError('NetworkError', `${name} ended the session: ${ldapResultName(r.code)}${r.message ? `: ${said(r.message)}` : ''}`);
         }
         if (mid !== id) continue;
         if (body.tag === done) return resultOf(body);
@@ -724,7 +794,7 @@ export const ldapSampler: Sampler = {
       await steps();
       const ms = Math.round((performance.now() - t0) * 100) / 100;
       const resultName = ldapResultName(result.code);
-      const message = redact(result.message);
+      const message = said(result.message);
       if (failedAt) {
         const hint = HINTS[result.code];
         checks.push({

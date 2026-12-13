@@ -66,7 +66,12 @@ export function berRead(buf: Buffer, at = 0): { node: BerNode; end: number } | u
     for (let i = 0; i < n; i++) len = len * 256 + buf[start + i]!;
     start += n;
   }
-  if (len > BER_MAX_BYTES) throw notBer(`a value of ${len} bytes (the most read is ${BER_MAX_BYTES})`);
+  // (not "this is not LDAP": an entry with a large photo or a list of certificates is LDAP, only more than is read)
+  if (len > BER_MAX_BYTES)
+    throw new ApsError(
+      'NetworkError',
+      `The server sent an LDAP value of ${len} bytes, and the most the step reads is ${BER_MAX_BYTES} bytes: ask for fewer attributes (search.attributes), or leave the large one out`,
+    );
   if (buf.length < start + len) return undefined;
   return { node: { tag, value: buf.subarray(start, start + len) }, end: start + len };
 }

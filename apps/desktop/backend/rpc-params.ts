@@ -350,7 +350,7 @@ export const RPC_PARAMS: Record<string, ParamSpec> = {
   'mock.ws.check': { text: 's' },
   'mock.ws.broadcast': { text: 's' },
   'openapi.overlay.read': { path: 'wp' },
-  'openapi.overlay.apply': { path: 'wp', overlay: 's', strict: 'b?', saveOverlay: 'b?', saveAs: 's?' },
+  'openapi.overlay.apply': { path: 'wp', overlay: 's', strict: 'b?', saveOverlay: 'b?', saveAs: 's?', overwrite: 'b?' },
   'openapi.fuzzStateful': { path: 'wp', baseUrl: 's?', allowRemote: 'b?', operations: 'sa?' },
   'mock.resetState': { collectionId: 's' },
   'monitor.daily': { id: 's', days: 'n?', tzOffsetMin: 'n?' },

@@ -3,6 +3,7 @@ import { createServer, type AddressInfo, type Server, type Socket } from 'node:n
 import { fakeServices } from '../helpers.js';
 import { Tracer } from '../../packages/core/src/trace/tracer.js';
 import { ftpSampler, parseFtpListing, parseFtpUrl } from '../../packages/core/src/samplers/ftp.js';
+import { setDnsResolverForTests, setNetworkPolicy } from '../../packages/core/src/net/policy.js';
 
 /**
  * A small FTP server: it reads commands line by line, keeps files in memory and opens a real passive data connection
@@ -18,7 +19,7 @@ interface FakeFtp {
   close(): Promise<void>;
 }
 
-async function startFtp(opts: { mlsd?: boolean; epsv?: boolean; silent?: string; greeting?: string } = {}): Promise<FakeFtp> {
+async function startFtp(opts: { mlsd?: boolean; epsv?: boolean; silent?: string; greeting?: string; epsvReply?: string; pasvReply?: string } = {}): Promise<FakeFtp> {
   const seen: string[] = [];
   const files = new Map<string, Buffer>([
     ['hello.txt', Buffer.from('hello, wörld\n')],
@@ -74,9 +75,11 @@ async function startFtp(opts: { mlsd?: boolean; epsv?: boolean; silent?: string;
         if (opts.mlsd) c.write('211-Features:\r\n MLST type*;size*;modify*;\r\n UTF8\r\n211 End\r\n');
         else say('502 Not implemented');
       } else if (verb === 'EPSV') {
-        if (opts.epsv === false) say('500 Unknown command');
+        if (opts.epsvReply) say(opts.epsvReply);
+        else if (opts.epsv === false) say('500 Unknown command');
         else say(`229 Entering Extended Passive Mode (|||${await passive()}|)`);
       } else if (verb === 'PASV') {
+        if (opts.pasvReply) return void say(opts.pasvReply);
         // the address is one the client must not connect to
         const p = await passive();
         say(`227 Entering Passive Mode (10,9,9,9,${p >> 8},${p & 255})`);
@@ -418,5 +421,83 @@ describe('ftp steps: against a server', () => {
   it('what is not an FTP server is said so', async () => {
     ftp = await startFtp({ greeting: 'HTTP/1.1 400 Bad Request\r\n\r\n' });
     await expect(run({ url: url(), get: 'hello.txt' })).rejects.toMatchObject({ kind: 'NetworkError', message: expect.stringMatching(/did not answer as an FTP server/) });
+  });
+});
+
+describe('ftp steps: a server that is wrong, and what is kept out of the results', () => {
+  const failed = (r: Awaited<ReturnType<typeof run>>) => r.checks?.find((c) => !c.passed)?.message ?? '';
+
+  it('a passive port that is no port is a failed result with the server’s words, not an error of the program', async () => {
+    ftp = await startFtp({ epsvReply: '229 Entering Extended Passive Mode (|||99999|)' });
+    const epsv = await run({ url: `ftp://127.0.0.1:${ftp.port}`, get: 'hello.txt' });
+    expect(epsv.ctx.status).toBe(229);
+    expect(failed(epsv)).toMatch(/Passive mode \(EPSV names a port that is not one\) was refused by ftp:\/\/127\.0\.0\.1:\d+: 229 Entering Extended Passive Mode/);
+    expect(ftp.seen).toContain('QUIT');
+    expect(ftp.seen).not.toContain('RETR hello.txt');
+    await ftp.close();
+    for (const reply of ['227 Entering Passive Mode (127,0,0,1,999,999)', '227 Entering Passive Mode (127,0,0,1,0,0)', '227 Entering Passive Mode (127,0,0,1,256,1)']) {
+      ftp = await startFtp({ epsv: false, pasvReply: reply });
+      const pasv = await run({ url: `ftp://127.0.0.1:${ftp.port}`, list: '' });
+      expect(pasv.ctx.status).toBe(227);
+      expect(failed(pasv)).toMatch(/PASV names a port that is not one/);
+      await ftp.close();
+    }
+    ftp = undefined;
+  });
+
+  it('a url that is refused is shown without its password, also when the password has a / or an @ in it', () => {
+    for (const url of ['ftp://bob:pa/ss-w0rd@files.example.com', 'ftp://bob:se/cr@t-w0rd@files.example.com']) {
+      let message = '';
+      try {
+        read({ url, list: '' });
+      } catch (e) {
+        message = (e as Error).message;
+      }
+      expect(message).toMatch(/url: is ftp:\/\/host:port\/folder or ftps:\/\/…, not "ftp:\/\/\*\*\*@files\.example\.com/);
+      expect(message).not.toMatch(/pa\/|se\/|w0rd/);
+    }
+  });
+
+  it('a password too short for the redactor is taken out of what the server says', async () => {
+    ftp = await startFtp();
+    const r = await run({ url: `ftp://ada:pw1@127.0.0.1:${ftp.port}`, list: '' });
+    expect(r.ctx.status).toBe(530);
+    expect(ftp.seen).toContain('PASS pw1');
+    expect(failed(r)).toMatch(/530 Login incorrect \(tried \*\*\*\)/);
+    expect(JSON.stringify(r)).not.toContain('pw1');
+  });
+
+  it('the name is looked up under the network policy when the connection is made: a name that answers differently then is refused', async () => {
+    ftp = await startFtp();
+    const asked: string[] = [];
+    try {
+      // without the policy the name is this computer, through the engine's own lookup
+      setDnsResolverForTests((host, options, cb) => {
+        asked.push(host);
+        if ((options as { all?: boolean }).all) cb(null, [{ address: '127.0.0.1', family: 4 }]);
+        else cb(null, '127.0.0.1', 4);
+      });
+      const ok = await run({ url: `ftp://files.tp-test.example:${ftp.port}`, get: 'hello.txt' });
+      expect(ok.ctx.status).toBe(200);
+      expect(asked).toContain('files.tp-test.example');
+      // with it: a public address when the url is checked, a private one when the connection is made (DNS rebinding)
+      let calls = 0;
+      setDnsResolverForTests((_host, options, cb) => {
+        const address = calls++ ? '127.0.0.1' : '93.184.216.34';
+        if ((options as { all?: boolean }).all) cb(null, [{ address, family: 4 }]);
+        else cb(null, address, 4);
+      });
+      setNetworkPolicy({ blockPrivateNetworks: true });
+      ftp.seen.length = 0;
+      await expect(run({ url: `ftp://files.tp-test.example:${ftp.port}`, get: 'hello.txt' })).rejects.toMatchObject({
+        kind: 'NetworkError',
+        message: expect.stringMatching(/Blocked by the network policy: files\.tp-test\.example \(127\.0\.0\.1\)/),
+      });
+      expect(calls).toBeGreaterThanOrEqual(2);
+      expect(ftp.seen).toEqual([]);
+    } finally {
+      setNetworkPolicy({ blockPrivateNetworks: false });
+      setDnsResolverForTests();
+    }
   });
 });

@@ -16,13 +16,14 @@
  * the message (bytes that are not text: base64, with `binary: true`) and `json` is the data read as JSON when it is
  * JSON. `data:` in the step is a text, or a map or list that is sent as JSON. A request nobody answers ("no
  * responders") is status 503 and a failed check. A subscription ends when its `messages` came (default 1), or after
- * `forMs` with what came by then. Every step opens a connection of its own.
+ * `forMs` with what came by then (`forMs` is shorter than the step's time limit). Every step opens a connection of its
+ * own.
  */
 import { randomBytes } from 'node:crypto';
 import { connect as netConnect, type Socket } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
 import { ApsError } from '../errors.js';
-import { assertUrlAllowed } from '../net/policy.js';
+import { assertUrlAllowed, policyLookup } from '../net/policy.js';
 import { tlsTrustOptions } from '../net/proxy.js';
 import { currentSourceAddress } from '../net/source-address.js';
 import type { CheckResult, TestBase } from '../model/types.js';
@@ -71,14 +72,16 @@ const MAX_MESSAGES = 1000;
 export function parseNatsHeaders(block: Buffer): { headers: Record<string, string>; status?: number; description?: string } {
   const lines = block.toString('utf8').split('\r\n');
   const first = /^NATS\/\d+\.\d+(?:\s+(\d{3}))?(?:\s+(.*))?$/.exec(lines[0] ?? '');
-  const headers: Record<string, string> = {};
+  // (no prototype while it is filled: a header named constructor or __proto__ is a header like any other)
+  const own: Record<string, string> = Object.create(null) as Record<string, string>;
   for (const line of lines.slice(1)) {
     const at = line.indexOf(':');
     if (at <= 0) continue;
     const key = line.slice(0, at).trim();
     const value = line.slice(at + 1).trim();
-    headers[key] = key in headers ? `${headers[key]}, ${value}` : value;
+    own[key] = key in own ? `${own[key]}, ${value}` : value;
   }
+  const headers: Record<string, string> = { ...own };
   return { headers, ...(first?.[1] ? { status: Number(first[1]) } : {}), ...(first?.[2]?.trim() ? { description: first[2].trim() } : {}) };
 }
 
@@ -253,6 +256,8 @@ async function run(test: NatsTest, scope: VariableScope, svc: ExecServices, span
     headerBlock = Buffer.from(`${block}\r\n`, 'utf8');
   }
   const want = sub ? (sub.messages ?? (sub.forMs ? MAX_MESSAGES : 1)) : 0;
+  if (sub?.forMs !== undefined && sub.forMs >= timeoutMs)
+    throw new ApsError('ConfigurationError', `subscribe.forMs of "${test.name}" is ${sub.forMs} ms, but the step may take ${timeoutMs} ms at most: raise timeoutMs above forMs`);
 
   const s = span.child(`nats ${kind} ${subject}`.slice(0, 120), 'internal', { attributes: { address: name, subject } });
   if (signal.aborted) {
@@ -265,7 +270,7 @@ async function run(test: NatsTest, scope: VariableScope, svc: ExecServices, span
   let waitingFor = 'connect and say who it is (INFO)';
   let pending: Buffer = Buffer.alloc(0);
   const from = currentSourceAddress(); // under load: this user's own address
-  let socket: Socket = netConnect({ host: to.host, port: to.port, ...(from ? { localAddress: from } : {}) });
+  let socket: Socket = netConnect({ host: to.host, port: to.port, lookup: policyLookup, ...(from ? { localAddress: from } : {}) });
   socket.setNoDelay(true);
   const onData = (d: Buffer) => {
     pending = pending.length ? Buffer.concat([pending, d]) : d;
@@ -503,7 +508,10 @@ const sampler: NatsSampler = {
   },
   run,
   production: (test) =>
-    test.subscribe ? { action: `NATS subscription "${test.name}"`, changesData: false } : { action: `NATS message ${test.request ? 'requested' : 'published'} by "${test.name}"`, changesData: true },
+    test.subscribe
+      ? // (in a queue group a message goes to one member: the step takes it from the others)
+        { action: `NATS subscription "${test.name}"${test.subscribe.queue ? ` in the queue group ${test.subscribe.queue}` : ''}`, changesData: !!test.subscribe.queue }
+      : { action: `NATS message ${test.request ? 'requested' : 'published'} by "${test.name}"`, changesData: true },
   targets(test, resolve) {
     const a = parseNatsUrl(resolve(test.url));
     return a ? [hostUrl(a.host, a.port)] : [];

@@ -33,7 +33,12 @@ export interface ImapSummary {
   headers: Record<string, string>;
 }
 
-export type ImapBody = { count: number; messages: ImapSummary[] } | (ParsedMail & { uid: number; seen: boolean; flags: string[] }) | { deleted: number } | { seen: number };
+export type ImapBody =
+  | { count: number; messages: ImapSummary[] }
+  | (ParsedMail & { uid: number; seen: boolean; flags: string[] })
+  /** `expungedAll`: the server has no UID EXPUNGE, so every message that was marked as deleted went with this one. */
+  | { deleted: number; expungedAll?: true }
+  | { seen: number };
 
 /** One answer of the server: its text, with the literals it carries as bytes in between. */
 type Parts = Array<string | Buffer>;
@@ -44,13 +49,23 @@ type Arg = string | { text: string };
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const POLL_MS = 1000;
 
-/** A line, and after every `{n}` at its end the n bytes and the line that goes on after them. */
+/** The most bytes of answers kept for one command (the answers before the tagged one). */
+const MAX_ANSWER_BYTES = 2 * MAX_MESSAGE_BYTES;
+const sizeOf = (parts: Parts) => parts.reduce((n, p) => n + p.length, 0);
+
+/**
+ * A line, and after every `{n}` at its end the n bytes and the line that goes on after them. Only data (`* 12 FETCH …`)
+ * carries such bytes: in a tagged answer, a `+` and a status (`* OK`, `* NO`, `* BAD`, `* BYE`) the line is words for a
+ * person, and a `{5}` at its end is part of them.
+ */
 async function readResponse(conn: MailConn): Promise<Parts> {
   const parts: Parts = [];
   let size = 0;
+  let data = false;
   for (;;) {
     const line = (await conn.readLine()).toString('utf8');
-    const m = /\{(\d+)\+?\}$/.exec(line);
+    if (!parts.length) data = line.startsWith('* ') && !/^\* (OK|NO|BAD|BYE|PREAUTH)\b/i.test(line);
+    const m = data ? /\{(\d+)\+?\}$/.exec(line) : null;
     if (!m) {
       parts.push(line);
       return parts;
@@ -172,6 +187,13 @@ class Imap {
   async run(args: Arg[], doing: string): Promise<{ untagged: Parts[]; text: string }> {
     const tag = `A${++this.n}`;
     const untagged: Parts[] = [];
+    let kept = 0;
+    /** An answer before the tagged one is kept, up to a limit: a server that never ends the command does not fill the memory. */
+    const keep = (parts: Parts) => {
+      kept += sizeOf(parts) + 64;
+      if (kept > MAX_ANSWER_BYTES) throw new ApsError('ProtocolError', `${this.conn.name} sent more than ${MAX_ANSWER_BYTES} bytes of answers to one command`);
+      untagged.push(parts);
+    };
     const tagged = (parts: Parts): string | undefined => {
       const first = parts[0] as string;
       if (!first.startsWith(`${tag} `)) return undefined;
@@ -193,7 +215,7 @@ class Imap {
           if ((parts[0] as string).startsWith('+')) break;
           const done = tagged(parts);
           if (done !== undefined) throw this.conn.refused(`${doing}: the server ended the command early: ${done}`);
-          untagged.push(parts);
+          keep(parts);
         }
         this.conn.write(bytes);
         line = '';
@@ -204,7 +226,7 @@ class Imap {
       const parts = await readResponse(this.conn);
       const done = tagged(parts);
       if (done !== undefined) return { untagged, text: done };
-      untagged.push(parts);
+      keep(parts);
     }
   }
 }
@@ -342,9 +364,10 @@ export async function imapRun(
     } else if (o.delete !== undefined) {
       // UID EXPUNGE takes away this message only; a server without it (no UIDPLUS) takes away every message marked as deleted
       const caps = (await imap.run(['CAPABILITY'], 'The server refused CAPABILITY')).untagged.map((p) => String(p[0])).join(' ');
+      const one = /\bUIDPLUS\b/i.test(caps);
       await store(o.delete, '\\Deleted');
-      await imap.run([/\bUIDPLUS\b/i.test(caps) ? `UID EXPUNGE ${o.delete}` : 'EXPUNGE'], `The server refused to delete message ${o.delete}`);
-      body = { deleted: o.delete };
+      await imap.run([one ? `UID EXPUNGE ${o.delete}` : 'EXPUNGE'], `The server refused to delete message ${o.delete}`);
+      body = { deleted: o.delete, ...(one ? {} : { expungedAll: true as const }) };
     } else {
       await store(o.markSeen!, '\\Seen');
       body = { seen: o.markSeen! };

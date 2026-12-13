@@ -39,6 +39,14 @@ const portOf = (v: string | undefined): number => {
   return port;
 };
 
+/** A number an option gives, in its range, or the exit that says which option is wrong (not a silent default). Undefined: the option was not given. */
+export const numberOption = (v: string | undefined, flag: string, min: number, max: number): number | undefined => {
+  if (v === undefined) return undefined;
+  const n = v.trim() === '' ? NaN : Number(v);
+  if (!(Number.isInteger(n) && n >= min && n <= max)) throw new CliError(`${flag} must be a whole number from ${min} to ${max}, not "${v.slice(0, 30)}"`, EXIT.CONFIG_ERROR);
+  return n;
+};
+
 export function registerMockMoreCommands(program: Command): void {
   program
     .command('mock-grpc')
@@ -79,6 +87,8 @@ export function registerMockMoreCommands(program: Command): void {
           }
         });
         const port = portOf(o.port);
+        const listLength = numberOption(o.listLength, '--list-length', 0, 50);
+        const delayMs = numberOption(o.delay, '--delay', 0, 60_000);
         const server = await (async () => {
           try {
             const faults = parseMockFaults({ errorRate: o.fail, jitterMs: o.jitter });
@@ -88,8 +98,8 @@ export function registerMockMoreCommands(program: Command): void {
                 port,
                 responses: o.responses ? jsonFile(o.responses, 'The responses file') : undefined,
                 overrides: o.overrides ? (jsonFile(o.overrides, 'The overrides file') as Record<string, Record<string, unknown>>) : undefined,
-                listLength: Number(o.listLength) || 2,
-                delayMs: o.delay ? Number(o.delay) : undefined,
+                listLength,
+                delayMs,
                 faults,
                 errorCode: o.failCode,
                 onCall: (e) => {

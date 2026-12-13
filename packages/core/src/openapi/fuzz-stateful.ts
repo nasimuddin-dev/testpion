@@ -94,27 +94,51 @@ export function statefulResources(text: string, opts: { operations?: string[] } 
   return out;
 }
 
-/** The id of a resource from the answer to its creation: the field the path parameter names, `id`, a field that ends in id, or the Location header's last segment. */
-export function createdId(resource: StatefulResource, body: unknown, location?: string): string | undefined {
-  const scalar = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v) : undefined);
-  const from = (o: unknown): string | undefined => {
-    if (!o || typeof o !== 'object' || Array.isArray(o)) return undefined;
-    const r = o as Json;
-    for (const k of [resource.idParam, 'id', '_id', 'uuid', 'Id', 'ID']) if (scalar(r[k]) !== undefined) return scalar(r[k]);
-    const idish = Object.keys(r).find((k) => /id$/i.test(k) && scalar(r[k]) !== undefined);
-    return idish ? scalar(r[idish]) : undefined;
-  };
-  // the resource itself, or wrapped once ({ data: {…} }, { pet: {…} })
-  const direct = from(body);
-  if (direct !== undefined) return direct;
-  if (body && typeof body === 'object' && !Array.isArray(body)) {
-    for (const v of Object.values(body as Json)) {
-      const inner = from(v);
-      if (inner !== undefined) return inner;
-    }
+/** The last segment of a Location header, decoded when it can be (a header that cannot is taken as it is written). */
+function locationId(location: string | undefined): string | undefined {
+  const last = location ? (location.split(/[?#]/)[0]!.replace(/\/+$/, '').split('/').pop() ?? '') : '';
+  if (!last) return undefined;
+  try {
+    return decodeURIComponent(last);
+  } catch {
+    return last;
   }
-  const last = location ? decodeURIComponent(location.split(/[?#]/)[0]!.replace(/\/+$/, '').split('/').pop() ?? '') : '';
-  return last || undefined;
+}
+
+/**
+ * The id of a resource from the answer to its creation, and whether it is only a guess. Named: the field the path
+ * parameter names, `id` (`_id`, `uuid`), in the answer itself, else the Location header's last segment, else the same
+ * fields of the one object the answer wraps ({ data: {…} }). A guess: some field that ends in id (`customerId` may be
+ * another resource's), or one of several wrapped objects. A sequence changes and deletes by a guess only after a read
+ * showed that the id is the resource it created.
+ */
+export function createdIdOf(resource: StatefulResource, body: unknown, location?: string): { id: string; guessed: boolean; from: string } | undefined {
+  const scalar = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v) : undefined);
+  const record = (o: unknown): Json | undefined => (o && typeof o === 'object' && !Array.isArray(o) ? (o as Json) : undefined);
+  const named = (r: Json | undefined): { id: string; from: string } | undefined => {
+    for (const k of r ? [resource.idParam, 'id', '_id', 'uuid', 'Id', 'ID'] : []) if (Object.hasOwn(r!, k) && scalar(r![k]) !== undefined) return { id: scalar(r![k])!, from: k };
+    return undefined;
+  };
+  const idish = (r: Json | undefined): { id: string; from: string } | undefined => {
+    const k = r ? Object.keys(r).find((x) => /id$/i.test(x) && scalar(r[x]) !== undefined) : undefined;
+    return k ? { id: scalar(r![k])!, from: k } : undefined;
+  };
+  const top = record(body);
+  const direct = named(top);
+  if (direct) return { ...direct, guessed: false };
+  const header = locationId(location);
+  if (header) return { id: header, guessed: false, from: 'Location' };
+  // wrapped once ({ data: {…} }, { pet: {…} }): named when the answer wraps one object, a guess among several
+  const inner = Object.values(top ?? {}).map(record).filter((r): r is Json => !!r);
+  const wrapped = inner.map(named).filter((x): x is { id: string; from: string } => !!x);
+  if (wrapped.length) return { ...wrapped[0]!, guessed: wrapped.length > 1 };
+  const guess = idish(top) ?? inner.map(idish).find((x) => !!x);
+  return guess ? { ...guess, guessed: true } : undefined;
+}
+
+/** The id of a resource from the answer to its creation (see `createdIdOf`, which also says whether it is a guess). */
+export function createdId(resource: StatefulResource, body: unknown, location?: string): string | undefined {
+  return createdIdOf(resource, body, location)?.id;
 }
 
 const parseBody = (text: string | undefined): unknown => {
@@ -137,6 +161,16 @@ export function lostWrites(sent: unknown, got: unknown): string[] {
   }
   return out;
 }
+
+/** Whether what was read is what was sent: at least one plain value that was sent came back, and none came back changed. */
+export function confirmsWrite(sent: unknown, got: unknown): boolean {
+  if (!sent || !got || typeof sent !== 'object' || typeof got !== 'object' || Array.isArray(sent) || Array.isArray(got)) return false;
+  const same = Object.entries(sent as Json).filter(([k, v]) => v !== null && typeof v !== 'object' && Object.hasOwn(got as Json, k) && String((got as Json)[k]) === String(v));
+  return same.length > 0 && !lostWrites(sent, got).length;
+}
+
+/** Thrown inside a sequence when the run was stopped: the step is not recorded, nothing more is sent. */
+const STOPPED = Symbol('stopped');
 
 /** Run one sequence per resource and judge the steps against each other. */
 export async function runStatefulFuzz(
@@ -163,15 +197,15 @@ export async function runStatefulFuzz(
   const sequences: StatefulSequence[] = [];
   let requests = 0;
 
-  for (const resource of resources) {
-    if (opts.signal?.aborted) break;
+  // (one sequence per turn of the loop; a stopped run leaves it through STOPPED)
+  const runSequence = async (resource: StatefulResource): Promise<void> => {
     // the valid request of each operation, as the single-request fuzzing builds it (example body, required parameters, auth)
     const valid = (method: string, path: string): HttpRequestSpec | undefined =>
       fuzzCases(text, { baseUrl: opts.baseUrl, operations: [`${method} ${path}`], includeDelete: true, maxPerOperation: 1 }).cases[0]?.request;
     const create = valid('POST', resource.collection);
     const seq: StatefulSequence = { resource, steps: [] };
     sequences.push(seq);
-    if (!create) continue;
+    if (!create) return;
 
     const send = async (
       step: StatefulStepName,
@@ -181,6 +215,8 @@ export async function runStatefulFuzz(
       const req = resolve(request);
       let s: StatefulStep;
       let out: { status?: number; body?: unknown; location?: string } = {};
+      // stopped: what was not sent is not a step, and what was cut off is not a finding
+      if (opts.signal?.aborted) throw STOPPED;
       try {
         assertFuzzTarget(req.url, opts.allowRemote);
         requests++;
@@ -197,6 +233,7 @@ export async function runStatefulFuzz(
       } catch (e) {
         // a wrong target stops the run; anything else is this step's failure
         if (e instanceof ApsError && e.kind === 'ConfigurationError') throw e;
+        if (opts.signal?.aborted) throw STOPPED;
         s = { step, method: req.method, url: req.url, verdict: 'failed', message: (e as Error).message };
       }
       seq.steps.push(s);
@@ -210,16 +247,14 @@ export async function runStatefulFuzz(
         ? { verdict: 'ok', message: `${status}` }
         : { verdict: 'create-failed', message: `${status}: the valid example was not accepted, so the rest of the sequence was not run (check the example data)` },
     );
-    if (made.verdict !== 'ok') continue;
-    const id = createdId(resource, made.body, made.location);
-    if (id === undefined) {
-      seq.steps[seq.steps.length - 1] = {
-        ...seq.steps[seq.steps.length - 1]!,
-        verdict: 'no-id',
-        message: `${made.status}: created, but the answer names no id (no "${resource.idParam}" or "id" field, no Location header), so the rest of the sequence was not run`,
-      };
-      continue;
-    }
+    if (made.verdict !== 'ok') return;
+    const found = createdIdOf(resource, made.body, made.location);
+    const noId = (message: string) => void (seq.steps[seq.steps.length - 1] = { ...seq.steps[seq.steps.length - 1]!, verdict: 'no-id', message });
+    if (!found) return noId(`${made.status}: created, but the answer names no id (no "${resource.idParam}" or "id" field, no Location header), so the rest of the sequence was not run`);
+    const id = found.id;
+    // a guess ("customerId" may be another resource's id) must be shown right by a read before anything is changed or deleted
+    if (found.guessed && !resource.read)
+      return noId(`${made.status}: created, but the id is only a guess (${id}, from "${found.from}") and the resource cannot be read to check it, so nothing was changed or deleted`);
     seq.id = id;
     const itemUrl = `${create.url.split('?')[0]!.replace(/\/+$/, '')}/${encodeURIComponent(id)}`;
     const item = (method: string): HttpRequestSpec => {
@@ -229,17 +264,27 @@ export async function runStatefulFuzz(
     const gone = (status: number) => status === 404 || status === 410;
 
     if (resource.read) {
-      await send('read', item('GET'), (status, body) => {
+      let confirmed = false;
+      const read = await send('read', item('GET'), (status, body) => {
         if (gone(status)) return { verdict: 'not-found-after-create', message: `${status}: the resource that was just created (${id}) cannot be read` };
         if (status >= 400) return { verdict: 'unexpected-status', message: `${status} for a resource that was just created` };
-        const lost = lostWrites(
-          sentBody,
-          body && typeof body === 'object' && !Array.isArray(body) && !('id' in (body as Json)) && Object.keys(body as Json).length === 1 ? Object.values(body as Json)[0] : body,
-        );
+        const got = body && typeof body === 'object' && !Array.isArray(body) && !('id' in (body as Json)) && Object.keys(body as Json).length === 1 ? Object.values(body as Json)[0] : body;
+        confirmed = confirmsWrite(sentBody, got);
+        const lost = lostWrites(sentBody, got);
         return lost.length
           ? { verdict: 'lost-write', message: `${status}: ${lost.map((k) => `"${k}"`).join(', ')} came back with another value than was sent` }
           : { verdict: 'ok', message: `${status}` };
       });
+      if (found.guessed && !(read.verdict === 'ok' && confirmed)) {
+        const last = seq.steps[seq.steps.length - 1]!;
+        seq.steps[seq.steps.length - 1] = {
+          ...last,
+          // (a guess that is wrong reads another resource, or none: neither says anything about the API)
+          ...(['ok', 'lost-write', 'not-found-after-create', 'unexpected-status'].includes(last.verdict) ? { verdict: 'no-id' as const } : {}),
+          message: `${last.message}; the id is only a guess (${id}, from "${found.from}") and what was read is not what was sent, so nothing was changed or deleted`,
+        };
+        return;
+      }
     }
     if (resource.update) {
       const updated = await send('update', item(resource.update), (status) =>
@@ -254,11 +299,11 @@ export async function runStatefulFuzz(
           status < 300 ? { verdict: 'ok', message: `${status}` } : { verdict: 'unexpected-status', message: `${status} for a resource that was just changed` },
         );
     }
-    if (!resource.delete) continue;
+    if (!resource.delete) return;
     const deleted = await send('delete', item('DELETE'), (status) =>
       status < 300 ? { verdict: 'ok', message: `${status}` } : { verdict: 'unexpected-status', message: `${status}: the resource that was just created could not be deleted` },
     );
-    if (deleted.verdict !== 'ok') continue;
+    if (deleted.verdict !== 'ok') return;
     if (resource.read)
       await send('read-after-delete', item('GET'), (status) =>
         gone(status)
@@ -273,6 +318,16 @@ export async function runStatefulFuzz(
       );
     // a second delete may say "gone" or "done" (idempotent): only a failure of the server is a finding
     await send('delete-again', item('DELETE'), (status) => ({ verdict: 'ok', message: `${status}` }));
+  };
+
+  for (const resource of resources) {
+    if (opts.signal?.aborted) break;
+    try {
+      await runSequence(resource);
+    } catch (e) {
+      if (e !== STOPPED) throw e;
+      break;
+    }
   }
 
   const counts: Record<StatefulVerdict, number> = {

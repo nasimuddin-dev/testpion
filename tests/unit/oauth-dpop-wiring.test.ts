@@ -1,5 +1,5 @@
 // DPoP and token exchange as a request's auth: the token call and the request itself, against a server that checks the proofs.
-import { createHash, createPublicKey, verify, type JsonWebKey } from 'node:crypto';
+import { createHash, createPublicKey, generateKeyPairSync, verify, type JsonWebKey } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -22,6 +22,7 @@ let server: Server;
 let base = '';
 const seen: Array<{ path: string; method: string; form?: Record<string, string>; authorization?: string; proof?: Proof }> = [];
 let wantNonce = false;
+let plainBearer = false;
 
 beforeAll(async () => {
   server = createServer((req, res) => {
@@ -32,7 +33,8 @@ beforeAll(async () => {
       const proof = typeof req.headers.dpop === 'string' ? readProof(req.headers.dpop) : undefined;
       seen.push({ path, method: req.method!, authorization: req.headers.authorization, proof, ...(path === '/token' ? { form: Object.fromEntries(new URLSearchParams(Buffer.concat(chunks).toString('utf8'))) } : {}) });
       const json = (status: number, body: unknown, headers: Record<string, string> = {}) => (res.writeHead(status, { 'content-type': 'application/json', ...headers }), res.end(JSON.stringify(body)));
-      if (path === '/token') return json(200, { access_token: 'tok-bound-1', token_type: proof ? 'DPoP' : 'Bearer', expires_in: 300, issued_token_type: 'urn:ietf:params:oauth:token-type:access_token' });
+      if (path === '/.well-known/openid-configuration') return json(200, { issuer: base, token_endpoint: `${base}/token` });
+      if (path === '/token') return json(200, { access_token: 'tok-bound-1', token_type: proof && !plainBearer ? 'DPoP' : 'Bearer', expires_in: 300, issued_token_type: 'urn:ietf:params:oauth:token-type:access_token' });
       if (path === '/moved') return (res.writeHead(307, { location: `${base}/orders` }), res.end());
       if (wantNonce && proof?.payload.nonce !== 'n-42') return json(401, { error: 'use_dpop_nonce' }, { 'www-authenticate': 'DPoP error="use_dpop_nonce"', 'dpop-nonce': 'n-42' });
       json(200, { ok: true });
@@ -44,7 +46,7 @@ beforeAll(async () => {
 afterAll(() => new Promise<void>((ok) => server.close(() => ok())));
 
 const auth = (more: Record<string, unknown> = {}) => ({ type: 'oauth2' as const, grantType: 'client_credentials' as const, tokenUrl: `${base}/token`, clientId: 'app', clientSecret: 's3cret-value', ...more });
-const reset = () => ((seen.length = 0), (wantNonce = false), clearTokenCache());
+const reset = () => ((seen.length = 0), (wantNonce = false), (plainBearer = false), clearTokenCache());
 
 describe('a token bound to a key (DPoP)', () => {
   it('the token call and the request each carry a proof for their own method and address, signed with one key', async () => {
@@ -75,6 +77,41 @@ describe('a token bound to a key (DPoP)', () => {
       ['/moved', `${base}/moved`, true],
       ['/orders', `${base}/orders`, true],
     ]);
+  });
+
+  it('with the token URL read from the issuer, the token call and the request still sign with one key', async () => {
+    reset();
+    const r = await executeHttp({ method: 'GET', url: `${base}/orders`, auth: auth({ tokenUrl: '', issuer: base, dpop: true }) } as never);
+    expect(r.response.status).toBe(200);
+    const token = seen.find((s) => s.path === '/token')!;
+    const order = seen.find((s) => s.path === '/orders')!;
+    expect(order.authorization).toBe('DPoP tok-bound-1');
+    expect(order.proof!.valid).toBe(true);
+    expect(jwkThumbprint(order.proof!.header.jwk as never)).toBe(jwkThumbprint(token.proof!.header.jwk as never));
+  });
+
+  it('a server that answers with a plain Bearer token gets a Bearer request without a proof', async () => {
+    reset();
+    plainBearer = true;
+    await executeHttp({ method: 'GET', url: `${base}/orders`, auth: auth({ dpop: true }) } as never);
+    expect(seen.map((s) => [s.path, s.authorization ?? '', !!s.proof])).toEqual([
+      ['/token', '', true],
+      ['/orders', 'Bearer tok-bound-1', false],
+    ]);
+  });
+
+  it('another DPoP key is another token: the one bound to the first key is not used with the second', async () => {
+    reset();
+    const pem = () => generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ type: 'pkcs8', format: 'pem' }) as string;
+    const [k1, k2] = [pem(), pem()];
+    await executeHttp({ method: 'GET', url: `${base}/orders`, auth: auth({ dpop: true, dpopKey: k1 }) } as never);
+    await executeHttp({ method: 'GET', url: `${base}/orders`, auth: auth({ dpop: true, dpopKey: k1 }) } as never);
+    await executeHttp({ method: 'GET', url: `${base}/orders`, auth: auth({ dpop: true, dpopKey: k2 }) } as never);
+    expect(seen.map((s) => s.path)).toEqual(['/token', '/orders', '/orders', '/token', '/orders']);
+    const prints = seen.map((s) => jwkThumbprint(s.proof!.header.jwk as never));
+    expect(new Set(prints.slice(0, 3)).size).toBe(1);
+    expect(prints[3]).toBe(prints[4]);
+    expect(prints[3]).not.toBe(prints[0]);
   });
 
   it('without dpop nothing changes: a Bearer token and no proof', async () => {

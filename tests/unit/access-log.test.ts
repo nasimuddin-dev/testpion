@@ -1,4 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
+import { accessLogReplay, readAccessLogFile, replayFeed } from '../../packages/core/src/load/access-log-replay.js';
+import { feedVariants } from '../../packages/core/src/load/feed.js';
+import { VariableScope } from '../../packages/core/src/vars/variables.js';
 import { accessLogParser, accessLogToPlan, collapsePathIds, linesOf, parseAccessLog, parseAccessLogLines, parseClfTime, type AccessLogEntry } from '../../packages/core/src/load/access-log.js';
 import { loadProfile } from '../../packages/core/src/load/profile.js';
 import { ApsError } from '../../packages/core/src/errors.js';
@@ -256,5 +263,116 @@ describe('an access log becomes a load test', () => {
     expect(collapsePathIds('/users/42/orders/3fa85f64-5717-4562-b3fc-2c963f66afa6/items')).toBe('/users/{id}/orders/{id}/items');
     expect(collapsePathIds('/v1/files/0123456789abcdef0123')).toBe('/v1/files/{id}');
     expect(collapsePathIds('/v1/pets')).toBe('/v1/pets');
+  });
+});
+
+describe('a replayed log is safe and exact (review fixes)', () => {
+  const at = (sec: number, method: string, path: string): AccessLogEntry => ({ time: T0 + sec * 1000, method, path });
+
+  it('sends {{name}} in a logged path as text: no variable or secret of the workspace is filled in', () => {
+    const log = parseAccessLog(
+      ['127.0.0.1 - - [10/Oct/2026:13:55:36 +0000] "GET /search?q={{secret}} HTTP/1.1" 200 1', '127.0.0.1 - - [10/Oct/2026:13:55:36 +0000] "GET /users/{{$guid}}/{id} HTTP/1.1" 200 1'].join('\n'),
+    );
+    const replay = accessLogReplay(log, 'access.log', { baseUrl: '{{baseUrl}}' });
+    expect(replay.plan.rows.map((r) => r.path)).toEqual(['/search?q=%7B%7Bsecret%7D%7D', '/users/%7B%7B$guid%7D%7D/%7Bid%7D']);
+    expect(replay.plan.notes.join(' ')).toContain('2 requests have {{…}} in the path');
+    // as the app, the CLI and the MCP tool make the requests: the row's values through the variables
+    const vars = new VariableScope();
+    vars.set('baseUrl', 'http://localhost:8080', 'runtime');
+    vars.set('secret', 'hunter2', 'runtime');
+    const missing = new Set<string>();
+    const sent = feedVariants(replay.request, vars, replayFeed(replay.plan).rows, missing);
+    expect(sent.map((r) => r.url)).toEqual(['http://localhost:8080/search?q=%7B%7Bsecret%7D%7D', 'http://localhost:8080/users/%7B%7B$guid%7D%7D/%7Bid%7D']);
+    expect(JSON.stringify(sent)).not.toContain('hunter2');
+    expect([...missing]).toEqual([]);
+    // the plan's own literal requests too
+    const literal = accessLogToPlan(log.entries, { baseUrl: 'http://x.test' });
+    expect(JSON.stringify(literal.config.target)).not.toContain('{{secret}}');
+  });
+
+  it('starts every request of a long, sparse log: a rate is never rounded down to nothing', () => {
+    // 150 requests over a week: stages of 3024 s with less than one request each
+    const week = 7 * 86_400;
+    const sparse = Array.from({ length: 150 }, (_, i) => at(Math.floor((i * week) / 150), 'GET', `/n/${i}`));
+    const p = accessLogToPlan(sparse, { baseUrl: 'http://x.test' });
+    expect(p.config.stages!.filter((s) => s.target > 0).length).toBeGreaterThan(50);
+    const started = p.config.stages!.reduce((n, s) => n + s.target * s.durationSec, 0);
+    expect(started).toBeGreaterThanOrEqual(150);
+    expect(started).toBeLessThan(151);
+    expect(p.notes.join(' ')).toMatch(/The replay lasts \d+ hours/);
+    // a second with nothing in it stays at 0
+    expect(accessLogToPlan([at(0, 'GET', '/a'), at(3, 'GET', '/b')], { baseUrl: 'http://x.test' }).config.stages!.map((s) => s.target)).toEqual([1, 0, 1]);
+  });
+
+  it('leaves out a request whose time is far from the others, and says so', () => {
+    const p = accessLogToPlan([{ time: 1000, method: 'GET', path: '/old' }, at(0, 'GET', '/a'), at(1, 'GET', '/b'), at(2, 'GET', '/c')], { baseUrl: 'http://x.test' });
+    expect(p.rows.map((r) => r.path)).toEqual(['/a', '/b', '/c']);
+    expect(p.config.durationSec).toBe(3);
+    expect(p.summary.dropped['a time far from the others']).toBe(1);
+    expect(p.notes.join(' ')).toContain('1 request has a time more than a year from the others');
+  });
+
+  it('refuses a base URL with a query or a fragment', () => {
+    expect(() => accessLogToPlan([at(0, 'GET', '/a')], { baseUrl: 'http://x.test/api?v=1' })).toThrow(/query or a fragment/);
+    expect(() => accessLogToPlan([at(0, 'GET', '/a')], { baseUrl: 'http://x.test/api#top' })).toThrow(/query or a fragment/);
+    expect(accessLogToPlan([at(0, 'GET', '/a')], { baseUrl: 'http://x.test/api/' }).config.target).toMatchObject({ variants: [{ url: 'http://x.test/api/a' }] });
+  });
+});
+
+describe('a log file is read within bounds (review fixes)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tp-access-log-'));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  const line = (sec: number, path: string) => `127.0.0.1 - - [10/Oct/2026:13:55:${String(sec).padStart(2, '0')} +0000] "GET ${path} HTTP/1.1" 200 12 "https://shop.test/" "Mozilla/5.0"`;
+
+  it('keeps only the time, method and path, with and without a line break at the end, and reads a .gz file', async () => {
+    writeFileSync(join(dir, 'a.log'), `${line(36, '/a')}\r\n${line(37, '/b')}`);
+    const r = await readAccessLogFile(join(dir, 'a.log'));
+    expect(r.entries).toEqual([
+      { time: T0, method: 'GET', path: '/a' },
+      { time: T0 + 1000, method: 'GET', path: '/b' },
+    ]);
+    expect(r).toMatchObject({ format: 'combined', lines: 2, skippedCount: 0 });
+    writeFileSync(join(dir, 'a.log.gz'), gzipSync(`${line(36, '/a')}\n${line(37, '/b')}\n`));
+    expect((await readAccessLogFile(join(dir, 'a.log.gz'))).entries).toHaveLength(2);
+  });
+
+  it('passes by a line that is too long, also one with no end, without holding it', async () => {
+    writeFileSync(join(dir, 'long.log'), `${'x'.repeat(5000)}\n${line(36, '/a')}\n${'y'.repeat(300_000)}`);
+    const r = await readAccessLogFile(join(dir, 'long.log'), { maxLineLength: 1000 });
+    expect(r.entries.map((e) => e.path)).toEqual(['/a']);
+    expect(r.lines).toBe(3);
+    expect(r.skipped).toEqual([
+      { line: 1, reason: 'longer than 1000 characters' },
+      { line: 3, reason: 'longer than 1000 characters' },
+    ]);
+  });
+
+  it('stops at the most bytes, and says the log has more', async () => {
+    writeFileSync(join(dir, 'big.log'), Array.from({ length: 5000 }, (_, i) => line(i % 60, `/n/${i}`)).join('\n'));
+    const r = await readAccessLogFile(join(dir, 'big.log'), { maxBytes: 1000 });
+    expect(r.truncated).toBe(true);
+    expect(r.entries.length).toBeGreaterThan(0);
+    expect(r.entries.length).toBeLessThan(5000);
+  });
+
+  it('says so when the log is a folder, is missing, or is a damaged .gz file', async () => {
+    await expect(readAccessLogFile(dir)).rejects.toThrow(/a file, not a folder/);
+    await expect(readAccessLogFile(join(dir, 'none.log'))).rejects.toThrow(/No such access log/);
+    writeFileSync(join(dir, 'bad.log.gz'), 'this is not gzip');
+    await expect(readAccessLogFile(join(dir, 'bad.log.gz'))).rejects.toThrow(/Could not read the access log/);
+  });
+
+  it('stops reading lines once the most entries are read', async () => {
+    let given = 0;
+    async function* lines() {
+      for (let i = 0; i < 100; i++) {
+        given++;
+        yield line(i % 60, `/n/${i}`);
+      }
+    }
+    const r = await parseAccessLogLines(lines(), { maxEntries: 3 });
+    expect(r.entries).toHaveLength(3);
+    expect(r.truncated).toBe(true);
+    expect(given).toBe(4);
   });
 });
