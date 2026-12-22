@@ -3,13 +3,16 @@ import { useEffect, useRef, useState } from 'react';
 import { PROVIDER_KINDS, PROVIDER_PRESETS, providerNeedsKey } from '@testpion/shared';
 import { CountPill, treeKeys, withRefDefaults } from '../../components/TreeParts';
 import { TreeRowShell } from '../../components/TreeRowShell';
+import { ItemBreadcrumb } from '../../components/ItemBreadcrumb';
+import { TrashDialog } from '../../components/TrashDialog';
+import { useAreaMenu } from '../../components/AreaMenu';
 import { buildNodeMenu, type NodeMenuCtx } from '../../lib/node-menu';
 import { deleteWithUndo, removeToTrash } from '../../lib/undo-delete';
 import { call } from '../../api';
 import { useApp, attempt, toastError } from '../../store';
 import type { ProviderConfig } from '../../types';
 import { uid, plural } from '../../lib/format';
-import { Badge, Button, Empty, Field, Input, PageHeader, Select, Split } from '../../components/ui';
+import { Badge, Button, Empty, Field, FilterInput, Input, PageHeader, Select, Split } from '../../components/ui';
 import { inSettings } from '../../lib/ui-names';
 
 /** kind, label, default base URL: the shared table, in the shape this view reads. */
@@ -96,6 +99,14 @@ export function Providers({ providers, onSaved, focus }: { providers: ProviderCo
     (x as { builtIn?: boolean }).builtIn
       ? { name: x.name, on: { open: () => setSel(x.id), settings: () => useApp.getState().setView('settings') } }
       : { ref: { kind: 'provider', providerId: x.id }, name: x.name, on: { open: () => setSel(x.id), duplicate: () => duplicateProvider(x), delete: () => void removeProvider(x) } };
+  const [trashOpen, setTrashOpen] = useState(false);
+  /** The section's menu, on its header and on the blank part of the list. */
+  const sectionMenu = (): NodeMenuCtx => ({ create: [{ label: 'Add provider', icon: <Plus size={14} />, onSelect: addProvider }], on: { recentlyDeleted: () => setTrashOpen(true) } });
+  const area = useAreaMenu('section:provider', sectionMenu, 'Providers');
+  const [filter, setFilter] = useState('');
+  const kindName = (x: ProviderConfig) => KINDS.find((k) => k[0] === x.kind)?.[1] ?? x.kind;
+  const f = filter.trim().toLowerCase();
+  const shown = list.filter((x) => !f || `${x.name} ${kindName(x)}`.toLowerCase().includes(f));
   const test = async () => {
     if (!p) return;
     setTesting(true);
@@ -112,12 +123,25 @@ export function Providers({ providers, onSaved, focus }: { providers: ProviderCo
   return (
     <Split id="ai-providers" sidebar initial={26}>
       <div className="h-full flex flex-col bg-panel/50" onKeyDown={treeKeys}>
-        <TreeRowShell kind="section:provider" nodeId="providers:section" label="Providers" header className="mx-0 pl-3 shrink-0" ctx={() => ({ create: [{ label: 'Add provider', icon: <Plus size={14} />, onSelect: addProvider }], on: {} })}>
+        <TreeRowShell kind="section:provider" nodeId="providers:section" label="Providers" header className="mx-0 pl-3 shrink-0" ctx={sectionMenu}>
           <span className="text-xs font-semibold truncate">Providers</span>
           {list.length > 0 && <CountPill n={list.length} />}
         </TreeRowShell>
-        <div className="flex-1 overflow-auto pb-2" role="tree" aria-label="Providers">
-          {list.map((x) => (
+        {list.length > 0 && (
+          <div className="px-2 pb-2">
+            <FilterInput className="w-full" placeholder="Filter providers" label="Filter providers" value={filter} onChange={setFilter} />
+          </div>
+        )}
+        {area.menu}
+        {trashOpen && <TrashDialog kinds={['provider']} onClose={() => setTrashOpen(false)} onRestored={(r) => (onSaved(), setSel(r.id))} />}
+        <div className="flex-1 overflow-auto pb-2" role="tree" aria-label="Providers" onContextMenu={area.onContextMenu}>
+          {!list.length && (
+            <Empty icon={<Sparkles size={22} />} title="No providers" actions={[{ label: 'Add provider', icon: <Plus size={13} />, onClick: addProvider }]}>
+              A provider is a model service your prompts and AI tests are sent to.
+            </Empty>
+          )}
+          {list.length > 0 && !shown.length && <Empty title="No matches">Try another filter.</Empty>}
+          {shown.map((x) => (
             <TreeRowShell key={x.id} kind="provider" nodeId={`providers:${x.id}`} label={x.name} tall active={sel === x.id} onClick={() => setSel(x.id)} onOpen={() => setSel(x.id)} ctx={() => providerMenu(x)} git={{ kind: 'provider', providerId: x.id }} className="pl-3">
               <span className="flex-1 min-w-0">
                 <span className="text-sm flex items-center gap-2">
@@ -135,6 +159,7 @@ export function Providers({ providers, onSaved, focus }: { providers: ProviderCo
         </div>
       </div>
       <div className="h-full overflow-auto">
+        {p && <ItemBreadcrumb label="Where this provider is" crumbs={[{ label: 'Providers', view: 'ai' }]} name={p.name} />}
         {p && (p as { builtIn?: boolean }).builtIn ? (
           <div className="p-4 flex flex-col gap-3 max-w-2xl">
             <PageHeader help="ai-testing/overview#providers" icon={<Sparkles size={18} />} title={p.name} subtitle="Built in: the assistant's Claude key from Settings" />

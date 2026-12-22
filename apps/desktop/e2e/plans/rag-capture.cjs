@@ -57,7 +57,7 @@ const steps = [
      const label = item.textContent.trim();
      await __t.real.click(item);
      const d = await __t.waitFor(() => document.querySelector('[data-rag-capture-dialog]'), 5000); if (!d) return 'NO DIALOG';
-     const chosen = await __t.waitFor(() => { const t = document.querySelector('[data-rag-capture-target]')?.selectedOptions[0]?.textContent.trim(); return t && !t.startsWith('No HTTP') ? t : null; }, 5000);
+     const chosen = await __t.waitFor(() => { const t = document.querySelector('[data-rag-capture-target]')?.selectedOptions[0]?.textContent.trim(); return t && !t.startsWith('No ') ? t : null; }, 5000);
      return 'item: ' + label + ' | dialog: true | target chosen: ' + (chosen ?? '');`,
   ),
   s(

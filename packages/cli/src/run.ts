@@ -63,7 +63,7 @@ import {
 } from '@testpion/core';
 import { cli, emitEvent, machine, noteError, noteWarning } from './output.js';
 import { triageAfterRun } from './run-triage.js';
-import { EXIT, green, red, yellow, dim, bold, cyan, CliError, printJson, collectVar, openWorkspace, cliContext, requireCollection, requireEnvironment, readImport, loadCollectionRef, cleanupFailedRun, readResults } from './shared.js';
+import { EXIT, green, red, yellow, dim, bold, cyan, CliError, printJson, collectVar, openWorkspace, cliContext, requireCollection, requireEnvironment, readImport, loadCollectionRef, cleanupFailedRun, readResults, numberOption, reporterNames, headerOption, onStopSignals } from './shared.js';
 import { saveResponseBody, savedLine, sendFormat } from './output-save.js';
 
 export function printResult(r: TestResult, verbose: boolean): void {
@@ -125,7 +125,20 @@ export interface RunCliOptions {
   seedRun?: string;
 }
 
-export async function executeRun(paths: string[], o: RunCliOptions, label?: string): Promise<number> {
+/** `--baseline <name>` names a saved baseline: said before the run, not as a missing file after it. */
+function requireBaseline(store: WorkspaceStore, name: string | undefined): void {
+  if (!name) return;
+  try {
+    store.getBaseline(name);
+  } catch {
+    throw new CliError(`No baseline "${name}". Saved: ${store.listBaselines().map((b) => b.name).join(', ') || 'none (save one with --save-baseline <name>)'}`, EXIT.CONFIG_ERROR);
+  }
+}
+
+export async function executeRun(paths: string[], given: RunCliOptions, label?: string): Promise<number> {
+  // what was typed is checked before anything is opened or run: a reporter that does not exist, a number that is not one
+  const o: RunCliOptions = { ...given, reporter: reporterNames(given.reporter) };
+  const typed = { concurrency: numberOption(o.concurrency, '--concurrency', 1), retries: numberOption(o.retries, '--retries'), timeout: numberOption(o.timeout, '--timeout', 1) };
   if (Array.isArray(o.environment)) throw new CliError('-e was given more than once: to run a flow in several environments, give one flow file to testpion test (an environment matrix)', EXIT.CONFIG_ERROR);
   const firstPath = paths[0] ? resolve(paths[0]) : undefined;
   const { store, ephemeral } = openWorkspace(o.workspace, firstPath && existsSync(firstPath) ? dirname(firstPath) : undefined, new WorkspaceManager());
@@ -152,6 +165,7 @@ export async function executeRun(paths: string[], o: RunCliOptions, label?: stri
 
   const environment = o.environment ?? suite?.environment ?? (store.listEnvironments().length === 1 && !store.listEnvironments()[0]!.problem ? store.listEnvironments()[0]!.name : undefined);
   if (o.environment) requireEnvironment(store, o.environment);
+  requireBaseline(store, o.baseline);
 
   const ctx = cliContext(store, environment, { logger, runtimeVars: o.var, fileRoot: ephemeral ? process.cwd() : undefined });
   const runId = o.resume ?? shortId('run-');
@@ -222,7 +236,7 @@ export async function executeRun(paths: string[], o: RunCliOptions, label?: stri
     }
     chosen = files;
   }
-  const concurrency = Number(o.concurrency ?? suite?.concurrency ?? 4);
+  const concurrency = typed.concurrency ?? numberOption(suite?.concurrency, "the suite's concurrency", 1) ?? 4;
   const ctrl = new AbortController();
   let interrupted = 0;
   const onSigint = () => {
@@ -231,7 +245,7 @@ export async function executeRun(paths: string[], o: RunCliOptions, label?: stri
     console.error(yellow('\nCancelling… (press Ctrl+C again to force quit). Resume later with --resume ' + runId));
     ctrl.abort();
   };
-  process.on('SIGINT', onSigint);
+  const offSignals = onStopSignals(onSigint);
 
   const onEvent = (e: RunEvent) => {
     if (e.type === 'test-end' && (!o.quiet || cli.jsonl)) printResult(e.result, !!o.verbose);
@@ -245,8 +259,8 @@ export async function executeRun(paths: string[], o: RunCliOptions, label?: stri
       setup: await loadList(suite?.setup),
       teardown: await loadList(suite?.teardown),
       concurrency,
-      retries: Number(o.retries ?? suite?.retries ?? 0),
-      timeoutMs: o.timeout ? Number(o.timeout) : suite?.timeoutMs,
+      retries: typed.retries ?? numberOption(suite?.retries, "the suite's retries") ?? 0,
+      timeoutMs: typed.timeout ?? suite?.timeoutMs,
       services: ctx.services,
       signal: ctrl.signal,
       resultsFile,
@@ -263,7 +277,7 @@ export async function executeRun(paths: string[], o: RunCliOptions, label?: stri
     cleanupFailedRun({ ephemeral, outDir, explicitOut: !!o.out, store });
     throw e;
   } finally {
-    process.off('SIGINT', onSigint);
+    offSignals();
     await otlp.flush(ctx.redactor, { 'testpion.run.id': runId, 'testpion.run.name': name }, !!o.quiet);
     await ctx.dispose();
   }
@@ -390,6 +404,10 @@ export function resolveSelection(collection: Collection, refs: string[] | undefi
 }
 
 export async function executeCollectionRun(ref: string, o: CollectionCliOptions): Promise<number> {
+  // checked before anything is opened or sent
+  const reporterList = reporterNames(o.reporters?.length ? o.reporters : o.reporter);
+  const timeoutMs = numberOption(o.timeout ?? o.timeoutRequest, '--timeout', 1);
+  const delayMs = numberOption(o.delayRequest, '--delay-request');
   const fromUrl = /^https?:\/\//i.test(ref);
   const fromFile = fromUrl || (existsSync(ref) && statSync(ref).isFile());
   // a collection file never touches the user's workspace: it runs in an ephemeral one unless -w is given
@@ -410,6 +428,7 @@ export async function executeCollectionRun(ref: string, o: CollectionCliOptions)
     envName = o.environment;
   } else if (!fromFile && store.listEnvironments().length === 1 && !store.listEnvironments()[0]!.problem) envName = store.listEnvironments()[0]!.name;
 
+  requireBaseline(store, o.baseline);
   if (o.insecure) collection = insecureCollection(collection);
   const globalsFile = o.globals ? readImport(resolve(o.globals), 'environment') : undefined;
   // --rerun-failed: only the requests that failed in an earlier run of this collection
@@ -480,7 +499,7 @@ export async function executeCollectionRun(ref: string, o: CollectionCliOptions)
     console.error(yellow('\nCancelling… (press Ctrl+C again to force quit)'));
     ctrl.abort();
   };
-  process.on('SIGINT', onSigint);
+  const offSignals = onStopSignals(onSigint);
   const otlp = otlpExporter(o);
   let lastIteration = 0;
   let summary: RunSummary;
@@ -495,8 +514,8 @@ export async function executeCollectionRun(ref: string, o: CollectionCliOptions)
       realtime: fromFile ? undefined : collectionRealtimeTests(store, collection, selection),
       data,
       iterations,
-      delayMs: o.delayRequest ? Number(o.delayRequest) : undefined,
-      timeoutMs: o.timeout ?? o.timeoutRequest ? Number(o.timeout ?? o.timeoutRequest) : undefined,
+      delayMs: delayMs || undefined,
+      timeoutMs,
       bail: o.bail,
       services: ctx.services,
       signal: ctrl.signal,
@@ -517,7 +536,7 @@ export async function executeCollectionRun(ref: string, o: CollectionCliOptions)
     cleanupFailedRun({ ephemeral, outDir, explicitOut: !!o.out, store });
     throw e instanceof ApsError && e.kind === 'ValidationError' ? new CliError(e.message, EXIT.CONFIG_ERROR) : e;
   } finally {
-    process.off('SIGINT', onSigint);
+    offSignals();
   }
   // values after the run, including what scripts set (Newman's --export-environment / --export-globals)
   const isSecret = (k: string) => ctx.vars.isSecret(k);
@@ -536,7 +555,7 @@ export async function executeCollectionRun(ref: string, o: CollectionCliOptions)
     writeFileSync(file, JSON.stringify({ cookies: cookieJar.toJSON() }, null, 2) + '\n', { mode: 0o600 });
     if (!o.quiet) console.log(dim(`Cookie jar written to ${file} (${cookieJar.toJSON().length} cookies; values are in plain text, keep it out of git)`));
   }
-  const reporter = [...(o.reporters?.length ? o.reporters : o.reporter)];
+  const reporter = [...reporterList];
   if (o.reporterJunitExport && !reporter.includes('junit')) reporter.push('junit');
   // a workspace collection's run says what it ran (Run again, Run in CI and --triage find its saved requests by it)
   const origin = !fromFile && !fromUrl && !ephemeral ? { kind: 'collection' as const, collectionId: collection.id, ...(selection?.length ? { selection } : {}), ...(iterations ? { iterations } : {}), ...(rerun ? { rerun: true } : {}) } : undefined;
@@ -571,7 +590,7 @@ export async function executeSend(
     if (isUrl) {
       const ctx = cliContext(store, o.environment);
       try {
-        const headers = (o.header ?? []).map((h) => ({ key: h.slice(0, h.indexOf(':')).trim(), value: h.slice(h.indexOf(':') + 1).trim(), enabled: true }));
+        const headers = (o.header ?? []).map((h) => ({ ...headerOption(h), enabled: true }));
         const body = o.data === undefined ? undefined : /^\s*[{[]/.test(o.data) ? { type: 'json' as const, content: o.data } : { type: 'text' as const, content: o.data };
         const spec = ctx.vars.resolveDeep({ method: o.method.toUpperCase(), url: target, headers, body });
         assertProductionStep(ctx.services.production, { action: `${spec.method} ${spec.url}`, changesData: isDataChangingMethod(spec.method) }); // --allow-production

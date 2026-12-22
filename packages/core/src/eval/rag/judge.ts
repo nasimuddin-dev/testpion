@@ -23,6 +23,7 @@ import type { ChatImage } from '../../ai/types.js';
 import { visionCapable } from '../../ai/vision.js';
 import { VERDICT_SCHEMA, type JudgedMetric, type Verdict } from './judge-prompts.js';
 import { validateSchema } from '../checks.js';
+import { alignItems } from './align.js';
 
 /** The judge an evaluation names; unset parts come from the AI settings. */
 export interface JudgeRef {
@@ -40,6 +41,8 @@ interface JudgeBudget {
   inputTokens: number;
   outputTokens: number;
   costUsd: number;
+  /** Model calls asked and not yet answered: they count against `maxCalls`, so calls started together cannot pass the limit together. */
+  pending?: number;
 }
 
 /** One judge call a dry run would make (nothing is sent): the prompt, its size and whether the cache already holds the verdict. */
@@ -178,9 +181,14 @@ export function previewJudge(host: RagJudgeHost, metric: JudgedMetric, input: Re
   return host.tasks.prepare(host.deps, judgeRequest(metric, input, judge)).preview;
 }
 
-const verdictProblems = (v: unknown, metric?: JudgedMetric): string[] => {
+const verdictProblems = (v: unknown, metric?: JudgedMetric, expect?: readonly string[]): string[] => {
   const s = validateSchema(VERDICT_SCHEMA, v);
   if (!s.valid) return s.errors;
+  // verdicts about a given list (claims, documents): each must be attributable to its claim, by text or by an equal count
+  if (expect) {
+    const { problem } = alignItems(expect, (v as Verdict).items);
+    if (problem) return [problem];
+  }
   // a rating metric needs a rating in range on every item, not only a verdict
   if (metric?.rating !== undefined) {
     const min = metric.ratingMin ?? 0;
@@ -190,11 +198,19 @@ const verdictProblems = (v: unknown, metric?: JudgedMetric): string[] => {
   return [];
 };
 
-/** Asks the judge one metric of one sample (cache, budget, ledger and caps as the module comment says). */
-export async function judgeCall(host: RagJudgeHost, metric: JudgedMetric, input: Record<string, unknown>, o: { judge?: JudgeRef; signal?: AbortSignal; fresh?: boolean } = {}): Promise<JudgeAnswer> {
+/** Why a judge call that threw is known to have sent nothing (refused for its settings, or stopped before it started). */
+const nothingSent = (e: unknown): boolean => e instanceof ApsError && (e.kind === 'ConfigurationError' || e.kind === 'CancelledError' || /Nothing was sent/.test(e.why));
+
+/**
+ * Asks the judge one metric of one sample (cache, budget, ledger and caps as the module comment says). `expect`: the texts
+ * (claims, document ids) the verdict must hold one item for; an answer that cannot be matched to them is sent back to the
+ * judge to correct, and refused if it stays so (align.ts).
+ */
+export async function judgeCall(host: RagJudgeHost, metric: JudgedMetric, input: Record<string, unknown>, o: { judge?: JudgeRef; signal?: AbortSignal; fresh?: boolean; expect?: readonly string[] } = {}): Promise<JudgeAnswer> {
   assertJudgeUsable(host, o.judge);
   const deps: AiRunDeps = { ...host.deps, signal: o.signal ?? host.deps.signal };
-  const req = judgeRequest(metric, input, o.judge);
+  const expect = o.expect?.length ? o.expect : undefined;
+  const req: AiTaskRequest = { ...judgeRequest(metric, input, o.judge), ...(expect ? { validate: (v: unknown) => verdictProblems(v, metric, expect) } : {}) };
   const prepared = host.tasks.prepare(deps, req);
   const { preview } = prepared;
   if (preview.privacy !== 'full') throw new ApsError('ConfigurationError', `Judged RAG metrics need the AI privacy level "Full (redacted)", not "${preview.privacy}"`, { why: 'A judge reads the question, the answer and the documents themselves; at a lower level they are not sent.', suggestions: ['Settings ▸ AI Assistant ▸ Privacy ▸ Full (redacted).', 'Or use the metrics that need no model (token-f1, rouge, context-precision-ids …).'] });
@@ -227,7 +243,7 @@ export async function judgeCall(host: RagJudgeHost, metric: JudgedMetric, input:
   if (hit) {
     try {
       const verdict = JSON.parse(hit) as Verdict;
-      if (!verdictProblems(verdict, metric).length) {
+      if (!verdictProblems(verdict, metric, expect).length) {
         host.budget.cached++;
         return { verdict, cached: true, judge, usage: { calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 }, redactionCount: preview.redactionCount };
       }
@@ -238,21 +254,33 @@ export async function judgeCall(host: RagJudgeHost, metric: JudgedMetric, input:
   const running = o.fresh ? undefined : host.inflight.get(key);
   if (running) return running.then((a) => ({ ...a, cached: true, usage: { calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 } }));
   const { maxCalls, maxCostUsd } = o.judge ?? {};
-  if (maxCalls !== undefined && host.budget.calls >= maxCalls) throw new ApsError('ValidationError', `The judge budget is used up (${host.budget.calls} of ${maxCalls} model calls); this score is not computed`, { details: { budget: true } });
+  // the limit counts the calls already asked and not yet answered: samples judged at the same time cannot pass it together
+  const pending = host.budget.pending ?? 0;
+  if (maxCalls !== undefined && host.budget.calls + pending >= maxCalls) throw new ApsError('ValidationError', `The judge budget is used up (${host.budget.calls} of ${maxCalls} model calls); this score is not computed`, { details: { budget: true } });
   if (maxCostUsd !== undefined && host.budget.costUsd >= maxCostUsd) throw new ApsError('ValidationError', `The judge budget is used up ($${host.budget.costUsd.toFixed(4)} of $${maxCostUsd}); this score is not computed`, { details: { budget: true } });
+  // reserved before the call starts (released in the finally below)
+  host.budget.pending = pending + 1;
   const ask = (async (): Promise<JudgeAnswer> => {
     // the call built above for the cache key is the one that runs
-    const r = await host.tasks.run(deps, req, { prepared });
-    const problems = r.problems.length ? r.problems : verdictProblems(r.value, metric);
+    let r;
+    try {
+      r = await host.tasks.run(deps, req, { prepared });
+    } catch (e) {
+      // a call that failed on its way (the network, the provider, a timeout) was still made: it counts, or a failing judge is asked without end
+      if (!nothingSent(e)) host.budget.calls++;
+      throw e;
+    }
+    // what the call used counts whatever it answered: a judge that never gets the format right must still reach the limit
+    host.budget.calls += r.calls;
+    host.budget.inputTokens += r.usage.inputTokens;
+    host.budget.outputTokens += r.usage.outputTokens;
+    host.budget.costUsd += r.costUsd ?? 0;
+    const problems = r.problems.length ? r.problems : verdictProblems(r.value, metric, expect);
     if (r.value === undefined || problems.length)
       throw new ApsError('ValidationError', `The judge (${preview.providerName}/${preview.model}) did not answer in the verdict format: ${problems.slice(0, 3).join('; ') || 'no JSON'}`, {
         suggestions: ['Use a stronger judge model (this format needs one that follows a JSON schema).', 'The usage ledger counted the attempt.'],
       });
     const verdict = r.value as Verdict;
-    host.budget.calls += r.calls;
-    host.budget.inputTokens += r.usage.inputTokens;
-    host.budget.outputTokens += r.usage.outputTokens;
-    host.budget.costUsd += r.costUsd ?? 0;
     try {
       cache?.putJudgeCache(key, JSON.stringify(verdict));
     } catch {
@@ -264,6 +292,7 @@ export async function judgeCall(host: RagJudgeHost, metric: JudgedMetric, input:
   try {
     return await ask;
   } finally {
+    host.budget.pending = Math.max(0, (host.budget.pending ?? 0) - 1);
     if (!o.fresh) host.inflight.delete(key);
   }
 }

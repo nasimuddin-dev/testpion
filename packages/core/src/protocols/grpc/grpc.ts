@@ -347,7 +347,12 @@ export async function prepareGrpcCall(spec: GrpcRequestSpec): Promise<{ method: 
     call: (signal) =>
       new Promise((resolve, reject) => {
         const callOpts: grpc.CallOptions = { deadline: new Date(Date.now() + (spec.timeoutMs ?? 30_000)) };
-        const done = (code: number) => resolve({ code, codeName: codeName(code) ?? String(code) });
+        // the listener goes when the call ends: a load test passes one signal to every call, and each kept its call reachable until the test ended
+        const onAbort = () => (c.cancel(), reject(new ApsError('CancelledError', 'cancelled')));
+        const done = (code: number) => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve({ code, codeName: codeName(code) ?? String(code) });
+        };
         let c: grpc.ClientUnaryCall | grpc.ClientReadableStream<unknown>;
         if (info.serverStreaming) {
           const r = fn(input, md, callOpts) as grpc.ClientReadableStream<unknown>;
@@ -356,7 +361,7 @@ export async function prepareGrpcCall(spec: GrpcRequestSpec): Promise<{ method: 
           r.on('status', (s: grpc.StatusObject) => s.code === grpcJs().status.OK && done(s.code));
           c = r;
         } else c = fn(input, md, callOpts, (err: grpc.ServiceError | null) => done(err ? (err.code ?? grpcJs().status.UNKNOWN) : grpcJs().status.OK)) as grpc.ClientUnaryCall;
-        signal?.addEventListener('abort', () => (c.cancel(), reject(new ApsError('CancelledError', 'cancelled'))), { once: true });
+        signal?.addEventListener('abort', onAbort, { once: true });
       }),
     close: () => client.close(),
   };

@@ -124,7 +124,7 @@ export async function executeStep(test: TestCase, svc: ExecServices, opts: { tra
       if (opts.signal?.aborted) throw new ApsError('CancelledError', 'Run cancelled');
       const fields = row && typeof row === 'object' && !Array.isArray(row) ? (row as Record<string, unknown>) : {};
       const t0 = performance.now();
-      const o = await executeTest({ ...test, variables: { ...(test.variables ?? {}), ...fields, $index: index, $item: row ?? index } }, svc, opts);
+      const o = await executeTest({ ...test, variables: { ...(test.variables ?? {}), ...fields, $index: index, $item: row ?? index }, dataKeys: [...(test.dataKeys ?? []), ...Object.keys(fields)] }, svc, opts);
       const bad = o.checks.filter((c) => !c.passed);
       iterations.push({
         index,

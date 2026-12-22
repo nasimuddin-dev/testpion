@@ -61,7 +61,8 @@ export function OutputDownload({ spec: given }: { spec: OutputSpec }) {
   const [, rerender] = useReducer((n: number) => n + 1, 0);
   useEffect(() => onRunningChange(rerender), []);
   const [menuOpen, setMenuOpen] = useState(false);
-  const button = useRef<HTMLButtonElement>(null);
+  // the button on screen now: a button that turns off with a reason is drawn anew (while saving), and Ctrl+Shift+S must know the new one
+  const [button, setButton] = useState<HTMLButtonElement | null>(null);
   // one save at a time per control (two grids of a panel may share a surface id)
   const key = useId();
   const job = running.get(key) ?? running.get(spec.id);
@@ -81,11 +82,10 @@ export function OutputDownload({ spec: given }: { spec: OutputSpec }) {
     void saveOutput(live.current.spec, f, { key });
   };
   useEffect(() => {
-    const el = button.current;
-    if (!el) return;
-    return registerControl(el, { download: () => !disabled && save(live.current.current), openMenu: () => !disabled && setMenuOpen(true) });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `save` reads the live ref; the registration changes only with `disabled`
-  }, [disabled]);
+    if (!button) return;
+    return registerControl(button, { download: () => !disabled && save(live.current.current), openMenu: () => !disabled && setMenuOpen(true) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `save` reads the live ref; the registration changes only with the button and `disabled`
+  }, [button, disabled]);
   const textFormats = useMemo(() => spec.formats.filter((f) => OUTPUT_FORMATS[f.format].text), [spec]);
   const copyFormat = current && OUTPUT_FORMATS[current.format].text ? current : textFormats[0];
   const items = useMemo<MenuItem[]>(
@@ -128,55 +128,59 @@ export function OutputDownload({ spec: given }: { spec: OutputSpec }) {
   const reason = spec.empty ?? (spec.formats.length ? undefined : 'Nothing to download');
   const progress = job && (job.total ? `${Math.round((job.bytes / job.total) * 100)} %` : undefined);
   return (
-    // why the control is off is the one tooltip style of the app, on the group: a disabled button takes no pointer
-    <Tooltip content={reason}>
-      <span className="inline-flex items-center shrink-0 gap-0.5" data-output-control={spec.id}>
-        {redactedByDefault && (
-          <Tooltip
-            content={
-              canIncludeSecrets
-                ? 'Saved and copied with secrets masked (tokens, passwords, Authorization headers). ▾ Include secrets… to keep them.'
-                : 'Secrets are masked before this output is built (tokens, passwords, Authorization headers), so it is always saved and copied without them.'
-            }
-          >
-            <span className="inline-flex items-center gap-0.5 text-2xs text-muted px-1" data-output-redacted>
-              <ShieldCheck size={12} />
-              <span>Redacted</span>
-            </span>
-          </Tooltip>
-        )}
-        <IconButton label={`Copy ${what}`} size="md" disabled={disabled || !copyFormat} onClick={() => copyFormat && void copyOutput(spec, copyFormat)} data-output-copy={spec.id}>
-          <Copy />
-        </IconButton>
-        <IconButton
-          ref={button}
-          label={job ? `Saving ${what}${progress ? ` (${progress})` : ''}…` : `Download ${what}${current ? ` (${formatLabel(current)})` : ''}`}
-          size="md"
-          className="rounded-r-none"
-          disabled={disabled || !!job}
-          onClick={() => save(current)}
-          data-output-download={spec.id}
+    // each button says itself why it is off (IconButton `reason`: its tooltip, reachable with the keyboard too)
+    <span className="inline-flex items-center shrink-0 gap-0.5" data-output-control={spec.id}>
+      {redactedByDefault && (
+        <Tooltip
+          content={
+            canIncludeSecrets
+              ? 'Saved and copied with secrets masked (tokens, passwords, Authorization headers). ▾ Include secrets… to keep them.'
+              : 'Secrets are masked before this output is built (tokens, passwords, Authorization headers), so it is always saved and copied without them.'
+          }
         >
-          {job ? <Spinner /> : <Download />}
+          <span className="inline-flex items-center gap-0.5 text-2xs text-muted px-1" data-output-redacted>
+            <ShieldCheck size={12} />
+            <span>Redacted</span>
+          </span>
+        </Tooltip>
+      )}
+      <IconButton label={`Copy ${what}`} size="md" disabled={disabled || !copyFormat} reason={reason ?? 'It has no text form to copy: download it instead'} onClick={() => copyFormat && void copyOutput(spec, copyFormat)} data-output-copy={spec.id}>
+        <Copy />
+      </IconButton>
+      <IconButton
+        ref={setButton}
+        label={job ? `Saving ${what}${progress ? ` (${progress})` : ''}…` : `Download ${what}${current ? ` (${formatLabel(current)})` : ''}`}
+        size="md"
+        className="rounded-r-none"
+        disabled={disabled || !!job}
+        reason={reason ?? 'It is being saved'}
+        onClick={() => save(current)}
+        data-output-download={spec.id}
+      >
+        {job ? <Spinner /> : <Download />}
+      </IconButton>
+      {job ? (
+        <IconButton label={`Cancel saving the ${what}`} size="md" narrow className="rounded-l-none" onClick={() => void call('output.cancel', { jobId: job.jobId })} data-output-cancel>
+          <X />
         </IconButton>
-        {job ? (
-          <IconButton label={`Cancel saving the ${what}`} size="md" narrow className="rounded-l-none" onClick={() => void call('output.cancel', { jobId: job.jobId })} data-output-cancel>
-            <X />
-          </IconButton>
-        ) : (
-          <Menu
-            open={menuOpen}
-            onOpenChange={setMenuOpen}
-            width={250}
-            items={items}
-            trigger={
-              <IconButton label={LABEL.chooseDownloadFormat} size="md" narrow className="rounded-l-none -ml-0.5" disabled={disabled} data-output-formats={spec.id}>
-                <ChevronDown />
-              </IconButton>
-            }
-          />
-        )}
-      </span>
-    </Tooltip>
+      ) : disabled ? (
+        // nothing to choose from: a plain button that says why (a menu would open on its reason's wrapper)
+        <IconButton label={LABEL.chooseDownloadFormat} size="md" narrow className="rounded-l-none -ml-0.5" disabled reason={reason} data-output-formats={spec.id}>
+          <ChevronDown />
+        </IconButton>
+      ) : (
+        <Menu
+          open={menuOpen}
+          onOpenChange={setMenuOpen}
+          width={250}
+          items={items}
+          trigger={
+            <IconButton label={LABEL.chooseDownloadFormat} size="md" narrow className="rounded-l-none -ml-0.5" data-output-formats={spec.id}>
+              <ChevronDown />
+            </IconButton>
+          }
+        />
+      )}
+    </span>
   );
 }

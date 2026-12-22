@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { call } from '../api';
 import { toastError, useApp } from '../store';
 import type { Collection } from '../types';
-import { Badge, Button, cx, FilterInput, Modal, EmptyNote } from './ui';
+import { Badge, Button, Checkbox, cx, EmptyNote, FilterInput, Modal } from './ui';
 import { useEnvironments } from '../lib/environments-store';
 import { plural } from '../lib/format';
 
@@ -65,9 +65,12 @@ export function MoveVariablesDialog({ collection, initial, onClose, onDone }: { 
       onSubmit={() => void move()}
       width={720}
       footer={
-        <Button variant="primary" icon={<ArrowRightLeft size={13} />} disabled={!keys.size || !targets.size || busy} reason="Tick the variables to move and at least one environment" onClick={() => void move()}>
-          Move {keys.size || ''}
-        </Button>
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" icon={<ArrowRightLeft size={13} />} disabled={!keys.size || !targets.size || busy} reason="Tick the variables to move and at least one environment" onClick={() => void move()}>
+            Move {keys.size || ''}
+          </Button>
+        </>
       }
     >
       <div className="grid gap-3 text-sm" data-move-variables>
@@ -89,11 +92,18 @@ export function MoveVariablesDialog({ collection, initial, onClose, onDone }: { 
             <FilterInput placeholder="Filter" label="Filter variables" value={filter} onChange={setFilter} />
             <div className="border border-line rounded-md max-h-64 overflow-auto">
               {vars.map((v) => (
-                <label key={v.key} className="flex items-center gap-2 px-2 h-7 text-xs cursor-pointer hover:bg-hover">
-                  <input type="checkbox" checked={keys.has(v.key)} onChange={() => toggle(keys, v.key, setKeys)} />
-                  <span className="mono truncate">{v.key}</span>
-                  <span className="mono text-muted truncate ml-auto max-w-[45%]">{(v as { secret?: boolean }).secret ? '••••••' : v.value}</span>
-                </label>
+                <Checkbox
+                  key={v.key}
+                  className="flex px-2 h-7 text-xs hover:bg-hover"
+                  checked={keys.has(v.key)}
+                  onChange={() => toggle(keys, v.key, setKeys)}
+                  label={
+                    <>
+                      <span className="mono truncate">{v.key}</span>
+                      <span className="mono text-muted truncate ml-auto max-w-[45%]">{(v as { secret?: boolean }).secret ? '••••••' : v.value}</span>
+                    </>
+                  }
+                />
               ))}
               {!vars.length && <EmptyNote inset>No variables.</EmptyNote>}
             </div>
@@ -102,11 +112,20 @@ export function MoveVariablesDialog({ collection, initial, onClose, onDone }: { 
             <div className="text-xs text-muted">To these environments</div>
             <div className="border border-line rounded-md">
               {envs.map((e) => (
-                <label key={e.id} className={cx('flex items-center gap-2 px-2 h-7 text-xs hover:bg-hover', e.problem ? 'text-bad' : 'cursor-pointer')} title={e.problem}>
-                  <input type="checkbox" disabled={!!e.problem} checked={!e.problem && targets.has(e.id)} onChange={() => toggle(targets, e.id, setTargets)} />
-                  <span className="truncate">{e.name}{e.problem ? '  (cannot be read)' : ''}</span>
-                  {e.isProduction && <Badge tone="bad">prod</Badge>}
-                </label>
+                <Checkbox
+                  key={e.id}
+                  className={cx('flex px-2 h-7 text-xs hover:bg-hover', e.problem && 'text-bad')}
+                  disabled={!!e.problem}
+                  reason={e.problem}
+                  checked={!e.problem && targets.has(e.id)}
+                  onChange={() => toggle(targets, e.id, setTargets)}
+                  label={
+                    <>
+                      <span className="truncate">{e.name}{e.problem ? '  (cannot be read)' : ''}</span>
+                      {e.isProduction && <Badge tone="bad">prod</Badge>}
+                    </>
+                  }
+                />
               ))}
               {!envs.length && <EmptyNote inset>No environments yet: create one in Environments first.</EmptyNote>}
             </div>

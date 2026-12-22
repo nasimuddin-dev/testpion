@@ -7,8 +7,9 @@
 import { ApsError } from '@testpion/core';
 import type { Backend, Handlers } from '../backend.js';
 import { extraMockItems } from './extra-mocks.js';
+import { fuzzRuns } from './fuzz.js';
 
-export type RunningKind = 'run' | 'mock' | 'graphql-mock' | 'grpc-mock' | 'ws-mock' | 'recorder' | 'debugger' | 'websocket' | 'socketio' | 'mqtt' | 'kafka' | 'mcp' | 'subscription';
+export type RunningKind = 'run' | 'load' | 'fuzz' | 'mock' | 'graphql-mock' | 'grpc-mock' | 'ws-mock' | 'recorder' | 'debugger' | 'websocket' | 'socketio' | 'mqtt' | 'kafka' | 'mcp' | 'subscription';
 
 export interface RunningItem {
   kind: RunningKind;
@@ -25,6 +26,9 @@ export function runningItems(be: Backend): RunningItem[] {
   const out: RunningItem[] = [];
   // runs in progress (a collection run, a test run, an evaluation): stopped as their own Stop does
   for (const [id, r] of be.runs) if (!r.done && !r.ctrl.signal.aborted && (!r.store || r.store === be.store)) out.push({ kind: 'run', id, label: 'Run in progress', detail: id });
+  // load tests (their ids are load-…) and fuzz runs: each goes on until it ends or is stopped, also when its view is closed
+  for (const [id, c] of be.controllers) if (id.startsWith('load-') && !c.signal.aborted) out.push({ kind: 'load', id, label: 'Load test in progress', detail: id });
+  for (const [id, c] of fuzzRuns(be)) if (!c.signal.aborted) out.push({ kind: 'fuzz', id, label: 'Fuzz run in progress', detail: id });
   const collectionName = (id: string) => {
     try {
       return be.ws.listCollections().find((c) => c.id === id)?.name ?? id;
@@ -50,6 +54,8 @@ export function runningItems(be: Backend): RunningItem[] {
 /** The handler that stops each kind, with what it is given (the one its own view calls). */
 const STOP: Record<RunningKind, (id: string) => [string, Record<string, unknown>]> = {
   run: (id) => ['runs.cancel', { runId: id }],
+  load: (id) => ['load.stop', { id }],
+  fuzz: (id) => ['openapi.fuzzStop', { runId: id }],
   mock: (id) => ['mock.stop', { collectionId: id }],
   'graphql-mock': () => ['gql.mock.stop', {}],
   'grpc-mock': () => ['mock.grpc.stop', {}],

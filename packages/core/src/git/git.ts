@@ -463,9 +463,21 @@ export async function gitBranches(ws: string): Promise<GitBranches> {
 export async function gitSwitch(ws: string, branch: string, opts: { create?: boolean; from?: string } = {}): Promise<void> {
   assertGitRef(branch);
   if (opts.from) assertGitRev(opts.from);
-  // a remote branch ("origin/feature") is checked out as a local branch that tracks it
-  const remote = !opts.create && branch.includes('/') ? branch : undefined;
-  if (remote) await runGit(ws, ['switch', '--track', remote]);
+  // A remote branch ("origin/feature") is checked out as a local branch that tracks it. A slash alone does not make a
+  // branch remote: a local "feature/login" is switched to as it is (`--track` would make a new branch "login" from it),
+  // and so is the local branch a remote one was checked out as before.
+  let target = branch;
+  let track = false;
+  if (!opts.create && branch.includes('/')) {
+    const known = await gitBranches(ws);
+    if (!known.local.includes(branch) && known.remote.includes(branch)) {
+      const local = branch.slice(branch.indexOf('/') + 1);
+      if (known.local.includes(local)) target = local;
+      else track = true;
+    }
+  }
+  if (track) await runGit(ws, ['switch', '--track', branch]);
+  else if (target !== branch) await runGit(ws, ['switch', target]);
   else await runGit(ws, ['switch', ...(opts.create ? ['-c', branch, ...(opts.from ? [opts.from] : [])] : [branch])]);
 }
 
@@ -544,8 +556,30 @@ export async function gitPull(ws: string, opts: { rebase?: boolean } = {}): Prom
     if ((await gitStatus(ws)).conflicted) return { conflicted: true };
     if (!REFUSED_FOR_LOCAL_CHANGES.test(errorText(e))) throw e;
   }
-  // set the uncommitted work aside, pull, put it back
+  // set the uncommitted work aside, pull, put it back — only the stash made here: when git had nothing to set aside
+  // (the refusal was about something else), the newest stash is someone's earlier work and must stay where it is
+  const stashTop = () =>
+    runGit(ws, ['rev-parse', '--quiet', '--verify', 'refs/stash']).then(
+      (s) => s.trim(),
+      () => '',
+    );
+  const before = await stashTop();
   await runGit(ws, ['stash', 'push', '--include-untracked', '-m', STASH_MESSAGE]);
+  const mine = await stashTop();
+  if (!mine || mine === before) {
+    await pull();
+    return { conflicted: false };
+  }
+  /** Put back the stash made above, wherever it is in the list by now (a hook or another program may have stashed since). */
+  const putBack = async () => {
+    const list = (await runGit(ws, ['stash', 'list', '--format=%H']))
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const at = list.indexOf(mine);
+    if (at < 0) throw new ApsError('ConfigurationError', 'The changes set aside for the pull are no longer in the git stash', { suggestions: ['Look for them with `git stash list` and `git fsck --lost-found`.'] });
+    await runGit(ws, ['stash', 'pop', `stash@{${at}}`]);
+  };
   try {
     await pull();
   } catch (e) {
@@ -556,12 +590,21 @@ export async function gitPull(ws: string, opts: { rebase?: boolean } = {}): Prom
         stillStashed: true,
         message: 'Your uncommitted changes were set aside (git stash) and the pull stopped on conflicts: resolve them and commit, then put your changes back with `git stash pop`.',
       };
-    // the pull failed (offline, sign-in …): everything goes back as it was
-    await runGit(ws, ['stash', 'pop']).catch(() => undefined);
+    // the pull failed (offline, sign-in …): everything goes back as it was — and when it does not, the person is told where their work is
+    try {
+      await putBack();
+    } catch (back) {
+      throw new ApsError('ConfigurationError', `${(e as Error).message ?? String(e)} — and your uncommitted changes, set aside for the pull, could not be put back (${(back as Error).message ?? String(back)})`, {
+        why: 'The pull failed, and `git stash pop` failed after it.',
+        suggestions: [`Your changes are safe in the git stash ("${STASH_MESSAGE}"): put them back with \`git stash pop\` once the problem above is solved.`],
+        details: { stillStashed: true },
+        cause: e,
+      });
+    }
     throw e;
   }
   try {
-    await runGit(ws, ['stash', 'pop']);
+    await putBack();
   } catch (e) {
     if ((await gitStatus(ws)).conflicted)
       return {

@@ -1,6 +1,6 @@
 import { ThumbsDown, ThumbsUp } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { TrySample, Trace } from '@testpion/core';
+import type { TrySample } from '@testpion/core';
 import { call } from '../../api';
 import { plural } from '@testpion/shared';
 import { attempt, toastError, useApp } from '../../store';
@@ -9,7 +9,7 @@ import { useRpc } from '../../lib/use-rpc';
 import type { CheckResult, TestResult } from '../../types';
 import { CheckList } from '../Results';
 import { AiAction } from '../ai/AiAction';
-import { TraceView } from '../TraceView';
+import { TracePane } from '../TracePane';
 import { Badge, Button, cx, Modal, Spinner } from '../ui';
 import { firstBadStage, nearestChunk, stagesOf } from '../../lib/rag-stages';
 import { RagLabelControl } from './RagLabelControl';
@@ -49,12 +49,8 @@ export function RagSampleDetail({ runId, resultId, focus, target, judge, onClose
   const [chunks, setChunks] = useState<NonNullable<Sample['chunkLabels']>>({});
   useEffect(() => setChunks(data?.chunkLabels ?? {}), [data]);
   const [showTrace, setShowTrace] = useState(false);
-  const [trace, setTrace] = useState<Trace | null>();
   const traceId = data?.result.traceId;
   // the raw exchange with the RAG system: the trace of the call (the request, the response, the streamed events), fetched when asked for
-  useEffect(() => {
-    if (showTrace && traceId && trace === undefined) void call<Trace | null>('traces.get', { id: traceId }).then((t) => setTrace(t ?? null), () => setTrace(null));
-  }, [showTrace, traceId, trace]);
   if (!data)
     return (
       <Modal title="Sample" onClose={onClose}>
@@ -348,7 +344,7 @@ export function RagSampleDetail({ runId, resultId, focus, target, judge, onClose
           {traceId && (
             <details className="text-xs" onToggle={(e) => e.currentTarget.open && setShowTrace(true)} data-rag-trace>
               <summary className="cursor-pointer text-muted">The call to your RAG system: request, response, events and timing</summary>
-              <div className="h-80 mt-1 border border-line rounded-lg overflow-hidden">{trace ? <TraceView trace={trace} /> : trace === null ? <div className="p-3 text-muted">No trace was stored for this call.</div> : <Spinner />}</div>
+              <div className="h-80 mt-1 border border-line rounded-lg overflow-hidden"><TracePane id={traceId} wanted={showTrace} /></div>
             </details>
           )}
           {sample && (

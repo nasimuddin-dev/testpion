@@ -1,4 +1,4 @@
-import { BookOpen, ChevronLeft, Code2, FlaskConical, Network, Play, Radio, RefreshCw, Save, Square, Wand2, FileCheck2 } from 'lucide-react';
+import { BookOpen, ChevronLeft, Code2, FlaskConical, Network, Play, Radio, RefreshCw, Square, Wand2 } from 'lucide-react';
 import { rehydrateResponse } from '../lib/send-result';
 import { AiAction } from '../components/ai/AiAction';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -30,7 +30,7 @@ import { JsonTree, RawView } from '../components/JsonView';
 import { JsonTable, tableRowsOf } from '../components/JsonTable';
 import { CheckList, ErrorPanel } from '../components/Results';
 import { VarInput } from '../components/VarInput';
-import { Badge, Bar, Button, cx, Empty, FilterInput, SECTION_LABEL, SectionTitle, Select, Split, statusTone, Tabs, Tooltip, VirtualList } from '../components/ui';
+import { Badge, Bar, Button, cx, Empty, FilterInput, IconButton, SECTION_LABEL, SectionTitle, Select, Split, statusTone, Tabs, Toggle, Tooltip, VirtualList } from '../components/ui';
 import { ResponseSplit } from '../components/ResponseSplit';
 import { saveAsTestFile, saveAsTestMenuItem } from '../lib/save-test';
 import { currentCollectionTree, refreshCollections, useCollectionTree } from '../lib/collections-store';
@@ -38,6 +38,8 @@ import { useExternalChange } from '../lib/external-change';
 import { extensionForMime, jsonLines, jsonMin, jsonPretty, objectsToCsv, outputFileName } from '@testpion/shared';
 import { OutputActions, OutputHeader } from '../components/output/OutputFrame';
 import type { OutputFormatSpec, OutputSpec } from '../components/output/output-core';
+import { SaveButton } from '../components/SaveButton';
+import { openRequestMenu } from '../lib/open-request-menu';
 
 interface SchemaType {
   name: string;
@@ -430,11 +432,12 @@ export function GraphQLView() {
     void saveAsTestFile(d.name || selectedOp?.name || 'GraphQL query', { kind: 'graphql', endpoint: d.endpoint, query: d.query, variables, operationName: operations.length > 1 ? selectedOp?.name : undefined, headers: d.headers, auth: d.auth, ...(d.persistedQueries ? { persistedQueries: true } : {}) }, d.assertions);
   };
   const renameTabTo = (name: string) => setD((x) => ({ ...x, name }));
-  useSingleEditorTab('graphql', { title: tabTitle(d.name, NEW_TAB_TITLE.graphql), badge: 'GQL', badgeClass: 'kind-graphql', item: d.requestId, onRenameTo: renameTabTo, onSaveAsTest: saveTest });
+  const dirty = !!d.requestId && gqlSnapshot(d) !== d.base;
+  useSingleEditorTab('graphql', { title: tabTitle(d.name, NEW_TAB_TITLE.graphql), badge: 'GQL', badgeClass: 'kind-graphql', item: d.requestId, dirty, onRenameTo: renameTabTo, onSaveAsTest: saveTest });
   return (
     <div className="h-full flex flex-col" data-collection-id={d.collectionId}>
       {/* narrow windows: the secondary buttons show icons only (their tooltips name them), so the endpoint keeps its room */}
-      <RequestBreadcrumb collectionId={d.collectionId} requestId={d.requestId} name={tabTitle(d.name, NEW_TAB_TITLE.graphql)} onSave={() => void save()} actions={[saveAsTestMenuItem(saveTest)]} />
+      <RequestBreadcrumb collectionId={d.collectionId} requestId={d.requestId} name={tabTitle(d.name, NEW_TAB_TITLE.graphql)} dirty={dirty} onSave={() => void save()} actions={() => (d.requestId && d.collectionId ? openRequestMenu('request', { kind: 'request', collectionId: d.collectionId, requestId: d.requestId }, { name: d.name, rename: renameTabTo, saveAsTest: saveTest }) : [saveAsTestMenuItem(saveTest)])} />
       <div className="@container flex items-center gap-2 p-2 border-b border-line shrink-0">
         <Badge tone="accent">{isSubscription ? 'WS' : 'POST'}</Badge>
         <VarInput ariaLabel="GraphQL endpoint" className="flex-1 min-w-40 h-8" value={d.endpoint} onChange={(endpoint) => set({ endpoint })} placeholder="https://api.example.com/graphql" />
@@ -449,12 +452,7 @@ export function GraphQLView() {
             <span className="hidden @[52rem]:inline">{mockUrl ? 'Mock on' : 'Mock'}</span>
           </Button>
         </Tooltip>
-        <label
-          className="text-xs flex items-center gap-1.5 shrink-0"
-          title="Automatic persisted queries (Apollo's APQ): the query's hash is sent first, and the query only when the server does not know it yet; the response says hit, registered or unsupported"
-        >
-          <input type="checkbox" checked={!!d.persistedQueries} onChange={(e) => set({ persistedQueries: e.target.checked || undefined })} data-gql-apq /> APQ
-        </label>
+        <Toggle checked={!!d.persistedQueries} onChange={(v) => set({ persistedQueries: v || undefined })} label="APQ" title="Automatic persisted queries (Apollo's APQ): the query's hash is sent first, and the query only when the server does not know it yet; the response says hit, registered or unsupported" className="shrink-0" data-gql-apq />
         {operations.length > 1 && (
           <Select aria-label="Operation" value={d.operationName ?? operations[0]?.name ?? ''} onChange={(e) => set({ operationName: e.target.value })}>
             {operations.map((o) => (
@@ -470,26 +468,17 @@ export function GraphQLView() {
           </Button>
         ) : running ? (
           <Button variant="danger" icon={<Square size={12} />} onClick={() => void call('http.cancel', { id: running }).catch(toastError)}>
-            Cancel
+            Stop
           </Button>
         ) : (
           <Button variant="primary" icon={isSubscription ? <Radio size={13} /> : <Play size={13} />} onClick={run} title={isSubscription ? 'Subscribe over WebSocket (Ctrl+Enter)' : 'Run (Ctrl+Enter)'}>
             {isSubscription ? 'Subscribe' : 'Run'}
           </Button>
         )}
-        <Button icon={<Code2 size={13} />} title="The request as code: cURL, fetch, Python and more" onClick={() => setShowCode(true)}>
-          <span className="hidden @[52rem]:inline">Code</span>
-        </Button>
-        <Button
-          icon={<FileCheck2 size={13} />}
-          title="Save as a YAML test file (tests/graphql) for the Tests view, testpion test and CI"
-          onClick={saveTest}
-        >
-          <span className="hidden @[52rem]:inline">Test</span>
-        </Button>
-        <Button icon={<Save size={13} />} onClick={save} title="Save to a collection (Ctrl+S)">
-          <span className="hidden @[52rem]:inline">Save</span>
-        </Button>
+        <IconButton label="Code snippet" onClick={() => setShowCode(true)}>
+          <Code2 />
+        </IconButton>
+        <SaveButton saved={!!d.requestId} dirty={dirty} onSave={save} compact />
       </div>
       {saving && (
         <SaveModal
@@ -532,11 +521,11 @@ export function GraphQLView() {
                       onChange={setSub}
                       tabs={[
                         { id: 'variables', label: 'Variables' },
+                        { id: 'auth', label: 'Authorization' },
                         { id: 'headers', label: 'Headers', badge: d.headers.length },
-                        { id: 'auth', label: 'Auth' },
                         { id: 'scripts', label: 'Scripts', badge: (d.preRequestScript?.trim() ? 1 : 0) + (d.testScript?.trim() ? 1 : 0) || undefined },
-                        ...(isSubscription ? [{ id: 'connection' as const, label: 'Connection' }] : []),
                         { id: 'tests', label: 'Tests', badge: d.assertions.length },
+                        ...(isSubscription ? [{ id: 'connection' as const, label: 'Connection' }] : []),
                       ]}
                     />
                     <div className="flex-1 min-h-0 overflow-auto">

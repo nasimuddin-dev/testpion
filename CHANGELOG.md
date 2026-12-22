@@ -1,5 +1,104 @@
 # Changelog
 
+## Unreleased
+
+**Whole-code review: fixes.** A review of the whole code found about a hundred problems, most of them small. These are the fixes, each with a test. The first section lists what behaves differently from 0.60.1.
+
+### MCP servers are part of a collection
+
+- The Collections sidebar no longer has a separate **MCP servers** section. A server sits in a collection and a folder, beside the REST, GraphQL and gRPC requests it goes with, and is opened, dragged, moved, renamed and marked for git like them; its row says when it is connected. Saving a new server asks for its collection and folder in the same dialog as every request.
+- **Your servers move by themselves.** When the app opens a workspace, servers without a collection go into the collection **MCP servers**, each in a folder named after its old folder. Everyone on a team gets the same files, so there is nothing to merge. The command line reads older workspaces as they are.
+- Deleting a folder or a collection now takes the MCP servers in it along (they used to stay in the list); Undo and **Recently deleted** bring them back with it. **Export with everything it uses…** on a collection includes them.
+
+### One interface
+
+- **Save** is the same button in every editor: it is off while there is nothing to save, and Ctrl+S now also works in Load, Evaluations and the AI Playground. Ctrl+Enter invokes a gRPC call.
+- The ⋯ of an open request is the full menu of its row in the sidebar (rename, duplicate, move, delete, git …), for REST, GraphQL, gRPC and WebSocket. The extra *Test* buttons and the second ⋯ of an MCP server are gone: **Save as test…** is in that menu.
+- A saved WebSocket connection, gRPC call, load test or prompt no longer opens as already changed.
+- Ctrl+W and **Close tab / other tabs / all tabs** work in every view with tabs; **File ▸ New** and the palette's **New …** open a new tab; a saved item's tab can be renamed.
+- **Recently deleted…** is in the menu of every list whose items it keeps (tests, prompts, load tests, evaluations, monitors, bots, providers). **Delete all** in a list's own Recently deleted deletes only what that list shows; it used to empty the whole trash.
+- Lists that had no filter, row menu or empty message have them now: evaluation runs, metrics, RAG questions, environments, providers, collection variables. A filter without a match says so instead of "nothing yet". API definitions and datasets can be dragged onto their folders.
+- One name for each kind of request in every menu, and one switch, one checkbox and one error box in every dialog. Dialogs have **Cancel** or **Close**, in the same place, and ask before they drop what you typed.
+- Settings ▸ Storage has its **Save settings** button.
+- Ctrl+Shift+S downloads an output again after the first save (it answered "No output here to download").
+- Messages no longer lie on the buttons of an open dialog, and pressing one leaves the dialog open. A collection and a folder show the git mark of a changed MCP server, gRPC call or connection inside.
+- **Stop** ends whatever is running, everywhere. A failed gRPC call is explained like a failed HTTP request. A certificate turns red at 14 days in every view.
+
+### What behaves differently
+
+- **Values that come from outside are text.** A `{{placeholder}}` inside a response value, a webhook field, a dataset cell or a value a script set is no longer resolved, so a response or a data file cannot read your secrets. Variables you define yourself still nest ([a variable inside a variable](/api-testing/environments#nesting)); a script that built a value from a placeholder uses `tp.variables.replaceIn`.
+- **Saved secrets belong to one workspace.** A cloned or new workspace whose environment has the same id no longer finds the secrets of another. The workspaces in the app's list keep theirs. A workspace you only ever used from the command line sets its vault secrets once more (`testpion secrets vault set`); see [Secrets](/security/secrets).
+- **Redirects to another origin** no longer carry the request's Cookie, API key, custom auth headers or AWS session token, unless "Follow Authorization header" is on.
+- **Checks that passed without checking.** The contract check follows a response or request body written as a `$ref`, and `tp.expect(...).to.have.keys` / `.members` are exact as in chai (`include.keys` for a subset). Such a check may now fail.
+- **CSV cells** such as `00501` and `1.50` stay text.
+- **Load results.** Percentiles include requests that got no answer; delays and other logic steps of a flow no longer count as requests; a stopped test exits 3 and stays out of the history. Compare with an older baseline with this in mind.
+- **AI agents.** File actions of the MCP tools `debugger_session`, `debugger_rules` and `flow_timeline` write only new files under `exports/` and read only inside the workspace.
+- **`llm-judge` without a judge** uses the model of the AI settings, or fails with what to set; it no longer uses the mock.
+
+### Unsaved work
+
+- Test files, collection settings, settings and typed secret values are no longer lost when you visit other views. Opening another workspace, closing the window, quitting and installing an update ask first.
+- Closing a tab with unsaved changes asks first, with the same dialog everywhere; a dialog with typed input asks before Escape, × or a click outside closes it.
+- Close Tab (Ctrl+W) acts on the tab you are looking at; in the terminal it goes to the shell.
+- Choosing a command in the palette with Enter no longer also answers the question that command asks.
+- Text typed while a save is in progress stays marked unsaved, and a save that finishes after you switched tabs no longer touches the tab on screen.
+- Each open request tab has a draft of its own, and a full browser storage is reported.
+- Undoing an AI proposal leaves alone what was edited since it was applied, and says so (`testpion ai undo --force` puts the old content back all the same).
+
+### Workspace files and git
+
+- Moving a test folder into itself, or a file onto another, is refused instead of deleting files.
+- The one-click secret fix no longer leaves a collection variable that refers to itself.
+- The cleanup keeps saved responses and runs while the history database cannot be opened.
+- Environments whose file is not named after their id save, reorder and delete correctly; a copied collection file gets an id and a file of its own.
+- Secrets saved by the app and by its MCP server no longer overwrite each other.
+- Switching to a local branch with a slash in its name no longer creates a second branch; pull never restores an older stash of yours, and says so when your changes are still stashed.
+- Merges keep both rows of a variable listed twice, and a request moved by one person and edited by another ends up once. A conflict where one side deleted the file can be settled either way.
+- Undoing a git operation keeps a copy of what it replaces, so later edits can be brought back.
+
+### Runs and scripts
+
+- A run no longer hangs when steps wait for a step that is filtered out, misspelt or written later; a run that is cancelled or bails ends with its summary.
+- `await new Promise((r) => setTimeout(r, ms))` in a script really waits (up to 10 s); a script or async test that never finishes says so instead of passing.
+- `tp.sendRequest` with a uuid or timestamp in the request sends one request per call; `set` after `unset` ends as written; a script cannot leave altered built-ins behind for the next one.
+- `tp.execution.runRequest` obeys the same host allow-list as `tp.sendRequest`, and scripts that may not read secrets no longer see them through `tp.request`.
+- A dataset link has a time limit (60 s) and a size limit (64 MB).
+
+### Security
+
+- The network policy also covers OAuth addresses, gRPC targets and proxies, and body files obey the local-files rule of a shared server.
+- HTTP Debugger: a device on the network can no longer reach this computer's own services through a nested tunnel.
+- Only http and https addresses are opened in the browser; a `testpion://` link can only open an item; a crafted workspace id cannot name files outside the app folder.
+- Local only, the privacy level, redaction and the usage view cover every model a check asks, embedding models included. The older RAG checks fence the text they judge.
+- Code snippets: quotes, `$`, `%`, `&`, `|`, backticks and `#{}` in a value can no longer run as code in the cmd, PowerShell, PHP, Ruby, Kotlin, Rust and Swift snippets.
+- HAR import turns tokens, API keys and cookies into variables to fill in; the CLI masks workspace secrets in a load test's sample log; the HTML report escapes every field.
+- The MySQL driver (mysql2) is updated to 3.25, which fixes a published security advisory.
+
+### Requests, imports and API definitions
+
+- Checks: the expected value keeps exactly what you type (`0.05`, `200 OK`), a JSON Schema can be typed in place, and the XML Schema check takes the XSD text or a file.
+- `openapi diff` reports changes inside `allOf` and removed `oneOf` / `anyOf` variants; editing a component schema takes effect at once.
+- cURL import reads browser escapes (`\u0021`), `-XDELETE`, `-d @file`, `-T`, `-d` with `--data-urlencode`, and no longer takes an option's value for the URL. A malformed `fetch(…)` paste gives an error instead of freezing the app.
+- OpenAPI import lists references to other files instead of failing, and reads Swagger 2 form parameters; Bruno import keeps all OAuth 2 fields; damaged Postman, Insomnia and HAR files import what they can.
+- Code snippets send a JSON body exactly as written, and multipart forms are in the axios, Go, Ruby, Rust and Swift snippets.
+- NTLM, Digest with several schemes, AWS signing of file bodies, cookie name prefixes, `CONNECT` to IPv6 addresses, and tokens cached per set of credentials.
+- The debugger closes the server connection when the program leaves, and no longer holds very large WebSocket frames in memory. The recorder passes event streams on as they arrive.
+
+### Evaluations
+
+- The judge budget counts failed calls and calls in flight; claim verdicts are matched to their claims by text.
+- Metrics where lower is better count the right way round in the evaluation matrix and the regression report.
+- Lexical metrics work in every script (Bengali, Hindi, Arabic, Chinese, Japanese, Thai); SQL results compare large whole numbers exactly; `no-leak` no longer takes timestamps for card numbers; a judge score of 85 is 0.85.
+- A streamed answer is not requested again after text arrived, and a Retry-After over a minute fails the call instead of holding the run.
+
+### Command line and app
+
+- `load --json` prints the JSON envelope and `--jsonl` a line per second; `--json <file>` still writes the file. Numeric options, reporters and baselines are checked before the run starts. `test`, `run-collection` and `load` stop cleanly on SIGTERM.
+- Load tests limited to local hosts refuse redirects to remote hosts; final results keep the whole test's chart.
+- Switching workspace stops what still runs in the one you leave; the Running list shows load tests and fuzz runs.
+- The response panel remembers the chosen tab per request; the Debugger's actions always apply to the selected exchange; unticking a row in a flow step no longer deletes it.
+- Keyboard: hidden buttons appear on focus, Delete closes the focused tab, Alt+arrows stay with the field while typing.
+
 ## 0.60.1 — 2026-12-13
 
 - **Fix: `testpion test --changed` in a folder git spells differently.** When the workspace folder was opened by another spelling of its path than git reports (a Windows 8.3 short name such as `RUNNER~1`, a linked folder, a `subst` drive), every changed file was taken to be outside the workspace and nothing ran. The changed files are now asked from git relative to the workspace folder.

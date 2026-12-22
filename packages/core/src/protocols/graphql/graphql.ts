@@ -66,7 +66,8 @@ export function detectOperation(query: string, operationName?: string): { type?:
   }
 }
 
-export async function executeGraphQL(spec: GraphQLRequestSpec, opts: HttpExecOptions = {}): Promise<GraphQLResult> {
+/** `send`: how a request goes out (the runner passes one that refuses redirects a run may not follow). */
+export async function executeGraphQL(spec: GraphQLRequestSpec, opts: HttpExecOptions = {}, send: typeof executeHttp = executeHttp): Promise<GraphQLResult> {
   const variables = parseVariables(spec.variables);
   const op = detectOperation(spec.query, spec.operationName);
   if (op.type === 'subscription')
@@ -78,22 +79,22 @@ export async function executeGraphQL(spec: GraphQLRequestSpec, opts: HttpExecOpt
   if (spec.operationName) body.operationName = spec.operationName;
   let persisted: GraphQLResult['persisted'];
   let sent: Awaited<ReturnType<typeof executeHttp>>;
-  if (!spec.persistedQueries) sent = await executeHttp(toHttp(spec, body), opts);
+  if (!spec.persistedQueries) sent = await send(toHttp(spec, body), opts);
   else {
     // automatic persisted queries (Apollo's APQ): the hash alone first; the query with it once the server asks for it
     const extensions = { persistedQuery: { version: 1, sha256Hash: sha256Hex(spec.query) } };
     const { query: _q, ...rest } = body;
     void _q;
-    sent = await executeHttp(toHttp(spec, { ...rest, extensions }), opts);
+    sent = await send(toHttp(spec, { ...rest, extensions }), opts);
     persisted = 'hit';
     if (apqError(sent.response.json, 'PERSISTED_QUERY_NOT_FOUND')) {
-      sent = await executeHttp(toHttp(spec, { ...body, extensions }), opts);
+      sent = await send(toHttp(spec, { ...body, extensions }), opts);
       persisted = 'registered';
     } else if (apqError(sent.response.json, 'PERSISTED_QUERY_NOT_SUPPORTED') || notRun(sent.response.json)) {
       // the server says it does not do APQ, or refused a request without a query ("Must provide query string"):
       // nothing ran (an answer without `data` never started), so the query goes as usual
       const said = apqError(sent.response.json, 'PERSISTED_QUERY_NOT_SUPPORTED');
-      sent = await executeHttp(toHttp(spec, body), opts);
+      sent = await send(toHttp(spec, body), opts);
       // the same refusal with the query (its own error, a login): APQ was not the reason, so nothing is said about it
       persisted = said || !notRun(sent.response.json) ? 'unsupported' : undefined;
     }

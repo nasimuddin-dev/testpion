@@ -71,7 +71,7 @@ import {
   trustInstructions,
   type SystemProxySnapshot,
 } from '@testpion/core/desktop';
-import { EXIT, green, red, yellow, dim, bold, cyan, CliError, printJson, withWorkspace, cliSecrets, cliContext, WORKSPACE_OPTION, JSON_RESULT_OPTION } from '../shared.js';
+import { EXIT, green, red, yellow, dim, bold, cyan, CliError, printJson, withWorkspace, cliSecrets, cliContext, WORKSPACE_OPTION, JSON_RESULT_OPTION, headerOption } from '../shared.js';
 import { emitEvent, machine } from '../output.js';
 import { executeMock } from '../run.js';
 
@@ -201,7 +201,7 @@ ${cyan(r.url)}`);
           throw new CliError(`${what} is not valid JSON`, EXIT.CONFIG_ERROR);
         }
       };
-      const headers = (o.header ?? []).map((h) => ({ key: h.slice(0, h.indexOf(':')).trim(), value: h.slice(h.indexOf(':') + 1).trim(), enabled: true }));
+      const headers = (o.header ?? []).map((h) => ({ ...headerOption(h), enabled: true }));
       const r = await collectSubscriptionEvents({ url: endpoint, query: o.query, variables: parseJson(o.variables, '--variables'), connectionParams: parseJson(o.connectionParams, '--connection-params'), headers, maxEvents: Number(o.max) || 10, durationMs: (Number(o.duration) || 30) * 1000 });
       if (o.json) printJson(r);
       else {
@@ -246,6 +246,7 @@ ${cyan(r.url)}`);
           const saved = store.saveCollection(r.collection);
           console.log(green(`Saved ${r.requests} requests to the collection "${saved.name}".`));
           if (r.placeholders.length) console.log(yellow(`Secrets were replaced by variables; set them as secret environment variables: ${r.placeholders.map((p) => p.variable).join(', ')}`));
+          for (const n of r.notes) console.log(yellow(n));
         });
     });
   program

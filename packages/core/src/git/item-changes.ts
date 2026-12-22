@@ -1,6 +1,6 @@
 import { isRecord } from '@testpion/shared';
 import { basename } from 'node:path';
-import { DEFAULT_FOLDER, KIND_INFO, gitFolderKey, kindOfPath, type ItemRef, type KindId } from '@testpion/shared';
+import { DEFAULT_FOLDER, KIND_INFO, gitFolderKey, gitRefKey, kindOfPath, type ItemRef, type KindId } from '@testpion/shared';
 import { diffOpenApi } from '../openapi/diff.js';
 import { sameValue } from '../storage/stable-files.js';
 import { csvTable } from './csv-rows.js';
@@ -104,10 +104,13 @@ function listChanges(file: string, kind: 'mcp-server' | 'provider', before: stri
   if (!a || !b) return undefined;
   const ref = (id: string): ItemRef => (kind === 'mcp-server' ? { kind: 'mcp-server', serverId: id } : { kind: 'provider', providerId: id });
   const named = (i: Rec) => `${labelOf(kind)} ${String(i.name ?? i.id)}`;
-  // the folder of the list an item is in (and the one it left) shows the change too
-  const inside = (...items: Array<Rec | undefined>): Pick<Part, 'containers'> => ({
-    containers: [...new Set(items.map((i) => (i ? gitFolderKey(kind, typeof i.folder === 'string' && i.folder ? i.folder : DEFAULT_FOLDER) : '')).filter(Boolean))],
-  });
+  // where an item is (and the place it left) shows the change too: its collection and folder there, else its folder of the list
+  const placeOf = (i: Rec): string[] => {
+    if (typeof i.collectionId !== 'string' || !i.collectionId) return [gitFolderKey(kind, typeof i.folder === 'string' && i.folder ? i.folder : DEFAULT_FOLDER)];
+    const collection = gitRefKey({ kind: 'collection', collectionId: i.collectionId });
+    return typeof i.folderId === 'string' && i.folderId ? [gitRefKey({ kind: 'folder', collectionId: i.collectionId, folderId: i.folderId }), collection] : [collection];
+  };
+  const inside = (...items: Array<Rec | undefined>): Pick<Part, 'containers'> => ({ containers: [...new Set(items.flatMap((i) => (i ? placeOf(i) : [])))] });
   const was = new Map(a.map((i) => [String(i.id), i]));
   const now = new Map(b.map((i) => [String(i.id), i]));
   const out: SemanticChange[] = [];

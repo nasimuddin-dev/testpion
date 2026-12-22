@@ -153,6 +153,15 @@ export function spreadFeed(cfg: LoadTestConfig, count: number): LoadTestConfig {
   return { ...cfg, target, feed: feed.rows ? { ...feed, rows: again(feed.rows) } : feed };
 }
 
+/**
+ * A generator in another thread or on another machine has no redactor of the workspace (it knows the usual field names
+ * only): what it kept of requests and answers is masked here, with the secret values this side knows, before anyone sees it.
+ */
+export function maskSnapshot(s: LoadSnapshot, redactor: LoadTestDeps['redactor']): LoadSnapshot {
+  if (!redactor) return s;
+  return { ...s, ...(s.samples ? { samples: redactor.redact(s.samples) } : {}), ...(s.errorCauses ? { errorCauses: s.errorCauses.map((c) => ({ ...c, cause: redactor.redactString(c.cause) })) } : {}) };
+}
+
 /** Run a test on these generators (each takes the users whose number is its index modulo their count) and add up what they count. */
 export async function runLoadOn(workers: LoadGenerator[], cfg: LoadTestConfig, deps: LoadTestDeps, more: { agents?: number } = {}): Promise<LoadSnapshot> {
   const count = workers.length;
@@ -233,7 +242,7 @@ export async function runLoadOn(workers: LoadGenerator[], cfg: LoadTestConfig, d
       secLat = new LatencyRecorder(LIVE_RECORDER);
       live.series = series.slice(-600);
       live.currentRps = series[series.length - 1]!.rps;
-      deps.onSnapshot?.(live);
+      deps.onSnapshot?.(maskSnapshot(live, deps.redactor));
       if (cfg.abortOn?.length && live.elapsedSec >= (cfg.abortGraceSec ?? 5) && live.requests) {
         const lost = evaluateThresholds(cfg.abortOn, live).find((x) => !x.passed);
         if (lost) stopTest({ reason: 'threshold', rule: lost.expr });
@@ -247,7 +256,7 @@ export async function runLoadOn(workers: LoadGenerator[], cfg: LoadTestConfig, d
     }
     if (failed) throw failed;
     if (!signal.aborted && performance.now() - start < totalMs - 50) stopped ??= { reason: latest.some((r) => r?.stopped?.reason === 'data') ? 'data' : latest.length > 0 && latest.every((r) => r?.stopped?.reason === 'users') ? 'users' : 'iterations' };
-    const final = view(true);
+    const final = maskSnapshot(view(true), deps.redactor);
     deps.onSnapshot?.(final);
     return final;
   } finally {

@@ -8,6 +8,7 @@
  * was applied stays a separate step under the guard.
  */
 import { existsSync, readFileSync } from 'node:fs';
+import { sha256Hex } from '../util/hash.js';
 import { atomicWrite } from '../storage/fsutil.js';
 import { sharedSpecSource } from '../storage/shared-sources.js';
 import type { CheckConfig, Collection, CollectionNode, SavedHttpRequest } from '../model/types.js';
@@ -107,7 +108,7 @@ function applyItem(store: WorkspaceStore, item: ProposalItem): ProposalUndo {
       }
       assertUnchanged(item, before);
       store.writeTestFile(path, item.after.endsWith('\n') ? item.after : `${item.after}\n`);
-      return { item: item.id, file: { path, before } };
+      return { item: item.id, file: { path, before, wrote: wroteHash(() => store.readTestFile(path)) } };
     }
     case 'assertion':
     case 'script':
@@ -192,7 +193,7 @@ function applyItem(store: WorkspaceStore, item: ProposalItem): ProposalUndo {
       if (Array.isArray(ops)) text = applyPatchOps(before, isJsonSpec(rel), ops);
       else assertUnchanged(item, before);
       atomicWrite(file, text.endsWith('\n') ? text : `${text}\n`);
-      return { item: item.id, spec: { path: rel, before } };
+      return { item: item.id, spec: { path: rel, before, wrote: wroteHash(() => readFileSync(file, 'utf8')) } };
     }
     case 'metric': {
       // a custom metric file under metrics/: the draft must still be a valid file (its text can be edited in the review), and it replaces one of the same id only if that is what was there
@@ -203,7 +204,7 @@ function applyItem(store: WorkspaceStore, item: ProposalItem): ProposalUndo {
       const before = readMetricFile(store, id)?.text ?? null;
       assertUnchanged(item, before);
       writeMetricFile(store, id, item.after);
-      return { item: item.id, metric: { id, before } };
+      return { item: item.id, metric: { id, before, wrote: wroteHash(() => readMetricFile(store, id)?.text ?? null) } };
     }
     case 'dataset-row':
       return applyDatasetRowItem(store, item);
@@ -247,7 +248,8 @@ export function applyProposal(store: WorkspaceStore, id: string, o: { items?: st
       continue;
     }
     try {
-      undo.push(applyItem(store, item));
+      const u = applyItem(store, item);
+      undo.push(u.file?.wrote ? u : { ...u, wrote: stateHash(store, u) });
       applied.push({ item: item.id, kind: item.kind, title: item.title, ...(item.path ? { path: item.path } : {}), ...(item.target ? { target: item.target } : {}) });
     } catch (e) {
       skipped.push({ item: item.id, reason: (e as Error).message });
@@ -259,14 +261,96 @@ export function applyProposal(store: WorkspaceStore, id: string, o: { items?: st
   return { id, applied, skipped, undo: undo.length > 0 };
 }
 
-/** Put back what an applied proposal replaced (files and request nodes), newest change first. */
-export function undoProposal(store: WorkspaceStore, id: string): { id: string; restored: number } {
+/** What an applied change left, as it is in the workspace now: the part of it undo would replace ('null' when it is gone). */
+function stateHash(store: WorkspaceStore, u: ProposalUndo): string | undefined {
+  const state = (): unknown => {
+    if (u.collection) {
+      // not its version and save time: another save of the same content is no edit
+      const { version: _v, updatedAt: _u, ...rest } = store.getCollection(u.collection.collectionId) as Collection & Record<string, unknown>;
+      return rest;
+    }
+    if (u.node) return locate(store.getCollection(u.node.collectionId).items, u.node.nodeId)?.node ?? null;
+    if (u.variable) return findEnvironment(store, u.variable.environment)?.variables.find((v) => v.key === u.variable!.key)?.value ?? null;
+    if (u.dataset) return existsSync(store.safePath(u.dataset.path)) ? readFileSync(store.safePath(u.dataset.path), 'utf8') : null;
+    if (u.evaluation) return store.getLibrary<{ id: string }>('evaluations').items.find((i) => i.id === u.evaluation!.id) ?? null;
+    if (u.file) return existsSync(checkedTestFilePath(store.path('tests'), u.file.path).abs) ? store.readTestFile(u.file.path) : null;
+    return undefined;
+  };
+  try {
+    const s = state();
+    return s === undefined ? undefined : sha256Hex(JSON.stringify(s));
+  } catch {
+    return undefined;
+  }
+}
+
+/** The name of what an undo entry would replace, for the message. */
+const undoPlace = (u: ProposalUndo): string =>
+  u.collection
+    ? `collections/${u.collection.collectionId}`
+    : u.node
+      ? `collections/${u.node.collectionId} › ${u.node.nodeId}`
+      : u.variable
+        ? `${u.variable.environment} › ${u.variable.key}`
+        : (u.dataset?.path ?? (u.evaluation ? `evaluation ${u.evaluation.id}` : `tests/${u.file?.path ?? ''}`));
+
+/** The hash of a file as it is on disk right after apply wrote it (read back: the store may normalise what it writes); undefined when it cannot be read. */
+function wroteHash(read: () => string | null): string | undefined {
+  try {
+    const text = read();
+    return text === null ? undefined : sha256Hex(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether a file apply wrote is no longer what apply wrote (edited, or removed, since). False when apply kept no hash (an older proposal). */
+function changedSince(wrote: string | undefined, read: () => string | null): boolean {
+  if (!wrote) return false;
+  try {
+    const now = read();
+    return now === null || sha256Hex(now) !== wrote;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Put back what an applied proposal replaced, newest change first. Whatever was edited after the proposal was applied (a file,
+ * a collection, a request, a variable, a dataset, an evaluation) is left as it is (undo would throw those edits away without a
+ * word) and named in `skipped`; `force` puts the old content back all the same. What was left can be undone later.
+ */
+export function undoProposal(store: WorkspaceStore, id: string, o: { force?: boolean } = {}): { id: string; restored: number; skipped?: Array<{ item: string; path: string; reason: string }> } {
   const p: Proposal = getProposal(store, id);
   if (p.status !== 'applied' || !p.applied || p.applied.undone) throw new ApsError('ConfigurationError', `The AI proposal "${id}" has nothing to undo`);
   // every path first: a hand-edited undo that names a place outside tests/ restores nothing at all
   for (const u of p.applied.undo) if (u.file) checkedTestFilePath(store.path('tests'), u.file.path);
   let restored = 0;
+  const skipped: Array<{ item: string; path: string; reason: string }> = [];
+  const left: ProposalUndo[] = [];
+  const edited = (u: ProposalUndo, path: string) => {
+    left.unshift(u);
+    skipped.push({ item: u.item, path, reason: 'changed since the proposal was applied: left as it is' });
+  };
   for (const u of [...p.applied.undo].reverse()) {
+    if (!o.force) {
+      if (u.file && changedSince(u.file.wrote, () => (existsSync(checkedTestFilePath(store.path('tests'), u.file!.path).abs) ? store.readTestFile(u.file!.path) : null))) {
+        edited(u, `tests/${u.file.path}`);
+        continue;
+      }
+      if (u.spec && changedSince(u.spec.wrote, () => (existsSync(store.safePath(u.spec!.path)) ? readFileSync(store.safePath(u.spec!.path), 'utf8') : null))) {
+        edited(u, u.spec.path);
+        continue;
+      }
+      if (u.metric && changedSince(u.metric.wrote, () => readMetricFile(store, u.metric!.id)?.text ?? null)) {
+        edited(u, `metrics/${u.metric.id}.yaml`);
+        continue;
+      }
+      if (u.wrote && stateHash(store, u) !== u.wrote) {
+        edited(u, undoPlace(u));
+        continue;
+      }
+    }
     if (u.collection) {
       store.saveCollection(u.collection.before as Collection);
       restored++;
@@ -308,6 +392,6 @@ export function undoProposal(store: WorkspaceStore, id: string): { id: string; r
       restored++;
     }
   }
-  saveProposal(store, { ...p, applied: { ...p.applied, undone: new Date().toISOString() } });
-  return { id, restored };
+  saveProposal(store, { ...p, applied: { ...p.applied, ...(left.length ? { undo: left } : { undone: new Date().toISOString() }) } });
+  return { id, restored, ...(skipped.length ? { skipped } : {}) };
 }

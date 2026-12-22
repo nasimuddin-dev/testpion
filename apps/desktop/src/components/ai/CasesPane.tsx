@@ -106,7 +106,7 @@ export function CasesPane({
         {!table &&
           (['jsonl', 'json', 'csv', 'md'] as const).map((f) => (
             <label key={f} className="flex items-center gap-1">
-              <input type="radio" checked={d.datasetFormat === f} onChange={() => set({ datasetFormat: f })} /> {f.toUpperCase()}
+              <input type="radio" name="dataset-format" checked={d.datasetFormat === f} onChange={() => set({ datasetFormat: f })} /> {f.toUpperCase()}
             </label>
           ))}
         <label className="ml-auto flex items-center gap-1 text-xs text-muted whitespace-nowrap">

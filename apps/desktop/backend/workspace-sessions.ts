@@ -9,6 +9,7 @@ import { stopFlowWebhooks } from './handlers/flow-deploy.js';
 import { cancelScaleRuns } from './handlers/flow-scale.js';
 import { forgetProductionSessions } from './production-guard.js';
 import { closeExtraMocks } from './handlers/extra-mocks.js';
+import { fuzzRuns } from './handlers/fuzz.js';
 
 const quietly = (fn: () => unknown) => {
   try {
@@ -32,6 +33,10 @@ export function closeWorkspaceSessions(be: Backend, another: boolean): void {
   quietly(() => stopFlowWebhooks(be)); // it served the old workspace's flows
   cancelScaleRuns(be); // data runs and matrices of the old workspace
   if (!another) return;
+  // what is being sent or generated for the old workspace (requests, gRPC calls, AI answers, load tests, fuzz runs) stops:
+  // its variables, cookies and history are the old one's (each removes itself from the list as it ends)
+  for (const c of be.controllers.values()) c.abort();
+  for (const c of fuzzRuns(be).values()) c.abort();
   // the old workspace's connections and its recorder: nothing in the new one owns them, and a save would write into it
   for (const s of be.wsSessions.values()) quietly(() => s.close());
   be.wsSessions.clear();

@@ -33,6 +33,12 @@ const MAX_NESTING = 32;
 export class VariableScope {
   private scopes = new Map<ScopeName, Map<string, unknown>>();
   private secretKeys = new Set<string>();
+  /**
+   * Values that are data, not definitions: what a run wrote (an extract, a script, a webhook's or a flow's inputs) and the
+   * fields of a data row. `{{placeholders}}` inside them are text: only a variable defined in a file or an environment
+   * may name other variables, so a response or a caller cannot make the run read a secret by returning "{{apiKey}}".
+   */
+  private literalKeys = new Map<ScopeName, Set<string>>();
   readonly unresolved = new Set<string>();
   /**
    * Variables whose values refer back to themselves ({{a}} = "{{b}}", {{b}} = "{{a}}"), as "a → b → a". Their names
@@ -59,10 +65,24 @@ export class VariableScope {
     const c = new VariableScope(this.secrets, this.redactor, this.opts);
     for (const [name, m] of this.scopes) c.scopes.set(name, new Map(m));
     for (const k of this.secretKeys) c.secretKeys.add(k);
+    for (const [name, keys] of this.literalKeys) c.literalKeys.set(name, new Set(keys));
     return c;
   }
 
-  setScope(scope: ScopeName, values: Record<string, unknown> | Array<{ key: string; value: unknown; enabled?: boolean; secret?: boolean; valueType?: VariableType }>): void {
+  /**
+   * A copy that cannot read secrets: the variables flagged secret are gone and `$secret.` / `$env.` answer nothing, so
+   * their placeholders stay as written. What a script that may not read secrets is shown of a request.
+   */
+  cloneWithoutSecrets(): VariableScope {
+    const c = this.clone();
+    c.secrets = undefined;
+    c.opts = { ...c.opts, allowEnv: false };
+    for (const m of c.scopes.values()) for (const k of c.secretKeys) m.delete(k);
+    return c;
+  }
+
+  /** `literal`: the names among `values` that are data (a data row's fields), see `literalKeys`. */
+  setScope(scope: ScopeName, values: Record<string, unknown> | Array<{ key: string; value: unknown; enabled?: boolean; secret?: boolean; valueType?: VariableType }>, literal?: Iterable<string>): void {
     const m = new Map<string, unknown>();
     if (Array.isArray(values)) {
       for (const v of values) {
@@ -75,6 +95,9 @@ export class VariableScope {
       for (const [k, v] of Object.entries(values)) m.set(k, v);
     }
     this.scopes.set(scope, m);
+    const lit = literal ? new Set(literal) : undefined;
+    if (lit?.size) this.literalKeys.set(scope, lit);
+    else this.literalKeys.delete(scope);
     this.version++;
   }
 
@@ -94,14 +117,39 @@ export class VariableScope {
     return this.secretKeys.has(key);
   }
 
-  set(key: string, value: unknown, scope: ScopeName = 'runtime'): void {
+  /**
+   * Write one value. A value of the runtime or the request scope is data (`literal`, see `literalKeys`: what a run or a caller
+   * gives, already resolved); one written to another scope is a definition unless `literal` says it came from the run (a
+   * script's tp.environment.set).
+   */
+  set(key: string, value: unknown, scope: ScopeName = 'runtime', o: { literal?: boolean } = {}): void {
     this.scopes.get(scope)!.set(key, value);
+    const lit = this.literalKeys.get(scope);
+    if (o.literal ?? (scope === 'runtime' || scope === 'request')) (lit ?? this.literalKeys.set(scope, new Set()).get(scope)!).add(key);
+    else lit?.delete(key);
     this.version++;
   }
 
   unset(key: string, scope: ScopeName = 'runtime'): void {
     this.scopes.get(scope)!.delete(key);
+    this.literalKeys.get(scope)?.delete(key);
     this.version++;
+  }
+
+  /** Whether the value a name resolves to is data (its placeholders are not resolved again). */
+  private isLiteral(expr: string): boolean {
+    let name = expr.trim();
+    if (name.startsWith('vault:')) name = name.slice(6);
+    for (;;) {
+      for (let i = SCOPE_ORDER.length - 1; i >= 0; i--) {
+        const s = SCOPE_ORDER[i]!;
+        if (this.scopes.get(s)!.has(name)) return !!this.literalKeys.get(s)?.has(name);
+      }
+      // {{user.name}}: the value comes from `user`
+      const dot = name.indexOf('.');
+      if (dot <= 0) return false;
+      name = name.slice(0, dot);
+    }
   }
 
   has(key: string): boolean {
@@ -218,7 +266,7 @@ export class VariableScope {
       return undefined;
     }
     const v = this.lookup(expr);
-    if (typeof v !== 'string' || v.indexOf('{{') < 0 || name.startsWith('$')) return v;
+    if (typeof v !== 'string' || v.indexOf('{{') < 0 || name.startsWith('$') || this.isLiteral(name)) return v;
     const before = this.cycleHits;
     const out = this.resolveIn(v, [...stack, name]);
     // part of a cycle: the placeholder stays as it is

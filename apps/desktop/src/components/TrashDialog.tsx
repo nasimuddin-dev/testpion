@@ -31,7 +31,7 @@ const rowOf = (kind: KindId) => KIND_ROWS[kind] ?? { icon: <Trash2 size={16} />,
 /** The kinds the Collections sidebar holds: its Recently deleted lists every one of them (the Environments view lists environments). */
 export const SIDEBAR_TRASH_KINDS: readonly TrashItem['kind'][] = ['collection', 'dataset', 'spec', 'mcp-server', 'grpc-call', 'ws-connection'];
 
-/** Deleted collections, environments, datasets, API definitions and MCP servers (kept 30 days): restore them, or delete them for good. `kinds`: only these. */
+/** The deleted items of the kinds that keep them (30 days): restore them, or delete them for good. `kinds`: only these. */
 export function TrashDialog({ kinds, onClose, onRestored }: { kinds?: readonly TrashItem['kind'][]; onClose(): void; onRestored?(item: { kind: TrashItem['kind']; id: string; name: string }): void }) {
   const [items, setItems] = useState<TrashItem[]>();
   const toast = useApp((s) => s.toast);
@@ -50,7 +50,10 @@ export function TrashDialog({ kinds, onClose, onRestored }: { kinds?: readonly T
   const purge = async (it?: TrashItem) => {
     const what = it ? `"${it.name}"` : `all ${items?.length ?? 0} deleted items`;
     if (!(await confirmAction({ title: 'Delete for good', message: `Delete ${what} for good?`, detail: 'This cannot be undone.', confirmLabel: 'Delete for good', danger: true }))) return;
-    await call('trash.purge', it ? { id: it.id } : {});
+    // only what is listed (`kinds`): the other kinds' deleted items stay
+    await attempt(async () => {
+      for (const x of it ? [it] : (items ?? [])) await call('trash.purge', { id: x.id });
+    });
     load();
   };
   return (
@@ -71,7 +74,7 @@ export function TrashDialog({ kinds, onClose, onRestored }: { kinds?: readonly T
     >
       {items && !items.length ? (
         <Empty icon={<Trash2 size={22} />} title="Nothing deleted recently">
-          Collections, environments, datasets, API definitions and MCP servers you delete stay here for 30 days, so you can restore them.
+          What you delete here stays for 30 days, so you can restore it.
         </Empty>
       ) : (
         <ul className="flex flex-col divide-y divide-line/60">

@@ -31,7 +31,7 @@ Everything in a workspace has a place it opens: a request in its editor (REST, S
 - **Pick up where you left off** on Home, Quick Open with nothing typed and **File ▸ Open Recent…** list the items you opened lately in this workspace, of every kind, newest first.
 - **Tabs** work the same in every view that opens items: requests, test files, monitors, load tests, evaluations, saved AI prompts, environments and the Debugger's sessions. A single click in a list (the Collections explorer included) opens a **preview** tab (its name in italics) that the next click replaces; double-click the tab or the item, press <kbd>Enter</kbd>, or change something in it to keep it. Each tab keeps its own unsaved changes, and the open tabs are kept per workspace. The Debugger's **Live capture** tab is always there: a saved session (**Session ▸ Open …**, or a capture session in History) opens in a tab beside it and leaves the live capture as it is (**Add to the live capture** copies its exchanges in). The AI quality's **Model comparison** keeps a prompt of its own, apart from the Playground's tabs.
 - **Reopen closed tab** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>, any tab's right-click menu, **File ▸ Reopen Closed Tab**) opens the tab you closed last, whichever tab bar it was in, when it showed a saved item (a request, a gRPC call, a connection, an MCP server, an API definition, a dataset, a monitor).
-- **Where an item lives** is the first line of every item view: *Collection › Folder › Request*, *Monitors › Nightly*, *API definitions › folder › file*, *Datasets*, *MCP servers*, *Load tests*, *Evaluations*. A folder segment shows that folder in the sidebar; the ⋯ at its end is the item's menu. Switching request tabs makes the sidebar follow (the item's collection and folders open, its row scrolls into view), and every tab's right-click menu has **Reveal in sidebar**.
+- **Where an item lives** is the first line of every item view: *Collection › Folder › Request*, *Monitors › Nightly*, *API definitions › folder › file*, *Datasets*, *Load tests*, *Evaluations*. A folder segment shows that folder in the sidebar; the ⋯ at its end is the item's menu. Switching request tabs makes the sidebar follow (the item's collection and folders open, its row scrolls into view), and every tab's right-click menu has **Reveal in sidebar**.
 - A **named item** (an underlined name with its icon) opens on click. Right-click it for **Open**, **Open in new tab**, **Reveal in sidebar** (requests) and **Copy link**.
 - A **toast** about an item has the button to open it: **Open run** on a failing monitor, **Open monitor** when it passes again, **Open test file** after a test is saved, **Open collection** after a duplicate, **Open request** after a move, **Open dataset**, **Open variable**, **Open certificate** for a certificate about to expire. A system notification (the app in the background) opens the same item when you click it.
 
@@ -116,7 +116,7 @@ Each change in **Git** is listed by what it means (*Payments ▸ Create invoice:
 
 ## Links to an item
 
-**Copy link** gives a `testpion://open?…` link. Opening it (from a chat, a ticket, a report) brings TestPion forward on that item; the installer registers the link type. From a terminal:
+**Copy link** gives a `testpion://open?…` link. Opening it (from a chat, a ticket, a report) brings TestPion forward on that item; the installer registers the link type. A link only opens an item: it never starts the command line, the MCP server or any other mode of the program, whatever else arrives with it. From a terminal:
 
 ```bash
 testpion open run:run-8f2c1a            # the run's results
@@ -159,7 +159,7 @@ The `resolve_ref` MCP tool says whether a ref still exists, its name, and the `t
 
 - Every row of every tree and list — a collection, a folder, a request, a gRPC call, an MCP server, an API definition, a dataset, a saved prompt, a load test, an evaluation, a monitor, a test file, a run, a History entry, a trace, an environment — has one menu, built the same way everywhere.
 - Its right-click menu is its ⋯ menu, and the keyboard opens it too: <kbd>Shift</kbd>+<kbd>F10</kbd> or the menu key on the focused row.
-- Section headers (MCP servers, API definitions, Datasets, Tests, the lists of the other views) and folders have one as well, and a right-click on the blank part of a list opens the menu of the section it belongs to.
+- Section headers (API definitions, Datasets, Tests, the lists of the other views) and folders have one as well, and a right-click on the blank part of a list opens the menu of the section it belongs to.
 
 Every list keeps its items in folders: items that have none are in **General** (a folder every list has; it cannot be renamed or deleted, and an item in it has no folder in its file).
 
@@ -192,13 +192,11 @@ The menus of every kind, as the app builds them ("New …" stands for the kind's
 | Saved gRPC call |  | Open <kbd>Enter</kbd>, Open in new tab |  |  | Copy link, Copy as grpcurl, Export… | Save as test…, Uses and used by… | Git | Rename <kbd>F2</kbd>, Duplicate, Move to collection ▸ | Delete… <kbd>Del</kbd> |
 | Saved WebSocket / MQTT / Kafka connection |  | Open <kbd>Enter</kbd>, Open in new tab |  |  | Copy link, Copy URL, Export… | Save as test…, Uses and used by… | Git | Rename <kbd>F2</kbd>, Duplicate, Move to collection ▸ | Delete… <kbd>Del</kbd> |
 | Favorites section |  |  | Expand all <kbd>*</kbd>, Collapse all |  |  |  |  |  |  |
-| MCP servers section | New …, New folder…, Import… | Open MCP inspector | Expand all <kbd>*</kbd>, Collapse all |  | Export… |  |  |  |  |
-| Folder of MCP servers | New … |  | Expand all <kbd>*</kbd>, Collapse all |  | Export… |  |  | Rename folder <kbd>F2</kbd> | Delete folder… <kbd>Del</kbd> |
-| MCP server |  | Open <kbd>Enter</kbd>, Open in new tab |  | Connect, Disconnect | Copy link, Copy MCP config, Export… | Uses and used by…, Settings… | Git | Rename <kbd>F2</kbd>, Duplicate, Move to folder ▸ | Delete… <kbd>Del</kbd> |
-| API definitions section | New …, New folder…, Import… | Open API definitions | Expand all <kbd>*</kbd>, Collapse all |  | Export… |  |  |  |  |
+| MCP server |  | Open <kbd>Enter</kbd>, Open in new tab |  | Connect, Disconnect | Copy link, Copy MCP config, Export… | Uses and used by…, Settings… | Git | Rename <kbd>F2</kbd>, Duplicate, Move to collection ▸ | Delete… <kbd>Del</kbd> |
+| API definitions section | New …, New folder…, Import… | Open API definitions, Recently deleted… | Expand all <kbd>*</kbd>, Collapse all |  | Export… |  |  |  |  |
 | Folder of API definitions | New … |  | Expand all <kbd>*</kbd>, Collapse all |  | Export… |  |  | Rename folder <kbd>F2</kbd> | Delete folder… <kbd>Del</kbd> |
 | API definition |  | Open <kbd>Enter</kbd>, Reveal file |  | Lint, API coverage, Compare versions | Copy link, Copy path, Export… | Uses and used by…, AI ▸, Generate tests…, Generate integration flows… | Git | Rename <kbd>F2</kbd>, Duplicate, Move to folder ▸ | Delete… <kbd>Del</kbd> |
-| Datasets section | New …, New folder…, Import…, Generate test data… |  | Expand all <kbd>*</kbd>, Collapse all |  | Export… |  |  |  |  |
+| Datasets section | New …, New folder…, Import…, Generate test data… | Recently deleted… | Expand all <kbd>*</kbd>, Collapse all |  | Export… |  |  |  |  |
 | Folder of datasets | New … |  | Expand all <kbd>*</kbd>, Collapse all |  | Export… |  |  | Rename folder <kbd>F2</kbd> | Delete folder… <kbd>Del</kbd> |
 | Dataset |  | Open <kbd>Enter</kbd>, Reveal file, Preview |  | Run a collection with it | Copy link, Copy path, Export… | Uses and used by…, Use in a test | Git | Rename <kbd>F2</kbd>, Duplicate, Move to folder ▸ | Delete… <kbd>Del</kbd> |
 | The sidebar’s blank area | New …, Import… | Recently deleted… | Expand all <kbd>*</kbd>, Collapse all |  | Export… | Run in CI… |  |  |  |
@@ -207,7 +205,7 @@ The menus of every kind, as the app builds them ("New …" stands for the kind's
 | Saved evaluation |  | Open <kbd>Enter</kbd>, Open in new tab |  | Run | Copy link, Export… | Monitor on a schedule…, Run in CI…, Uses and used by… | Git | Rename <kbd>F2</kbd>, Duplicate, Move to folder ▸ | Delete… <kbd>Del</kbd> |
 | Monitor |  | Open <kbd>Enter</kbd>, Open in new tab, Edit |  | Run now, Pause, Resume | Copy link, Export… | Uses and used by… | Git | Rename <kbd>F2</kbd>, Duplicate, Move to folder ▸ | Delete… <kbd>Del</kbd> |
 | Folder of a list (monitors, prompts, load tests, evaluations) | New … |  | Expand all <kbd>*</kbd>, Collapse all |  | Export… |  |  | Rename folder <kbd>F2</kbd> | Delete folder… <kbd>Del</kbd> |
-| Tests section (and its blank area) | New …, Import… |  | Expand all <kbd>*</kbd>, Collapse all |  | Export… | Run in CI… |  |  |  |
+| Tests section (and its blank area) | New …, Import… | Recently deleted… | Expand all <kbd>*</kbd>, Collapse all |  | Export… | Run in CI… |  |  |  |
 | Folder of test files | New … |  | Expand all <kbd>*</kbd>, Collapse all | Run folder | Export… | Run in CI… |  | Rename folder <kbd>F2</kbd> | Delete folder… <kbd>Del</kbd> |
 | Test file |  | Open <kbd>Enter</kbd>, Reveal file |  | Run, Run with data…, Run in several environments… | Copy link, Copy path, Copy CLI command, Export as Arazzo…, Export… | Monitor on a schedule…, Run in CI…, Expose as MCP tool… | Git | Rename <kbd>F2</kbd>, Duplicate, Move to… | Delete… <kbd>Del</kbd> |
 | Run |  | Open <kbd>Enter</kbd> |  | Rerun failed | Copy link, Copy CLI command, Copy run id, Export report…, Repro bundle… | Run in CI…, Create issue…, Explain and fix failures with AI… |  |  | Delete… <kbd>Del</kbd> |

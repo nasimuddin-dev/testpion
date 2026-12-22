@@ -8,13 +8,14 @@ import { runChecks, type CheckContext } from '../../packages/core/src/index.js';
 function fakeJudge(...answers: unknown[]) {
   const prompts: string[] = [];
   const provider = {
-    config: { name: 'Fake judge' },
+    // (a model on this computer: a check run without the AI settings uses no other, see eval/ai-guard.ts)
+    config: { name: 'Fake judge', kind: 'mock' },
     chat: async (req: { messages: Array<{ content: string }> }) => {
       prompts.push(req.messages[0]!.content);
       return { text: JSON.stringify(answers.shift()) };
     },
   };
-  const providers = { resolveModel: () => ({ provider, model: 'judge-1' }) } as unknown as NonNullable<CheckContext['services']>['providers'];
+  const providers = { find: () => undefined, resolveModel: () => ({ provider, model: 'judge-1' }) } as unknown as NonNullable<CheckContext['services']>['providers'];
   return { prompts, services: { providers } };
 }
 
@@ -47,7 +48,8 @@ describe('groundedness (faithfulness) with a judge', () => {
     expect(r!.source).toBe('ai-judge');
     expect(r!.message).toMatch(/1 of 2 claims supported by the context; not supported: "It offers free lunch\."/);
     expect((r!.metadata!.items as unknown[]).length).toBe(2);
-    expect(j.prompts[0]).toMatch(/RETRIEVED CONTEXT:\n\[hours\] Paws Clinic/);
+    // the documents are in the prompt, inside the untrusted-data fence (judge-items-v2)
+    expect(j.prompts[0]).toMatch(/RETRIEVED CONTEXT:\n<<<UNTRUSTED-DATA [0-9a-f]+ retrieved context>>>\n\[hours\] Paws Clinic/);
   });
 
   it('an answer with no claims makes nothing up', async () => {

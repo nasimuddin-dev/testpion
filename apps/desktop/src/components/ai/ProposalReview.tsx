@@ -7,7 +7,7 @@ import { toastError, useApp, type AiResponse } from '../../store';
 import type { Proposal, ProposalItem, VerificationBadge } from '@testpion/core';
 import { unifiedDiff } from '@testpion/shared';
 import { DiffText } from '../GitCommitPanel';
-import { Badge, Button, cx, Input, Modal } from '../ui';
+import { Badge, Button, Checkbox, cx, Input, Modal } from '../ui';
 import { Findings } from './Findings';
 import { OutputActions } from '../output/OutputFrame';
 import { proposalOutputSpec } from '../output/ai-specs';
@@ -274,7 +274,7 @@ function ItemRow({
   return (
     <li className={cx('rounded-lg border min-w-0', picked ? 'border-accent/50' : 'border-line')} data-proposal-item={item.id}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2.5 py-1.5 min-w-0">
-        {item.kind !== 'text' ? <input type="checkbox" checked={picked} onChange={onPick} aria-label={`Apply ${item.title}`} /> : <span className="w-[13px]" />}
+        {item.kind !== 'text' ? <Checkbox checked={picked} onChange={() => onPick()} aria-label={`Apply ${item.title}`} /> : <span className="w-[13px]" />}
         <button className="flex items-center gap-1 min-w-0 flex-1 basis-48 text-left hover:text-fg" onClick={onOpen} aria-expanded={open} title={item.title}>
           {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
           <Badge>{ITEM_WORD[item.kind]}</Badge>

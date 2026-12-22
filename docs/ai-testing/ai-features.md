@@ -65,6 +65,8 @@ Both default to the assistant's model (*Same as the assistant*). `testpion ai ta
 
 **Local only: AI never leaves this computer** allows only Ollama, LM Studio or another OpenAI-compatible server on `127.0.0.1` / `localhost`, and the offline mock. A cloud model — or an Ollama on another host — is refused with *Local only is on: … would send the context off this computer*, **before anything is sent** — and before its API key is looked up, so a cloud provider without a key is refused for leaving the computer, not for the missing key.
 
+The same rules hold for every model a test or an evaluation asks, not only for the assistant: the judge of `llm-judge` and of the RAG checks, and the embedding model of `similarity` with `method: embedding`, of the semantic RAG metrics and of the embedding map. Local only refuses a model that is not on this computer; such a model reads the text only at the privacy level **Full (redacted)**; the text is redacted first (secrets always, personal data unless you switched that off); and each call is a row of the usage view. The offline mock is on this computer, so it works with every setting.
+
 ### From the terminal and CI
 
 The CLI reads the same settings, and the environment overrides them:
@@ -525,7 +527,7 @@ testpion flow generate --collection "Veterinary API" --folder Patients --dry-run
 testpion flow generate --collection "Veterinary API" --folder Patients                     # the flow, verified, proposed
 testpion ai proposals                                        # the workspace's proposals (a day)
 testpion ai apply ai-mvbu2qjg9a3b644187                      # write the ticked items (--items i1,i3 to choose)
-testpion ai undo ai-mvbu2qjg9a3b644187                       # put back what it replaced
+testpion ai undo ai-mvbu2qjg9a3b644187                       # put back what it replaced (a file you edited since is left alone and named)
 testpion ai usage                                            # today, 30 days, per task and model, the caps
 ```
 

@@ -7,7 +7,7 @@ import { plural } from '../../lib/format';
 import { useApp } from '../../store';
 import type { CheckConfig } from '../../types';
 import { AssertionEditor } from '../AssertionEditor';
-import { Badge, Button, Callout, cx, FilterInput, IconButton, Input, SectionTitle, Segmented, Select, Spinner, Toggle } from '../ui';
+import { Badge, Button, Callout, Checkbox, cx, FilterInput, IconButton, Input, SectionTitle, Segmented, Select, Spinner, Toggle } from '../ui';
 import { MetricEditor, metricFilesChanged } from './CustomMetrics';
 import { metricResolver, type MetricCatalogue, type MetricRow } from './metric-resolver';
 
@@ -209,7 +209,7 @@ export function MetricPicker({
                 return (
                   <div key={r.id} data-rag-metric={r.id} className={cx(on && 'bg-accent/5')}>
                     <div className="flex items-center gap-2 px-2 py-1.5">
-                      <input type="checkbox" checked={on} aria-label={`Use ${r.name}`} onChange={() => (on ? remove(idx) : add(r))} data-rag-metric-check />
+                      <Checkbox checked={on} aria-label={`Use ${r.name}`} onChange={() => (on ? remove(idx) : add(r))} data-rag-metric-check />
                       <button className="text-muted hover:text-text" aria-label={isOpen ? 'Hide details' : 'Show details'} onClick={() => setOpen(isOpen ? undefined : r.id)}>
                         {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                       </button>

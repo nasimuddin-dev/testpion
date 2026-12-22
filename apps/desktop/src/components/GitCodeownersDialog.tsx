@@ -4,7 +4,7 @@ import type { CodeownersPlan, CodeownersResult } from '@testpion/core';
 import { call } from '../api';
 import { toastError, useApp } from '../store';
 import { copyText } from '../lib/clipboard';
-import { Button, Busy, FooterHint, Input, Modal, Toggle } from './ui';
+import { Busy, Button, Field, FooterHint, Input, Modal, Toggle } from './ui';
 
 /**
  * A starter CODEOWNERS (release C of planning/git-everything.md §3): one line per kind folder of the workspace, so a team can
@@ -55,9 +55,7 @@ export function GitCodeownersDialog({ onClose, onDone }: { onClose(): void; onDo
       footer={
         <>
           {blocked && <FooterHint>{blocked}</FooterHint>}
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
+          <Button onClick={onClose}>Cancel</Button>
           <Button icon={<Copy size={13} />} disabled={!plan} reason="Nothing to copy yet" onClick={() => plan && void copyText(plan.text, 'CODEOWNERS')}>
             Copy
           </Button>
@@ -74,10 +72,9 @@ export function GitCodeownersDialog({ onClose, onDone }: { onClose(): void; onDo
           <p className="text-sm text-muted">
             One line per kind folder, so changes to environments, MCP servers or providers can need a reviewer you name. It only protects once the repository requires review from code owners.
           </p>
-          <label className="grid gap-1 text-sm">
-            Owner for every line (a user or team that has write access)
+          <Field label="Owner for every line" hint="A user or team that has write access">
             <Input value={owner} placeholder="@your-org/platform  (leave empty to fill in later)" onChange={(e) => setOwner(e.target.value)} />
-          </label>
+          </Field>
           <Toggle checked={perCollection} onChange={setPerCollection} label="One line per collection and per tests folder (several teams: each owns its own)" data-codeowners-per-collection="" />
           <pre className="rounded-md border border-line bg-panel p-2 text-xs font-mono overflow-auto max-h-72" aria-label="CODEOWNERS">
             {plan.text}

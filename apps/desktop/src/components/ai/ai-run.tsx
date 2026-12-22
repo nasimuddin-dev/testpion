@@ -166,13 +166,20 @@ export function proposalReviewProps(proposal: Proposal, o: { onClose(): void; re
   };
 }
 
+/** Undo an applied proposal. What was edited since is left alone by the engine: that is said (an error), never "Undone". */
+export async function undoAppliedProposal(id: string): Promise<void> {
+  const r = await call<{ restored: number; skipped?: Array<{ path: string }> }>('ai.undoProposal', { id });
+  await useApp.getState().refreshWorkspace();
+  if (r.skipped?.length) throw new Error(`${r.restored ? 'Partly undone' : 'Not undone'}: ${r.skipped.map((s) => s.path).join(', ')} changed since the proposal was applied and was left as it is`);
+}
+
 /** Accept the ticked items through the workspace's writers: one toast saying what happened, with Undo. Resolves to the result, or undefined after an error toast. */
 export async function applyProposalItems<R extends { applied: unknown[]; skipped: Array<{ reason: string }> }>(proposal: Proposal, items: ProposalItem[], message: (r: R) => string): Promise<R | undefined> {
   try {
     const r = await call<R>('ai.applyProposal', { id: proposal.id, items: items.map((i) => i.id) });
     await useApp.getState().refreshWorkspace();
     useApp.getState().toast(message(r), r.skipped.length ? 'info' : 'success', undefined, {
-      undo: () => call('ai.undoProposal', { id: proposal.id }).then(() => useApp.getState().refreshWorkspace()),
+      undo: () => undoAppliedProposal(proposal.id),
     });
     return r;
   } catch (e) {

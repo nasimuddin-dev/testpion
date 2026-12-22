@@ -6,6 +6,7 @@ import type { CheckConfig, CheckResult } from '../model/types.js';
 import { compileSchema } from '../util/json-schema.js';
 import { BoundedMap } from '../util/collections.js';
 import { sha1Hex } from '../util/hash.js';
+import { deref } from '../util/json-ref.js';
 
 /**
  * Contract testing against an OpenAPI 3.x (or Swagger 2.0) document: the response of a request must
@@ -84,7 +85,9 @@ export function findOperation(doc: OpenApiDoc, method: string, url: string): Ope
   for (const base of basePaths(doc)) {
     if (base && !(pathname === base || pathname.startsWith(`${base}/`))) continue;
     const rest = pathname.slice(base.length) || '/';
-    for (const [path, item] of Object.entries(doc.paths ?? {})) {
+    for (const [path, item0] of Object.entries(doc.paths ?? {})) {
+      // (a path item may be a reference into the document)
+      const item = deref(doc, item0) as Json | undefined;
       const op = item?.[m] as Json | undefined;
       if (!op) continue;
       const names: string[] = [];
@@ -106,9 +109,9 @@ export function findOperation(doc: OpenApiDoc, method: string, url: string): Ope
 
 /** An operation by its operationId. */
 function operationById(doc: OpenApiDoc, operationId: string): OpenApiOperation | undefined {
-  for (const [path, item] of Object.entries(doc.paths ?? {}))
+  for (const [path, item0] of Object.entries(doc.paths ?? {}))
     for (const m of METHODS) {
-      const op = item?.[m] as Json | undefined;
+      const op = (deref(doc, item0) as Json | undefined)?.[m] as Json | undefined;
       if (op?.operationId === operationId) return { path, method: m, operationId, operation: op, params: {} };
     }
   return undefined;
@@ -135,6 +138,28 @@ export function schemaProblems(doc: OpenApiDoc, schema: unknown, value: unknown)
   const v = validator(doc, schema, key);
   if (v(value)) return [];
   return (v.errors ?? []).slice(0, 5).map((e) => `${e.instancePath || '(the value)'} ${e.message ?? 'is not valid'}`.trim());
+}
+
+/**
+ * A hash of the sections a schema's `$ref`s resolve against (`components`, `definitions`), once per parsed document: it is
+ * part of every validator's key, so a validator compiled before a referenced schema changed is never used for the new document.
+ */
+const sectionHashes = new WeakMap<object, string>();
+function sectionsKey(doc: OpenApiDoc): string {
+  let h = sectionHashes.get(doc);
+  if (h === undefined) {
+    h = sha1Hex(JSON.stringify([doc.components ?? null, doc.definitions ?? null]));
+    sectionHashes.set(doc, h);
+  }
+  return h;
+}
+
+/** A reference of the document that cannot be followed (another file, a missing target): the text of the `$ref`, else undefined. */
+function unresolvedRef(doc: OpenApiDoc, node: unknown): string | undefined {
+  const ref = (node as { $ref?: unknown } | undefined)?.$ref;
+  if (typeof ref !== 'string') return undefined;
+  const target = deref(doc, node);
+  return !target || typeof target !== 'object' || !Object.keys(target as object).length ? ref : undefined;
 }
 
 function validator(doc: OpenApiDoc, schema: unknown, key: string): ValidateFunction {
@@ -164,7 +189,11 @@ export function validateAgainstOpenApi(
   const label = `${op.method.toUpperCase()} ${op.path}${op.operationId ? ` (${op.operationId})` : ''}`;
   const responses = (op.operation.responses ?? {}) as Record<string, Json>;
   const code = String(res.status);
-  const documented = responses[code] ?? responses[`${code[0]}XX`] ?? responses[`${code[0]}xx`] ?? responses.default;
+  const written = responses[code] ?? responses[`${code[0]}XX`] ?? responses[`${code[0]}xx`] ?? responses.default;
+  // a response is often a reference (`$ref: '#/components/responses/NotFound'`): the check is against what it points at
+  const lost = unresolvedRef(doc, written);
+  if (lost) return { passed: false, operation: label, errors: [], message: `the ${res.status} response of ${label} is a reference that cannot be followed (${lost}): only references inside the document are read, so the body was not checked` };
+  const documented = deref(doc, written) as Json | undefined;
   if (!documented) return { passed: false, operation: label, errors: [], message: `status ${res.status} is not documented for ${label} (documented: ${Object.keys(responses).join(', ') || 'none'})` };
 
   // OpenAPI 3: content by media type; Swagger 2: one schema
@@ -173,7 +202,7 @@ export function validateAgainstOpenApi(
   const content = documented.content as Record<string, Json> | undefined;
   if (content && Object.keys(content).length) {
     const type = ct.split('/')[0];
-    const media = content[ct] ?? content[`${type}/*`] ?? content['*/*'] ?? (/[+/]json$/.test(ct) ? Object.entries(content).find(([k]) => /json/.test(k))?.[1] : undefined);
+    const media = deref(doc, content[ct] ?? content[`${type}/*`] ?? content['*/*'] ?? (/[+/]json$/.test(ct) ? Object.entries(content).find(([k]) => /json/.test(k))?.[1] : undefined)) as Json | undefined;
     if (!media) {
       const empty = res.text === '' || res.body === '' || res.body === undefined;
       if (empty && !ct) return { passed: true, operation: label, errors: [], message: `status ${res.status} documented for ${label} (no body)` };
@@ -192,14 +221,15 @@ export function validateAgainstOpenApi(
     }
   }
   const pointer = `${op.path}|${op.method}|${code}|${ct}`;
-  const v = validator(doc, schema, `${sha1Hex(JSON.stringify(doc.info ?? {}) + JSON.stringify(schema))}|${pointer}`);
+  // (the sections the schema's references point into are part of the key: a changed component is a new validator)
+  const v = validator(doc, schema, `${sha1Hex(JSON.stringify(doc.info ?? {}) + JSON.stringify(schema))}|${sectionsKey(doc)}|${pointer}`);
   const ok = v(data) as boolean;
   const errors = ok ? [] : (v.errors ?? []).map((e) => `${e.instancePath || '$'} ${e.message}${e.params && 'additionalProperty' in e.params ? ` (${String(e.params.additionalProperty)})` : ''}${e.params && 'allowedValues' in e.params ? `: ${(e.params.allowedValues as unknown[]).join(', ')}` : ''}`);
   return {
     passed: ok,
     operation: label,
     errors,
-    message: ok ? `matches ${label} ${documented === responses[code] ? res.status : 'response'} schema` : `does not match ${label} ${res.status} schema: ${errors.slice(0, 5).join('; ')}`,
+    message: ok ? `matches ${label} ${written === responses[code] ? res.status : 'response'} schema` : `does not match ${label} ${res.status} schema: ${errors.slice(0, 5).join('; ')}`,
   };
 }
 
@@ -243,7 +273,7 @@ export function requestBodySchema(doc: OpenApiDoc, method: string, url: string):
   const o = op.operation;
   let schema: Json | undefined;
   let contentType = 'application/json';
-  const content = (o.requestBody as { content?: Record<string, { schema?: Json }> } | undefined)?.content;
+  const content = (deref(doc, o.requestBody) as { content?: Record<string, { schema?: Json }> } | undefined)?.content;
   if (content) {
     const ct = Object.keys(content).find((k) => /json/i.test(k)) ?? Object.keys(content)[0];
     if (ct) {
@@ -251,7 +281,7 @@ export function requestBodySchema(doc: OpenApiDoc, method: string, url: string):
       schema = content[ct]?.schema;
     }
   } else {
-    const body = ((o.parameters as Array<{ in?: string; schema?: Json }> | undefined) ?? []).find((p) => p.in === 'body');
+    const body = ((o.parameters as Array<{ in?: string; schema?: Json }> | undefined) ?? []).map((p) => deref(doc, p) as { in?: string; schema?: Json } | undefined).find((p) => p?.in === 'body');
     schema = body?.schema;
   }
   if (!schema || typeof schema !== 'object') return undefined;

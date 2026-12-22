@@ -9,6 +9,7 @@ import { GeminiProvider } from './providers/gemini.js';
 import { BedrockProvider } from './providers/bedrock.js';
 import { MockProvider } from './providers/mock.js';
 import { RateLimiter, Semaphore, withRetry } from '../util/concurrency.js';
+import { RETRY_AFTER_MAX_MS } from './http.js';
 import type { Redactor } from '../util/redact.js';
 import { globToRegex } from '../util/glob.js';
 import type { VariableScope } from '../vars/variables.js';
@@ -18,8 +19,12 @@ export type { MockRule } from './providers/mock.js';
 
 export { DEFAULT_BASE_URLS, isLocalProvider, staysOnThisComputer, providerNeedsKey, PROVIDER_KINDS, PROVIDER_PRESETS, providerKindLabel } from '@testpion/shared';
 
-/** Wraps a provider with rate limiting, bounded concurrency and retry with exponential backoff. */
-class ManagedProvider implements LlmProvider {
+const RETRYABLE = ['RateLimitError', 'ServerError', 'NetworkError', 'TimeoutError'];
+/** A provider that asks to wait longer than this (Retry-After) is not waited for: the error is shown instead (ai/http.ts caps the wait at the same value). */
+const tooLongToWait = (e: unknown): boolean => (e as { retryAfterAskedMs?: number })?.retryAfterAskedMs !== undefined && (e as { retryAfterAskedMs: number }).retryAfterAskedMs > RETRY_AFTER_MAX_MS;
+
+/** Wraps a provider with rate limiting, bounded concurrency and retry with exponential backoff (exported for its tests; hosts use `createProvider`). */
+export class ManagedProvider implements LlmProvider {
   private limiter: RateLimiter;
   private sem: Semaphore;
 
@@ -37,28 +42,53 @@ class ManagedProvider implements LlmProvider {
   }
 
   chat(req: ChatRequest): Promise<ChatResponse> {
+    // text already handed to the caller cannot be taken back: a second attempt would stream the answer again after the first part
+    let delivered = false;
+    const onDelta = req.onDelta;
+    const sent: ChatRequest = onDelta
+      ? {
+          ...req,
+          onDelta: (text) => {
+            if (text) delivered = true;
+            onDelta(text);
+          },
+        }
+      : req;
     return this.sem.run(
       () =>
         withRetry(
           async () => {
             await this.limiter.acquire(req.signal);
-            const r = await this.inner.chat(req);
+            const r = await this.inner.chat(sent);
             this.limiter.consumeTokens(r.usage.totalTokens);
             return r;
           },
           {
             retries: this.retries,
             signal: req.signal,
-            // never retry once streaming has produced output, or on client errors
-            shouldRetry: (e) => ['RateLimitError', 'ServerError', 'NetworkError', 'TimeoutError'].includes((e as ApsError).kind),
+            // never retry once streaming has produced output, on client errors, or when the provider asks for a wait nobody should sit through
+            shouldRetry: (e) => !delivered && RETRYABLE.includes((e as ApsError).kind) && !tooLongToWait(e),
           },
         ),
       req.signal,
     );
   }
 
+  /** Embedding calls share the provider's limits with chat: the same concurrency, the same requests per minute, the same retries. */
   get embed(): LlmProvider['embed'] {
-    return this.inner.embed ? (texts, model, signal) => this.inner.embed!(texts, model, signal) : undefined;
+    if (!this.inner.embed) return undefined;
+    return (texts, model, signal) =>
+      this.sem.run(
+        () =>
+          withRetry(
+            async () => {
+              await this.limiter.acquire(signal);
+              return this.inner.embed!(texts, model, signal);
+            },
+            { retries: this.retries, signal, shouldRetry: (e) => RETRYABLE.includes((e as ApsError).kind) && !tooLongToWait(e) },
+          ),
+        signal,
+      );
   }
 
   get listModels(): LlmProvider['listModels'] {

@@ -6,10 +6,14 @@ import { formatUsd } from '@testpion/shared';
 import type { RunSummary, TestResult } from '../model/types.js';
 import { formatDuration } from '../util/stats.js';
 import { ENGINE_VERSION } from '../version.js';
+import { ApsError } from '../errors.js';
 import { atomicWrite, endAndClose } from '../storage/fsutil.js';
 import { runBreakdown, type RunBreakdown } from '../runner/breakdown.js';
 
 export type ReportFormat = 'json' | 'junit' | 'html' | 'markdown' | 'sarif' | 'ctrf' | 'allure';
+
+/** The file (or folder) each report format is written to, inside the run's folder. */
+export const REPORT_FILES: Record<ReportFormat, string> = { json: 'report.json', junit: 'junit.xml', html: 'report.html', markdown: 'report.md', sarif: 'report.sarif', ctrf: 'ctrf-report.json', allure: 'allure-results' };
 
 const MAX_DETAILED = 5000;
 
@@ -121,7 +125,7 @@ export async function writeMarkdownReport(path: string, summary: RunSummary, res
       }
       n++;
       await w(
-        `| ${icon[r.status]} | ${md(r.name, 80)} | ${r.type} | ${md(r.model ?? '', 40)} | ${r.latencyMs ?? ''} | ${r.tokens?.totalTokens ?? ''} | ${r.costUsd !== undefined ? '$' + r.costUsd : ''} | ${md(r.status === 'passed' ? '' : failureText(r), 160)} |\n`,
+        `| ${icon[r.status] ?? ''} | ${md(r.name, 80)} | ${md(r.type, 40)} | ${md(r.model ?? '', 40)} | ${r.latencyMs ?? ''} | ${r.tokens?.totalTokens ?? ''} | ${r.costUsd !== undefined ? '$' + r.costUsd : ''} | ${md(r.status === 'passed' ? '' : failureText(r), 160)} |\n`,
       );
       if (['llm', 'rag', 'agent'].includes(r.type) && ai.length < 200) ai.push(r);
     }
@@ -230,7 +234,7 @@ export function breakdownHtml(b: RunBreakdown): string {
     out.push(`<section class="chart"><h3>Scores <span class="muted" style="text-transform:none;font-weight:400;margin-left:6px">per evaluator, 0 to 1</span></h3><table><tr><th>Evaluator</th><th>Mean</th><th>Scores</th><th>0 → 1</th></tr>${rows}</table></section>`);
   }
   if (b.slowest.length)
-    out.push(`<section class="chart"><h3>Slowest tests</h3><table>${b.slowest.map((r) => `<tr><td class="${r.status}">${r.status}</td><td>${html(r.name)}</td><td style="text-align:right">${r.latencyMs} ms</td></tr>`).join('')}</table></section>`);
+    out.push(`<section class="chart"><h3>Slowest tests</h3><table>${b.slowest.map((r) => `<tr><td class="${html(r.status)}">${html(r.status)}</td><td>${html(r.name)}</td><td style="text-align:right">${html(r.latencyMs)} ms</td></tr>`).join('')}</table></section>`);
   if (b.flaky.length)
     out.push(`<section class="chart"><h3>Flaky tests <span class="muted" style="text-transform:none;font-weight:400;margin-left:6px">passed after a retry</span></h3><table>${b.flaky.map((f) => `<tr><td>${html(f.name)}</td><td class="skipped" style="text-align:right">${f.attempts} attempts</td></tr>`).join('')}</table></section>`);
   if (b.failingChecks.length)
@@ -281,11 +285,11 @@ ${resultBarHtml(summary)}
       }
       n++;
       const checks = r.checks
-        .map((c) => `<div class="${c.passed ? 'passed' : 'failed'}">${c.passed ? '✓' : '✗'} ${html(c.name)}<span class="tag ${c.source === 'ai-judge' ? 'judge' : ''}">${c.source}</span>${c.score !== undefined ? ` <b>${c.score}</b>` : ''} — ${html(c.message)}${c.explanation ? `<div class="muted">${html(c.explanation)}</div>` : ''}</div>`)
+        .map((c) => `<div class="${c.passed ? 'passed' : 'failed'}">${c.passed ? '✓' : '✗'} ${html(c.name)}<span class="tag ${c.source === 'ai-judge' ? 'judge' : ''}">${html(c.source)}</span>${c.score !== undefined ? ` <b>${html(c.score)}</b>` : ''} — ${html(c.message)}${c.explanation ? `<div class="muted">${html(c.explanation)}</div>` : ''}</div>`)
         .join('');
       const detail = [r.error ? `<pre>${html(failureText(r))}</pre>` : '', r.input ? `<div class="muted">Input</div><pre>${html(r.input)}</pre>` : '', r.output ? `<div class="muted">Output</div><pre>${html(r.output)}</pre>` : ''].join('');
       await w(
-        `<tr data-s="${r.status}"><td class="${r.status}">${r.status}</td><td><details><summary>${html(r.name)}</summary>${detail}</details></td><td>${r.type}</td><td>${html(r.model ?? '')}</td><td>${r.latencyMs ?? ''}</td><td>${r.tokens?.totalTokens ?? ''}</td><td>${r.costUsd !== undefined ? '$' + r.costUsd : ''}</td><td>${checks}</td></tr>\n`,
+        `<tr data-s="${html(r.status)}"><td class="${html(r.status)}">${html(r.status)}</td><td><details><summary>${html(r.name)}</summary>${detail}</details></td><td>${html(r.type)}</td><td>${html(r.model ?? '')}</td><td>${html(r.latencyMs ?? '')}</td><td>${html(r.tokens?.totalTokens ?? '')}</td><td>${r.costUsd !== undefined ? '$' + html(r.costUsd) : ''}</td><td>${checks}</td></tr>\n`,
       );
     }
     await w(`</tbody></table>${omitted ? `<p class="muted">${omitted} further passing tests omitted — see the JSON report.</p>` : ''}
@@ -336,8 +340,11 @@ export async function writeReports(
   formats: ReportFormat[] = ['json', 'junit', 'html', 'markdown'],
 ): Promise<Record<ReportFormat, string>> {
   const paths = {} as Record<ReportFormat, string>;
+  // a format that does not exist is said before any report is written (it used to be a TypeError of path.join after the run)
+  const unknown = formats.filter((f) => !(f in REPORT_FILES));
+  if (unknown.length) throw new ApsError('ValidationError', `Unknown report format${unknown.length === 1 ? '' : 's'}: ${unknown.join(', ')}`, { suggestions: [`Report formats: ${Object.keys(REPORT_FILES).join(', ')}.`] });
   for (const f of formats) {
-    const p = join(dir, { json: 'report.json', junit: 'junit.xml', html: 'report.html', markdown: 'report.md', sarif: 'report.sarif', ctrf: 'ctrf-report.json', allure: 'allure-results' }[f]);
+    const p = join(dir, REPORT_FILES[f]);
     if (f === 'json') await writeJsonReport(p, summary, results());
     if (f === 'junit') await writeJUnitReport(p, summary, results());
     if (f === 'html') await writeHtmlReport(p, summary, results());

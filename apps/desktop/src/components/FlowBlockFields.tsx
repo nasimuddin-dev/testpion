@@ -149,7 +149,7 @@ export function BlockFields({
         </Field>
         <Field label="Inputs">
           <div data-inspector-inputs>
-            <KeyValueEditor rows={inputs} onChange={setInputs} keyPlaceholder="Variable" valuePlaceholder="{{value}}" />
+            <KeyValueEditor rows={inputs} onChange={setInputs} keyPlaceholder="Variable" valuePlaceholder="{{value}}" noToggle />
           </div>
         </Field>
       </>
@@ -281,7 +281,7 @@ export function FlowOutputEditor({ output, update }: { output?: Record<string, u
     <div className="grid gap-1.5" data-flow-output>
       <SectionTitle>Output</SectionTitle>
       <p className="text-xs text-muted">What the flow returns after a run: a sub-flow step gets these values, and a flow exposed as an MCP tool returns them.</p>
-      <KeyValueEditor rows={rows} onChange={setRows} keyPlaceholder="Name" valuePlaceholder="{{variable}}" />
+      <KeyValueEditor rows={rows} onChange={setRows} keyPlaceholder="Name" valuePlaceholder="{{variable}}" noToggle />
     </div>
   );
 }

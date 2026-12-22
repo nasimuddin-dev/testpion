@@ -4,11 +4,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCollectionTree, type CollectionOutline } from '../lib/collections-store';
 import { call } from '../api';
 import { confirmAction, toastError, useApp, attempt } from '../store';
-import { openRef } from '../lib/open-ref';
+import { openRef, revealInSidebar } from '../lib/open-ref';
 import type { Collection, KeyValue } from '../types';
 import { KeyValueEditor } from './KeyValueEditor';
 import { CountPill, TreeHeader, treeKeys } from './TreeParts';
-import { Button, cx, Empty, Split } from './ui';
+import { TreeRowShell } from './TreeRowShell';
+import { Button, Empty, FilterInput, Split } from './ui';
 import { refreshEnvironments } from '../lib/environments-store';
 import { plural } from '../lib/format';
 import { environmentOf } from '../lib/active-environment';
@@ -25,6 +26,8 @@ export function CollectionVariablesPane({ initial }: { initial?: string }) {
   // refreshes only that collection, so unsaved edits here stay
   const all = useCollectionTree();
   const cols = useMemo(() => all.filter((c) => !c.problem), [all]);
+  const [filter, setFilter] = useState('');
+  const shown = cols.filter((c) => !filter.trim() || c.name.toLowerCase().includes(filter.trim().toLowerCase()));
   const [sel, setSel] = useState<string | undefined>(initial);
   const selOutline = cols.find((c) => c.id === sel);
   const [loaded, setLoaded] = useState<Collection>();
@@ -106,19 +109,36 @@ export function CollectionVariablesPane({ initial }: { initial?: string }) {
     <Split id="collection-vars" sidebar initial={22}>
       <div className="h-full flex flex-col bg-panel/50" onKeyDown={treeKeys}>
         <TreeHeader title="Collections" count={cols.length} />
-        <div className="flex-1 overflow-auto py-1" role="list" aria-label="Collections">
-          {cols.map((c) => (
-            <button
+        <div className="px-2 pb-2">
+          <FilterInput className="w-full" placeholder="Filter collections" label="Filter collections" value={filter} onChange={setFilter} />
+        </div>
+        <div className="flex-1 overflow-auto py-1" role="tree" aria-label="Collections">
+          {shown.map((c) => (
+            <TreeRowShell
               key={c.id}
-              data-tree-row
-              aria-current={c.id === sel ? 'true' : undefined}
+              kind="collection"
+              nodeId={`collection-vars:${c.id}`}
+              label={c.name}
+              active={c.id === sel}
+              git={{ kind: 'collection', collectionId: c.id }}
+              className="pl-3"
               onClick={() => void pick(c.id)}
-              className={cx('w-[calc(100%-0.5rem)] mx-1 flex items-center gap-2 h-8 px-3 rounded-md text-sm text-left transition-colors', c.id === sel ? 'bg-accent-soft' : 'hover:bg-hover')}
+              onOpen={() => void openRef({ kind: 'collection', collectionId: c.id, tab: 'variables' })}
+              ctx={() => ({
+                ref: { kind: 'collection', collectionId: c.id },
+                name: c.name,
+                on: {
+                  open: () => void openRef({ kind: 'collection', collectionId: c.id, tab: 'variables' }),
+                  revealInSidebar: () => revealInSidebar({ kind: 'collection', collectionId: c.id }),
+                  run: () => useApp.getState().openIntent('collections', { collectionId: c.id, run: true }),
+                },
+              })}
             >
               <span className="truncate flex-1">{c.name}</span>
               <CountPill n={varCount(c)} />
-            </button>
+            </TreeRowShell>
           ))}
+          {!shown.length && <Empty title="No matches">Try another filter.</Empty>}
         </div>
       </div>
       <div className="h-full overflow-auto p-3 flex flex-col gap-3">

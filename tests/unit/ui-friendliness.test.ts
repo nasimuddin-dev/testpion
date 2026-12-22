@@ -118,8 +118,8 @@ describe('dialogs (Modal)', () => {
 });
 
 describe('disabled controls say why', () => {
-  // the group around the output download control carries the reason for all three of its buttons (OutputDownload.tsx)
-  const GROUP_TOOLTIP = new Set(['components/output/OutputDownload.tsx']);
+  // no exception: the buttons of the output download control say each for itself why it is off (OutputDownload.tsx)
+  const GROUP_TOOLTIP = new Set<string>();
 
   it('a disabled Button or IconButton has a reason (or a title that is the reason)', () => {
     const missing: string[] = [];
@@ -424,7 +424,7 @@ describe('one name per thing (P1)', () => {
     expect(offenders).toEqual([]);
     const app = readFileSync(join(SRC, 'App.tsx'), 'utf8');
     expect(app).toContain('LABEL.newAiPrompt');
-    expect(app).toContain("'New AI test file'");
+    expect(app).toContain("'New AI test file…'");
   });
 
   it('capturing traffic for one API has one name in every menu', () => {

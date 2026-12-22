@@ -32,7 +32,7 @@ function folderPath(nodes: CollectionNode[], id: string): Array<{ id: string; na
  * editor (REST, GraphQL, gRPC, WebSocket); or that it isn't saved yet, with Save.
  * A collection request is found by `requestId`; a gRPC call or connection gives its `folder`.
  */
-export function RequestBreadcrumb({ collectionId, requestId, folderId, folder, name, dirty, onSave, actions }: { collectionId?: string; requestId?: string; folderId?: string; folder?: string; name: string; dirty?: boolean; onSave?(): void; actions?: MenuItem[] }) {
+export function RequestBreadcrumb({ collectionId, requestId, folderId, folder, name, dirty, onSave, actions }: { collectionId?: string; requestId?: string; folderId?: string; folder?: string; name: string; dirty?: boolean; onSave?(): void; actions?: MenuItem[] | (() => MenuItem[]) }) {
   const collections = useCollectionTree();
   const c = collectionId ? collections.find((x) => x.id === collectionId) : undefined;
   // a saved gRPC call or connection names its folder (no id: a segment that only says where)
@@ -43,9 +43,9 @@ export function RequestBreadcrumb({ collectionId, requestId, folderId, folder, n
       (folder ? [{ label: folder }] : requestId ? undefined : [])
     : undefined;
   // the request's own actions (Save as test …), the same ⋯ as a row of the tree, at the line's end
-  const more = actions?.length ? (
+  const more = (typeof actions === 'function' ? true : actions?.length) ? (
     <span className="ml-auto shrink-0" data-tour="request-more">
-      <RowMenu label={name} items={actions} header />
+      <RowMenu label={name} items={actions!} header />
     </span>
   ) : null;
   if (!c || !path)

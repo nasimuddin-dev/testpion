@@ -11,6 +11,7 @@ import { WorkspaceStore } from './workspace.js';
 import { markTemplateInstalled } from './template-update.js';
 import { importWorkspaceBundle, type WorkspaceBundle } from './workspace-bundle.js';
 import { looksLikeWorkspace } from './normalize.js';
+import { ensureSecretScopes } from './secret-scopes.js';
 import { workspaceFileValue } from './stable-files.js';
 
 /**
@@ -32,6 +33,8 @@ export class WorkspaceManager {
   constructor(readonly appDir = defaultAppDir()) {
     // the data folder holds secrets.json, the Debugger's sessions and logs: this account only (POSIX; Windows keeps the profile's permissions)
     mkdirSync(join(appDir, 'workspaces'), { recursive: true, mode: 0o700 });
+    // which workspaces this computer knew before secrets were kept per workspace: written down once, before any is added (secret-scopes.ts)
+    ensureSecretScopes(appDir);
   }
 
   get settingsPath(): string {

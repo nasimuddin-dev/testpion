@@ -5,7 +5,7 @@ import { deleteWithUndo, keepsTrash, putBack } from '../lib/undo-delete';
 import { TrashDialog } from './TrashDialog';
 import { Button, cx, FilterInput } from './ui';
 import { closeTabsFor } from './EditorTabs';
-import { askFolderName, CLOSED_ICON, CountPill, focusRow, FOLDER_ICON, moveToFolderItem, OPEN_ICON, treeKeys } from './TreeParts';
+import { emptyFolderText, askFolderName, CLOSED_ICON, CountPill, focusRow, FOLDER_ICON, moveToFolderItem, OPEN_ICON, treeKeys } from './TreeParts';
 import { TreeRowShell } from './TreeRowShell';
 import { CommentMark } from './CommentMark';
 import { useAreaMenu } from './AreaMenu';
@@ -88,6 +88,7 @@ export function FolderList({
   onOpen,
   onAdd,
   addLabel,
+  addDisabled,
   ops,
   itemActions,
   parentActions,
@@ -108,6 +109,8 @@ export function FolderList({
   /** Add an item (inside a folder when given). */
   onAdd(folder?: string): void;
   addLabel: string;
+  /** Why an item cannot be added now: the New items are shown disabled, with this as the reason. */
+  addDisabled?: string;
   ops: FolderListOps;
   /** The kind's own actions for an item (Run, Pause …): handlers by action id, and why one can't run now. */
   itemActions?(id: string): Pick<NodeMenuCtx, 'on' | 'disabled'>;
@@ -159,7 +162,7 @@ export function FolderList({
   const setAll = (to: boolean) => setOpened((o) => ({ ...o, ...Object.fromEntries(allFolders.map((f) => [f, to])) }));
   /** The list's header (and its blank area): new item, new folder, expand or collapse every folder. */
   const headerCtx = (): NodeMenuCtx => ({
-    create: [{ label: addLabel, icon: <Plus size={14} />, onSelect: () => onAdd() }],
+    create: [{ label: addLabel, icon: <Plus size={14} />, disabled: !!addDisabled, reason: addDisabled, onSelect: () => onAdd() }],
     on: { newFolder: () => void newFolder(), expandAll: () => setAll(true), collapseAll: () => setAll(false), ...(keepsTrash(kind) ? { recentlyDeleted: () => setTrashOpen(true) } : {}) },
   });
   const itemCtx = (it: FolderListItem): NodeMenuCtx => {
@@ -182,7 +185,7 @@ export function FolderList({
   };
   const folderCtx = (f: string): NodeMenuCtx => ({
     name: f,
-    create: [{ label: `${addLabel} here`, icon: <Plus size={14} />, onSelect: () => onAdd(storedFolder(f)) }],
+    create: [{ label: `${addLabel} here`, icon: <Plus size={14} />, disabled: !!addDisabled, reason: addDisabled, onSelect: () => onAdd(storedFolder(f)) }],
     on: {
       expandAll: () => setOpened((o) => ({ ...o, [f]: true })),
       collapseAll: () => setOpened((o) => ({ ...o, [f]: false })),
@@ -319,7 +322,7 @@ export function FolderList({
                 {open && (
                   <div role="group">
                     {withParents(inFolder).map((s) => ('it' in s ? row(s.it) : parentRows(s.parent, s.parts)))}
-                    {!inFolder.length && !ql && items.length > 0 && <div className="pl-9 py-1 text-xs text-muted">Empty folder: drag a {itemNoun} here or use Move to folder.</div>}
+                    {!inFolder.length && !ql && items.length > 0 && <div className="pl-9 py-1 text-xs text-muted">{emptyFolderText(itemNoun)}</div>}
                   </div>
                 )}
               </div>
@@ -332,7 +335,7 @@ export function FolderList({
               <div className="flex flex-wrap justify-center gap-2 px-3 pb-3">
                 {/* the empty text has its own next step (the same action): one button for it, not two */}
                 {!empty && (
-                  <Button size="sm" icon={<Plus size={12} />} onClick={() => onAdd()}>
+                  <Button size="sm" icon={<Plus size={12} />} disabled={!!addDisabled} reason={addDisabled} onClick={() => onAdd()}>
                     {addLabel}
                   </Button>
                 )}

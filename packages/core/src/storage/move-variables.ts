@@ -1,6 +1,6 @@
 import { ApsError } from '../errors.js';
 import type { Environment } from '../model/types.js';
-import { secretKeys, type SecretStore } from './secrets.js';
+import { secretKeys, workspaceSecrets, type SecretStore } from './secrets.js';
 import type { WorkspaceStore } from './workspace.js';
 
 /**
@@ -54,7 +54,7 @@ export async function moveCollectionVariablesToEnvironments(
       const v = vars.find((x) => x.key === k)!;
       if (isSecret(k)) {
         // the value in the secret store, never in the environment file
-        if (!o.dryRun) await o.secrets!.set(secretKeys.envVar(env.id, k), v.value ?? '');
+        if (!o.dryRun) await workspaceSecrets(o.secrets!, store).set(secretKeys.envVar(env.id, k), v.value ?? '');
         variables.push({ key: k, value: '', enabled: v.enabled !== false, secret: true });
       } else variables.push({ key: k, value: v.value, enabled: v.enabled !== false });
       added.push(k);

@@ -3,9 +3,9 @@ import { SCHEMA_VERSION } from '../model/types.js';
 import { parseYaml } from '../util/lazy-yaml.js';
 import { ApsError } from '../errors.js';
 import { shortId, slugify } from '../util/ids.js';
-import { deref } from '../util/json-ref.js';
+import { deref, jsonPointerGet } from '../util/json-ref.js';
 import { successCode } from '../openapi/success-code.js';
-import { newDocument, type ImportDocument } from './model.js';
+import { Findings, newDocument, type ImportDocument } from './model.js';
 
 function newCollection(name: string, items: CollectionNode[], extra: Partial<Collection> = {}): Collection {
   return { schemaVersion: SCHEMA_VERSION, id: slugify(name) + '-' + shortId().slice(-4), name, version: 0, variables: [], items, updatedAt: new Date().toISOString(), ...extra };
@@ -14,7 +14,9 @@ function newCollection(name: string, items: CollectionNode[], extra: Partial<Col
 /** OpenAPI 2 / 3 / 3.1 (JSON or YAML) as an import document: a request per operation, folders by tag, saved examples from the responses. */
 export function parseOpenApi(text: string, format: 'openapi' | 'swagger' = 'openapi'): ImportDocument {
   const r = importOpenApi(text);
-  return newDocument(format, text, { tool: format === 'swagger' ? 'Swagger' : 'OpenAPI', collections: [r.collection] });
+  const findings = new Findings();
+  findings.notes(r.notes);
+  return newDocument(format, text, { tool: format === 'swagger' ? 'Swagger' : 'OpenAPI', collections: [r.collection], findings: findings.list });
 }
 
 export function sampleFromSchema(schema: any, spec: any, depth = 0): unknown {
@@ -60,20 +62,39 @@ export function sampleFromSchema(schema: any, spec: any, depth = 0): unknown {
   }
 }
 
-export function importOpenApi(text: string): { collection: Collection; environment?: Environment } {
+export function importOpenApi(text: string): { collection: Collection; environment?: Environment; notes: string[] } {
+  const notes: string[] = [];
   let spec: any;
   try {
     spec = text.trim().startsWith('{') ? JSON.parse(text) : parseYaml(text);
   } catch (e) {
     throw new ApsError('ValidationError', `Invalid OpenAPI document: ${(e as Error).message}`);
   }
+  if (!spec || typeof spec !== 'object') throw new ApsError('ValidationError', 'Invalid OpenAPI document: it is not an object');
   const isV2 = !!spec.swagger;
+  /**
+   * What a `$ref` of the document points at (chains followed). One that points into another file or a URL, at nothing, or
+   * back at itself is never fetched and never guessed: it is named in the notes and left out.
+   */
+  const lost = new Set<string>();
+  const resolve = (node: any, where: string, what: string): any => {
+    if (!node || typeof node !== 'object' || typeof node.$ref !== 'string') return node;
+    const ref: string = node.$ref;
+    const target = ref.startsWith('#') ? deref(spec, jsonPointerGet(spec, ref), new Set([ref])) : undefined;
+    if (target && typeof target === 'object' && Object.keys(target).length) return target;
+    if (!lost.has(`${where}|${ref}`)) {
+      lost.add(`${where}|${ref}`);
+      notes.push(`"${where}": the ${what} ${ref} ${ref.startsWith('#') ? 'points at nothing in the document' : 'points outside the document (another file or a link is not read)'} and was not imported`);
+    }
+    return undefined;
+  };
   const name = spec.info?.title ?? 'Imported API';
   let baseUrl = 'http://localhost';
   if (isV2) baseUrl = `${(spec.schemes ?? ['https'])[0]}://${spec.host ?? 'localhost'}${spec.basePath ?? ''}`;
   else if (spec.servers?.[0]?.url) {
     baseUrl = String(spec.servers[0].url);
-    for (const [k, v] of Object.entries<any>(spec.servers[0].variables ?? {})) baseUrl = baseUrl.replace(`{${k}}`, v.default ?? '');
+    for (const [k, v] of Object.entries<any>(spec.servers[0].variables ?? {})) baseUrl = baseUrl.split(`{${k}}`).join(String(v?.default ?? ''));
+    if (/^\/(?!\/)/.test(baseUrl)) notes.push(`The server URL of the document is a path without a host (${baseUrl}): set the baseUrl variable of the collection to the full address before sending`);
   }
   const folders = new Map<string, CollectionFolder>();
   const root: CollectionNode[] = [];
@@ -89,11 +110,14 @@ export function importOpenApi(text: string): { collection: Collection; environme
     return undefined;
   };
 
-  for (const [path, ops] of Object.entries<any>(spec.paths ?? {})) {
+  const list = (v: unknown): any[] => (Array.isArray(v) ? v : []);
+  for (const [path, ops0] of Object.entries<any>(spec.paths ?? {})) {
+    const ops = resolve(ops0, path, 'path reference');
     for (const method of ['get', 'post', 'put', 'patch', 'delete', 'head', 'options']) {
       const op = ops?.[method];
-      if (!op) continue;
-      const params = [...(ops.parameters ?? []), ...(op.parameters ?? [])].map((p: any) => (p.$ref ? sampleRef(p.$ref, spec) : p));
+      if (!op || typeof op !== 'object') continue;
+      const opName = String(op.summary ?? op.operationId ?? `${method.toUpperCase()} ${path}`);
+      const params = [...list(ops.parameters), ...list(op.parameters)].map((p: any) => resolve(p, opName, 'parameter reference')).filter((p: any) => p && typeof p === 'object');
       const query: KeyValue[] = params.filter((p: any) => p.in === 'query').map((p: any) => ({ key: p.name, value: String(p.example ?? p.schema?.example ?? ''), enabled: !!p.required, description: p.description }));
       const headers: KeyValue[] = params.filter((p: any) => p.in === 'header').map((p: any) => ({ key: p.name, value: String(p.example ?? ''), enabled: !!p.required }));
       const url = '{{baseUrl}}' + path.replace(/\{([^}]+)\}/g, '{{$1}}');
@@ -101,8 +125,17 @@ export function importOpenApi(text: string): { collection: Collection; environme
       if (isV2) {
         const bp = params.find((p: any) => p.in === 'body');
         if (bp) body = { type: 'json', content: JSON.stringify(sampleFromSchema(bp.schema, spec), null, 2) };
+        // Swagger 2 form fields (`in: formData`): a multipart body when the operation says so or a field is a file, else a URL-encoded form
+        const fp = params.filter((p: any) => p.in === 'formData' && p.name);
+        if (!bp && fp.length) {
+          const consumes: string[] = list(op.consumes ?? spec.consumes).map(String);
+          const sample = (p: any) => (p.type === 'file' ? '' : String(p.example ?? p['x-example'] ?? p.default ?? (Array.isArray(p.enum) && p.enum.length ? p.enum[0] : '')));
+          if (fp.some((p: any) => p.type === 'file') || (consumes.some((c) => /multipart\/form-data/i.test(c)) && !consumes.some((c) => /x-www-form-urlencoded/i.test(c))))
+            body = { type: 'multipart', fields: fp.map((p: any) => ({ key: String(p.name), value: sample(p), kind: p.type === 'file' ? ('file' as const) : ('text' as const), enabled: true })) };
+          else body = { type: 'form-urlencoded', fields: fp.map((p: any) => ({ key: String(p.name), value: sample(p), enabled: true })) };
+        }
       } else if (op.requestBody) {
-        const rb = op.requestBody.$ref ? sampleRef(op.requestBody.$ref, spec) : op.requestBody;
+        const rb = resolve(op.requestBody, opName, 'request body reference');
         const content = rb?.content ?? {};
         const ct = Object.keys(content)[0];
         if (ct && /json/.test(ct)) body = { type: 'json', content: JSON.stringify(content[ct].example ?? sampleFromSchema(content[ct].schema, spec), null, 2) };
@@ -111,11 +144,11 @@ export function importOpenApi(text: string): { collection: Collection; environme
         else if (ct === 'multipart/form-data') body = { type: 'multipart', fields: Object.keys(content[ct].schema?.properties ?? {}).map((k) => ({ key: k, value: '' })) };
         else if (ct) body = { type: 'text', content: '' };
       }
-      const examples = openApiExamples(op.responses, spec, isV2, op.produces ?? spec.produces);
+      const examples = openApiExamples(op.responses, spec, isV2, op.produces ?? spec.produces, (node, what) => resolve(node, opName, what));
       const req: SavedHttpRequest = {
         kind: 'http',
         id: shortId('req-'),
-        name: op.summary ?? op.operationId ?? `${method.toUpperCase()} ${path}`,
+        name: opName,
         request: { method: method.toUpperCase(), url, params: query, headers, body, auth: authFor(op.security ?? spec.security) ?? { type: 'inherit' } },
         assertions: [{ type: 'status', expected: Number(successCode(Object.keys(op.responses ?? {})) ?? 200) }],
         ...(examples.length ? { examples } : {}),
@@ -133,7 +166,7 @@ export function importOpenApi(text: string): { collection: Collection; environme
     }
   }
   const collection = newCollection(name, root, { description: spec.info?.description, variables: [{ key: 'baseUrl', value: baseUrl, enabled: true }] });
-  return { collection };
+  return { collection, notes };
 }
 
 /**
@@ -141,16 +174,15 @@ export function importOpenApi(text: string): { collection: Collection; environme
  * own example, its first named example, or a sample built from the schema. They make the imported
  * collection mockable right away (`testpion mock`, the app's mock server).
  */
-function openApiExamples(responses: any, spec: any, isV2: boolean, produces?: string[]): SavedExample[] {
+function openApiExamples(responses: any, spec: any, isV2: boolean, produces: string[] | undefined, resolve: (node: any, what: string) => any): SavedExample[] {
   const codes = Object.keys(responses ?? {})
     .filter((c) => /^\d{3}$/.test(c))
     .sort((a, b) => Number(!/^2/.test(a)) - Number(!/^2/.test(b)) || Number(a) - Number(b))
     .slice(0, 5);
   const out: SavedExample[] = [];
   for (const code of codes) {
-    const r0 = responses[code];
-    const r = r0?.$ref ? sampleRef(r0.$ref, spec) : r0;
-    if (!r) continue;
+    const r = resolve(responses[code], 'response reference');
+    if (!r || typeof r !== 'object') continue;
     let ct: string | undefined;
     let body: unknown;
     if (isV2) {
@@ -163,7 +195,7 @@ function openApiExamples(responses: any, spec: any, isV2: boolean, produces?: st
       const media = ct ? content[ct] : undefined;
       if (media) {
         const named = media.examples ? Object.values<any>(media.examples)[0] : undefined;
-        const namedValue = named?.$ref ? sampleRef(named.$ref, spec)?.value : named?.value;
+        const namedValue = resolve(named, 'example reference')?.value;
         body = media.example !== undefined ? media.example : namedValue !== undefined ? namedValue : media.schema ? sampleFromSchema(media.schema, spec) : undefined;
       }
     }
@@ -177,11 +209,5 @@ function openApiExamples(responses: any, spec: any, isV2: boolean, produces?: st
     });
   }
   return out;
-}
-
-function sampleRef(ref: string, spec: any): any {
-  let cur = spec;
-  for (const p of ref.replace(/^#\//, '').split('/')) cur = cur?.[p];
-  return cur;
 }
 

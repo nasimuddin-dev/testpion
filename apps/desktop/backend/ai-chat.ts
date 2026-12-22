@@ -8,6 +8,7 @@ export async function aiChat(be: Backend, p: AiChatParams) {
   const id = p.requestId ?? shortId('ai-');
   const ctrl = linkedController();
   be.controllers.set(id, ctrl);
+  const store = be.ws; // the workspace the chat belongs to: its trace and history row never go to one opened meanwhile
   const ctx = be.context({ environment: p.environment });
   const tracer = new Tracer(`AI ${p.model}`, ctx.redactor);
   const deltas = be.batched<unknown>('ai.deltas', 40);
@@ -50,8 +51,9 @@ export async function aiChat(be: Backend, p: AiChatParams) {
         })
       : [];
     const trace = tracer.finish();
-    be.record('trace', () => be.ws.saveTrace(trace, 'llm'));
-    be.record('history entry', () => be.ws.meta.addHistory({ id: shortId('h-'), timestamp: new Date().toISOString(), kind: 'llm', name: `${provider.config.name} · ${r.model || model}`, status: 'ok', durationMs: r.timing.totalMs, request: { provider: p.provider, model, prompt: p.prompt, system: p.system, input }, responseMeta: { usage: r.usage, costUsd: cost.cost, firstTokenMs: r.timing.firstTokenMs }, traceId: trace.traceId }));
+    const mine = be.store === store;
+    if (mine) be.record('trace', () => store.saveTrace(trace, 'llm'));
+    if (mine) be.record('history entry', () => store.meta.addHistory({ id: shortId('h-'), timestamp: new Date().toISOString(), kind: 'llm', name: `${provider.config.name} · ${r.model || model}`, status: 'ok', durationMs: r.timing.totalMs, request: { provider: p.provider, model, prompt: p.prompt, system: p.system, input }, responseMeta: { usage: r.usage, costUsd: cost.cost, firstTokenMs: r.timing.firstTokenMs }, traceId: trace.traceId }));
     return {
       id,
       provider: provider.config.name,

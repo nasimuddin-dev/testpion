@@ -6,7 +6,7 @@ import { saveCatalogPage } from './output/run-specs';
 import { openRef } from '../lib/open-ref';
 import { copyText } from '../lib/clipboard';
 import { plural } from '../lib/format';
-import { Badge, Button, EmptyNote, FilterInput, LinkButton, Modal } from './ui';
+import { Badge, Button, EmptyNote, ErrorNote, FilterInput, LinkButton, Modal } from './ui';
 
 /** From `col.catalog` (workspaceCatalog in core). */
 interface CatalogApi {
@@ -87,7 +87,7 @@ export function CatalogDialog() {
       }
     >
       {error ? (
-        <p className="text-sm text-bad">{error}</p>
+        <ErrorNote>{error}</ErrorNote>
       ) : !data ? (
         <EmptyNote>Reading the workspace…</EmptyNote>
       ) : !data.apis.length ? (

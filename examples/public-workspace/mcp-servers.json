@@ -4,97 +4,110 @@
     {
       "id": "petstore-mcp",
       "name": "Petstore MCP",
-      "folder": "Public servers",
       "transport": "streamable-http",
-      "url": "https://petstore.run.mcp.com.ai/mcp"
+      "url": "https://petstore.run.mcp.com.ai/mcp",
+      "collectionId": "mcp-servers",
+      "folderId": "mcp-fld-public-servers"
     },
     {
       "id": "deepwiki",
       "name": "DeepWiki",
-      "folder": "Public servers",
       "transport": "streamable-http",
-      "url": "https://mcp.deepwiki.com/mcp"
+      "url": "https://mcp.deepwiki.com/mcp",
+      "collectionId": "mcp-servers",
+      "folderId": "mcp-fld-public-servers"
     },
     {
       "id": "weather-mock",
       "name": "Weather (offline mock)",
-      "folder": "Mocks",
       "transport": "mock",
-      "mockFile": "mocks/weather.mcp-mock.yaml"
+      "mockFile": "mocks/weather.mcp-mock.yaml",
+      "collectionId": "mcp-servers",
+      "folderId": "mcp-fld-mocks"
     },
     {
       "id": "ms-learn",
       "name": "Microsoft Learn docs",
-      "folder": "Docs & search",
       "transport": "streamable-http",
-      "url": "https://learn.microsoft.com/api/mcp"
+      "url": "https://learn.microsoft.com/api/mcp",
+      "collectionId": "mcp-servers",
+      "folderId": "mcp-fld-docs-search"
     },
     {
       "id": "context7",
       "name": "Context7 (library docs)",
-      "folder": "Docs & search",
       "transport": "streamable-http",
-      "url": "https://mcp.context7.com/mcp"
+      "url": "https://mcp.context7.com/mcp",
+      "collectionId": "mcp-servers",
+      "folderId": "mcp-fld-docs-search"
     },
     {
       "id": "cloudflare-docs",
       "name": "Cloudflare docs",
-      "folder": "Docs & search",
       "transport": "streamable-http",
-      "url": "https://docs.mcp.cloudflare.com/mcp"
+      "url": "https://docs.mcp.cloudflare.com/mcp",
+      "collectionId": "mcp-servers",
+      "folderId": "mcp-fld-docs-search"
     },
     {
       "id": "astro-docs",
       "name": "Astro docs",
-      "folder": "Docs & search",
       "transport": "streamable-http",
-      "url": "https://mcp.docs.astro.build/mcp"
+      "url": "https://mcp.docs.astro.build/mcp",
+      "collectionId": "mcp-servers",
+      "folderId": "mcp-fld-docs-search"
     },
     {
       "id": "gitmcp-mcp-spec",
       "name": "MCP spec repo (GitMCP)",
-      "folder": "Docs & search",
       "transport": "streamable-http",
-      "url": "https://gitmcp.io/modelcontextprotocol/modelcontextprotocol"
+      "url": "https://gitmcp.io/modelcontextprotocol/modelcontextprotocol",
+      "collectionId": "mcp-servers",
+      "folderId": "mcp-fld-docs-search"
     },
     {
       "id": "huggingface",
       "name": "Hugging Face Hub",
-      "folder": "Public servers",
       "transport": "streamable-http",
-      "url": "https://huggingface.co/mcp"
+      "url": "https://huggingface.co/mcp",
+      "collectionId": "mcp-servers",
+      "folderId": "mcp-fld-public-servers"
     },
     {
       "id": "everything",
       "name": "Everything (reference server, needs Node.js)",
-      "folder": "Reference servers",
       "transport": "stdio",
       "command": "npx",
       "args": [
         "-y",
         "@modelcontextprotocol/server-everything"
-      ]
+      ],
+      "collectionId": "mcp-servers",
+      "folderId": "mcp-fld-reference-servers"
     },
     {
       "id": "todo-mock",
       "name": "Tasks (offline mock)",
-      "folder": "Mocks",
       "transport": "mock",
-      "mockFile": "mocks/todo.mcp-mock.yaml"
+      "mockFile": "mocks/todo.mcp-mock.yaml",
+      "collectionId": "mcp-servers",
+      "folderId": "mcp-fld-mocks"
     },
     {
       "id": "payments-mock",
       "name": "Payments (offline mock)",
-      "folder": "Mocks",
       "transport": "mock",
-      "mockFile": "mocks/payments.mcp-mock.yaml"
+      "mockFile": "mocks/payments.mcp-mock.yaml",
+      "collectionId": "mcp-servers",
+      "folderId": "mcp-fld-mocks"
     },
     {
       "id": "handbook-bot",
       "name": "Handbook bot (offline mock)",
-      "folder": "Mocks",
       "transport": "mock",
-      "mockFile": "mocks/handbook-bot.mcp-mock.yaml"
+      "mockFile": "mocks/handbook-bot.mcp-mock.yaml",
+      "collectionId": "mcp-servers",
+      "folderId": "mcp-fld-mocks"
     }
   ]
 }

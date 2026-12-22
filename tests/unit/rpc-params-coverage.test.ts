@@ -34,6 +34,28 @@ describe('RPC parameter tables', () => {
     expect(handlers.filter((h) => !Object.hasOwn(RPC_PARAMS, h) && !NO_ENTRY[h]).sort()).toEqual([]);
   });
 
+  it('no handler is left without an entry: the list of those that predate the rule is empty, and stays empty', () => {
+    expect(LEGACY).toEqual([]);
+    expect(Object.keys(be.handlers).filter((h) => !Object.hasOwn(RPC_PARAMS, h))).toEqual([]);
+  });
+
+  it('a handler that predated the table now names what is missing or of the wrong type, instead of failing somewhere inside', async () => {
+    const calls: Array<[string, Record<string, unknown>, RegExp]> = [
+      ['wsock.send', { id: 'x' }, /wsock\.send: missing data/],
+      ['debug.moveRule', { id: 'r', to: 'first' }, /debug\.moveRule: to must be a number/],
+      ['env.reorder', { ids: 'a,b' }, /env\.reorder: ids must be/],
+      ['git.commitDiff', { hash: 'abc' }, /git\.commitDiff: missing path/],
+      ['mcp.call', { serverId: 's', tool: 't', args: [] }, /mcp\.call: args must be an object/],
+      ['datasets.rename', { name: 'a.csv' }, /datasets\.rename: missing to/],
+      ['openapi.fuzz', { path: 'specs/a.yaml', maxPerOperation: 1e9 }, /openapi\.fuzz: maxPerOperation must be from/],
+      ['storage.deleteRunsBefore', {}, /storage\.deleteRunsBefore: missing days/],
+    ];
+    for (const [m, p, said] of calls) await expect(be.invoke(m, p), m).rejects.toThrow(said);
+    // a stop, a close or a cancel without an id does nothing, as before; a method that takes nothing takes nothing
+    for (const m of ['http.cancel', 'grpc.cancel', 'ai.cancel', 'load.stop', 'wsock.close', 'sio.close', 'mqtt.close', 'runs.cancel', 'openapi.fuzzStop']) await expect(be.invoke(m, {}), m).resolves.not.toThrow();
+    await expect(be.invoke('settings.get', {})).resolves.toBeDefined();
+  });
+
   it('the handlers the security review named have entries (RAG, bundle imports, large files)', () => {
     for (const m of ['rag.estimate', 'rag.metricCheck', 'rag.metric.try', 'rag.matrix', 'rag.sample', 'rag.compare', 'rag.rescore', 'rag.columns', 'rag.importBeir', 'bundle.imports', 'git.large', 'git.largeCheck'])
       expect(RPC_PARAMS[m], m).toBeDefined();

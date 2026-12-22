@@ -21,7 +21,7 @@ LLM targets also report tokens per second, input and output tokens, estimated co
 
 **Environment:** the **Environment** field picks what a load test runs against ([the same picker everywhere](/getting-started/finding-your-way#the-environment-the-same-way-everywhere), **PRODUCTION** in red); it starts on the active environment. The result's header shows the environment the run used as a badge, and `testpion load --json` / `load_test` name the `environment`.
 
-**Safeguards:** by default, only localhost and private-network hosts can be targeted. Remote hosts require an explicit opt-in (**Allow remote hosts**, `--allow-remote`) and a confirmation. A load test against an environment marked as production asks first, with the same question as every send and run ([Production](/api-testing/environments#production)): the Load view no longer has a production switch of its own. From the terminal it needs `--allow-production` for data-changing requests. The number of virtual users is capped in Settings. Only load test systems you own or are authorised to test.
+**Safeguards:** by default, only localhost and private-network hosts can be targeted. Remote hosts require an explicit opt-in (**Allow remote hosts**, `--allow-remote`) and a confirmation; without it, a redirect to a remote host is not followed and counts as an error (for a request, the steps of a flow, a collection run with its scripts and a script's `tp.sendRequest` alike). A load test against an environment marked as production asks first, with the same question as every send and run ([Production](/api-testing/environments#production)): the Load view no longer has a production switch of its own. From the terminal it needs `--allow-production` for data-changing requests. The number of virtual users is capped in Settings. Only load test systems you own or are authorised to test.
 
 ```bash
 testpion load http://127.0.0.1:4010/health --vus 50 --duration 30 --ramp-up 5
@@ -176,7 +176,7 @@ The replay uses the [arrivals model](#the-plan-shape-model-and-stop-rules): each
 
 ## Saved load tests
 
-**Save** (next to the title; `Save*` when there are changes) keeps the whole configuration: the target, headers and body, users, duration, the plan (shape or stages, model, pauses, stop rules), rate limit and pass/fail rules. It appears under **Saved** in the sidebar, where you can group load tests in folders and right-click one to **Run** it again. Load tests open in tabs like requests, each with its own unsaved changes: a single click in **Saved** opens a preview tab (its name in italics) that the next click replaces, a double-click keeps it, and the first line of the view says where it is (*Load tests › folder › name*). Saved load tests are kept in the workspace file `library/load-tests.json`. Run one from a terminal or CI by name; options you type there win over the saved ones, and `{{variables}}` resolve from the `-e` environment:
+**Save** (next to the title, or <kbd>Ctrl</kbd>+<kbd>S</kbd>) keeps the whole configuration: the target, headers and body, users, duration, the plan (shape or stages, model, pauses, stop rules), rate limit and pass/fail rules. It appears under **Saved** in the sidebar, where you can group load tests in folders and right-click one to **Run** it again. Load tests open in tabs like requests, each with its own unsaved changes: a single click in **Saved** opens a preview tab (its name in italics) that the next click replaces, a double-click keeps it, and the first line of the view says where it is (*Load tests › folder › name*). Saved load tests are kept in the workspace file `library/load-tests.json`. Run one from a terminal or CI by name; options you type there win over the saved ones, and `{{variables}}` resolve from the `-e` environment:
 
 ```bash
 testpion load --saved "Health smoke" -e Staging --duration 30
@@ -220,7 +220,7 @@ testpion load localhost:50051 --grpc vet.v1.PetService/GetPet -d '{"id":"1"}' --
 
 Choose **Test file (a flow)** as the target (or `testpion load --test-file <file>`) to put a whole flow under load: every virtual user runs the flow file again and again, steps in their order with their dependencies, extracted values, checks and blocks, each user with its own variables and cookies (a login step logs each user in). Users, duration, ramp up / down, the request rate (one run of the flow at a time per token) and think time (`--think <ms>`, between runs) work as for other targets, and every host a step sends to goes through the safeguards first.
 
-The results count every step as a request: **Per step** lists each step's requests, errors and p50 / p95 / p99, and the header says how many runs of the flow there were, how many failed and how long a run took (p50 / p95). Rules can name a step: `p95[Create order]<400`.
+The results count every step that sends something as a request; delays, `set`, `log`, `condition`, `assert` and `script` steps keep their own row but stay out of the request count and the response times unless they fail. **Per step** lists each step's requests, errors and p50 / p95 / p99, and the header says how many runs of the flow there were, how many failed and how long a run took (p50 / p95). Rules can name a step: `p95[Create order]<400`.
 
 ```bash
 testpion load --test-file rest/checkout.yaml -w . -e Staging --vus 20 --duration 60 --ramp-up 10 --think 500 --threshold "errors<1%" "p95[Pay]<800"
@@ -401,7 +401,7 @@ testpion load --from load.json --report load.html          # later, from the sav
 testpion load --jtl results.jtl --report jmeter.html       # from a JMeter results file
 ```
 
-It holds the verdict with every rule and what was measured, the headline numbers, four charts over time (throughput, p95 response time, errors, users; hover a point for its value), the response time distribution, percentiles for every request and the server's first byte, a row per request or step, the errors by cause and the status codes, and the set-up of the test.
+The charts cover the whole test (a long one in wider steps, at most 600 points), and the percentiles include requests that got no answer, with the time they waited. The report holds the verdict with every rule and what was measured, the headline numbers, four charts over time (throughput, p95 response time, errors, users; hover a point for its value), the response time distribution, percentiles for every request and the server's first byte, a row per request or step, the errors by cause and the status codes, and the set-up of the test.
 
 **APDEX** is one number between 0 and 1 for "were users satisfied": a request answered within the target time counts 1, within four times the target a half, and a slower or failed one nothing. The target is 500 ms unless you set **Satisfied within (ms)** on the load test (`--apdex 300` in the CLI). 0.94 and up reads as excellent, 0.85 good, 0.7 fair, 0.5 poor. A rule can ask for it: `apdex>=0.85`.
 

@@ -1,5 +1,5 @@
 import { Check, GitMerge } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { call } from '../api';
 import { confirmAction, toastError } from '../store';
 import { toastWithUndo } from '../lib/git-items';
@@ -82,6 +82,9 @@ export function GitConflictDialog({ path, onClose, onResolved }: { path: string;
   // a choice per key (an item, one of its fields, a hunk); an edit's text beside it
   const [choices, setChoices] = useState<Record<string, Choice>>({});
   const [edits, setEdits] = useState<Record<string, string>>({});
+  // what the dialog opened with: a side chosen or a text edited since then is work a stray click must not lose (Modal `dirty`)
+  const initialEdits = useRef<Record<string, string>>({});
+  const dirty = Object.values(choices).some((c) => c !== 'ours') || Object.entries(edits).some(([k, v]) => v !== (initialEdits.current[k] ?? ''));
   const [onlyDiffs, setOnlyDiffs] = useState(true);
   const [busy, setBusy] = useState(false);
   const [whole, setWhole] = useState<'ours' | 'theirs'>('ours');
@@ -96,6 +99,7 @@ export function GitConflictDialog({ path, onClose, onResolved }: { path: string;
       setDetail(d);
       const inSteps = new Set((d.steps ?? []).flatMap((s) => s.hunks));
       setChoices(Object.fromEntries([...d.items.map((i) => [i.key, 'ours' as Choice]), ...(d.steps ?? []).map((s) => [s.key, 'ours' as Choice]), ...d.hunks.filter((h) => !inSteps.has(h.key)).map((h) => [h.key, 'ours' as Choice])]));
+      initialEdits.current = Object.fromEntries([...d.items.map((i) => [i.key, i.editable ?? '']), ...d.items.flatMap((i) => (i.fields ?? []).map((f) => [f.key, f.oursJson ?? ''])), ...d.hunks.map((h) => [h.key, h.ours])]);
       setEdits(Object.fromEntries([...d.items.map((i) => [i.key, i.editable ?? '']), ...d.items.flatMap((i) => (i.fields ?? []).map((f) => [f.key, f.oursJson ?? ''])), ...d.hunks.map((h) => [h.key, h.ours])]));
     }, toastError);
   }, [path]);
@@ -160,6 +164,8 @@ export function GitConflictDialog({ path, onClose, onResolved }: { path: string;
       }
       onClose={onClose}
       onSubmit={() => void resolve()}
+      dirty={dirty}
+      busy={busy}
       width={1080}
       footer={
         <>

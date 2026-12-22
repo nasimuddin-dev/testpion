@@ -87,7 +87,7 @@ import {
   type DeviceCodeNotice,
 } from '@testpion/core';
 import { trustShared } from './shared-trust.js';
-import { appSecrets, reportStartupProblem, closeStoreAfterRuns, noteProblem, noteSlowCall, recordBestEffort, reportMetaProblem, scheduleSweep, settleWithin } from './backend-health.js';
+import { appSecrets, reportStartupProblem, closeStoreAfterRuns, noteProblem, noteSlowCall, recordBestEffort, reportMetaProblem, scheduleSweep, settleWithin, DISPOSE } from './backend-health.js';
 import { appHandlers } from './handlers/app.js';
 import { workspaceHandlers } from './handlers/workspace.js';
 import { collectionsHandlers } from './handlers/collections.js';
@@ -134,6 +134,7 @@ import { adoptCurrentValues } from './current-owner.js';
 import { monitorApproved } from './monitor-trust.js';
 import { VizPages } from './viz-pages.js';
 import { OwnWrites, type OwnWriteBatch } from './own-writes.js';
+import { workspaceAppFile } from './app-files.js';
 import { consoleFromResult, consoleProtocol, pushConsole, type ConsoleEntry } from './console-log.js';
 import { httpSend as httpSendImpl, codeSnippet as codeSnippetImpl, gqlSend as gqlSendImpl } from './send.js';
 import { aiChat as aiChatImpl } from './ai-chat.js';
@@ -430,7 +431,7 @@ export class Backend {
     this.store = next;
     this.watchStore(this.store.root);
     this.currentValues?.flush();
-    this.currentValues = new CurrentValues(join(this.host.appDir, 'current-values', `${this.store.id}.json`), this.secrets, this.store.id);
+    this.currentValues = new CurrentValues(workspaceAppFile(this.host.appDir, 'current-values', this.store.id), this.secrets, this.store.id);
     adoptCurrentValues(this.currentValues, this.store);
     void this.cookieStore?.flush().catch(() => undefined);
     this.cookieStore = new CookieJarStore(this.secrets, this.store.id);
@@ -788,10 +789,11 @@ export class Backend {
     let finish!: () => void;
     const finished = new Promise<void>((res) => (finish = res));
     const store = this.ws;
-    this.runs.set(runId, { ctrl, done: false, store, finished });
     const dir = store.runDir(runId);
-    mkdirSync(dir, { recursive: true });
+    // the run is listed only once it can start: a context that cannot be made (an unreadable environment) leaves no run and no folder behind
     const ctx = this.context({ environment: opts.environment, collectionId: opts.collectionId });
+    mkdirSync(dir, { recursive: true });
+    this.runs.set(runId, { ctrl, done: false, store, finished });
     if (opts.keepVariableValues === false) ctx.services.persistVariable = undefined;
     const events = this.batched<RunEvent>('run.events', 100);
     const started = Date.now();
@@ -910,8 +912,8 @@ export class Backend {
   }
 
   /**
-   * Shuts the backend down. The cheap state that must not be lost goes first (cookies, the Debugger session), the sessions that talk to the
-   * network are closed last and each is capped, so one that never answers cannot keep the app from quitting (the caller bounds the whole).
+   * Shuts the backend down. What must not be lost goes first (current values, cookies, the Debugger session, the runs' results); the sessions
+   * that talk to the network close last, all at once under one cap, so those that never answer cost one wait (DISPOSE_BUDGET_MS bounds the whole).
    */
   async dispose(): Promise<void> {
     for (const t of this.deferred) clearTimeout(t);
@@ -922,26 +924,23 @@ export class Backend {
     this.monitorScheduler.stop();
     this.gitAutoFetch.stop();
     const cookies = this.cookieStore?.flush().catch(() => undefined); // started now, awaited with the rest
-    await settleWithin([this.debugger?.release?.()], 6000); // saves a Debugger session with unsaved exchanges
+    this.currentValues?.flush();
+    await settleWithin([this.debugger?.release?.()], DISPOSE.debuggerMs); // saves a Debugger session with unsaved exchanges
     this.calls.cancelAll();
     (this.host.app ?? appServices()).release(this);
     for (const c of this.controllers.values()) c.abort();
     for (const r of this.runs.values()) r.ctrl.abort();
-    await settleWithin(
-      [...this.runs.values()].map((r) => r.finished),
-      3000,
-    );
-    const CAP = 1000;
-    for (const s of this.mcpSessions.values()) await settleWithin([s.close()], CAP);
+    const finished = [...this.runs.values()].map((r) => r.finished);
+    await settleWithin(finished, DISPOSE.runsMs);
+    await settleWithin([cookies], DISPOSE.closeMs);
+    this.currentValues?.flush(); // with what the stopped runs set: before anything that waits for the network
     for (const s of this.wsSessions.values()) s.close();
     for (const s of this.sioSessions.values()) s.close();
     for (const s of this.mqttSessions.values()) s.close();
-    for (const s of this.kafkaSessions.values()) await settleWithin([s.closeAndWait()], CAP);
-    for (const m of this.mocks.values()) await settleWithin([m.close()], CAP);
-    await settleWithin([closeExtraMocks(this), this.gqlMock?.close(), stopFlowWebhooks(this), this.recorder?.close(), this.debugger?.proxy?.close()], CAP);
     for (const s of this.gqlSubs.values()) s.stop();
-    await settleWithin([cookies], CAP);
-    this.currentValues?.flush();
+    const closing = [...this.mcpSessions.values(), ...this.mocks.values()].map((s) => s.close());
+    for (const s of this.kafkaSessions.values()) closing.push(s.closeAndWait());
+    await settleWithin([...closing, closeExtraMocks(this), this.gqlMock?.close(), stopFlowWebhooks(this), this.recorder?.close(), this.debugger?.proxy?.close()], DISPOSE.closeMs);
     this.ownWrites.dispose();
     this.net.dispose();
     this.store?.close();

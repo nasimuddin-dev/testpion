@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { ApsError } from '../errors.js';
-import { copyFileSync } from 'node:fs';
+import { copyFileSync, statSync } from 'node:fs';
 import { atomicWrite, PRIVATE_FILE_MODE, readJson } from './fsutil.js';
 import type { SecretReader } from '../vars/variables.js';
 
@@ -14,6 +14,15 @@ import type { SecretReader } from '../vars/variables.js';
 export interface SecretStore extends SecretReader {
   readonly kind: string;
   readonly writable: boolean;
+  /**
+   * The names in this store are given by whoever starts the process (TESTPION_SECRET_* variables of a pipeline) or live
+   * only as long as it does: nothing is kept on this computer for another workspace to find, so the secrets of a
+   * workspace are read under their plain names (`env.<environment>.<key>`), not under the workspace's own scope
+   * (secret-scopes.ts).
+   */
+  readonly portable?: boolean;
+  /** The stores this one reads from, in order (a chain, a read-only view): a workspace's secrets are looked up in each one its own way. */
+  readonly parts?: readonly SecretStore[];
   get(name: string): string | undefined;
   set(name: string, value: string): Promise<void>;
   delete(name: string): Promise<void>;
@@ -41,6 +50,7 @@ export function envNameForSecret(name: string): string {
 export class EnvSecretStore implements SecretStore {
   readonly kind = 'environment';
   readonly writable = false;
+  readonly portable = true;
   constructor(private env: NodeJS.ProcessEnv = process.env) {}
   get(name: string): string | undefined {
     // earlier names of the project still work: FLUXPION_ (0.5), PROTOPION_ (0.4), PROTOLENS_ (0.2–0.3), APS_ (0.1)
@@ -68,7 +78,12 @@ export class EnvSecretStore implements SecretStore {
 export class MemorySecretStore implements SecretStore {
   readonly kind = 'memory';
   readonly writable = true;
+  /** Gone with the process, so plain names by default; `scoped` for a store that serves several workspaces (an app without OS encryption). */
+  readonly portable: boolean;
   private m = new Map<string, string>();
+  constructor(o: { scoped?: boolean } = {}) {
+    this.portable = !o.scoped;
+  }
   get(name: string) {
     return this.m.get(name);
   }
@@ -132,6 +147,9 @@ export class EncryptedFileSecretStore implements SecretStore {
   readonly writable = true;
   private cache = new Map<string, string>();
   private raw: Record<string, string> = {};
+  /** The file as it was last read or written here (size and time), and when that was last compared with the disk. */
+  private stamp = '';
+  private checkedAt = 0;
 
   constructor(
     private path: string,
@@ -140,6 +158,8 @@ export class EncryptedFileSecretStore implements SecretStore {
     this.kind = `encrypted (${cipher.backend ?? 'os'})`;
     try {
       this.raw = readJson<{ secrets?: Record<string, string> }>(path, {}).secrets ?? {};
+      this.stamp = this.stampNow();
+      this.checkedAt = Date.now();
     } catch (e) {
       this.raw = {};
       // every secret would read as "not set" and retyping one would overwrite the file: keep a copy, and say so
@@ -161,7 +181,33 @@ export class EncryptedFileSecretStore implements SecretStore {
     this.onProblem?.(message);
   }
 
+  private stampNow(): string {
+    const st = statSync(this.path, { throwIfNoEntry: false });
+    return st ? `${st.size}:${st.mtimeMs}` : '';
+  }
+
+  /**
+   * Take what another process wrote since (the app and its MCP server, a second window's process, share this file): each
+   * used to keep the file as it was when it started and write all of that back, so a secret saved in one was removed by
+   * the next save of the other. A read looks at most every `maxAgeMs`; a write always looks first.
+   */
+  private refresh(maxAgeMs = 0): void {
+    const now = Date.now();
+    if (maxAgeMs && now - this.checkedAt < maxAgeMs) return;
+    this.checkedAt = now;
+    const stamp = this.stampNow();
+    if (stamp === this.stamp) return;
+    try {
+      this.raw = stamp ? (readJson<{ secrets?: Record<string, string> }>(this.path, {}).secrets ?? {}) : {};
+      this.cache.clear();
+      this.stamp = stamp;
+    } catch {
+      /* being written, or damaged since: what this process holds stays, and the next look tries again */
+    }
+  }
+
   get(name: string): string | undefined {
+    this.refresh(250);
     if (this.cache.has(name)) return this.cache.get(name);
     const enc = this.raw[name];
     if (!enc || !this.cipher.isAvailable()) return undefined;
@@ -184,23 +230,30 @@ export class EncryptedFileSecretStore implements SecretStore {
           `Or accept the weak store for this computer by starting TestPion with ${ALLOW_WEAK_SECRET_STORE_ENV}=1 (the values are then readable by anyone who can read the file).`,
         ],
       });
-    this.raw[name] = this.cipher.encrypt(value).toString('base64');
+    const enc = this.cipher.encrypt(value).toString('base64');
+    this.refresh();
+    this.raw[name] = enc;
     this.cache.set(name, value);
     this.flush();
   }
 
   async delete(name: string): Promise<void> {
+    this.refresh();
+    if (!(name in this.raw)) return void this.cache.delete(name);
     delete this.raw[name];
     this.cache.delete(name);
     this.flush();
   }
 
   list(): string[] {
+    this.refresh(250);
     return Object.keys(this.raw);
   }
 
   private flush(): void {
     atomicWrite(this.path, JSON.stringify({ schemaVersion: '1.0', note: 'Values are encrypted with the OS credential store and cannot be decrypted on another machine.', secrets: this.raw }, null, 2), { mode: PRIVATE_FILE_MODE });
+    this.stamp = this.stampNow();
+    this.checkedAt = Date.now();
   }
 }
 
@@ -209,6 +262,8 @@ export function readOnlySecrets(store: SecretStore): SecretStore {
   return {
     kind: store.kind,
     writable: false,
+    portable: store.portable,
+    parts: [store],
     get: (name) => store.get(name),
     set: async () => {
       throw new ApsError('ConfigurationError', 'This secret store is read only here', { suggestions: ['`testpion secrets vault set` keeps a secret for the command line.'] });
@@ -222,9 +277,11 @@ export function readOnlySecrets(store: SecretStore): SecretStore {
 export class ChainSecretStore implements SecretStore {
   readonly kind: string;
   readonly writable: boolean;
+  readonly parts: readonly SecretStore[];
   constructor(private stores: SecretStore[]) {
     this.kind = stores.map((s) => s.kind).join(' + ');
     this.writable = stores.some((s) => s.writable);
+    this.parts = stores;
   }
   get(name: string) {
     for (const s of this.stores) {
@@ -246,7 +303,12 @@ export class ChainSecretStore implements SecretStore {
   }
 }
 
-/** Secret key naming helpers. */
+/**
+ * Secret key naming helpers. `envVar` and `workspaceVar` are the names a workspace uses for its own secrets: read and
+ * written through `workspaceSecrets(store, workspace)` (secret-scopes.ts), which keeps them apart per workspace on this
+ * computer — never on a bare store, where two workspaces with an environment "development" would share them. The same
+ * names make the TESTPION_SECRET_* variables of a pipeline (`envNameForSecret`).
+ */
 export const secretKeys = {
   envVar: (envId: string, key: string) => `env.${envId}.${key}`,
   workspaceVar: (wsId: string, key: string) => `ws.${wsId}.${key}`,
@@ -254,3 +316,5 @@ export const secretKeys = {
   /** The workspace cookie jar (JSON list of cookies). */
   cookies: (wsId: string) => `cookies.${wsId}`,
 };
+
+export { workspaceSecrets, workspaceSecretReader, secretScopeOf, ensureSecretScopes, scopedSecretName, WorkspaceSecretStore, SECRET_SCOPES_FILE, type ScopedWorkspace, type SecretScope } from './secret-scopes.js';

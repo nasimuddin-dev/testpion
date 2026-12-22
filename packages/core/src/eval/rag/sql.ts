@@ -42,15 +42,25 @@ export function parseResultText(text: string): ResultSet {
 const NUMBER = /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/;
 const ISO = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[-+]\d{2}:?\d{2})?)?$/;
 
-/** One cell in a form two equal values share: NULL, numbers (to the epsilon), ISO dates, booleans, trimmed text. */
+const INTEGER = /^[-+]?\d+$/;
+
+/**
+ * One cell in a form two equal values share: NULL, numbers, ISO dates, booleans, trimmed text. Whole numbers are exact
+ * whatever their size (an id of 19 digits, a time in milliseconds: one apart is different); other numbers are equal to 12
+ * significant digits (0.1 + 0.2 is 0.3). With `epsilon` a number goes to the nearest multiple of it (a grid: two numbers
+ * closer than epsilon can still fall on two sides of a line; `compareResults` compares by distance instead).
+ */
 export function normalizeCell(v: unknown, epsilon = 0): string {
   if (v === null || v === undefined) return 'n:';
   if (typeof v === 'boolean') return `b:${v}`;
-  if (typeof v === 'number' || typeof v === 'bigint') return num(Number(v), epsilon);
+  if (typeof v === 'bigint') return epsilon > 0 ? num(Number(v), epsilon) : `n:${v}`;
+  if (typeof v === 'number') return num(v, epsilon);
   if (v instanceof Date) return `d:${v.toISOString()}`;
   const s = String(v).normalize('NFKC').trim();
   if (s === '' || /^(null|none|nan)$/i.test(s)) return 'n:';
   if (/^(true|false)$/i.test(s)) return `b:${s.toLowerCase()}`;
+  // a whole number written out: kept digit for digit (a double holds only 15 to 17 of them)
+  if (INTEGER.test(s) && !(epsilon > 0)) return `n:${BigInt(s)}`;
   if (NUMBER.test(s)) return num(Number(s), epsilon);
   if (ISO.test(s)) {
     if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return `d:${s}`;
@@ -62,16 +72,36 @@ export function normalizeCell(v: unknown, epsilon = 0): string {
 
 function num(n: number, epsilon: number): string {
   if (!Number.isFinite(n)) return `s:${n}`;
-  const r = epsilon > 0 ? Math.round(n / epsilon) * epsilon : Number(n.toPrecision(12));
-  return `n:${Number(r.toPrecision(12))}`;
+  if (epsilon > 0) return `n:${Number((Math.round(n / epsilon) * epsilon).toPrecision(12))}`;
+  // a whole number is itself (rounding 1765432100123 to 12 digits would make it equal to 1765432100124)
+  if (Number.isInteger(n)) return `n:${BigInt(n)}`;
+  return `n:${Number(n.toPrecision(12))}`;
 }
+
+/** The number of a normalised cell, undefined for anything else (`n:` alone is NULL). */
+const numberOf = (cell: string): number | undefined => (cell.length > 2 && cell.startsWith('n:') ? Number(cell.slice(2)) : undefined);
+
+/** Two normalised cells are the same value: equal, or two numbers no further apart than the epsilon. */
+function closeCell(a: string, b: string, eps: number): boolean {
+  if (a === b) return true;
+  if (!(eps > 0)) return false;
+  const x = numberOf(a);
+  const y = numberOf(b);
+  // (a hair of slack: 1.2 − 1.1 is 0.09999999999999987 or 0.10000000000000009 depending on the pair)
+  return x !== undefined && y !== undefined && Math.abs(x - y) <= eps * (1 + 1e-9) + Number.EPSILON * Math.max(Math.abs(x), Math.abs(y));
+}
+
+const closeRow = (a: string[], b: string[], eps: number): boolean => a.length === b.length && a.every((c, i) => closeCell(c, b[i]!, eps));
+
+/** Above this many pairs of unmatched rows the pairing by distance is not tried (it is quadratic); the note says so. */
+const MAX_CLOSE_PAIRS = 4_000_000;
 
 interface CompareOptions {
   mode?: 'rows' | 'columns';
   metric?: 'f1' | 'precision' | 'recall';
   /** Rows must come in the same order (the default compares them as a multiset). */
   ordered?: boolean;
-  /** Numbers closer than this are equal. */
+  /** Numbers no further apart than this are equal (by their distance, not by a grid). */
   epsilon?: number;
   /** How the columns of the two results are paired: by name when both have the same names, else by position (`auto`). */
   columns?: 'name' | 'position' | 'auto';
@@ -126,20 +156,27 @@ export function compareResults(resp: ResultSet, ref: ResultSet, o: CompareOption
   }
   if (o.mode === 'columns') {
     // a column is its name with its values in order (or as a multiset when rows are unordered)
-    const colKey = (rs: ResultSet, i: number) => {
-      const vals = rs.rows.map((r) => normalizeCell(r[i], eps));
-      return (o.ordered ? vals : [...vals].sort()).join('\u0001');
+    // numbers first by value, so that with an epsilon the two columns line up value by value
+    const byValue = (a: string, b: string) => {
+      const x = numberOf(a);
+      const y = numberOf(b);
+      return x !== undefined && y !== undefined ? x - y || (a < b ? -1 : a > b ? 1 : 0) : x !== undefined ? -1 : y !== undefined ? 1 : a < b ? -1 : a > b ? 1 : 0;
     };
-    const respKeys = order.map((i) => colKey(resp, i));
-    const refKeys = ref.columns.map((_, i) => colKey(ref, i));
+    const colOf = (rs: ResultSet, i: number) => {
+      const vals = rs.rows.map((r) => normalizeCell(r[i]));
+      return o.ordered ? vals : [...vals].sort(byValue);
+    };
+    const respCols = order.map((i) => colOf(resp, i));
+    const refCols = ref.columns.map((_, i) => colOf(ref, i));
     const missing: string[] = [];
     let matching = 0;
-    refKeys.forEach((k, i) => (k === respKeys[i] ? matching++ : missing.push(ref.columns[i]!)));
+    refCols.forEach((k, i) => (closeRow(k, respCols[i]!, eps) ? matching++ : missing.push(ref.columns[i]!)));
     return finish(matching, ref.columns.length, ref.columns.length, missing, missing.map((m) => `${m} (different values)`));
   }
   // rows: the response row, its cells in the reference's column order
-  const respRows = resp.rows.map((r) => order.map((i) => normalizeCell(r[i], eps)));
-  const refRows = ref.rows.map((r) => ref.columns.map((_, i) => normalizeCell(r[i], eps)));
+  // (cells are normalised exactly; the epsilon is a distance between two numbers, applied when rows are compared)
+  const respRows = resp.rows.map((r) => order.map((i) => normalizeCell(r[i])));
+  const refRows = ref.rows.map((r) => ref.columns.map((_, i) => normalizeCell(r[i])));
   if (o.ordered) {
     let matching = 0;
     const missing: string[] = [];
@@ -147,7 +184,7 @@ export function compareResults(resp: ResultSet, ref: ResultSet, o: CompareOption
     for (let i = 0; i < Math.max(respRows.length, refRows.length); i++) {
       const a = respRows[i];
       const b = refRows[i];
-      if (a && b && a.join('\u0001') === b.join('\u0001')) matching++;
+      if (a && b && closeRow(a, b, eps)) matching++;
       else {
         if (b) missing.push(show(b));
         if (a) extra.push(show(a));
@@ -158,23 +195,41 @@ export function compareResults(resp: ResultSet, ref: ResultSet, o: CompareOption
   const counts = new Map<string, number>();
   for (const r of refRows) counts.set(r.join('\u0001'), (counts.get(r.join('\u0001')) ?? 0) + 1);
   let matching = 0;
-  const extra: string[] = [];
+  let extraRows: string[][] = [];
   for (const r of respRows) {
     const k = r.join('\u0001');
     const c = counts.get(k) ?? 0;
     if (c > 0) {
       counts.set(k, c - 1);
       matching++;
-    } else extra.push(show(r));
+    } else extraRows.push(r);
   }
-  const missing: string[] = [];
+  let missingRows: string[][] = [];
   for (const r of refRows) {
     const k = r.join('\u0001');
     const c = counts.get(k) ?? 0;
     if (c > 0) {
       counts.set(k, c - 1);
-      missing.push(show(r));
+      missingRows.push(r);
     }
   }
-  return finish(matching, respRows.length, refRows.length, missing, extra);
+  // with an epsilon: the rows left on both sides are paired when every number is close enough (each reference row once)
+  let note: string | undefined;
+  if (eps > 0 && extraRows.length && missingRows.length) {
+    if (extraRows.length * missingRows.length > MAX_CLOSE_PAIRS) note = `too many rows differ (${extraRows.length} and ${missingRows.length}) to pair them within the epsilon: they are compared exactly`;
+    else {
+      const used = new Array<boolean>(missingRows.length).fill(false);
+      const still: string[][] = [];
+      for (const r of extraRows) {
+        const j = missingRows.findIndex((m, i) => !used[i] && closeRow(r, m, eps));
+        if (j >= 0) {
+          used[j] = true;
+          matching++;
+        } else still.push(r);
+      }
+      extraRows = still;
+      missingRows = missingRows.filter((_, i) => !used[i]);
+    }
+  }
+  return finish(matching, respRows.length, refRows.length, missingRows.map(show), extraRows.map(show), note);
 }

@@ -7,11 +7,11 @@ description: "Configure stdio, Streamable HTTP and SSE MCP server connections."
 
 # Connecting
 
-A server is edited like any request. **New ▸ MCP server** in the Collections explorer (or **+** on its *MCP servers* section, or the **+** at the end of the tab bar) opens a *New MCP server* tab:
+A server is edited like any request. **New ▸ MCP server** in the Collections explorer (or **New request ▸ New MCP server** on a collection or a folder, or the **+** at the end of the tab bar) opens a *New MCP server* tab:
 
 - The bar at the top holds the **transport** (stdio, Streamable HTTP, SSE or a mock) and the **command line** (`npx -y @modelcontextprotocol/server-everything`; quotes keep spaces in an argument), the **URL** or the **mock file**, then **Connect** and **Save**.
-- The **Settings** tab, next to Tools, Resources, Prompts, Protocol trace and Server info, has every field: name, folder, command, arguments, working directory and environment variables (stdio) or URL and headers, and **Edit JSON**.
-- **Save** (Ctrl+S) keeps it in the workspace; **Connect** saves first. The tab shows a dot while there are unsaved changes, and its right-click menu is the same as every other tab's (**Rename**, **Pin tab**, **Duplicate tab**, **Reveal in sidebar**, **Save as test…**, **Close tab**, **Close other tabs** …). The first line of the view says where the server is (*MCP servers › folder › name*).
+- The **Settings** tab, next to Tools, Resources, Prompts, Protocol trace and Server info, has every field: name, command, arguments, working directory and environment variables (stdio) or URL and headers, and **Edit JSON**.
+- **Save** (Ctrl+S) keeps it. A new server asks for its name, its collection (or a new one) and a folder, in the same dialog as every request; **Connect** saves first, and puts a server that has no collection yet into the collection **MCP servers**. The tab shows a dot while there are unsaved changes, and its right-click menu is the same as every other tab's (**Rename**, **Pin tab**, **Duplicate tab**, **Reveal in sidebar**, **Save as test…**, **Close tab**, **Close other tabs** …). The first line of the view says where the server is (*collection › folder › name*).
 
 Servers are saved in `mcp-servers.json` in the workspace:
 
@@ -25,8 +25,9 @@ Servers are saved in `mcp-servers.json` in the workspace:
 ```
 
 - Every field accepts variables, so tokens can come from secret environment variables.
-- **Folders:** group servers in folders with the folder button above the list, the server's `⋯` / right-click menu in the Collections explorer (**Move to folder**), the *Folder* field of the server editor, or by dragging a server onto a folder. A server's folder is its `folder` field; empty folders are kept in `library/mcp.json`. Every list keeps its items in folders: servers that have none are in **General** (the file keeps no `folder` for them).
-- **In a collection:** a server can also be shown in a folder of a collection, next to the requests it belongs with: **New request ▸ New MCP server** on the folder, or drag its row there. See [Collections](/api-testing/collections).
+- **Its place:** `collectionId`, `folderId` and `after` in its entry say which collection and folder it is in and which item it follows. Drag its row to another folder or collection, or use **Move to collection ▸** in its `⋯` / right-click menu.
+- **Servers without a collection** (saved by an older version, by hand or by another tool) go into the collection **MCP servers** when the app opens the workspace, each in a folder named after its old `folder`. The command line reads such a file as it is and changes nothing.
+- **The collection goes, its servers go:** deleting a folder or a collection takes the MCP servers in it along and disconnects them; **Undo** and **Recently deleted** bring them back with it. Duplicating one does not copy its servers (tests name a server, so each exists once).
 - **Delete** in the server's `⋯` / right-click menu of the Collections sidebar removes it at once, without a question, and disconnects it. **Undo** in the message (8 seconds, or <kbd>Ctrl</kbd>+<kbd>Z</kbd>) puts it back in its place in the list with its settings, and reconnects it if it was connected. After that, **Recently deleted** (the icon beside the sidebar's Filter box) keeps it for 30 days (`testpion trash list` / `trash restore`). **Delete** in the server tab's ⋯ menu is the same Delete: at once, with **Undo** (it reconnects a connected server), and the server is in **Recently deleted** too.
 - **Exports** never carry a server's header or `env` values: each becomes a `{{variable}}` such as `{{PETSTORE_MCP_AUTHORIZATION}}` (names that never hold a secret, like `Content-Type` or `NODE_ENV`, are kept), and the export lists them. See [Privacy: exports](/security/privacy#exports).
 - On Windows, use `npx.cmd` or the full path to `node.exe` for stdio servers.

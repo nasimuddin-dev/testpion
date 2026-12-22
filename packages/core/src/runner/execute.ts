@@ -31,6 +31,7 @@ import { redactedHead, type Redactor } from '../util/redact.js';
 import { summarizeParsed } from '../util/body-head.js';
 import type { Logger } from '../log/logger.js';
 import { executeHttp, timingSummary } from '../protocols/http/client.js';
+import { executeHttpGuarded, redirectGuardOf, type RedirectHostGuard } from './redirect-guard.js';
 import { headerAuth } from '../protocols/http/auth.js';
 import type { DeviceCodeNotice } from '../protocols/http/oauth-more.js';
 import type { StepTrace, TraceSink } from '../trace/span-checks.js';
@@ -117,6 +118,8 @@ export interface ExecServices {
   runSubflow?: RunSubflow;
   /** A step's pinned response (the flow designer's pins, set by runTests' `pins`): the step is answered with it, the API is not called. */
   pinned?: (testId: string) => PinnedResponse | undefined;
+  /** Whether a redirect may be followed to this host (a load test limited to local hosts): a refused one fails the request (runner/redirect-guard.ts). Unset: redirects are followed as the request says. */
+  redirectHostAllowed?: RedirectHostGuard;
   /** What the workspace's scripts may do: hosts for `tp.sendRequest`, reading secrets (scripts/script-trust.ts). Unset: unrestricted. */
   scriptTrust?: ScriptTrust;
   /** The session's network configuration (proxy, trusted certificates, connection pools): every step runs with it. Unset: the call's, else the process default. */
@@ -215,14 +218,14 @@ export function executeTest(testIn: TestCase, svc: ExecServices, opts: { tracer:
 async function executeTestIn(testIn: TestCase, svc: ExecServices, opts: { tracer: Tracer; signal?: AbortSignal; parentSpan?: SpanHandle; prev?: StepResponse }): Promise<ExecutionOutcome> {
   let test = testIn;
   const scope = svc.vars.clone();
-  if (test.variables) scope.setScope('request', test.variables);
+  if (test.variables) scope.setScope('request', test.variables, test.dataKeys);
   const root = opts.tracer.start(test.name, 'test', { parent: opts.parentSpan, attributes: { type: test.type, file: test.file && workspaceRelative(test.file) } });
   const metadata: Record<string, unknown> = {};
   const scriptChecks: CheckResult[] = [];
   let ctx: CheckContext = { testType: test.type, body: undefined, text: '' };
   let partial: Partial<ExecutionOutcome> = {};
   const saved = svc.savedRequest ? { find: svc.savedRequest, resolve: (s: HttpRequestSpec) => scope.resolveDeep(s) } : undefined;
-  const sendRequest = scriptRequestSender({ redactor: svc.redactor, cookieJar: svc.cookieJar, signal: opts.signal, timeoutMs: svc.defaultTimeoutMs, production: svc.production, saved, trust: svc.scriptTrust, ownHost: () => (test.type === 'http' ? hostOfUrl(scope.resolve(test.request.url)) : test.type === 'graphql' ? hostOfUrl(scope.resolve(test.endpoint)) : undefined) });
+  const sendRequest = scriptRequestSender({ redactor: svc.redactor, cookieJar: svc.cookieJar, signal: opts.signal, timeoutMs: svc.defaultTimeoutMs, production: svc.production, saved, trust: svc.scriptTrust, redirectHost: redirectGuardOf(svc), ownHost: () => (test.type === 'http' ? hostOfUrl(scope.resolve(test.request.url)) : test.type === 'graphql' ? hostOfUrl(scope.resolve(test.endpoint)) : undefined) });
 
   try {
     // pre-request script (Postman-compatible: can read/modify the request and set variables)
@@ -318,13 +321,15 @@ async function executeTestIn(testIn: TestCase, svc: ExecServices, opts: { tracer
 
   // test script (sandboxed)
   if (test.testScript) {
+    // a script that may not read secrets sees the request with the secret placeholders as written, like the variables it is given
+    const shown = svc.scriptTrust && !svc.scriptTrust.secretsAllowed() ? scope.cloneWithoutSecrets() : scope;
     const s = await runScript(test.testScript, {
       ...scriptScopes(scope, test.variables, svc.scriptTrust),
       request:
         test.type === 'http'
-          ? { method: test.request.method, url: scope.resolve(test.request.url), headers: scope.resolveDeep([...(test.request.headers ?? [])]) }
+          ? { method: test.request.method, url: shown.resolve(test.request.url), headers: shown.resolveDeep([...(test.request.headers ?? [])]) }
           : test.type === 'graphql'
-            ? { method: 'POST', url: scope.resolve(test.endpoint), headers: scope.resolveDeep([...(test.headers ?? [])]) }
+            ? { method: 'POST', url: shown.resolve(test.endpoint), headers: shown.resolveDeep([...(test.headers ?? [])]) }
             : undefined,
       response: { status: ctx.status, headers: ctx.headers, body: ctx.text, time: ctx.latencyMs },
       cookies: ctx.cookies,
@@ -484,7 +489,8 @@ async function runHttp(test: HttpTest, scope: VariableScope, svc: ExecServices, 
   try {
     const traced = await traceOf(test, spec.headers, svc, signal);
     if (traced?.header) spec.headers = [...(spec.headers ?? []), traced.header];
-    const { response, prepared } = await executeHttp(spec, {
+    const redirectGuard = redirectGuardOf(svc);
+    const { response, prepared } = await executeHttpGuarded(spec, {
       signal,
       redactor: svc.redactor,
       maxPreviewBytes: svc.maxPreviewBytes ?? 1024 * 1024,
@@ -492,7 +498,7 @@ async function runHttp(test: HttpTest, scope: VariableScope, svc: ExecServices, 
       onDeviceCode: svc.onDeviceCode,
       cookieJar: svc.cookieJar,
       variableNames: () => scope.names(),
-    });
+    }, redirectGuard);
     svc.onHttpResponse?.({ testId: test.id ?? test.name, status: response.status, statusText: response.statusText ?? '', headers: response.headers, body: response.bodyPreview, durationMs: response.durationMs, url: prepared.url, timing: timingSummary(response) });
     if (response.connection?.certificate) svc.onCertificate?.(prepared.url, response.connection.certificate);
     const deprecation = deprecationOf(response.headers);
@@ -511,7 +517,7 @@ async function runHttp(test: HttpTest, scope: VariableScope, svc: ExecServices, 
             cache: svc.resourceCache,
             signal,
             send: async (request) => {
-              const r = (await executeHttp({ ...request, settings: spec.settings }, { signal, redactor: svc.redactor, cookieJar: svc.cookieJar, discardBody: true, maxPreviewBytes: 0 })).response;
+              const r = (await executeHttpGuarded({ ...request, settings: spec.settings }, { signal, redactor: svc.redactor, cookieJar: svc.cookieJar, discardBody: true, maxPreviewBytes: 0 }, redirectGuard)).response;
               return { status: r.status, headers: r.headers, size: r.size };
             },
           })
@@ -597,7 +603,7 @@ async function runGraphQL(test: GraphQLTest, scope: VariableScope, svc: ExecServ
   try {
     const traced = await traceOf(test, r.headers, svc, signal);
     if (traced?.header) r.headers = [...(r.headers ?? []), traced.header];
-    const out = await executeGraphQL({ ...r, auth, ...(test.persistedQueries ? { persistedQueries: true } : {}) }, { signal, redactor: svc.redactor, maxPreviewBytes: svc.maxPreviewBytes ?? 1024 * 1024, cookieJar: svc.cookieJar, variableNames: () => scope.names() });
+    const out = await executeGraphQL({ ...r, auth, ...(test.persistedQueries ? { persistedQueries: true } : {}) }, { signal, redactor: svc.redactor, maxPreviewBytes: svc.maxPreviewBytes ?? 1024 * 1024, cookieJar: svc.cookieJar, variableNames: () => scope.names() }, (q, o) => executeHttpGuarded(q, o, redirectGuardOf(svc)));
     svc.onHttpResponse?.({ testId: test.id ?? test.name, status: out.response.status, statusText: out.response.statusText ?? '', headers: out.response.headers, body: out.response.bodyPreview, durationMs: out.response.durationMs, url: out.prepared.url, timing: timingSummary(out.response) });
     if (out.response.connection?.certificate) svc.onCertificate?.(out.prepared.url, out.response.connection.certificate);
     if (deprecationOf(out.response.headers)) svc.onDeprecation?.('POST', out.prepared.url, out.response.headers);
@@ -814,7 +820,10 @@ function promptOf(test: LlmTest): { template: string; system?: string } {
 async function runLlm(test: LlmTest, scope: VariableScope, svc: ExecServices, span: SpanHandle, signal: AbortSignal): Runner {
   const { provider, model } = svc.providers.resolveModel(scope.resolveDeep(test.model));
   const p = promptOf(test);
-  const input = scope.resolveDeep(test.input ?? {});
+  // a data row's fields are data: the templates the file wrote are resolved, the row's values go in as they are
+  const row = new Set(test.dataKeys ?? []);
+  const given = test.input ?? {};
+  const input = row.size ? Object.fromEntries(Object.entries(given).map(([k, v]) => [k, row.has(k) ? v : scope.resolveDeep(v)])) : scope.resolveDeep(given);
   const userPrompt = renderPrompt(p.template, scope, input);
   const system = p.system ? renderPrompt(p.system, scope, input) : undefined;
   const messages: ChatMessage[] = [];

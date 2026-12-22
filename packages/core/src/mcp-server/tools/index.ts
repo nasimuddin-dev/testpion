@@ -74,7 +74,7 @@ export function moduleTools(d: ModuleToolDeps): Tool[] {
     ...debuggerTools({ redactor, store, session: d.captured, readOnly: d.readOnly, secrets }),
     ...recordingTools({ store, redactor, secrets, session: d.captured }),
     ...flowGraphTools({ store }),
-    ...scaleTools({ store, secrets, settings, redactor, checkEnvironment }),
+    ...scaleTools({ store, secrets, settings, redactor, checkEnvironment, readOnly: d.readOnly }),
     ...deployTools({ store }),
     ...evalAgentTools({ store }),
     ...evalQualityTools({ store, secrets, settings, checkEnvironment, recordedRun: d.recordedRun }),

@@ -5,6 +5,7 @@ import { call } from '../../api';
 import { Badge, Empty } from '../ui';
 import { trafficKindLabel } from '../../lib/traffic-kinds';
 import { CodeBlock } from '../CodeBlock';
+import { HtmlPreview, previewDocument } from '../HtmlPreview';
 import { JsonTree, RawView } from '../JsonView';
 import type { Exchange } from './model';
 import { AiCallView } from './AiCallView';
@@ -91,7 +92,7 @@ function ViewBody({ e, side, view }: { e: Exchange; side: 'request' | 'response'
     case 'xml':
       return <XmlTree text={text} note={note} />;
     case 'html':
-      return <HtmlPreview text={text} note={note} />;
+      return <HtmlPreview text={text} note={note} empty={<NotKept side="response" />} />;
     case 'form':
       return <FormView text={text} contentType={ct} />;
     case 'graphql':
@@ -206,27 +207,8 @@ function XmlTree({ text, note }: { text?: string; note?: string }) {
 
 /* ---------------------------------------------------------------- HTML */
 
-/** What the preview may do: nothing runs, nothing loads from the network, a link goes nowhere. */
-const PREVIEW_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; media-src data:; form-action 'none'; base-uri 'none'";
-
-export function previewDocument(html: string): string {
-  // the policy comes first, so a policy of the page itself can only narrow it further; a link opens nowhere (no popups in the sandbox)
-  return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}"><base target="_blank">${html}`;
-}
-
-/** The page drawn in a sandboxed frame: scripts off (sandbox with no permissions), no network (Content-Security-Policy), links inert. */
-function HtmlPreview({ text, note }: { text?: string; note?: string }) {
-  const doc = useMemo(() => (text ? previewDocument(text) : undefined), [text]);
-  if (!doc) return <NotKept side="response" />;
-  return (
-    <div className="h-full flex flex-col min-h-0" data-view="html">
-      <div className="px-3 py-1.5 text-xs text-muted border-b border-line shrink-0">
-        A picture of the page: scripts, forms and network loads are switched off, so styles and images from the web do not show. {note}
-      </div>
-      <iframe title="Preview of the response" sandbox="" referrerPolicy="no-referrer" srcDoc={doc} className="flex-1 min-h-0 w-full bg-white" data-html-preview />
-    </div>
-  );
-}
+// the page drawn in a sandboxed frame (the shared HtmlPreview: the request editors draw a response the same way)
+export { previewDocument };
 
 /* ---------------------------------------------------------------- form and multipart */
 

@@ -27,6 +27,17 @@ function pmDescription(d: any): string | undefined {
 }
 
 /** Postman saved responses (`item.response[]`) → examples. */
+/** The address of a Postman URL object that has no `raw` text: put together from its parts (`protocol`, `host`, `port`, `path`, `query`). */
+function pmUrlFromParts(u: any): string {
+  if (!u || typeof u !== 'object') return '';
+  const join = (v: unknown, sep: string) => (Array.isArray(v) ? v.map((x) => (typeof x === 'string' ? x : String(x?.value ?? ''))).join(sep) : typeof v === 'string' ? v : '');
+  const host = join(u.host, '.');
+  if (!host) return '';
+  const path = join(u.path, '/');
+  const query = (Array.isArray(u.query) ? u.query : []).filter((q: any) => q && q.key !== undefined && !q.disabled).map((q: any) => `${q.key}=${q.value ?? ''}`).join('&');
+  return `${u.protocol ? `${String(u.protocol).replace(/:\/*$/, '')}://` : ''}${host}${u.port ? `:${u.port}` : ''}${path ? `/${path.replace(/^\//, '')}` : ''}${query ? `?${query}` : ''}`;
+}
+
 function pmExamples(responses: any, parent?: { method?: string; url?: string }): SavedExample[] | undefined {
   if (!Array.isArray(responses) || !responses.length) return undefined;
   return responses.map((r: any) => {
@@ -125,13 +136,15 @@ export function parsePostmanValue(d: any, text: string): ImportDocument {
         };
       }
       const r = typeof it.request === 'string' ? { url: it.request } : it.request ?? {};
-      const url = typeof r.url === 'string' ? r.url : r.url?.raw ?? '';
+      const url = typeof r.url === 'string' ? r.url : typeof r.url?.raw === 'string' && r.url.raw ? r.url.raw : pmUrlFromParts(r.url);
+      if (!url) findings.add({ code: 'VALUE_NEEDED', severity: 'changed', where: [it.name ?? 'Request'], field: 'url', message: `"${it.name ?? 'Request'}": the request has no URL in the export: enter it before sending` });
       const [base, qs] = url.split('?');
-      const params: KeyValue[] = (r.url?.query ?? []).map((q: any) => ({ key: q.key, value: q.value ?? '', enabled: !q.disabled, ...(q.description ? { description: pmDescription(q.description) } : {}) }));
-      const pathVariables: KeyValue[] = (r.url?.variable ?? []).filter((v: any) => v.key).map((v: any) => ({ key: v.key, value: String(v.value ?? ''), ...(v.description ? { description: pmDescription(v.description) } : {}) }));
+      const list = (v: unknown): any[] => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
+      const params: KeyValue[] = list(r.url?.query).map((q: any) => ({ key: q.key, value: q.value ?? '', enabled: !q.disabled, ...(q.description ? { description: pmDescription(q.description) } : {}) }));
+      const pathVariables: KeyValue[] = list(r.url?.variable).filter((v: any) => v.key).map((v: any) => ({ key: v.key, value: String(v.value ?? ''), ...(v.description ? { description: pmDescription(v.description) } : {}) }));
       // v2.0 also allows headers as one "Name: value" string per line
       const rawHeaders = typeof r.header === 'string' ? r.header.split(/\r?\n/).filter((l: string) => l.includes(':')).map((l: string) => ({ key: l.slice(0, l.indexOf(':')).trim(), value: l.slice(l.indexOf(':') + 1).trim() })) : r.header;
-      const headers: KeyValue[] = (rawHeaders ?? []).map((h: any) => ({ key: h.key, value: h.value ?? '', enabled: !h.disabled, ...(h.description ? { description: pmDescription(h.description) } : {}) }));
+      const headers: KeyValue[] = list(rawHeaders).map((h: any) => ({ key: h.key, value: h.value ?? '', enabled: !h.disabled, ...(h.description ? { description: pmDescription(h.description) } : {}) }));
       const auth = authOf(r.auth, it.name ?? url, headers) ?? { type: 'inherit' as const };
       if (r.body?.mode === 'graphql') {
         const g = r.body.graphql ?? {};
@@ -139,6 +152,9 @@ export function parsePostmanValue(d: any, text: string): ImportDocument {
         const gpre = script(it.event, 'prerequest', it.name ?? url);
         const gpost = script(it.event, 'test', it.name ?? url);
         if (it.id) (doc.sourceIds ??= {})[gid] = String(it.id);
+        // a saved GraphQL request has no description and no examples: what the export held of them is named, not dropped unseen
+        const gLost = [pmDescription(r.description ?? it.description) ? 'description' : '', Array.isArray(it.response) && it.response.length ? `${it.response.length} saved response(s)` : '', it.protocolProfileBehavior && Object.keys(it.protocolProfileBehavior).length ? 'request settings' : ''].filter(Boolean);
+        if (gLost.length) findings.add({ code: 'NOT_IMPORTED', severity: 'not-imported', where: [it.name ?? url], field: 'graphql', message: `"${it.name ?? url}": a GraphQL request keeps no ${gLost.join(', ')}: not imported` });
         return {
           kind: 'graphql',
           id: gid,
@@ -153,11 +169,11 @@ export function parsePostmanValue(d: any, text: string): ImportDocument {
       else if (r.body?.mode === 'raw') {
         const lang = r.body.options?.raw?.language;
         body = { type: lang === 'json' || (!lang && /^\s*[{[]/.test(r.body.raw ?? '')) ? 'json' : lang === 'xml' ? 'xml' : lang === 'html' ? 'html' : 'text', content: r.body.raw ?? '' };
-      } else if (r.body?.mode === 'urlencoded') body = { type: 'form-urlencoded', fields: r.body.urlencoded.map((f: any) => ({ key: f.key, value: f.value ?? '', enabled: !f.disabled })) };
+      } else if (r.body?.mode === 'urlencoded') body = { type: 'form-urlencoded', fields: list(r.body.urlencoded).map((f: any) => ({ key: f.key, value: f.value ?? '', enabled: !f.disabled })) };
       else if (r.body?.mode === 'formdata')
         body = {
           type: 'multipart',
-          fields: r.body.formdata.map((f: any) => {
+          fields: list(r.body.formdata).map((f: any) => {
             // several files in one field (src is an array): the first one, the others are reported
             const files = Array.isArray(f.src) ? f.src : undefined;
             if (files && files.length > 1) findings.add({ code: 'NOT_IMPORTED', severity: 'changed', where: [it.name ?? url], field: 'body', message: `"${it.name ?? url}": the form field "${f.key}" has ${files.length} files; only the first was imported` });

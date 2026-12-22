@@ -26,7 +26,7 @@ import { formatCost, formatMs, timeAgo, plural } from '../lib/format';
 import { RagMonitorFields } from '../components/rag/RagMonitorFields';
 import { EvalCostLine } from '../components/ai/EvalCostLine';
 import { useEvalEstimate, type CostDraft } from '../lib/eval-estimate';
-import { ApprovalNotice, Badge, Button, cx, Empty, Field, Input, Menu, type MenuItem, Metric, MetricGrid, ModalOrPanel, NamedOptions, PageHeader, SectionTitle, Select, Split, StatusDot, Toggle, Tooltip } from '../components/ui';
+import { ApprovalNotice, Badge, Button, Checkbox, cx, Empty, Field, Input, Menu, Metric, MetricGrid, ModalOrPanel, NamedOptions, PageHeader, SectionTitle, Select, Split, StatusDot, Toggle, Tooltip, type MenuItem } from '../components/ui';
 import { NoOpenItems } from '../components/LibraryTabStrip';
 import { useCollectionTree } from '../lib/collections-store';
 import { useLibrary } from '../lib/library';
@@ -390,7 +390,8 @@ export function MonitorsView() {
                 kind="monitor"
                 title="Monitors"
                 itemNoun="monitor"
-                addLabel={collections.length ? 'New monitor' : 'Create a collection first'}
+                addLabel="New monitor"
+                addDisabled={collections.length ? undefined : 'Create a collection first'}
                 folders={folders}
                 selected={editing ? undefined : sel}
                 onSelect={openTab}
@@ -453,6 +454,7 @@ export function MonitorsView() {
         {(openIds.length > 0 || (editing && !editing.id)) && (
           <DocTabStrip<MonitorRow>
             label="Open monitors"
+            view="monitors"
             activeId={editing && !editing.id ? NEW_TAB : sel}
             tabs={[
               ...openIds
@@ -583,7 +585,7 @@ function MonitorDetail(p: {
     <div className="p-4 pt-1 flex flex-col gap-4 max-w-6xl">
       {/* WF-11: the same line as every item view; the large header keeps its actions */}
       <div className="-mx-3">
-        <ItemBreadcrumb label="Where this monitor is" crumbs={[{ label: 'Monitors', view: 'monitors' }]} name={m.name} actions={p.menu} />
+        <ItemBreadcrumb label="Where this monitor is" crumbs={[{ label: 'Monitors', view: 'monitors' }, ...(m.folder ? [{ label: m.folder }] : [])]} name={m.name} actions={p.menu} />
       </div>
       <PageHeader
         help="test-runner/monitors"
@@ -1048,23 +1050,27 @@ function MonitorEditor({ draft, collections, onCancel, onSave }: { draft: Monito
           </>
         )}
         {target === 'collection' && (
-          <Field label="What to run" hint={sel.size ? `${sel.size} selected` : 'Nothing selected runs the whole collection.'}>
+          <Field as="group" label="What to run" hint={sel.size ? `${sel.size} selected` : 'Nothing selected runs the whole collection.'}>
             <div className="max-h-44 overflow-auto rounded-md border border-line p-1">
               {folders.map((f) => (
-                <label key={f.id} className={cx('flex items-center gap-2 pr-2 py-0.5 text-sm hover:bg-hover rounded cursor-pointer', f.folder && 'font-medium')} style={{ paddingLeft: 8 + f.depth * 18 }}>
-                  <input
-                    type="checkbox"
+                <div key={f.id} className="hover:bg-hover rounded" style={{ paddingLeft: 8 + f.depth * 18 }}>
+                  <Checkbox
+                    className={cx('flex pr-2 py-0.5 text-sm', f.folder && 'font-medium')}
                     checked={sel.has(f.id)}
-                    onChange={(e) => {
+                    onChange={(on) => {
                       const next = new Set(sel);
-                      if (e.target.checked) next.add(f.id);
+                      if (on) next.add(f.id);
                       else next.delete(f.id);
                       setD({ ...d, selection: [...next] });
                     }}
+                    label={
+                      <>
+                        {f.folder && <Folder size={14} className="text-muted shrink-0" />}
+                        <span className="truncate">{f.label}</span>
+                      </>
+                    }
                   />
-                  {f.folder && <Folder size={14} className="text-muted shrink-0" />}
-                  <span className="truncate">{f.label}</span>
-                </label>
+                </div>
               ))}
               {!folders.length && <div className="text-sm text-muted p-2">This collection is empty.</div>}
             </div>

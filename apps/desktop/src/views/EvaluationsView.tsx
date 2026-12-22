@@ -1,18 +1,20 @@
 import { useLibraryTabs } from '../lib/library-tabs';
+import { closeLibraryTabs } from '../lib/unsaved-work';
 import { LibraryTabStrip, NoOpenItems } from '../components/LibraryTabStrip';
 import { ItemBreadcrumb } from '../components/ItemBreadcrumb';
 import { openItemMenu } from '../lib/item-menu';
 import { deleteWithUndo } from '../lib/undo-delete';
-import { RunMiniBar, RunsOverview, type RunRow } from '../components/RunsOverview';
+import { RunList } from './TestsRunsList';
+import { RunsOverview, type RunRow } from '../components/RunsOverview';
 import { BarChart3, Bookmark, Database, FlaskConical, GitCompareArrows, Grid3x3, History, KeyRound, Play, Save } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useSticky } from '../lib/sticky';
 import { sameData } from '../lib/same-data';
-import { useIntent } from '../hooks';
+import { useIntent, useSaveShortcut } from '../hooks';
 import { call, on } from '../api';
 import { persisted, promptText, toastError, useApp, attempt } from '../store';
 import type { CheckConfig, ProviderConfig } from '../types';
-import { templateVars, timeAgo, plural } from '../lib/format';
+import { templateVars, plural } from '../lib/format';
 import { casesToJsonl, countDatasetRecords, datasetFormatOf, datasetHealth, datasetRecords, previewDatasetRecords } from '@testpion/shared';
 import { downloadContent } from '../lib/files';
 import { CasesPane } from '../components/ai/CasesPane';
@@ -58,8 +60,8 @@ import { FolderList } from '../components/FolderList';
 import { SidebarShell } from '../components/SidebarShell';
 import { EnvironmentsPane } from '../components/SidebarPanes';
 import { useLibrary } from '../lib/library';
-import { Badge, Button, Callout, cx, Empty, Field, Input, Segmented, Select, Split, Tabs, NamedOptions, Textarea } from '../components/ui';
-import { EnvBadge } from '../components/EnvSelect';
+import { Badge, Button, Callout, Empty, Field, Input, NamedOptions, Segmented, Select, Split, Tabs, Textarea, Toggle } from '../components/ui';
+import { SaveButton } from '../components/SaveButton';
 
 interface Draft {
   name: string;
@@ -249,6 +251,7 @@ export function EvaluationsView() {
     tabs.open(id, { ...drafts.defaults, ...it.data, name: it.name }, { preview });
     return it;
   };
+  useSaveShortcut('evaluations', () => !tabs.empty && (!current || dirty) && void saveEval());
   const saveEval = async (asNew = false, folder?: string) => {
     if (current && !asNew) {
       await saved.put({ ...current, name: d.name || current.name, data: d });
@@ -431,28 +434,15 @@ export function EvaluationsView() {
             label: 'Runs',
             icon: <History size={13} />,
             render: () => (
-              <div className="flex-1 overflow-auto">
-                {runId && evalRuns.length > 0 && (
-                  <button className="w-full flex items-center gap-1.5 px-3 py-1.5 border-b border-line text-xs text-accent hover:bg-hover text-left" onClick={() => setRunId(undefined)}>
-                    <BarChart3 size={12} /> Overview of all runs
-                  </button>
-                )}
-                {evalRuns.map((r) => (
-                  <button key={r.id} className={cx('w-full text-left px-3 py-2 border-b border-line/60 text-sm', runId === r.id ? 'bg-accent-soft' : 'hover:bg-hover')} onClick={() => (setRunId(r.id), setPane('runs'))}>
-                    <div className="truncate">{r.name}</div>
-                    <RunMiniBar r={r} />
-                    <div className="text-xs text-muted flex gap-2">
-                      {r.total ? <span className={r.failed + r.errors ? 'text-bad' : 'text-ok'}>{r.passed}/{r.total} passed</span> : null}
-                      {r.environment && <EnvBadge name={r.environment} className="max-w-32" />}
-                      <span className="ml-auto">{timeAgo(r.startedAt)}</span>
-                    </div>
-                  </button>
-                ))}
-                {!evalRuns.length && (
-                  <Empty icon={<History size={22} />} title="No runs yet" actions={[{ label: 'Run this evaluation', icon: <Play size={13} />, onClick: () => void run() }]}>
-                    Runs of your evaluations appear here.
-                  </Empty>
-                )}
+              <div className="flex-1 min-h-0 flex flex-col">
+                <RunList
+                  evaluations
+                  runs={evalRuns}
+                  active={runId}
+                  onSelect={(id) => (setRunId(id), setPane('runs'))}
+                  onOverview={runId && evalRuns.length > 0 ? () => setRunId(undefined) : undefined}
+                  onRunAll={() => void run()}
+                />
               </div>
             ),
           },
@@ -531,14 +521,16 @@ export function EvaluationsView() {
     {importing && <RagImportDialog onImport={(dataset) => set({ dataset, datasetFormat: 'jsonl' })} onClose={() => setImporting(false)} />}
     <LibraryTabStrip
       label="Open evaluations"
+      view="evaluations"
       library="evaluations"
       tabs={tabs.tabs}
       active={tabs.active.id}
       titleOf={(t) => saved.lib.items.find((i) => i.id === t.savedId)?.name ?? (t.id === tabs.active.id && d.name ? d.name : 'New evaluation')}
       dirty={dirty}
       onSelect={tabs.select}
-      onClose={(ids) => tabs.close(ids, drafts.defaults)}
+      onClose={(ids) => void closeLibraryTabs(tabs, ids, drafts.defaults, { dirty, title: current?.name ?? 'New evaluation' })}
       onKeep={tabs.keep}
+      onRename={saved.ops.renameItem}
       onNew={() => tabs.newTab(drafts.defaults)}
       newLabel="New evaluation"
     />
@@ -553,7 +545,7 @@ export function EvaluationsView() {
         {/* WF-11: Evaluations › folder › evaluation, like every item view */}
         <ItemBreadcrumb
           label="Where this evaluation is"
-          crumbs={[{ label: 'Evaluations' }, ...(current?.folder ? [{ label: current.folder }] : [])]}
+          crumbs={[{ label: 'Evaluations', view: 'evaluations' }, ...(current?.folder ? [{ label: current.folder }] : [])]}
           name={current ? current.name : 'Not saved yet'}
           dirty={dirty}
           actions={current ? currentMenu(current) : undefined}
@@ -566,9 +558,7 @@ export function EvaluationsView() {
               <option value="agent">Agent with tools</option>
               <option value="rag">Bot with sources</option>
             </Select>
-            <Button className="shrink-0" icon={<Save size={13} />} title={current ? `Save changes to "${current.name}"` : 'Save this evaluation to run it again later'} onClick={() => void saveEval()}>
-              {current && dirty ? 'Save*' : 'Save'}
-            </Button>
+            <SaveButton saved={!!current} dirty={dirty} onSave={() => saveEval()} />
             {d.type === 'llm' && (
               <Button className="shrink-0" icon={<GitCompareArrows size={13} />} onClick={() => setPane('compare')} title="Run the same test cases on another model or another prompt version and compare them" data-eval-compare-open>
                 Compare
@@ -672,7 +662,7 @@ export function EvaluationsView() {
           onChange={setSub}
           tabs={[
             { id: 'dataset', label: 'Test Cases', badge: count },
-            ...(ragTarget ? [] : [{ id: 'prompt' as const, label: d.type === 'rag' ? 'Prompt (optional)' : d.type === 'agent' ? 'Tools' : 'Prompt' }]),
+            ...(ragTarget ? [] : [{ id: 'prompt' as const, label: d.type === 'rag' ? 'Prompt (Optional)' : d.type === 'agent' ? 'Tools' : 'Prompt' }]),
             { id: 'evaluators', label: d.type === 'rag' ? 'Metrics' : 'Checks', badge: d.evaluators.length },
           ]}
         />
@@ -711,9 +701,7 @@ export function EvaluationsView() {
             <div className="h-full flex flex-col">
               <PromptVersionsBar evaluation={savedId} dirty={dirty} onUsed={(v) => set({ prompt: v.prompt, system: v.system ?? '' })} />
               <div className="flex items-center gap-3 px-3 py-1.5 text-sm border-b border-line">
-                <label className="flex items-center gap-1">
-                  <input type="checkbox" checked={d.format === 'json'} onChange={(e) => set({ format: e.target.checked ? 'json' : 'text' })} /> JSON output
-                </label>
+                <Toggle checked={d.format === 'json'} onChange={(v) => set({ format: v ? 'json' : 'text' })} label="JSON output" />
                 <span className="text-xs text-muted">
                   Variables: {vars.map((v) => (
                     <Badge key={v} tone={preview[0] && v in preview[0] ? 'accent' : 'bad'}>

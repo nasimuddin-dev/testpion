@@ -106,7 +106,7 @@ export function registerRagCalibrateCommands(rag: Command): void {
         needWorkspace(ephemeral);
         const ctx = cliContext(store);
         try {
-          const m = await wrap(() => embeddingMap(store, { run, embedder: o.embedder, providers: ctx.services.providers, lookAlikeAt: Number(o.lookAlike), farBelow: Number(o.far) })).catch((e) => {
+          const m = await wrap(() => embeddingMap(store, { run, embedder: o.embedder, providers: ctx.services.providers, guard: ctx.services.ragJudge?.deps, lookAlikeAt: Number(o.lookAlike), farBelow: Number(o.far) })).catch((e) => {
             throw e instanceof ApsError ? new CliError(e.message, EXIT.CONFIG_ERROR) : e;
           });
           if (o.json) return printJson(m);

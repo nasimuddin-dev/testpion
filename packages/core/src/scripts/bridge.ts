@@ -3,7 +3,7 @@ import type { VariableScope, ScopeName } from '../vars/variables.js';
 import type { Redactor } from '../util/redact.js';
 import type { ScriptInput, ScriptOutput, ScriptRequestSender, ScriptScope } from './sandbox.js';
 import type { CookieJar } from '../cookies/cookie-jar.js';
-import { executeHttp } from '../protocols/http/client.js';
+import { executeHttpGuarded, type RedirectHostGuard } from '../runner/redirect-guard.js';
 import type { HttpRequestSpec } from '../model/types.js';
 import { checkScriptHost, type ScriptTrust } from './script-trust.js';
 
@@ -54,7 +54,7 @@ export function applyScriptOutput(out: Pick<ScriptOutput, 'vars' | 'unset' | 'sc
   for (const k of out.unset) for (const t of targets) t.unset(k, 'runtime');
   for (const scope of Object.keys(SCOPE_MAP) as ScriptScope[]) {
     for (const [k, v] of Object.entries(out.scopeSets?.[scope] ?? {})) {
-      for (const t of targets) t.set(k, v, SCOPE_MAP[scope]);
+      for (const t of targets) t.set(k, v, SCOPE_MAP[scope], { literal: true }); // a value from the run is data: its {{placeholders}} are text
       if (typeof v === 'string' && opts.redactor?.isSensitiveKey(k)) opts.redactor.addSecret(v);
       opts.persist?.(scope, k, v);
     }
@@ -74,17 +74,19 @@ export function applyScriptOutput(out: Pick<ScriptOutput, 'vars' | 'unset' | 'sc
  * `production` is required (it may be undefined): the production guard of the context the script runs in, so a
  * data-changing tp.sendRequest to a production environment needs the same consent as the request itself (WF-06).
  */
-export function scriptRequestSender(o: { redactor?: Redactor; cookieJar?: CookieJar; signal?: AbortSignal; timeoutMs?: number; production: ProductionGate | undefined; saved?: SavedRequestRunner; trust?: ScriptTrust; ownHost?: () => string | undefined }): ScriptRequestSender {
+export function scriptRequestSender(o: { redactor?: Redactor; cookieJar?: CookieJar; signal?: AbortSignal; timeoutMs?: number; production: ProductionGate | undefined; saved?: SavedRequestRunner; trust?: ScriptTrust; ownHost?: () => string | undefined; redirectHost?: RedirectHostGuard }): ScriptRequestSender {
   return async (req) => {
     if (req.url.startsWith(SAVED)) {
       const ref = req.url.slice(SAVED.length);
       const spec = o.saved?.find(ref);
       if (!spec) throw new Error(`tp.execution.runRequest: no HTTP request "${ref}" in this collection${o.saved ? '' : ' (run it from a collection)'}`);
       const r = o.saved!.resolve(spec);
+      // a saved request is sent like any other request of a script: to its own request's host, this computer, or a host the person allowed
+      checkScriptHost(o.trust, /^[a-z][a-z0-9+.-]*:\/\//i.test(r.url) ? r.url : `http://${r.url}`, o.ownHost?.());
       assertProductionStep(o.production, { action: `tp.execution.runRequest ${r.method} ${o.redactor ? o.redactor.redactUrl(r.url) : r.url}`, changesData: isDataChangingMethod(r.method) });
       const timeoutMs = o.timeoutMs ?? 30_000;
       const sig = o.signal ? AbortSignal.any([o.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
-      const { response } = await executeHttp({ ...r, settings: { timeoutMs, ...r.settings } }, { signal: sig, redactor: o.redactor, cookieJar: o.cookieJar, maxPreviewBytes: 2 * 1024 * 1024 });
+      const { response } = await executeHttpGuarded({ ...r, settings: { timeoutMs, ...r.settings } }, { signal: sig, redactor: o.redactor, cookieJar: o.cookieJar, maxPreviewBytes: 2 * 1024 * 1024 }, o.redirectHost);
       return { status: response.status, statusText: response.statusText, headers: response.headers, body: response.bodyPreview, time: response.durationMs };
     }
     if (!/^https?:\/\//i.test(req.url)) throw new Error(`tp.sendRequest: "${req.url}" is not an http(s) URL`);
@@ -93,7 +95,7 @@ export function scriptRequestSender(o: { redactor?: Redactor; cookieJar?: Cookie
     const timeoutMs = o.timeoutMs ?? 30_000;
     const signal = o.signal ? AbortSignal.any([o.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
     const body = typeof req.body === 'string' ? { type: 'text' as const, content: req.body } : req.body ? { type: 'form-urlencoded' as const, fields: req.body.urlencoded } : undefined;
-    const { response } = await executeHttp({ method: req.method, url: req.url, headers: req.headers, body, settings: { timeoutMs } }, { signal, redactor: o.redactor, cookieJar: o.cookieJar, maxPreviewBytes: 2 * 1024 * 1024 });
+    const { response } = await executeHttpGuarded({ method: req.method, url: req.url, headers: req.headers, body, settings: { timeoutMs } }, { signal, redactor: o.redactor, cookieJar: o.cookieJar, maxPreviewBytes: 2 * 1024 * 1024 }, o.redirectHost);
     return { status: response.status, statusText: response.statusText, headers: response.headers, body: response.bodyPreview, time: response.durationMs };
   };
 }

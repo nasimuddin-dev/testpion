@@ -277,9 +277,11 @@ function installTestFileIntel(monaco: typeof Monaco): void {
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   const lint = async (model: Monaco.editor.ITextModel) => {
     if (model.isDisposed()) return;
+    // the text these problems are of: when it changed before they arrive, the next lint (already asked for) marks it
+    const version = model.getVersionId();
     try {
       const problems = await call<Array<{ severity: 'error' | 'warning' | 'info'; message: string; line: number; column: number; endLine: number; endColumn: number }>>('tests.lint', { content: model.getValue(), path: model.uri.path.replace(/^.*\/tests\//, '') });
-      if (model.isDisposed()) return;
+      if (model.isDisposed() || model.getVersionId() !== version) return;
       monaco.editor.setModelMarkers(
         model,
         'testpion',

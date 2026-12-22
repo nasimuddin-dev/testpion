@@ -110,11 +110,15 @@ export async function sweepWorkspaceAsync(store: WorkspaceStore, o: AsyncSweepOp
     // runs beyond the retention, in batches through the thread pool; a run that will not delete leaves its row for the next sweep
     await pruneInBatches(store, retentionOf(o.retention), now, keep, out, tick);
 
+    // Without the real history database (locked by another program, written by a newer version, damaged and set aside) no row
+    // says which response bodies and runs are in use: the store in its place is empty, and every file would look like an orphan.
+    const known = !store.meta.problem;
+    if (!known) (out.warnings ??= []).push(`Unused response bodies and unfinished runs were not cleaned up: ${store.meta.problem!.message}`);
     const refs = store.meta.referencedFiles();
     await tick();
     // response bodies that no history row points at (read entry by entry: a folder can hold 100,000)
     const payloads = join(root, 'payloads');
-    if (existsSync(payloads)) {
+    if (known && existsSync(payloads)) {
       const used = new Set([...refs.payloads].map((p) => resolve(root, p)));
       const dir = await opendir(payloads);
       for await (const ent of dir) {
@@ -140,7 +144,7 @@ export async function sweepWorkspaceAsync(store: WorkspaceStore, o: AsyncSweepOp
           }
           continue;
         }
-        if (NOT_RUNS.has(f) || f.startsWith('.') || refs.runIds.has(f) || keep.has(f)) continue;
+        if (!known || NOT_RUNS.has(f) || f.startsWith('.') || refs.runIds.has(f) || keep.has(f)) continue;
         // another process's run marks its folder while it works (run-marker.ts)
         if (runInProgress(path, now)) continue;
         if (!existsSync(join(path, 'summary.json')) && (await newestAge(path)) > HOUR) doomed.push({ path, count: () => out.runs++ });

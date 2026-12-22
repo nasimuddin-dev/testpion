@@ -189,9 +189,11 @@ A comparison is not a gate: failed cases do not change the exit code. AI agents 
 | Source | Checks |
 |---|---|
 | Deterministic | `exact-match`, `equals`, `contains`, `not-contains`, `regex`, `json-schema`, `json-path`, `type`, `length`, `threshold`, `latency`, `tokens`, `cost`, `is-json`, `is-html`, `hash`, `same-as`, `jmespath`, `xpath`, `css`, `size`, `is-xml` |
-| Heuristic | lexical `similarity` (cosine or token F1), RAG metrics, `refusal`, `no-leak` |
+| Heuristic | lexical `similarity` (cosine or token F1; words of any script: accents are folded, and Chinese, Japanese and Thai, written without spaces, are compared by pairs of characters), RAG metrics, `refusal`, `no-leak` |
 | Semantic | `similarity` with `method: embedding` using a provider's embeddings |
 | AI reviewer | `llm-judge` (**Graded by an AI reviewer**) with a configurable `judge` model, `criteria` (the grading rule) and `threshold` |
+
+`llm-judge` asks the model you name as `judge: { provider, name }`. Without one it asks the model for large tasks of **Settings ▸ AI Assistant** (CLI and CI: `TESTPION_AI_PROVIDER`, `TESTPION_AI_MODEL`); with neither, the check fails and says what to set. The offline mock judges only when you name it (`judge: { provider: mock }`), never as a stand-in. The judge is asked for a score from 0 to 1; an answer on a clear other scale is converted (`8/10`, `85%`, a bare `85` is 0.85), and anything else fails the check instead of being counted as a perfect score.
 
 Every check result carries its **source**, and the UI and reports label AI-judge results clearly. Judge runs record the provider, model, temperature, prompt version and a config hash so they can be reproduced. They are **not** treated as deterministic.
 
@@ -241,7 +243,7 @@ Run the same dataset through several variants (a saved evaluation per prompt or 
   <img src="/images/eval-matrix.jpg" alt="The evaluation matrix: ten cases as rows, three variants of an intent classifier as columns, a baseline picked, and the cases the desk-hint prompt got wrong in red with their score change" width="1440" height="900" loading="lazy">
 </figure>
 
-- **Baseline**: pick a run, and every cell is coloured against the baseline's cell of the same case: red when it **regressed** (it stopped passing, or its score dropped by more than the threshold, ±0.05 by default; a drop of exactly the threshold is not a regression), green when it **improved**, with the score change (`−0.12`). A case only in the baseline is **missing**, one only in the variant **new**. Each column head shows its pass count, mean score, regressions ▼, improvements ▲ and mean score change.
+- **Baseline**: pick a run, and every cell is coloured against the baseline's cell of the same case: red when it **regressed** (it stopped passing, or its score dropped by more than the threshold, ±0.05 by default; a drop of exactly the threshold is not a regression), green when it **improved**, with the score change (`−0.12`). A case only in the baseline is **missing**, one only in the variant **new**. A cell's score is the mean of its scored checks as "how good": a metric where lower is better (hallucination, noise sensitivity) counts as 1 − its score, so a hallucination rate that rose is a regression, not an improvement. Each column head shows its pass count, mean score, regressions ▼, improvements ▲ and mean score change.
 - **Filter chips** count what they show: **All**, **Failed** (a variant failed it), **Regressed**, **Improved** and **Missing** (with a baseline). **Every tag** narrows to the cases with a tag (a dataset record's `tags`: a list or `"billing, edge"`), **Find a case** to an id or name.
 - **Sort** by case, lowest or highest score, biggest drop or gain, or most failures; clicking a column head sorts by that variant's score (again: the other way).
 - **A cell opens the case**: its input, output, expected value and every check with the judge's reasoning (the same detail as a run's result), and **Baseline** shows the baseline's result for the same case beside it.

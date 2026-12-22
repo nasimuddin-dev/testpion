@@ -5,7 +5,7 @@ import { flowFromExchanges, flowFromHar, recordedFlowPath, type FlowFromExchange
 import { flowWithThinkTimes, harFlowWithThinkTimes } from '../../load/think-times.js';
 import { collectionFromExchanges } from '../../runner/collection-from-exchanges.js';
 import { exchangesFromHar } from '../../debugger/har.js';
-import { secretKeys, type SecretStore } from '../../storage/secrets.js';
+import { secretKeys, workspaceSecrets, type SecretStore } from '../../storage/secrets.js';
 import type { WorkspaceStore } from '../../storage/workspace.js';
 import type { Redactor } from '../../util/redact.js';
 import { isSecretRef } from '../../vars/external-secrets.js';
@@ -25,7 +25,7 @@ export function recordingTools(d: { store: WorkspaceStore; redactor: Redactor; s
       name: env.name,
       variables: env.variables
         .filter((v) => !isSecretRef(v.value))
-        .map((v) => ({ key: v.key, enabled: v.enabled, value: v.secret ? (d.secrets?.get(secretKeys.envVar(env.id, v.key)) ?? '') : v.value })),
+        .map((v) => ({ key: v.key, enabled: v.enabled, value: v.secret ? ((d.secrets && workspaceSecrets(d.secrets, d.store).get(secretKeys.envVar(env.id, v.key))) ?? '') : v.value })),
     };
   };
   const harPath = (har: string) => {

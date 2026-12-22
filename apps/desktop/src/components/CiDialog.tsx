@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { asError, call } from '../api';
 import { selectEnvironments, useApp, attempt } from '../store';
 import { finishSave, type SaveResult } from '../lib/files';
-import { Button, Field, Input, Modal, Select, Tabs } from './ui';
+import { Button, Checkbox, ErrorNote, Field, Input, Modal, Select, Tabs, Toggle } from './ui';
 import { EnvSelect } from './EnvSelect';
 import { useCollectionTree } from '../lib/collections-store';
 import { usePersisted } from '../lib/sticky';
@@ -147,6 +147,7 @@ export function CiDialog() {
       footer={
         <>
           <span className="text-xs text-muted mr-auto">{cfg && <>Put it at <code>{cfg.path}</code> in your repository.</>}</span>
+          <Button onClick={close}>Close</Button>
           <Button icon={<Copy size={14} />} onClick={() => void copy()} disabled={!cfg} reason="The file is not ready yet">
             Copy
           </Button>
@@ -249,10 +250,7 @@ export function CiDialog() {
             <Field label="Calls per question" hint="2 to 10 measures the system's own noise.">
               <Input type="number" min={1} max={10} value={rag.repeatTarget} onChange={(e) => setRag({ ...rag, repeatTarget: e.target.value })} placeholder="1" aria-label="Calls per question" />
             </Field>
-            <label className="flex items-center gap-1.5 text-xs col-span-3">
-              <input type="checkbox" checked={rag.nightly} onChange={(e) => setRag({ ...rag, nightly: e.target.checked })} data-ci-rag-nightly />
-              A nightly job on a schedule instead of every push (sampled, compared with the previous night)
-            </label>
+            <Toggle className="text-xs col-span-3" checked={rag.nightly} onChange={(nightly) => setRag({ ...rag, nightly })} label="A nightly job on a schedule instead of every push (sampled, compared with the previous night)" data-ci-rag-nightly="" />
             {rag.nightly && (
               <>
                 <Field label="Schedule (cron, UTC)" hint="Minute hour day month weekday. GitLab: create the pipeline schedule with it in the project.">
@@ -264,17 +262,19 @@ export function CiDialog() {
                 <Field label="Largest drop allowed" hint={provider === 'jenkins' ? 'Jenkins needs the Copy Artifact plugin to fetch the previous night: no regression gate is generated.' : 'Fails when a metric fell against the previous night’s results (kept as the pipeline artifact).'}>
                   <Input type="number" min={0.01} max={1} step={0.01} disabled={!rag.regression || provider === 'jenkins'} value={rag.maxDrop} onChange={(e) => setRag({ ...rag, maxDrop: e.target.value })} placeholder="0.05" aria-label="Largest drop allowed" data-ci-rag-maxdrop />
                 </Field>
-                <label className="flex items-center gap-1.5 text-xs col-span-3">
-                  <input type="checkbox" checked={rag.regression && provider !== 'jenkins'} disabled={provider === 'jenkins'} onChange={(e) => setRag({ ...rag, regression: e.target.checked })} data-ci-rag-regression />
-                  Fail on a regression against the previous night
-                </label>
+                <Toggle
+                  className="text-xs col-span-3"
+                  checked={rag.regression && provider !== 'jenkins'}
+                  disabled={provider === 'jenkins'}
+                  reason="Jenkins needs the Copy Artifact plugin to fetch the previous night: no regression gate is generated"
+                  onChange={(regression) => setRag({ ...rag, regression })}
+                  label="Fail on a regression against the previous night"
+                  data-ci-rag-regression=""
+                />
               </>
             )}
             {provider === 'github' && (
-              <label className="flex items-center gap-1.5 text-xs col-span-3">
-                <input type="checkbox" checked={rag.comment} onChange={(e) => setRag({ ...rag, comment: e.target.checked })} data-ci-rag-comment />
-                Post the metrics table as a comment on the pull request
-              </label>
+              <Toggle className="text-xs col-span-3" checked={rag.comment} onChange={(comment) => setRag({ ...rag, comment })} label="Post the metrics table as a comment on the pull request" data-ci-rag-comment="" />
             )}
           </div>
         )}
@@ -304,31 +304,18 @@ export function CiDialog() {
             {flowRun === 'matrix' && (
               <div className="flex flex-wrap gap-3" data-ci-matrix>
                 {environments.map((e) => (
-                  <label key={e.id} className="flex items-center gap-1.5 text-xs">
-                    <input type="checkbox" checked={matrix.includes(e.name)} onChange={(ev) => setMatrix(ev.target.checked ? [...matrix, e.name] : matrix.filter((x) => x !== e.name))} />
-                    {e.name}
-                    {e.isProduction ? ' (production)' : ''}
-                  </label>
+                  <Checkbox key={e.id} className="text-xs" checked={matrix.includes(e.name)} onChange={(on) => setMatrix(on ? [...matrix, e.name] : matrix.filter((x) => x !== e.name))} label={`${e.name}${e.isProduction ? ' (production)' : ''}`} />
                 ))}
               </div>
             )}
-            <label className="flex items-center gap-1.5 text-xs">
-              <input type="checkbox" checked={timeline} onChange={(e) => setTimeline(e.target.checked)} data-ci-timeline />
-              Keep the run as an HTML timeline (test-results/timeline.html), also when it fails
-            </label>
+            <Toggle className="text-xs" checked={timeline} onChange={setTimeline} label="Keep the run as an HTML timeline (test-results/timeline.html), also when it fails" data-ci-timeline="" />
           </div>
         )}
         {production && (
-          <label className="flex items-center gap-1.5 text-xs text-bad">
-            <input type="checkbox" checked={allowProduction} onChange={(e) => setAllowProduction(e.target.checked)} data-ci-allow-production />
-            Allow data-changing requests to the production environment (--allow-production)
-          </label>
+          <Toggle className="text-xs text-bad" checked={allowProduction} onChange={setAllowProduction} label="Allow data-changing requests to the production environment (--allow-production)" data-ci-allow-production="" />
         )}
         <div className="grid gap-0.5">
-          <label className="flex items-center gap-1.5 text-xs">
-            <input type="checkbox" checked={trustScripts} onChange={(e) => setTrustScripts(e.target.checked)} data-ci-trust-scripts />
-            Allow scripts to read secrets and call other hosts in this pipeline (--trust-scripts)
-          </label>
+          <Toggle className="text-xs" checked={trustScripts} onChange={setTrustScripts} label="Allow scripts to read secrets and call other hosts in this pipeline (--trust-scripts)" data-ci-trust-scripts="" />
           <span className="text-xs text-muted pl-5">
             Off: scripts in the workspace do not see secret variables and can only send to the host of their own request. Turn it on only for a repository you trust: the pipeline&apos;s secrets are then within reach of every script in it.
           </span>
@@ -349,7 +336,7 @@ export function CiDialog() {
             <CodeBlock className="mono text-xs rounded-md border border-line bg-bg p-2 whitespace-pre-wrap break-all" text={cfg.localCommand} />
           </div>
         )}
-        {error && <div className="text-sm text-bad">{error}</div>}
+        {error && <ErrorNote>{error}</ErrorNote>}
         {cfg && (
           <>
             <CodeBlock className="mono text-xs leading-relaxed rounded-lg border border-line bg-bg p-3 max-h-[46vh] overflow-auto whitespace-pre" language={'yaml'} text={cfg.content} />

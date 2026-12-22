@@ -23,13 +23,28 @@ import {
   removeItem,
 } from '@testpion/core';
 import type { Backend, Handlers } from '../backend.js';
-import { approveMcpSnapshot, checkMcpServer, commandLine, isCommandTrusted, selectionCasesInfo, selectServerTools, trustCommand, trustedCommands, writeSelectionCases } from '@testpion/core';
+import { placeLooseServers, type WorkspaceStore, approveMcpSnapshot, checkMcpServer, commandLine, isCommandTrusted, selectionCasesInfo, selectServerTools, trustCommand, trustedCommands, writeSelectionCases } from '@testpion/core';
 
 /** Requests an inspected server sent to the client (elicitation, sampling) that wait for the user. */
 interface PendingClientRequest {
   serverId: string;
   resolve(result: unknown): void;
   timer: ReturnType<typeof setTimeout>;
+}
+
+/** Open workspaces whose servers were looked at once: the first look also places the ones whose collection is gone. */
+const looked = new WeakSet<WorkspaceStore>();
+/** Every server belongs to a collection: one that names none (an older version, a pull, a file edited by hand) is placed in "MCP servers". */
+function placeServers(be: Backend): void {
+  const gone = !looked.has(be.ws);
+  looked.add(be.ws);
+  try {
+    const r = placeLooseServers(be.ws, { gone });
+    if (r.moved) be.logger.info(`Placed ${r.moved} MCP server(s) in the collection ${r.collection!.name}`);
+  } catch (e) {
+    // a file that cannot be written: the servers are still listed, the next look tries again
+    be.logger.warn(`MCP servers outside a collection could not be moved into one: ${(e as Error).message}`);
+  }
 }
 
 export function mcpHandlers(be: Backend): Handlers {
@@ -74,10 +89,14 @@ export function mcpHandlers(be: Backend): Handlers {
       be.sampleWithAssistant(params, environment),
     // calls, failures and times per tool of a server, from the history
     'mcp.toolUsage': ({ serverId }: { serverId?: string }) => mcpToolUsage(be.ws, { serverId }),
-    'mcp.servers': () => be.ws.getMcpServers().map((s) => ({ ...s, connected: !!be.mcpSessions.get(s.id)?.connected })),
+    'mcp.servers': () => {
+      placeServers(be);
+      return be.ws.getMcpServers().map((s) => ({ ...s, connected: !!be.mcpSessions.get(s.id)?.connected }));
+    },
     'mcp.saveServers': async ({ servers }: { servers: McpServerConfig[] }) => {
       await be.ws.saveMcpServersAsync(servers);
-      return servers;
+      placeServers(be);
+      return be.ws.getMcpServers();
     },
     /** Programs this workspace may start on this computer (stdio MCP servers the user allowed). */
     'mcp.trusted': () => trustedCommands(be.ws),
@@ -168,8 +187,12 @@ export function mcpHandlers(be: Backend): Handlers {
       mkdirSync(be.ws.path('mocks'), { recursive: true });
       await atomicWriteAsync(be.ws.path(rel), dumpMcpMock(def));
       if (addServer) {
-        const servers = be.ws.getMcpServers().filter((x) => !(x.transport === 'mock' && x.mockFile === rel));
-        await be.ws.saveMcpServersAsync([...servers, { id: shortId('mcp-'), name: `${s.config.name} (mock)`, transport: 'mock', mockFile: rel }]);
+        const all = be.ws.getMcpServers();
+        const servers = all.filter((x) => !(x.transport === 'mock' && x.mockFile === rel));
+        // beside the server it was recorded from
+        const from = all.find((x) => x.id === serverId);
+        const place = from?.collectionId ? { collectionId: from.collectionId, ...(from.folderId ? { folderId: from.folderId } : {}), after: from.id } : {};
+        await be.ws.saveMcpServersAsync([...servers, { id: shortId('mcp-'), name: `${s.config.name} (mock)`, transport: 'mock', mockFile: rel, ...place }]);
       }
       return { path: rel, tools: def.tools?.length ?? 0, calls: calls.length, resources: Object.keys(texts).length };
     },

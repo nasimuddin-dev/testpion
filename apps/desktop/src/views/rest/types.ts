@@ -64,4 +64,5 @@ export const blankRequest = (): RestTab => ({
   assertions: [{ type: 'status', expected: 200 }],
 });
 
-export const drafts = persisted<{ tabs: RestTab[]; active?: string }>('rest', { tabs: [] });
+/** The tabs' draft: its index (`ids`, see tabs-store.ts); `tabs` is the form of versions up to 0.60.1, still read. */
+export const drafts = persisted<{ tabs: RestTab[]; ids?: string[]; active?: string }>('rest', { tabs: [] });

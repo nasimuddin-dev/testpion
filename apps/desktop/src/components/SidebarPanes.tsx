@@ -1,31 +1,47 @@
 import { environmentRef } from '@testpion/shared';
+import type { Environment } from '../types';
 import { envColor } from './EnvSelect';
 import { Check, History, KeyRound, Plus } from 'lucide-react';
-import { TreeBadge, treeKeys } from './TreeParts';
+import { focusRow, TreeBadge, treeKeys } from './TreeParts';
 import { TreeRowShell } from './TreeRowShell';
 import { CommentMark } from './CommentMark';
-import { saveAsTest } from '../lib/save-test';
+import { createEnvironment, deleteEnvironment, duplicateEnvironment, environmentMenu, moveEnvironment, nameProblem, renameEnvironment } from '../lib/environment-menu';
+import { historyMenu, type HistoryMenuEntry } from '../lib/history-menu';
+import { useEnvironments } from '../lib/environments-store';
+import { useGitRepo } from '../lib/git';
 import { useEffect, useMemo, useState } from 'react';
 import { call } from '../api';
-import { promptText, useApp } from '../store';
+import { attempt, useApp } from '../store';
 import { openRef } from '../lib/open-ref';
-import { groupByDay, uid } from '../lib/format';
+import { groupByDay } from '../lib/format';
 import { Badge, cx, Empty, FilterInput, IconButton, statusTone } from './ui';
 import { isActiveEnvironment } from '../lib/active-environment';
 
 /** Sidebar pane: the workspace's environments; click one to make it active (Postman's Environments sidebar). */
 export function EnvironmentsPane() {
-  const ws = useApp((s) => s.workspace);
+  const all = useEnvironments();
+  const inGit = useGitRepo();
   const env = useApp((s) => s.environment);
   const [filter, setFilter] = useState('');
-  const envs = (ws?.environments ?? []).filter((e) => !filter || e.name.toLowerCase().includes(filter.toLowerCase()));
+  const envs = all.filter((e) => !filter.trim() || `${e.group ?? ''} ${e.name}`.toLowerCase().includes(filter.trim().toLowerCase()));
+  const open = (e: { id: string }) => void openRef({ kind: 'environment', environmentId: e.id });
+  /** The environment being renamed in place (F2, or Rename in its menu). */
+  const [renaming, setRenaming] = useState<string>();
+  /** The one menu of an environment, as in the Environments view. */
+  const menu = (e: Environment) =>
+    environmentMenu(e, {
+      envs: all,
+      active: env,
+      repo: inGit,
+      open,
+      rename: (x) => setRenaming(x.id),
+      duplicate: (x) => void attempt(async () => open(await duplicateEnvironment(x))),
+      delete: (x) => void deleteEnvironment(x, `env-pane:${x.id}`),
+      move: (x, to) => void moveEnvironment(all, x.id, to),
+    });
   const create = async () => {
-    const name = (await promptText('New environment', { message: 'Environment name', placeholder: 'Staging', okLabel: 'Create', icon: <KeyRound size={18} /> }))?.trim();
-    if (!name) return;
-    const id = uid('env-');
-    await call('env.save', { env: { id, name, variables: [{ key: 'baseUrl', value: '' }] } });
-    await useApp.getState().refreshWorkspace();
-    void openRef({ kind: 'environment', environmentId: id });
+    const made = await createEnvironment();
+    if (made) open(made);
   };
   return (
     <div className="flex-1 flex flex-col min-h-0">
@@ -50,16 +66,25 @@ export function EnvironmentsPane() {
             mark={<CommentMark to={{ kind: 'environment', environmentId: e.id }} />}
             nodeId={`env-pane:${e.id}`}
             label={e.name}
-            active={isActiveEnvironment(ws?.environments, e, env)}
-            onClick={() => !e.problem && useApp.getState().setEnvironment(environmentRef(envs, e))}
-            onOpen={() => void openRef({ kind: 'environment', environmentId: e.id })}
-            ctx={() => ({
-              ref: { kind: 'environment', environmentId: e.id },
-              name: e.name,
-              on: { open: () => void openRef({ kind: 'environment', environmentId: e.id }), makeActive: () => useApp.getState().setEnvironment(environmentRef(envs, e)) },
-              disabled: isActiveEnvironment(ws?.environments, e, env) ? { makeActive: 'It is the active environment' } : e.problem ? { makeActive: 'Its file cannot be read' } : {},
-            })}
-            className={cx('pl-3', isActiveEnvironment(ws?.environments, e, env) && 'text-accent')}
+            active={isActiveEnvironment(all, e, env)}
+            onClick={() => !e.problem && useApp.getState().setEnvironment(environmentRef(all, e))}
+            onOpen={() => open(e)}
+            ctx={() => menu(e)}
+            rename={
+              renaming === e.id
+                ? {
+                    value: e.name,
+                    label: 'Environment name',
+                    validate: (name) => nameProblem(all, e, name),
+                    done: (name) => {
+                      setRenaming(undefined);
+                      focusRow(`env-pane:${e.id}`);
+                      if (name) void renameEnvironment(all, e, name);
+                    },
+                  }
+                : undefined
+            }
+            className={cx('pl-3', isActiveEnvironment(all, e, env) && 'text-accent')}
           >
             <span className="w-2 h-2 rounded-full shrink-0" style={{ background: envColor(e) }} />
             <span className={cx('truncate', e.problem && 'text-bad')}>
@@ -67,10 +92,15 @@ export function EnvironmentsPane() {
               {e.name}
             </span>
             {e.isProduction && <Badge tone="bad">prod</Badge>}
-            {isActiveEnvironment(ws?.environments, e, env) && <Check size={13} className="ml-auto shrink-0" />}
+            {isActiveEnvironment(all, e, env) && <Check size={13} className="ml-auto shrink-0" />}
           </TreeRowShell>
         ))}
-        {!ws?.environments.length && (
+        {all.length > 0 && !envs.length && (
+          <Empty icon={<KeyRound size={22} />} title="No matches">
+            Try another filter.
+          </Empty>
+        )}
+        {!all.length && (
           <Empty icon={<KeyRound size={22} />} title="No environments" actions={[{ label: 'New environment', icon: <Plus size={13} />, onClick: () => void create() }]}>
             Environments hold variables such as <span className="mono">baseUrl</span> and tokens.
           </Empty>
@@ -80,11 +110,9 @@ export function EnvironmentsPane() {
   );
 }
 
-export interface HistoryItem {
-  id: string;
+export interface HistoryItem extends HistoryMenuEntry {
   timestamp: string;
   kind: string;
-  name: string;
   method?: string;
   url?: string;
   status?: number | string;
@@ -98,12 +126,13 @@ export interface HistoryItem {
 export function HistoryPane({ kind = 'http', onOpen, noun = 'Requests you send' }: { kind?: string; onOpen?(item: HistoryItem): void; noun?: string }) {
   const [items, setItems] = useState<HistoryItem[]>([]);
   const [filter, setFilter] = useState('');
+  const [version, setVersion] = useState(0);
   useEffect(() => {
     const load = () => void call<{ items: HistoryItem[] }>('history.list', { kind, query: filter || undefined, limit: 100 }).then((r) => setItems(r.items));
     const t = setTimeout(load, 150);
     const off = useApp.subscribe((s, p) => s.activity !== p.activity && Object.keys(s.activity).length < Object.keys(p.activity).length && load());
     return () => (clearTimeout(t), off());
-  }, [filter, kind]);
+  }, [filter, kind, version]);
   const rows = useMemo(() => groupByDay(items, (h) => h.timestamp), [items]);
   const open = (item: HistoryItem) => (onOpen ? onOpen(item) : void openRef({ kind: 'history', historyId: item.id }));
   return (
@@ -127,7 +156,7 @@ export function HistoryPane({ kind = 'http', onOpen, noun = 'Requests you send' 
               onClick={() => open(r.item)}
               onOpen={() => open(r.item)}
               drag={[{ kind: 'history', historyId: r.item.id }]}
-              ctx={() => ({ ref: { kind: 'history', historyId: r.item.id }, name: r.item.name, on: { open: () => open(r.item), testFile: () => void saveAsTest({ ref: { kind: 'history', historyId: r.item.id }, name: r.item.name }) } })}
+              ctx={() => historyMenu(r.item, { open: () => open(r.item), onDeleted: () => setVersion((v) => v + 1) })}
               className="pl-2"
             >
               {r.item.method && <TreeBadge label={r.item.method} className={`method-${r.item.method}`} />}

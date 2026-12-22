@@ -2,7 +2,7 @@ import { Eye, EyeOff, Lock, Trash2 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { VARIABLE_TYPES, variableTypeProblem, type VariableType } from '@testpion/shared';
 import type { KeyValue } from '../types';
-import { LinkButton, cx, Textarea } from './ui';
+import { Checkbox, cx, LinkButton, Textarea } from './ui';
 import { VarInput } from './VarInput';
 
 /**
@@ -22,6 +22,7 @@ export function KeyValueEditor({
   bulkEdit,
   fixedKeys,
   valueSuggestions,
+  noToggle,
 }: {
   rows: KeyValue[];
   onChange(rows: KeyValue[]): void;
@@ -39,6 +40,11 @@ export function KeyValueEditor({
   fixedKeys?: boolean;
   /** Suggested values by key (case-insensitive), e.g. Content-Type → application/json. */
   valueSuggestions?: Record<string, string[]>;
+  /**
+   * The rows are saved as a plain `name: value` map, which has no place for a row that is switched off (a flow step's
+   * headers, extract, inputs, a flow's output): no Enabled tick box, so a row is either there or removed with its bin.
+   */
+  noToggle?: boolean;
 }) {
   const [reveal, setReveal] = useState<Record<string, boolean>>({});
   const [bulk, setBulk] = useState(false);
@@ -82,7 +88,7 @@ export function KeyValueEditor({
       <table className="w-full border-collapse table-fixed">
         <thead>
           <tr className="text-2xs text-muted text-left">
-            <th className="w-7" />
+            {!noToggle && <th className="w-7" />}
             <th className="font-medium px-1.5 py-1 w-[35%]">{keyPlaceholder}</th>
             <th className="font-medium px-1.5 py-1">{valuePlaceholder}</th>
             {allowFile && <th className="w-16 font-medium">Type</th>}
@@ -99,10 +105,12 @@ export function KeyValueEditor({
             const typeProblem = allowType && r.enabled !== false ? variableTypeProblem(r.valueType, r.value) : undefined;
             return (
               <tr key={id} className={cx('border-t border-line group', r.enabled === false && 'opacity-50')}>
-                <td className="text-center">
-                  {!isNew && <input type="checkbox" aria-label="Enabled" checked={r.enabled !== false} onChange={(e) => update(i, { enabled: e.target.checked })} />}
-                </td>
-                <td className="border-l border-line">
+                {!noToggle && (
+                  <td className="text-center">
+                    {!isNew && <Checkbox aria-label="Enabled" checked={r.enabled !== false} onChange={(enabled) => update(i, { enabled })} />}
+                  </td>
+                )}
+                <td className={cx(!noToggle && 'border-l border-line')}>
                   <input className="cell-input mono" list={listId} readOnly={fixedKeys} aria-label={isNew ? `New ${keyPlaceholder.toLowerCase()}` : `${keyPlaceholder} ${i + 1}`} placeholder={isNew ? keyPlaceholder : ''} value={r.key} onChange={(e) => update(i, { key: e.target.value })} />
                 </td>
                 <td className="border-l border-line">
@@ -172,7 +180,7 @@ export function KeyValueEditor({
                 )}
                 <td className="text-center">
                   {!isNew && !fixedKeys && (
-                    <button className="p-1 text-muted opacity-0 group-hover:opacity-100 hover:text-bad" aria-label="Remove" onClick={() => remove(i)}>
+                    <button className="p-1 text-muted opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-bad" aria-label="Remove" onClick={() => remove(i)}>
                       <Trash2 size={13} />
                     </button>
                   )}

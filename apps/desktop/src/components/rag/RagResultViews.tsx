@@ -8,7 +8,7 @@ import { toastError } from '../../store';
 import type { CheckConfig, ProviderConfig } from '../../types';
 import { ChartCard } from '../charts';
 import { RunOwasp } from '../OwaspCoverage';
-import { Badge, Button, Callout, cx, Empty, Field, Input, Modal, NamedOptions, SectionTitle, Select, Spinner, useDebounced } from '../ui';
+import { Badge, Button, Callout, Checkbox, cx, Empty, Field, Input, Modal, NamedOptions, SectionTitle, Select, Spinner, useDebounced } from '../ui';
 import { RagEstimateView } from './RagEstimate';
 import { RagJudgeOptions } from './RagJudgeOptions';
 
@@ -213,9 +213,7 @@ export function RagPivot({ runs }: { runs: RunChoice[] }) {
       <div className="flex items-center gap-x-3 gap-y-1 flex-wrap p-2 border-b border-line text-xs">
         <span className="text-muted">Runs</span>
         {runs.slice(0, 12).map((r) => (
-          <label key={r.id} className="flex items-center gap-1 whitespace-nowrap">
-            <input type="checkbox" checked={picked.includes(r.id)} onChange={() => toggle(r.id)} /> {r.name} · {new Date(r.startedAt).toLocaleDateString()}
-          </label>
+          <Checkbox key={r.id} className="whitespace-nowrap" checked={picked.includes(r.id)} onChange={() => toggle(r.id)} label={`${r.name} · ${new Date(r.startedAt).toLocaleDateString()}`} />
         ))}
       </div>
       <div className="flex-1 min-h-0 overflow-auto">
@@ -315,10 +313,10 @@ export function RagRescoreDialog({ runId, evaluators, evaluation, judge, provide
         <p className="text-xs text-muted">The answers and the retrieved documents of the run are kept: your RAG system is not called. The result is a new run beside this one, so two judges, or a metric you added, can be compared.</p>
         <div className="flex items-center gap-4 text-sm">
           <label className="flex items-center gap-1">
-            <input type="radio" checked={which === 'evaluation'} onChange={() => setWhich('evaluation')} disabled={!evaluators.length} /> The evaluation’s metrics now ({evaluators.length})
+            <input type="radio" name="rescore-metrics" checked={which === 'evaluation'} onChange={() => setWhich('evaluation')} disabled={!evaluators.length} /> The evaluation’s metrics now ({evaluators.length})
           </label>
           <label className="flex items-center gap-1">
-            <input type="radio" checked={which === 'run'} onChange={() => setWhich('run')} /> The metrics this run had
+            <input type="radio" name="rescore-metrics" checked={which === 'run'} onChange={() => setWhich('run')} /> The metrics this run had
           </label>
         </div>
         <div className="grid grid-cols-2 gap-2 [&>*]:min-w-0">

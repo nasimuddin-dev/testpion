@@ -28,6 +28,8 @@ export interface PanelOptions {
   /** `lower`: a score at or under the threshold passes (hallucination, noise sensitivity). */
   direction?: 'higher' | 'lower';
   signal?: AbortSignal;
+  /** The texts (claims, document ids) the verdict must hold one item for (see judgeCall). */
+  expect?: readonly string[];
 }
 
 export interface PanelItem {
@@ -118,14 +120,14 @@ export async function judgePanel(host: RagJudgeHost, metric: JudgedMetric, input
       // the asked runs: every order, repeated; the first of the normal order may come from the cache, the rest never do
       const normal: Verdict[] = [];
       for (let r = 0; r < repeat; r++) {
-        const a = await judgeCall(host, metric, input, { judge: ref, signal: o.signal, fresh: r > 0 });
+        const a = await judgeCall(host, metric, input, { judge: ref, signal: o.signal, fresh: r > 0, expect: o.expect });
         take(a);
         normal.push(a.verdict);
       }
       const other: Verdict[] = [];
       if (swapped) {
         for (let r = 0; r < repeat; r++) {
-          const a = await judgeCall(host, metric, swapped, { judge: ref, signal: o.signal, fresh: r > 0 });
+          const a = await judgeCall(host, metric, swapped, { judge: ref, signal: o.signal, fresh: r > 0, expect: o.expect });
           take(a);
           other.push(a.verdict);
         }

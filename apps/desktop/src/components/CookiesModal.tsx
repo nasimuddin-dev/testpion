@@ -5,6 +5,7 @@ import { promptText, useApp, attempt } from '../store';
 import { confirmDelete, deleteWithUndo } from '../lib/undo-delete';
 import { plural } from '../lib/format';
 import { Badge, Bar, Button, cx, Empty, Field, FilterInput, IconButton, Input, Modal, Toggle, EmptyNote } from './ui';
+import { sameInput } from './modal-guard';
 
 export interface JarCookie {
   name: string;
@@ -93,6 +94,7 @@ export function CookiesModal({ initialDomain, onClose }: { initialDomain?: strin
       onSubmit={() => {
         if (editing?.draft.name.trim()) void save();
       }}
+      dirty={!!editing && !sameInput(editing.draft, editing.original ?? blank(editing.draft.domain))}
       width={900}
       footer={
         <>
@@ -104,7 +106,7 @@ export function CookiesModal({ initialDomain, onClose }: { initialDomain?: strin
             Clear all
           </Button>
           <Button variant="primary" onClick={onClose}>
-            Done
+            Close
           </Button>
         </>
       }
@@ -222,7 +224,7 @@ export function CookiesModal({ initialDomain, onClose }: { initialDomain?: strin
                     <Toggle checked={!!editing.draft.httpOnly} onChange={(httpOnly) => setEditing({ ...editing, draft: { ...editing.draft, httpOnly } })} label="HttpOnly" />
                     <Toggle checked={!editing.draft.hostOnly} onChange={(v) => setEditing({ ...editing, draft: { ...editing.draft, hostOnly: !v } })} label="Include subdomains" />
                     <span className="mr-auto" />
-                    <Button variant="ghost" onClick={() => setEditing(null)}>
+                    <Button onClick={() => setEditing(null)}>
                       Cancel
                     </Button>
                     <Button variant="primary" disabled={!editing.draft.name.trim()} reason="Give the cookie a name first" onClick={() => void save()}>

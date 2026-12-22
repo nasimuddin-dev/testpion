@@ -502,7 +502,7 @@ export async function* expandDataset(template: Record<string, unknown>, file: st
     // a record's own tags (["billing", "edge"] or "billing, edge") join the template's: an evaluation's cases filter by them
     const own = recordTags(rec.tags);
     if (own.length) t.tags = [...new Set([...(Array.isArray(tpl.tags) ? tpl.tags.map(String) : []), ...own])];
-    yield normalizeTest(t, file, i);
+    yield { ...normalizeTest(t, file, i), dataKeys: Object.keys(rec) };
     i++;
   }
 }

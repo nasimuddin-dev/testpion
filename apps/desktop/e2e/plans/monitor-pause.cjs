@@ -59,7 +59,7 @@ const steps = [
 
 module.exports = withExpect(steps, {
   'a-monitor-to-pause': /^saved: Pause me$/,
-  'pause-for-an-hour-asks-why-and-says-until-when': /^menu: Until I resume it \| For 1 hour \| For 4 hours \| Until tomorrow 09:00 \| says: paused until HH:MM \(deploy\) \| paused: true \| due: false \| enabled: true \| in an hour: true \| resume shown: true$/,
+  'pause-for-an-hour-asks-why-and-says-until-when': /^menu: Until I resume it \| For 1 hour \| For 4 hours \| Until tomorrow 09:00 \| says: paused until (?:[A-Z][a-z]{2} ##?, )?HH:MM \(deploy\) \| paused: true \| due: false \| enabled: true \| in an hour: true \| resume shown: true$/,
   'the-status-page-is-offered': /^offered: true \| buttons: true \| says: true$/,
   'resume-brings-the-schedule-back': /^says: hourly \| paused: false \| pausedUntil: undefined \| pause button back: true$/,
 });

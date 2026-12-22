@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { call } from '../../api';
 import { toastError, useApp } from '../../store';
 import { Button, Callout, Field, IconButton, Input, Modal, SectionTitle, Segmented, Spinner, EmptyNote } from '../ui';
+import { sameInput } from '../modal-guard';
 
 interface ClientCert {
   id: string;
@@ -54,6 +55,8 @@ export function ConnectionsDialog({ onClose }: { onClose(): void }) {
   const [config, setConfig] = useState<GatewayConfig>({ mode: 'none' });
   const [password, setPassword] = useState('');
   const [passphrases, setPassphrases] = useState<Record<string, string>>({});
+  /** What is saved already: closing asks only when the fields say something else. */
+  const [saved, setSaved] = useState<{ config: GatewayConfig; password: string }>({ config: { mode: 'none' }, password: '' });
   const [probe, setProbe] = useState<Probe>();
   const [probing, setProbing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -66,6 +69,7 @@ export function ConnectionsDialog({ onClose }: { onClose(): void }) {
         if (!live) return;
         setView(v);
         setConfig(v.config);
+        setSaved({ config: v.config, password: '' });
       },
       (e) => live && setError((e as Error).message),
     );
@@ -116,6 +120,7 @@ export function ConnectionsDialog({ onClose }: { onClose(): void }) {
     try {
       // the saved settings are tested: save first, so the test is of what will run
       await call('debug.setGateway', { config: toSend(), ...(config.mode === 'manual' && config.username && password ? { password } : {}) });
+      setSaved({ config, password });
       setProbe(await call<Probe>('debug.testGateway', {}));
     } catch (e) {
       setProbe({ via: '', ok: false, ms: 0, message: (e as Error).message });
@@ -129,6 +134,7 @@ export function ConnectionsDialog({ onClose }: { onClose(): void }) {
       title="Connections"
       onClose={onClose}
       onSubmit={() => view && !saving && !incomplete && void save()}
+      dirty={!sameInput({ config, password, passphrases }, { ...saved, passphrases: {} })}
       width={680}
       footer={
         <>

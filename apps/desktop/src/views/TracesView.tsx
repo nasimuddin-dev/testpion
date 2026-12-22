@@ -1,6 +1,7 @@
 import { trafficKindLabel, trafficKindOptions } from '../lib/traffic-kinds';
+import { latestOnly } from '../lib/latest';
 import { Activity, RefreshCw, Send } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { call, on } from '../api';
 import { persisted, toastError, useApp } from '../store';
 import { KeyValueEditor } from '../components/KeyValueEditor';
@@ -12,7 +13,7 @@ import { TraceView } from '../components/TraceView';
 import { DurationBar } from '../components/charts';
 import { AskSearchButton } from '../components/ai/AskSearchButton';
 import { ASK_SCOPE } from '../components/ai/ask-search';
-import { Badge, Busy, Button, Empty, FilterInput, IconButton, Input, Modal, Select, Split, StatusDot, VirtualList } from '../components/ui';
+import { Badge, Busy, Button, Checkbox, Empty, Field, FilterInput, IconButton, Input, Modal, Select, Split, StatusDot, VirtualList } from '../components/ui';
 import { treeKeys } from '../components/TreeParts';
 import { TreeRowShell } from '../components/TreeRowShell';
 import type { NodeMenuCtx } from '../lib/node-menu';
@@ -62,6 +63,7 @@ function OtlpDialog({ ids, selected, onClose }: { ids: string[]; selected?: stri
       width={620}
       footer={
         <>
+          <Button onClick={onClose}>Cancel</Button>
           {selected && (
             <Button loading={busy} disabled={!cfg.endpoint.trim()} reason="Enter the endpoint first" onClick={() => void send([selected])}>
               Send selected trace
@@ -74,10 +76,12 @@ function OtlpDialog({ ids, selected, onClose }: { ids: string[]; selected?: stri
       }
     >
       <p className="text-sm text-muted mb-3">Sends traces as OTLP/HTTP JSON to a collector (Jaeger, Grafana Tempo, Honeycomb, an OpenTelemetry Collector …), redacted. The CLI does this during runs with <span className="mono">--otlp</span> or the standard <span className="mono">OTEL_EXPORTER_OTLP_ENDPOINT</span>.</p>
-      <label className="block text-xs text-muted mb-1">Collector URL (…/v1/traces is added)</label>
-      <Input className="w-full mono mb-3" aria-label="OTLP endpoint" value={cfg.endpoint} onChange={(e) => setCfg({ ...cfg, endpoint: e.target.value })} placeholder="http://localhost:4318" />
-      <label className="block text-xs text-muted mb-1">Headers, e.g. an API key as a secret variable: x-honeycomb-team = {'{{honeycombKey}}'}</label>
-      <KeyValueEditor rows={cfg.headers} onChange={(headers) => setCfg({ ...cfg, headers })} keyPlaceholder="Header" />
+      <Field className="mb-3" label="Collector URL" hint="…/v1/traces is added">
+        <Input className="mono" aria-label="OTLP endpoint" value={cfg.endpoint} onChange={(e) => setCfg({ ...cfg, endpoint: e.target.value })} placeholder="http://localhost:4318" />
+      </Field>
+      <Field as="group" label="Headers" hint={<>For example an API key as a secret variable: x-honeycomb-team = {'{{honeycombKey}}'}</>}>
+        <KeyValueEditor rows={cfg.headers} onChange={(headers) => setCfg({ ...cfg, headers })} keyPlaceholder="Header" />
+      </Field>
     </Modal>
   );
 }
@@ -109,6 +113,7 @@ export function TracesView() {
   );
   useFilteredLoad(() => void load(true), query, [kind, errorsOnly], true);
   // the view stays mounted: coming back to it, or a run that finishes, brings the newest traces in
+  const latestTrace = useRef(latestOnly()).current;
   const active = useApp((st) => st.view === 'traces');
   useEffect(() => {
     if (active) void load(true);
@@ -118,7 +123,9 @@ export function TracesView() {
   useEffect(() => {
     if (!sel) return;
     setTrace(undefined);
-    void call<Trace | null>('traces.get', { id: sel }).then(setTrace);
+    // only the trace selected last is shown (an earlier one may answer later)
+    void latestTrace(call<Trace | null>('traces.get', { id: sel })).then(setTrace);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sel]);
   useIntent('traces', (p) => p?.traceId && setSel(p.traceId));
   // OTLP JSON of the traces as filtered here (the newest 1,000), or of the selected one; the backend reads them from disk
@@ -148,9 +155,7 @@ export function TracesView() {
               </option>
             ))}
           </Select>
-          <label className="flex items-center gap-1 text-xs text-muted whitespace-nowrap" title="Only traces that ended in an error">
-            <input type="checkbox" checked={errorsOnly} onChange={(e) => setErrorsOnly(e.target.checked)} /> Errors
-          </label>
+          <Checkbox className="text-xs text-muted whitespace-nowrap" title="Only traces that ended in an error" checked={errorsOnly} onChange={setErrorsOnly} label="Errors" />
           <AskSearchButton scope={ASK_SCOPE.traces} />
           <IconButton label="Refresh" onClick={() => load(true)}>
             <RefreshCw />
@@ -204,6 +209,14 @@ export function TracesView() {
               </TreeRowShell>
             )}
           />
+        ) : query.trim() || kind || errorsOnly ? (
+          <Empty
+            icon={<Activity size={24} />}
+            title="No traces match"
+            actions={[{ label: 'Clear filter', onClick: () => (setQuery(''), setKind(''), setErrorsOnly(false)) }]}
+          >
+            {errorsOnly ? 'No trace with an error matches what is typed and chosen above.' : 'No trace matches what is typed and chosen above.'}
+          </Empty>
         ) : (
           <Empty
             icon={<Activity size={24} />}

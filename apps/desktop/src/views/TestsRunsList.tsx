@@ -1,9 +1,9 @@
 import { plural } from '../lib/format';
 import { AskSearchButton } from '../components/ai/AskSearchButton';
 import { ASK_SCOPE } from '../components/ai/ask-search';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { BarChart3, History, Play } from 'lucide-react';
-import { Empty, FilterInput } from '../components/ui';
+import { Checkbox, Empty, FilterInput } from '../components/ui';
 import { treeKeys } from '../components/TreeParts';
 import { TreeRowShell } from '../components/TreeRowShell';
 import { RunMiniBar, type RunRow } from '../components/RunsOverview';
@@ -17,8 +17,22 @@ import { timeAgo } from '../lib/format';
 import { copyRunCommand, runInCi } from '../lib/run-ci';
 import { environmentOf } from '../lib/active-environment';
 
-/** The Tests view's list of runs: each row the `run` kind's node on the one row (TreeRowShell), with the one menu (lib/node-menu.ts). */
-export function RunList({ runs, active, onSelect, onOverview, onRerunFailed, onRunAll }: { runs: RunRow[]; active?: string; onSelect(id: string): void; onOverview?(): void; onRerunFailed?(id: string): void; onRunAll(): void }) {
+interface RunListProps {
+  runs: RunRow[];
+  active?: string;
+  onSelect(id: string): void;
+  onOverview?(): void;
+  onRerunFailed?(id: string): void;
+  /** The first step of an empty list: run something. */
+  onRunAll(): void;
+  /** Runs of evaluations: no files or collection to run again from a terminal or a pipeline, no request to reproduce (those actions are left out). */
+  evaluations?: boolean;
+  /** The bar under a run's name (default: passed, failed and errors; `null`: none). */
+  bar?: ((run: RunRow) => ReactNode) | null;
+}
+
+/** The one list of runs (the Tests view's, the Evaluations view's): each row the `run` kind's node on the one row (TreeRowShell), with the one menu (lib/node-menu.ts). */
+export function RunList({ runs, active, onSelect, onOverview, onRerunFailed, onRunAll, evaluations, bar = (r) => <RunMiniBar r={r} /> }: RunListProps) {
   // filter by name / environment, and only the runs where something failed
   const [query, setQuery] = useState('');
   const [failedOnly, setFailedOnly] = useState(false);
@@ -42,9 +56,7 @@ export function RunList({ runs, active, onSelect, onOverview, onRerunFailed, onR
         {runs.length > 3 && (
           <>
             <FilterInput className="flex-1 min-w-0" placeholder="Filter runs" label="Filter runs" value={query} onChange={setQuery} />
-            <label className="flex items-center gap-1 text-xs text-muted whitespace-nowrap">
-              <input type="checkbox" checked={failedOnly} onChange={(e) => setFailedOnly(e.target.checked)} /> Failed
-            </label>
+            <Checkbox className="text-xs text-muted whitespace-nowrap" checked={failedOnly} onChange={setFailedOnly} label="Failed" />
           </>
         )}
         <AskSearchButton scope={ASK_SCOPE.runs} className={runs.length > 3 ? undefined : 'ml-auto'} />
@@ -70,11 +82,9 @@ export function RunList({ runs, active, onSelect, onOverview, onRerunFailed, onR
                 open: () => onSelect(r.id),
                 ...(onRerunFailed ? { rerunFailed: () => onRerunFailed(r.id) } : {}),
                 exportReport: () => void saveRunReport({ id: r.id, name: r.name }),
-                copyCli: () => void copyRunCommand(r.id),
+                ...(evaluations ? {} : { copyCli: () => void copyRunCommand(r.id), ci: () => void runInCi(r.id), reproBundle: () => void attempt(() => saveReproBundle(r.id)) }),
                 copyRunId: () => void copyText(r.id, 'Run id'),
-                ci: () => void runInCi(r.id),
                 ...(r.failed + r.errors > 0 ? { triage: () => startAiAnalysis({ kind: 'triage', runId: r.id, title: r.name }) } : {}),
-                reproBundle: () => void attempt(() => saveReproBundle(r.id)),
                 createIssue: () => useApp.getState().set({ issueFor: { runId: r.id } }),
               },
               disabled: r.failed + r.errors > 0 ? {} : { rerunFailed: 'Nothing failed in this run', reproBundle: 'Nothing failed in this run: there is nothing to reproduce', createIssue: 'Nothing failed in this run: there is nothing to report' },
@@ -82,7 +92,7 @@ export function RunList({ runs, active, onSelect, onOverview, onRerunFailed, onR
           >
             <span className="flex-1 min-w-0">
               <span className="block text-sm truncate">{r.name}</span>
-              <RunMiniBar r={r} />
+              {bar?.(r)}
               <span className="text-xs text-muted flex items-center gap-2 whitespace-nowrap">
                 <span className={r.failed + r.errors ? 'text-bad' : 'text-ok'}>
                   {r.passed}/{r.total}
@@ -107,8 +117,8 @@ export function RunList({ runs, active, onSelect, onOverview, onRerunFailed, onR
           </TreeRowShell>
         ))}
         {!runs.length && (
-          <Empty icon={<History size={22} />} title="No runs yet" actions={[{ label: 'Run all tests', icon: <Play size={13} />, onClick: onRunAll }]}>
-            Run every test file (or one, with ▶ on its row) and its results are listed here.
+          <Empty icon={<History size={22} />} title="No runs yet" actions={[{ label: evaluations ? 'Run this evaluation' : 'Run all tests', icon: <Play size={13} />, onClick: onRunAll }]}>
+            {evaluations ? 'Runs of your evaluations appear here.' : 'Run every test file (or one, with ▶ on its row) and its results are listed here.'}
           </Empty>
         )}
         {runs.length > 0 && !shown.length && (

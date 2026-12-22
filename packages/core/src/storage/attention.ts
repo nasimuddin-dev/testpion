@@ -21,7 +21,7 @@ import { ragTrendFindings } from '../runner/rag-trend.js';
 import { CONVENTIONS_FILE, conventionFindings } from './conventions.js';
 import { missingSecrets } from './missing-secrets.js';
 import { sharedSourceProblems } from './shared-sources.js';
-import { secretKeys } from './secrets.js';
+import { secretKeys, workspaceSecretReader } from './secrets.js';
 import type { SecretReader } from '../vars/variables.js';
 
 export interface AttentionItem {
@@ -85,7 +85,8 @@ function relativeDays(sec: number): string {
  * fails with 401 for a reason nothing else names. Plain values come from the files; secret ones from the secret store when
  * a reader is given. Only the variable's name is said, never the token.
  */
-export function tokensAttention(store: Pick<WorkspaceStore, 'id' | 'listEnvironments' | 'workspace'>, secrets?: SecretReader, days = TOKEN_DAYS, now = Date.now()): AttentionItem[] {
+export function tokensAttention(store: Pick<WorkspaceStore, 'id' | 'listEnvironments' | 'workspace'>, given?: SecretReader, days = TOKEN_DAYS, now = Date.now()): AttentionItem[] {
+  const secrets = given && workspaceSecretReader(given, store);
   const out: AttentionItem[] = [];
   const look = (value: string | undefined, key: string, where: string, ref: AttentionItem['ref']) => {
     if (!value || !looksLikeJwt(value)) return;

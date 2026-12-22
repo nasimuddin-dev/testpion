@@ -498,11 +498,12 @@ const KINDS: readonly ItemKindInfo[] = [
     icon: 'plug',
     searchLabel: 'MCP server',
     storage: { layout: 'items-in-file', file: 'mcp-servers.json', key: 'servers' },
-    folders: { virtual: 'mcp-folders' },
+    // it sits in a folder of its collection (the server list of older versions had folders of its own: library/mcp-folders.json)
+    parent: 'collection',
+    folders: 'none',
     opens: { view: 'mcp' },
     watch: { legacy: 'mcp', canonical: 'mcp-server' },
     git: { merge: 'by-id' },
-    listed: true,
     sample: 'mcp-servers.json',
     capabilities: {
       ...FILE_ITEM,

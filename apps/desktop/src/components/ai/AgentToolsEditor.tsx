@@ -1,7 +1,7 @@
 import { Plus, Trash2, Wrench } from 'lucide-react';
 import type { MockTool } from '@testpion/core';
 import { useRpc } from '../../lib/use-rpc';
-import { Button, Empty, IconButton, Input } from '../ui';
+import { Button, Checkbox, Empty, IconButton, Input } from '../ui';
 
 /** The text of a tool's fixed result: JSON as written, text as it is. */
 const resultText = (r: unknown): string => (r === undefined ? '' : typeof r === 'string' ? r : JSON.stringify(r));
@@ -84,10 +84,7 @@ export function AgentToolsEditor({ tools, mcpServers, onChange }: { tools: MockT
         <div className="text-xs text-muted mb-1">{servers.length ? 'Tools of MCP servers (set up in the MCP view, a mock server too):' : 'No MCP servers are set up. Add one in the MCP view to give the agent its real or mock tools.'}</div>
         <div className="flex flex-wrap gap-x-4 gap-y-1">
           {servers.map((s) => (
-            <label key={s.id} className="flex items-center gap-1.5 cursor-pointer">
-              <input type="checkbox" checked={mcpServers.includes(s.name)} onChange={(e) => onChange({ tools, mcpServers: e.target.checked ? [...mcpServers, s.name] : mcpServers.filter((x) => x !== s.name) })} aria-label={`Use the tools of ${s.name}`} />
-              {s.name}
-            </label>
+            <Checkbox key={s.id} checked={mcpServers.includes(s.name)} onChange={(on) => onChange({ tools, mcpServers: on ? [...mcpServers, s.name] : mcpServers.filter((x) => x !== s.name) })} label={s.name} aria-label={`Use the tools of ${s.name}`} />
           ))}
         </div>
       </div>

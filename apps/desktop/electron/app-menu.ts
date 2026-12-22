@@ -1,5 +1,6 @@
 import { Menu, nativeImage, nativeTheme, type BrowserWindow, type MenuItemConstructorOptions, type NativeImage } from 'electron';
 import { MENU_ICONS } from './menu-icons.generated.js';
+import { requestMenuName } from '../src/lib/request-names.js';
 
 /**
  * The application menu (File, Edit, View, Window, Help), with an icon on every item in the app's icon
@@ -51,11 +52,14 @@ function build(a: AppMenuActions): Menu {
           label: 'New',
           i: 'new',
           submenu: [
-            item({ label: 'HTTP Request', i: 'http', click: () => a.menu('new-http') }),
-            item({ label: 'GraphQL Query', i: 'graphql', click: () => a.menu('new-graphql') }),
-            item({ label: 'gRPC Request', i: 'grpc', click: () => a.menu('new-grpc') }),
-            item({ label: 'WebSocket / Socket.IO Connection', i: 'websocket', click: () => a.menu('new-websocket') }),
-            item({ label: 'MCP Server…', i: 'mcp', click: () => a.menu('new-mcp-server') }),
+            item({ label: requestMenuName('rest'), i: 'http', click: () => a.menu('new-http') }),
+            item({ label: requestMenuName('graphql'), i: 'graphql', click: () => a.menu('new-graphql') }),
+            item({ label: requestMenuName('grpc'), i: 'grpc', click: () => a.menu('new-grpc') }),
+            item({ label: requestMenuName('websocket'), i: 'websocket', click: () => a.menu('new-websocket') }),
+            item({ label: requestMenuName('socketio'), i: 'websocket', click: () => a.menu('new-socketio') }),
+            item({ label: requestMenuName('mqtt'), i: 'websocket', click: () => a.menu('new-mqtt') }),
+            item({ label: requestMenuName('kafka'), i: 'websocket', click: () => a.menu('new-kafka') }),
+            item({ label: requestMenuName('mcp'), i: 'mcp', click: () => a.menu('new-mcp-server') }),
             sep,
             item({ label: 'Collection…', i: 'collection', click: () => a.menu('new-collection') }),
             item({ label: 'Environment…', i: 'environment', click: () => a.menu('new-environment') }),

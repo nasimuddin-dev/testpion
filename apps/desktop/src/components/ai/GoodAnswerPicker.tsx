@@ -4,7 +4,7 @@ import type { TryCheckResult } from '@testpion/core';
 import { formatCost, plural } from '../../lib/format';
 import type { CheckConfig } from '../../types';
 import { CHECK_DEFS } from '../../lib/check-defs';
-import { Badge, Button, Input, Spinner } from '../ui';
+import { Badge, Button, Checkbox, Input, Spinner } from '../ui';
 
 interface Pick {
   id: string;
@@ -110,10 +110,7 @@ export function GoodAnswerPicker({
         return (
           <div key={p.id} className="rounded-lg border border-line px-2.5 py-1.5" data-pick={p.id} data-picked={on ? 'true' : 'false'}>
             <div className="flex flex-wrap items-center gap-2">
-              <label className="flex items-center gap-2 text-sm cursor-pointer">
-                <input type="checkbox" checked={on} disabled={p.always} title={p.always ? 'Always on: the Should call and Should not call columns of each case decide it' : undefined} onChange={(e) => toggle(p, e.target.checked)} aria-label={p.title} />
-                {p.title}
-              </label>
+              <Checkbox className="text-sm" checked={on} disabled={p.always} reason="Always on: the Should call and Should not call columns of each case decide it" onChange={(v) => toggle(p, v)} label={p.title} />
               {p.id === 'llm-judge' && <Badge tone="judge">AI reviewer</Badge>}
               {on && (
                 <Button

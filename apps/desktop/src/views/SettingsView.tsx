@@ -10,10 +10,11 @@ import { asError, call } from '../api';
 import { pickTextFile } from '../lib/files';
 import { toastError, useApp } from '../store';
 import { useIntent, useLeaveGuard, useSaveShortcut } from '../hooks';
+import { useUnsaved } from '../lib/unsaved-work';
 import type { AppSettings, PriceEntry, ProviderConfig } from '../types';
 import { checkForUpdates } from '../updates';
 import { NETWORK_DISCLOSURES } from '../lib/network-disclosures';
-import { Badge, Button, Field, HelpLink, IconButton, Input, ListInput, Segmented, Select, Tabs, Toggle, Textarea, NamedOptions } from '../components/ui';
+import { Badge, Button, ErrorNote, Field, HelpLink, IconButton, Input, ListInput, NamedOptions, Segmented, Select, Tabs, Textarea, Toggle } from '../components/ui';
 import { OutputActions } from '../components/output/OutputFrame';
 import { SettingsSearch } from '../components/SettingsSearch';
 import { SettingsTransfer } from '../components/SettingsTransfer';
@@ -70,6 +71,8 @@ export function SettingsView() {
   };
   useSaveShortcut('settings', () => void save());
   useLeaveGuard('settings', changed > 0, 'The settings');
+  // closing the window or opening another workspace asks too (lib/unsaved-work.ts)
+  useUnsaved('settings', changed > 0, 'the settings', { view: 'settings', volatile: true });
   if (!s) return null;
   const set = (p: Partial<AppSettings>) => {
     for (const k of Object.keys(p)) dirty.current.add(k as keyof AppSettings);
@@ -84,7 +87,7 @@ export function SettingsView() {
         onChange={setTab}
         tabs={SETTINGS_TABS.map((t) => ({ ...t }))}
         right={
-          tab !== 'storage' && tab !== 'agents' && tab !== 'keyboard' && (
+          tab !== 'agents' && tab !== 'keyboard' && (
             <Button size="sm" variant="primary" icon={<Save size={12} />} onClick={() => void save()} disabled={!changed} reason="Nothing changed yet" title="Save settings (Ctrl+S)">
               Save settings
             </Button>
@@ -205,13 +208,6 @@ export function SettingsView() {
                 ))}
               </div>
               <ScriptTrustPanel />
-              <div className="rounded-md border border-line p-3 text-sm flex flex-col gap-1">
-                <div className="font-medium">What leaves this computer without you asking</div>
-                <p className="text-muted">
-                  The update check at start (turn it off in About) asks GitHub for the newest release: <span className="mono">github.com/nasimuddin-dev/testpion/releases</span> for <span className="mono">latest.yml</span> and the installer when the app can update itself, or{' '}
-                  <span className="mono">api.github.com</span> for the release number when it cannot. Only the app version is sent. The background git fetch contacts the remote of a workspace you have pushed from. Monitors and their webhooks run on the schedule you set.
-                </p>
-              </div>
               <div className="rounded-md border border-line p-3 text-sm flex flex-col gap-1">
                 <div className="font-medium">Secret storage</div>
                 <p className="text-muted">
@@ -364,7 +360,7 @@ function ProxySettings({ value, onChange }: { value: NonNullable<AppSettings['pr
   const envSet = !!(env.HTTP_PROXY || env.HTTPS_PROXY);
   const option = (mode: typeof value.mode, title: string, text: string) => (
     <label className="flex items-start gap-2 cursor-pointer">
-      <input type="radio" className="mt-1" checked={value.mode === mode} onChange={() => onChange({ ...value, mode })} />
+      <input type="radio" name="proxy-mode" className="mt-1" checked={value.mode === mode} onChange={() => onChange({ ...value, mode })} />
       <span>
         <span className="font-medium">{title}</span>
         <span className="block text-sm text-muted">{text}</span>
@@ -459,7 +455,7 @@ function CertificateSettings({ value, onChange }: { value: NonNullable<AppSettin
           </Button>
         )}
       </div>
-      {error && <div className="text-sm text-bad">{error}</div>}
+      {error && <ErrorNote>{error}</ErrorNote>}
       {certs.length > 0 && (
         <ul className="text-sm flex flex-col gap-1">
           {certs.map((c, i) => (
@@ -512,6 +508,7 @@ function AssistantSettings({ s, set, providers }: { s: AppSettings; set(p: Parti
     <label className="flex items-start gap-2 cursor-pointer">
       <input
         type="radio"
+        name="assistant-source"
         className="mt-1"
         checked={source === value}
         onChange={() => set(value === 'claude' ? { assistantProvider: CLAUDE_ID, assistantModel: status?.models[0]?.id } : { assistantProvider: workspaceProviders[0]?.id, assistantModel: workspaceProviders[0]?.defaultModel })}

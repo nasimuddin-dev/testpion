@@ -673,7 +673,7 @@ const cycle = (c) => {
        out.push('drag chips ' + document.querySelectorAll('[data-drag-chip]').length);
        for (const n of ['Soak ghost A', 'Soak ghost B']) { const b = await on(colRow(n)); if (b?.getAttribute('aria-expanded') === 'true') { await __t.real.click(b); await __t.sleep(150); } }
        await closeAll();
-       const srv = await on(aside().querySelector('[data-node-id="mcp:deepwiki"] [data-tree-row]'));
+       const srv = await on(aside().querySelector('[data-node-id="mcp-servers:mcp:deepwiki"] [data-tree-row]'));
        let mcp = 'NO SERVER ROW';
        if (srv) {
          await __t.real.rightClick(srv);

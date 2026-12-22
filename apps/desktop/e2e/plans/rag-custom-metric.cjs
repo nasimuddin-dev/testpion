@@ -45,11 +45,10 @@ const steps = [
      ${EDITOR_IN('[data-rag-metric-yaml]')}.getModel().setValue(${JSON.stringify(FILE)}); await __t.sleep(900);
      return 'problems: ' + (document.querySelector('[data-rag-metric-problems]')?.querySelectorAll('li').length ?? 0) + ' | save enabled: ' + !document.querySelector('[data-rag-metric-save]').disabled;`,
   ),
-  // unsaved edits are never dropped silently: Discard (and Esc and the X) ask first; Keep editing goes back
+  // unsaved edits are never dropped silently: Esc and the X ask first (Cancel closes, as in every dialog); Keep editing goes back
   step(
     'closing-an-edited-metric-asks-first',
-    `const discard = vis('[role=dialog] button').find((b) => b.textContent.trim() === 'Discard'); if (!discard) return 'NO BUTTON Discard';
-     await __t.real.click(discard);
+    `await __t.real.key('Escape');
      const ask = await __t.waitFor(() => vis('[role=alertdialog], [role=dialog]').find((d) => /Discard your changes/.test(d.textContent)), 4000); if (!ask) return 'NO CONFIRM';
      const keep = [...ask.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Keep editing'); if (!keep) return 'NO BUTTON Keep editing';
      await __t.real.click(keep);

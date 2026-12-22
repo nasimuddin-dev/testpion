@@ -86,7 +86,7 @@ function withRefs(changes: SemanticChange[]): SemanticChange[] {
 }
 
 interface LibraryFile {
-  items?: Array<{ id: string; name?: string; folder?: string; collectionId?: string; data?: unknown }>;
+  items?: Array<{ id: string; name?: string; folder?: string; collectionId?: string; folderId?: string; data?: unknown }>;
 }
 
 /** A library file (library/<kind>.json: saved gRPC calls, connections, prompts, monitors …) item by item. */
@@ -105,8 +105,8 @@ function libraryChanges(file: string, beforeText: string | undefined, afterText:
   const out: SemanticChange[] = [];
   const title = (i: { name?: string; id: string }) => `${what} ${i.name ?? i.id}`;
   // a folder of the list and, for a call or a connection, the collection it is shown in, show the change too
-  const inside = (i: { folder?: string; collectionId?: string }): Pick<SemanticChange, 'containers'> =>
-    kindId ? { containers: [...(i.folder || !i.collectionId ? [gitFolderKey(kindId, i.folder || DEFAULT_FOLDER)] : []), ...(i.collectionId ? [gitRefKey({ kind: 'collection', collectionId: i.collectionId })] : [])] } : {};
+  const inside = (i: { folder?: string; collectionId?: string; folderId?: string }): Pick<SemanticChange, 'containers'> =>
+    kindId ? { containers: [...(i.folder || !i.collectionId ? [gitFolderKey(kindId, i.folder || DEFAULT_FOLDER)] : []), ...(i.collectionId && i.folderId ? [gitRefKey({ kind: 'folder', collectionId: i.collectionId, folderId: i.folderId })] : []), ...(i.collectionId ? [gitRefKey({ kind: 'collection', collectionId: i.collectionId })] : [])] } : {};
   const known = kindId ? { kindId } : {};
   for (const [id, i] of b) {
     const was = a.get(id);

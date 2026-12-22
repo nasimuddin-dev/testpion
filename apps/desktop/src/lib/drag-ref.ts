@@ -26,9 +26,14 @@ export function setDragRefs(e: React.DragEvent | DragEvent, refs: ItemRef[], lab
   if (label && !dt.types.includes('text/plain')) dt.setData('text/plain', label);
   // a move inside the explorer stays a move; a drop elsewhere (the canvas) copies
   dt.effectAllowed = dt.effectAllowed === 'move' || dt.effectAllowed === 'copyMove' ? 'copyMove' : 'copy';
+  dragged = refs;
   setDragChip(dt, refs.length > 1 ? `${plural(refs.length, 'item')}` : (label ?? '1 item'));
   beginDragSession();
 }
+
+/** What is being dragged now (the data itself is readable only at the drop): a drop target shows itself only for what it takes. */
+let dragged: readonly ItemRef[] = [];
+export const draggedRefs = (): readonly ItemRef[] => dragged;
 
 /** The one drag image element (off screen, removed a frame after the drag starts: the browser has copied it by then). */
 let chip: HTMLElement | undefined;
@@ -79,6 +84,7 @@ function endDragSession(e?: Event): void {
   if (e?.type === 'blur' && e.target !== window) return;
   stopListening();
   const clearAll = () => {
+    dragged = [];
     for (const clear of [...clears]) clear();
   };
   // A drop: the row it lands on handles it after this listener, and reads what is dragged from its tree's state. Cleared

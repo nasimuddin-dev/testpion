@@ -183,11 +183,12 @@ describe('Settings: scope line, search, export and reset', () => {
 });
 
 describe('the folder editor asks before it drops edits', () => {
-  it('Esc, the close button and Cancel go through one check', () => {
+  it('Esc, the close button and a click outside ask through the shared Modal (dirty); Cancel is a decision already', () => {
     const src = read('apps/desktop/src/components/FolderEditorBody.tsx');
     expect(src).toMatch(/const dirty = JSON\.stringify\(draft\) !== JSON\.stringify\(folder\)/);
-    expect(src).toMatch(/onClose=\{\(\) => void close\(\)\}/);
-    expect(src).toMatch(/onClick=\{\(\) => void close\(\)\}/);
+    expect(src).toMatch(/onClose=\{onClose\}/);
+    expect(src).toMatch(/\n\s+dirty=\{dirty\}/);
+    expect(src).not.toContain('confirmAction');
   });
 });
 
@@ -196,9 +197,10 @@ describe('every drag has a menu equivalent', () => {
     const shared = read('packages/shared/src/node-menu.ts');
     expect(shared).toMatch(/id: 'moveUp'[^\n]*kinds: \['environment'\]/);
     expect(shared).toMatch(/id: 'moveDown'[^\n]*kinds: \['environment'\]/);
-    const env = read('apps/desktop/src/views/EnvironmentsView.tsx');
-    expect(env).toMatch(/moveUp: \(\) => void move\(e\.id/);
-    expect(env).toMatch(/moveDown: \(\) => void move\(e\.id/);
+    // (one menu for every list of environments: the Environments view and the side pane)
+    const env = read('apps/desktop/src/lib/environment-menu.ts');
+    expect(env).toMatch(/moveUp: \(\) => h\.move\(e, at - 1\)/);
+    expect(env).toMatch(/moveDown: \(\) => h\.move\(e, at \+ 1\)/);
     expect(read('apps/desktop/src/components/CollectionTree.tsx')).toMatch(/move: \(\) => setMoving\(\{ c, n \}\)/);
     expect(read('apps/desktop/src/components/FolderList.tsx')).toMatch(/move: moveToFolderItem/);
     // (the menu of a gRPC call or connection: the one owner of those lists, for every tree of collections)

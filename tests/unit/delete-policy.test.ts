@@ -44,6 +44,7 @@ const ALLOW: Record<string, string> = {
   'components/ConsolePanel.tsx:console.clear': 'the Console is a log of this session, cleared like a terminal',
   'components/AuthEditor.tsx:auth.clearTokens': 'forgets cached tokens: the next request gets new ones, nothing is lost',
   'components/rag/RagLabelControl.tsx:rag.label.clear': 'clicking a label again takes it back (a toggle), not a delete',
+  'lib/use-collection-calls.ts:mcp.deleteServer': 'part of deleting a folder: the tree’s deleteWithUndo runs it with the folder, and its undo restores it',
   'components/WorkspaceMenu.tsx:ws.delete': 'its own dialog asks for the workspace name and says whether the folder goes',
 };
 

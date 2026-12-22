@@ -23,10 +23,10 @@ export function GitInviteDialog({ remote, workspace, onClose }: { remote: string
       width={640}
       footer={
         <>
+          <Button onClick={onClose}>Close</Button>
           <Button variant="primary" icon={<Copy size={13} />} onClick={() => void copyText(text, 'the invitation')} data-invite-copy>
             Copy the invitation
           </Button>
-          <Button onClick={onClose}>Close</Button>
         </>
       }
     >

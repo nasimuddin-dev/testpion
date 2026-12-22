@@ -4,7 +4,7 @@ import { call } from '../../api';
 import { toastError, useApp } from '../../store';
 import { deleteWithUndo } from '../../lib/undo-delete';
 import { useDoc } from '../../lib/docs';
-import { Button, cx, Empty, type EmptyAction, Field, FilterInput, IconButton, Input, Menu, type MenuItem, Segmented, Select } from '../ui';
+import { Button, cx, Empty, type EmptyAction, Field, FilterInput, IconButton, Input, Menu, type MenuItem, Segmented, Select, Toggle } from '../ui';
 import { SCRIPT_TEMPLATE } from './RuleScriptFields';
 import type { Rule, RuleColumn, RuleCondition, RuleKind, RuleOperator, RulesState } from '../DebuggerRules';
 import { RulesApproval } from './RulesApproval';
@@ -126,7 +126,7 @@ export function RuleList({
       </div>
       {rules.length > 0 && (
         <div className="flex items-center h-7 text-xs text-muted bg-panel border-b border-line px-2 shrink-0">
-          <span className="w-6" />
+          <span className="w-11" />
           <span className="flex-1">Rule</span>
           <span className="w-14 text-right">Hits</span>
           <span className="w-12" />
@@ -147,12 +147,12 @@ export function RuleList({
               onDoubleClick={() => onEdit(r)}
               title="Double-click to edit"
             >
-              <input
-                type="checkbox"
-                className="w-6"
+              <Toggle
+                className="w-11 shrink-0"
                 checked={r.enabled}
                 aria-label={`${r.enabled ? 'Turn off' : 'Turn on'} ${r.name}`}
-                onChange={(e) => act(call<RulesState>('debug.setRuleEnabled', { id: r.id, enabled: e.target.checked }))}
+                title={r.enabled ? 'Turn off' : 'Turn on'}
+                onChange={(enabled) => act(call<RulesState>('debug.setRuleEnabled', { id: r.id, enabled }))}
               />
               <span className="flex-1 min-w-0">
                 <span className="block truncate">{r.name}</span>
@@ -355,9 +355,7 @@ export function HighlightRuleEditor({ rule, onSaved, onCancel }: { rule?: Rule; 
           )}
         </div>
       </Field>
-      <label className="flex items-center gap-2 text-xs">
-        <input type="checkbox" checked={!!cond.regex} onChange={(e) => set({ regex: e.target.checked })} /> Use a regular expression
-      </label>
+      <Toggle className="text-xs" checked={!!cond.regex} onChange={(regex) => set({ regex })} label="Use a regular expression" />
       <div className="border-t border-line pt-3 grid gap-2">
         <label className="flex items-center gap-2 text-xs">
           <span className="w-28">Dark theme</span>
@@ -367,14 +365,8 @@ export function HighlightRuleEditor({ rule, onSaved, onCancel }: { rule?: Rule; 
           <span className="w-28">Light theme</span>
           <input type="color" aria-label="Light theme colour" value={style.light ?? '#b91c1c'} onChange={(e) => setStyle({ ...style, light: e.target.value })} />
         </label>
-        <label className="flex items-center gap-2 text-xs">
-          <span className="w-28">Make bold</span>
-          <input type="checkbox" checked={!!style.bold} onChange={(e) => setStyle({ ...style, bold: e.target.checked })} />
-        </label>
-        <label className="flex items-center gap-2 text-xs">
-          <span className="w-28">Entire row</span>
-          <input type="checkbox" checked={!!style.row} onChange={(e) => setStyle({ ...style, row: e.target.checked })} />
-        </label>
+        <Toggle className="text-xs" checked={!!style.bold} onChange={(bold) => setStyle({ ...style, bold })} label="Make bold" />
+        <Toggle className="text-xs" checked={!!style.row} onChange={(row) => setStyle({ ...style, row })} label="Entire row" />
       </div>
       <p className="text-xs text-muted">
         The colour applies to the Status column, or to the whole row&apos;s text with Entire row. Conditions on Status, Type, Duration and Size are checked when the response is in.

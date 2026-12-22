@@ -34,7 +34,8 @@ export function ItemBreadcrumb({
   crumbs: Crumb[];
   name: string;
   dirty?: boolean;
-  actions?: MenuItem[];
+  /** A function builds them when the menu opens. */
+  actions?: MenuItem[] | (() => MenuItem[]);
   label?: string;
   trailing?: React.ReactNode;
 }) {
@@ -62,7 +63,7 @@ export function ItemBreadcrumb({
       </span>
       {dirty && <span className="shrink-0">· unsaved changes</span>}
       {trailing}
-      {actions?.length ? (
+      {actions && (typeof actions === 'function' || actions.length) ? (
         <span className="ml-auto shrink-0">
           <RowMenu label={name} items={actions} header />
         </span>

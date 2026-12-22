@@ -79,7 +79,7 @@ const steps = [
   step('monitors', `await __t.view('Monitors'); const s = await __t.waitFor(() => listOf('monitor'), 4000); await __t.sleep(600); return report(s, 'monitors') + ' | health: ' + parentName(rowOf(s, 'Public APIs health'));`),
   // the explorer's sections
   step('explorer', `await __t.requests(); await __t.sleep(800); return 'ok';`),
-  step('mcp', `const s = sectionOf('mcp'); if (s) { const h = s.querySelector('[data-tree-row][aria-expanded="false"]'); if (h) await __t.real.click(h); } await __t.sleep(500); return report(sectionOf('mcp'), 'mcp servers');`),
+  step('mcp', `await __t.servers(); const list = await window.aps.invoke('mcp.servers'); const shown = list.filter((s) => document.querySelector('aside [data-node-id="' + s.collectionId + ':mcp:' + s.id + '"]')); return 'servers: ' + (list.length > 5) + ' | in a collection: ' + list.every((s) => s.collectionId) + ' | rows: ' + (shown.length === list.length) + ' | a section of their own: ' + !!sectionOf('mcp');`),
   step('specs', `const s = sectionOf('specs'); const h = s?.querySelector('[data-tree-row][aria-level="1"][aria-expanded="false"]'); if (h) { await __t.real.click(h); await __t.sleep(500); } return report(sectionOf('specs'), 'api definitions');`),
   step('datasets', `const s = sectionOf('datasets'); const h = s?.querySelector('[data-tree-row][aria-level="1"][aria-expanded="false"]'); if (h) { await __t.real.click(h); await __t.sleep(500); } return report(sectionOf('datasets'), 'datasets');`),
   // General cannot be renamed or deleted
@@ -101,7 +101,7 @@ module.exports = withExpect(
     'load-tests': /^load tests \| items true \| loose: none \| first folder: General \| General once: true$/,
     monitors: /^monitors \| items true \| loose: none \| first folder: General \| General once: true \| health: General$/,
     explorer: /^ok$/,
-    mcp: /^mcp servers \| items true \| loose: none \| first folder: General \| General once: true$/,
+    mcp: /^servers: true \| in a collection: true \| rows: true \| a section of their own: false$/,
     specs: /^api definitions \| items true \| loose: none \| first folder: General \| General once: true$/,
     datasets: /^datasets \| items true \| loose: none \| first folder: General \| General once: true$/,
     'general-menu': /^rename disabled \| delete disabled$/,

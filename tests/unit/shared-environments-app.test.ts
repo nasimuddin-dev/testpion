@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { Backend } from '../../apps/desktop/backend/backend.js';
-import { secretKeys } from '../../packages/core/src/index.js';
+import { secretKeys, workspaceSecrets } from '../../packages/core/src/index.js';
 
 // Environments from another workspace in the app: added and removed with ws.shareAdd / ws.shareRemove; Save on one keeps
 // only the secret values typed here (on this computer), never its file, which is changed where it lives.
@@ -31,8 +31,8 @@ describe('shared environments in the app', () => {
       secrets: { token: 's3cret', notOurs: 'x' },
     })) as { name: string; secretsOnly: number };
     expect(saved).toMatchObject({ name: 'Platform prod', secretsOnly: 1 });
-    expect(be.secrets.get(secretKeys.envVar('platform-prod', 'token'))).toBe('s3cret');
-    expect(be.secrets.get(secretKeys.envVar('platform-prod', 'notOurs'))).toBeFalsy();
+    expect(workspaceSecrets(be.secrets, be.ws).get(secretKeys.envVar('platform-prod', 'token'))).toBe('s3cret');
+    expect(workspaceSecrets(be.secrets, be.ws).get(secretKeys.envVar('platform-prod', 'notOurs'))).toBeFalsy();
     expect(readFileSync(file, 'utf8')).toBe(text); // the file is the other workspace's: untouched
     // a rename (F2, the tab) is refused: it is renamed where it lives
     await expect(be.invoke('env.save', { env: { id: 'platform-prod', name: 'Renamed here', variables: [] } })).rejects.toThrow(/rename it there/);

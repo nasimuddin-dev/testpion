@@ -3,7 +3,7 @@ import { CopyPlus } from 'lucide-react';
 import { call } from '../api';
 import { selectEnvironments, toastError, useApp } from '../store';
 import { plural } from '../lib/format';
-import { Badge, Button, cx, Modal } from './ui';
+import { Badge, Button, Checkbox, cx, Modal, Toggle } from './ui';
 
 /** Where a new variable also goes, and with what: the other environments' names, and whether they get the same value. */
 export interface AlsoAdd {
@@ -30,21 +30,22 @@ export function AlsoAddTo({ exclude, value, onChange, className }: { exclude?: s
       <div className="text-muted">Also add to</div>
       <div className="flex flex-wrap gap-1">
         {others.map((e) => (
-          <label
+          <Checkbox
             key={e.id}
-            className={cx('inline-flex items-center gap-1 h-6 px-1.5 rounded-md border cursor-pointer', value.to.includes(e.name) ? 'border-accent bg-accent-soft' : 'border-line hover:bg-hover')}
-          >
-            <input type="checkbox" className="sr-only" checked={value.to.includes(e.name)} onChange={() => toggle(e.name)} />
-            <span className="truncate max-w-32">{e.name}</span>
-            {e.isProduction && <Badge tone="bad">prod</Badge>}
-          </label>
+            className={cx('relative h-6 px-1.5 rounded-md border [&>input]:sr-only has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-accent', value.to.includes(e.name) ? 'border-accent bg-accent-soft' : 'border-line hover:bg-hover')}
+            checked={value.to.includes(e.name)}
+            onChange={() => toggle(e.name)}
+            label={
+              <>
+                <span className="truncate max-w-32">{e.name}</span>
+                {e.isProduction && <Badge tone="bad">prod</Badge>}
+              </>
+            }
+          />
         ))}
       </div>
       {value.to.length > 0 && (
-        <label className="inline-flex items-center gap-1.5 text-muted cursor-pointer">
-          <input type="checkbox" checked={value.copy} onChange={(e) => onChange({ ...value, copy: e.target.checked })} />
-          Copy the value (else empty, to fill in there)
-        </label>
+        <Toggle className="text-xs text-muted" checked={value.copy} onChange={(copy) => onChange({ ...value, copy })} label="Copy the value (else empty, to fill in there)" />
       )}
     </div>
   );

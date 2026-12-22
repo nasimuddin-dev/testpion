@@ -10,6 +10,7 @@ import type { ProviderConfig } from '../../types';
 import { EvalMatrix } from '../EvalMatrix';
 import type { RunRow } from '../RunsOverview';
 import { Button, cx, Empty, Field, Input, LinkButton, Modal, NamedOptions, Select, Textarea, useDebounced } from '../ui';
+import { sameInput } from '../modal-guard';
 
 /** What the panel reads of the evaluation as edited. */
 export interface VariantsDraft {
@@ -54,6 +55,7 @@ function VariantDialog({ initial, draft, providers, taken, onSave, onClose }: { 
       title={initial ? `Edit “${initial.label}”` : 'Add a variant'}
       onClose={onClose}
       onSubmit={save}
+      dirty={!sameInput(v, initial)}
       width={560}
       footer={
         <>

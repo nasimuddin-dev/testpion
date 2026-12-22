@@ -426,6 +426,7 @@ export * from './storage/env-compare.js';
 export * from './storage/trash.js';
 export * from './storage/kind-files.js';
 export * from './storage/loose-requests.js';
+export { MCP_HOME, placeLooseServers, type PlacedServers } from './storage/loose-servers.js';
 export * from './storage/examples.js';
 
 export * from './import/importers.js';

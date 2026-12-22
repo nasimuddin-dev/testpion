@@ -19,6 +19,8 @@ interface WsMockStatus {
  */
 export function WsMockDialog({ onClose, onUse }: { onClose(): void; onUse(url: string): void }) {
   const [text, setText] = useState<string>();
+  /** The definition as it is on disk: read when the dialog opened, or saved by Start. */
+  const [saved, setSaved] = useState<string>();
   const [path, setPath] = useState('');
   const [status, setStatus] = useState<WsMockStatus | null>(null);
   const [problem, setProblem] = useState<string>();
@@ -42,7 +44,7 @@ export function WsMockDialog({ onClose, onUse }: { onClose(): void; onUse(url: s
   useEffect(() => {
     const a = asking.current;
     a.gone = false;
-    void call<{ text: string; path: string }>('mock.ws.read').then((r) => a.gone || (setText(r.text), setPath(r.path)), toastError);
+    void call<{ text: string; path: string }>('mock.ws.read').then((r) => a.gone || (setText(r.text), setSaved(r.text), setPath(r.path)), toastError);
     refresh();
     const off = on('mock.ws.event', refresh);
     return () => {
@@ -74,6 +76,7 @@ export function WsMockDialog({ onClose, onUse }: { onClose(): void; onUse(url: s
     try {
       const r = await call<WsMockStatus>('mock.ws.start', { text });
       setStatus(r);
+      setSaved(text);
       const copied = await copyQuietly(r.url);
       useApp.getState().toast(`WebSocket mock running at ${r.url}${copied ? ' (copied)' : ''}`, 'success');
     } catch (e) {
@@ -93,9 +96,11 @@ export function WsMockDialog({ onClose, onUse }: { onClose(): void; onUse(url: s
       title="WebSocket mock"
       onClose={onClose}
       onSubmit={() => void start()}
+      dirty={saved !== undefined && text !== saved}
       width={760}
       footer={
         <>
+          <Button onClick={onClose}>Close</Button>
           {status && (
             <Button onClick={() => (onUse(status.url), onClose())} title="Put the mock's address in the URL field">
               Use this address

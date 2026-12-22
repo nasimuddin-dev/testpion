@@ -28,10 +28,10 @@ export function GitIdentityDialog({ onDone, onClose }: { onDone(): void; onClose
       width={480}
       footer={
         <>
-          <Button variant="primary" onClick={() => void save()} disabled={!!why || busy} title={why || undefined} data-identity-save>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" onClick={() => void save()} disabled={!!why || busy} reason={why || undefined} data-identity-save>
             Save and commit
           </Button>
-          <Button onClick={onClose}>Cancel</Button>
         </>
       }
     >

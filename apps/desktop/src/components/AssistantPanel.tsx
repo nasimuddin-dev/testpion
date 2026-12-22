@@ -17,6 +17,7 @@ import { AiPreviewDialog, taskParams, type AiPrivacy } from './ai/AiPreviewDialo
 import { AiEstimateLine, estimateOf, type EstimateState } from './ai/AiEstimateLine';
 import { ProposalReview, VerificationBadgeView } from './ai/ProposalReview';
 import { inSettings } from '../lib/ui-names';
+import { undoAppliedProposal } from './ai/ai-run';
 
 /** "≈ 1.2k tokens · $0.01" (no cost when the model has no price). */
 export function answerCostText(tokens: number, costUsd?: number): string {
@@ -346,7 +347,7 @@ async function acceptItems(proposal: Proposal, items: ProposalItem[], apply?: As
       return true;
     }
     const r = await call<{ applied: Array<{ title: string }>; skipped: Array<{ item: string; reason: string }> }>('ai.applyProposal', { id: proposal.id, items: items.map((i) => i.id) });
-    const undo = offerUndo(() => call('ai.undoProposal', { id: proposal.id }).then(() => toast('Undone', 'success'), toastError));
+    const undo = offerUndo(() => undoAppliedProposal(proposal.id).then(() => toast('Undone', 'success'), toastError));
     toast(`Applied ${plural(r.applied.length, 'change')}${r.skipped.length ? ` (${r.skipped.length} skipped: ${r.skipped[0]!.reason})` : ''}`, r.skipped.length ? 'info' : 'success', { label: 'Undo', onClick: undo });
     return true;
   } catch (e) {

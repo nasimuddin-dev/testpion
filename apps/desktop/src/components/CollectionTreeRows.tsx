@@ -297,8 +297,9 @@ export const ExtraItemRow = memo(function ExtraItemRow({
       style={indent(depth, 16)}
       git={g.cat === 'mcp' ? ref : savedItemRef(g.cat, i.id)}
     >
-      <TreeBadge label={i.badge ?? (g.cat === 'mcp' ? 'MCP' : CATEGORY_META[g.cat].badge)} className={g.cat === 'mcp' ? KIND_COLOR.mcp : CATEGORY_META[g.cat].cls} />
+      <TreeBadge label={i.badge ?? (g.cat === 'mcp' ? 'MCP' : CATEGORY_META[g.cat].badge)} className={g.cat === 'mcp' ? (i.connected ? 'text-ok' : KIND_COLOR.mcp) : CATEGORY_META[g.cat].cls} />
       <span className="truncate">{i.name}</span>
+      {i.connected && <span className="ml-auto shrink-0 text-xs text-ok">connected</span>}
     </TreeRowShell>
   );
 });

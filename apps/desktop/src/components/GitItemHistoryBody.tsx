@@ -4,7 +4,7 @@ import type { ItemRef } from '@testpion/shared';
 import { call } from '../api';
 import { confirmAction, toastError, useApp } from '../store';
 import { partsLines, toastWithUndo, type ItemWritePlan } from '../lib/git-items';
-import { Button, Callout, cx, Empty, Modal, Segmented, Spinner, Toggle, VirtualList } from './ui';
+import { Button, cx, Empty, ErrorNote, Modal, Segmented, Spinner, Toggle, VirtualList } from './ui';
 import { asError } from '../api';
 import { PartsTable } from './PartsTable';
 
@@ -36,9 +36,9 @@ interface Target {
 /** A read of the history that failed: the reason and Retry (never an empty list, which would say there is no history). */
 function ReadFailed({ what, message, onRetry }: { what: string; message: string; onRetry(): void }) {
   return (
-    <Callout tone="bad" role="alert" action={<Button size="sm" onClick={onRetry}>Retry</Button>}>
+    <ErrorNote retry={onRetry}>
       Could not read {what}: {message}
-    </Callout>
+    </ErrorNote>
   );
 }
 

@@ -1,7 +1,12 @@
-import { AlarmClock, Activity, BookOpenCheck, FolderTree, Bug, FolderGit2, Gauge, GitBranch, History, House, KeyRound, Network, Plug, Radio, ShieldCheck, Sparkles, Waypoints } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { AlarmClock, Activity, BookOpenCheck, FolderTree, Bug, FolderGit2, Gauge, GitBranch, History, House, KeyRound, Network, Plug, Radio, ShieldCheck, Sparkles, Waypoints, type LucideIcon } from 'lucide-react';
+import { createElement, type ReactNode } from 'react';
 import type { ViewId } from '../store';
 import { VIEW_NAME } from '../lib/ui-names';
+import type { NewRequestKind } from '../lib/request-names';
+
+/** The icon of each kind of request: its editor's in the navigation, and in every menu that makes one (SOAP is sent over HTTP; Socket.IO, MQTT and Kafka share the WebSocket editor). */
+const REQUEST_ICON: Record<NewRequestKind, LucideIcon> = { rest: Network, soap: Network, graphql: GitBranch, grpc: Waypoints, websocket: Radio, socketio: Radio, mqtt: Radio, kafka: Radio, mcp: Plug };
+export const requestIcon = (kind: NewRequestKind, size = 14): ReactNode => createElement(REQUEST_ICON[kind], { size });
 
 /**
  * The main navigation, grouped by what you are doing: send requests (per protocol), test and run them, AI, then the
@@ -10,11 +15,11 @@ import { VIEW_NAME } from '../lib/ui-names';
  */
 export const NAV: Array<{ id: ViewId | 'aiquality'; label: string; icon: ReactNode; group: string; hint?: string }> = [
   { id: 'home', label: VIEW_NAME.home, icon: <House size={18} />, group: 'Start' },
-  { id: 'rest', label: 'REST', icon: <Network size={18} />, group: 'Requests', hint: 'REST / HTTP requests' },
-  { id: 'graphql', label: 'GraphQL', icon: <GitBranch size={18} />, group: 'Requests' },
-  { id: 'grpc', label: 'gRPC', icon: <Waypoints size={18} />, group: 'Requests' },
-  { id: 'websocket', label: 'WebSocket', icon: <Radio size={18} />, group: 'Requests', hint: 'WebSocket, Socket.IO, MQTT and Kafka' },
-  { id: 'mcp', label: 'MCP', icon: <Plug size={18} />, group: 'Requests', hint: 'MCP servers (inspector)' },
+  { id: 'rest', label: 'REST', icon: requestIcon('rest', 18), group: 'Requests', hint: 'REST / HTTP requests' },
+  { id: 'graphql', label: 'GraphQL', icon: requestIcon('graphql', 18), group: 'Requests' },
+  { id: 'grpc', label: 'gRPC', icon: requestIcon('grpc', 18), group: 'Requests' },
+  { id: 'websocket', label: 'WebSocket', icon: requestIcon('websocket', 18), group: 'Requests', hint: 'WebSocket, Socket.IO, MQTT and Kafka' },
+  { id: 'mcp', label: 'MCP', icon: requestIcon('mcp', 18), group: 'Requests', hint: 'MCP servers (inspector)' },
   { id: 'debugger', label: VIEW_NAME.debugger, icon: <Bug size={18} />, group: 'Testing', hint: 'HTTP Debugger: the traffic of other programs through a local proxy' },
   { id: 'tests', label: VIEW_NAME.tests, icon: <ShieldCheck size={18} />, group: 'Testing', hint: 'Test files and runs' },
   { id: 'monitors', label: VIEW_NAME.monitors, icon: <AlarmClock size={18} />, group: 'Testing', hint: 'Scheduled runs' },

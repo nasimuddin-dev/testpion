@@ -75,7 +75,7 @@ export function debuggerReverseHandlers(be: Backend): Handlers {
       );
       const saved = await be.ws.saveCollectionAsync(r.collection);
       const entry = recordCaptureSession(be.ws, exchanges, { result: 'collection', ref: { kind: 'collection', collectionId: saved.id }, target: saved.name, items: r.requests }, be.logger.redactor);
-      return { collectionId: saved.id, name: saved.name, requests: r.requests, placeholders: r.placeholders.map((p) => p.variable), historyId: entry.id };
+      return { collectionId: saved.id, name: saved.name, requests: r.requests, placeholders: r.placeholders.map((p) => p.variable), notes: r.notes, historyId: entry.id };
     },
     /** Start the dialog's list again (the exchanges stay in the Debugger, where its Clear removes them). */
     'record.clear': () => {

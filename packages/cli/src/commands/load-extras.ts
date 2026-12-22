@@ -29,6 +29,7 @@ import {
   type LoadTestConfig,
 } from '@testpion/core';
 import { EXIT, CliError, bold, cliContext, dim, green, printJson, requireCollection, withWorkspace, yellow } from '../shared.js';
+import { machine } from '../output.js';
 import { resolveSelection } from '../run.js';
 
 type Options = Record<string, unknown>;
@@ -173,9 +174,10 @@ export async function accessLogReplay(o: Options, url: string | undefined): Prom
   }
   if (o.dryRun) {
     const result = accessLogDryRun(file, log, plan, String(o.baseUrl));
-    if (json === '-') printJson(result);
-    else if (json) writeFileSync(json, JSON.stringify(result, null, 2));
-    else console.log(dim('\nDry run: nothing was sent.'));
+    // `--json -`, or --json alone (the envelope): the answer on stdout
+    if (json === '-' || machine()) printJson(result);
+    if (json && json !== '-') writeFileSync(json, JSON.stringify(result, null, 2));
+    else if (!json && !machine()) console.log(dim('\nDry run: nothing was sent.'));
     return undefined;
   }
   return replay;
@@ -275,8 +277,8 @@ export async function exportLoadJmx(o: Options, url: string | undefined, scenari
   const s = result.summary;
   const json = typeof o.json === 'string' ? o.json : undefined;
   const answer = { file: out, summary: s, notes: result.notes };
-  if (json === '-') printJson(answer);
-  else {
+  if (json === '-' || machine()) printJson(answer);
+  if (json !== '-') {
     if (json) writeFileSync(json, JSON.stringify(answer, null, 2));
     console.log(
       `${green('wrote')} ${String(o.exportJmx)}  ${dim(`(${s.threadGroups} thread ${s.threadGroups === 1 ? 'group' : 'groups'}, ${s.samplers} samplers, ${s.assertions} assertions, ${s.extractors} extractors, ${s.timers} timers)`)}`,

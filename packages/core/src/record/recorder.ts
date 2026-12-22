@@ -61,11 +61,15 @@ function readBody(req: IncomingMessage): Promise<Buffer> {
   });
 }
 
-const textOf = (buf: Buffer, contentType: string | undefined, max: number): { text?: string; truncated: boolean } => {
-  if (!buf.length) return { truncated: false };
-  if (contentType && !/json|text|xml|html|javascript|x-www-form-urlencoded|graphql|csv|yaml/i.test(contentType)) return { text: `(${buf.length} bytes of ${contentType})`, truncated: false };
-  return { text: buf.subarray(0, max).toString('utf8'), truncated: buf.length > max };
+const TEXT_TYPE = /json|text|xml|html|javascript|x-www-form-urlencoded|graphql|csv|yaml|event-stream/i;
+/** What is recorded of a body: its text up to `max` bytes (`buf` holds at least that much of it), or for a body that is not text a line saying how large it was. */
+const textOf = (buf: Buffer, contentType: string | undefined, max: number, size = buf.length): { text?: string; truncated: boolean } => {
+  if (!size) return { truncated: false };
+  if (contentType && !TEXT_TYPE.test(contentType)) return { text: `(${size} bytes of ${contentType})`, truncated: false };
+  return { text: buf.subarray(0, max).toString('utf8'), truncated: size > max };
 };
+/** Whether a recorded body is the line that stands for one that was not kept (an upload, a picture): there is nothing of it to save or replay. */
+const notKept = (text: string | undefined, contentType: string | undefined): boolean => !!text && !!contentType && !TEXT_TYPE.test(contentType) && /^\(\d+ bytes of [\s\S]*\)$/.test(text);
 
 /** Start recording. Only loopback addresses are used: this is a development tool. */
 export async function startRecorder(opts: {
@@ -125,7 +129,6 @@ export async function startRecorder(opts: {
       const headers = new Headers();
       for (const [k, v] of requestHeaders) if (!HOP.test(k) && k.toLowerCase() !== 'accept-encoding' && k.toLowerCase() !== 'origin') headers.append(k, v);
       const upstream = await netFetch(base + path, { method, headers, body: body.length ? body : undefined, redirect: 'manual' });
-      const buf = Buffer.from(await upstream.arrayBuffer());
       const out: Record<string, string | string[]> = { ...corsHeaders };
       upstream.headers.forEach((v, k) => {
         if (HOP.test(k) || k === 'content-encoding' || (cors && k.startsWith('access-control-'))) return;
@@ -137,17 +140,58 @@ export async function startRecorder(opts: {
       ex.status = upstream.status;
       ex.statusText = upstream.statusText;
       ex.responseHeaders = [...upstream.headers.entries()].filter(([k]) => !HOP.test(k) && k !== 'content-encoding');
-      const resText = textOf(buf, upstream.headers.get('content-type') ?? undefined, maxBody);
+      // the answer goes to the client as it arrives (an event stream or a long download is not held back, or held in
+      // memory, until it ends); only the first `maxBody` bytes are kept for the recording
+      res.writeHead(upstream.status, upstream.statusText, out);
+      const kept: Buffer[] = [];
+      let keptBytes = 0;
+      let size = 0;
+      const reader = method === 'HEAD' ? undefined : upstream.body?.getReader();
+      if (!reader) await upstream.body?.cancel().catch(() => undefined);
+      else {
+        // a client that went away: stop reading the target
+        const gone = () => void reader.cancel().catch(() => undefined);
+        res.once('close', gone);
+        try {
+          for (;;) {
+            const chunk = await reader.read();
+            if (chunk.done) break;
+            const piece = Buffer.from(chunk.value.buffer, chunk.value.byteOffset, chunk.value.byteLength);
+            size += piece.length;
+            if (keptBytes < maxBody) {
+              const part = piece.subarray(0, maxBody - keptBytes);
+              kept.push(Buffer.from(part));
+              keptBytes += part.length;
+            }
+            if (res.destroyed) break;
+            if (!res.write(piece)) await new Promise<void>((resolve) => {
+              const done = () => {
+                res.off('drain', done);
+                res.off('close', done);
+                resolve();
+              };
+              res.once('drain', done);
+              res.once('close', done);
+            });
+          }
+        } finally {
+          res.off('close', gone);
+        }
+      }
+      const resText = textOf(Buffer.concat(kept), upstream.headers.get('content-type') ?? undefined, maxBody, size);
       ex.responseBody = resText.text;
       ex.truncated = reqText.truncated || resText.truncated || undefined;
-      res.writeHead(upstream.status, upstream.statusText, { ...out, 'content-length': String(buf.length) });
-      res.end(method === 'HEAD' ? undefined : buf);
+      res.end();
     } catch (e) {
       ex.error = (e as Error).message;
       ex.status = 502;
       ex.statusText = 'Bad Gateway';
-      if (!res.headersSent) res.writeHead(502, { ...corsHeaders, 'content-type': 'application/json' });
-      res.end(JSON.stringify({ error: 'upstream_failed', message: ex.error, target: base }));
+      // (an answer that broke off after it began cannot become a 502 any more: the connection ends, as the target's did)
+      if (res.headersSent) res.destroy();
+      else {
+        res.writeHead(502, { ...corsHeaders, 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: 'upstream_failed', message: ex.error, target: base }));
+      }
     } finally {
       ex.durationMs = Math.round(performance.now() - t0);
       if (opts.keep !== false) {
@@ -198,7 +242,8 @@ function bodyOf(text: string | undefined, contentType: string | undefined): Body
 export function recordingToCollection(
   exchanges: RecordedExchange[],
   opts: { name: string; target: string; redactor: Redactor },
-): { collection: Collection; placeholders: SecretPlaceholder[]; requests: number } {
+): { collection: Collection; placeholders: SecretPlaceholder[]; requests: number; notes: string[] } {
+  const notes: string[] = [];
   const byKey = new Map<string, SavedHttpRequest>();
   const folders = new Map<string, { kind: 'folder'; id: string; name: string; items: CollectionNode[] }>();
   const root: CollectionNode[] = [];
@@ -206,13 +251,15 @@ export function recordingToCollection(
   for (const ex of exchanges.filter((x) => !x.error && x.method !== 'OPTIONS')) {
     const [pathOnly, query = ''] = ex.path.split('?');
     const key = `${ex.method} ${pathOnly}`;
+    const resType = ex.responseHeaders.find(([k]) => /^content-type$/i.test(k))?.[1];
     const example: SavedExample = {
       id: shortId('ex-'),
       name: `${ex.status} ${ex.statusText}`.trim(),
       status: ex.status,
       statusText: ex.statusText || undefined,
       headers: ex.responseHeaders.filter(([k]) => /^content-type$/i.test(k)).map(([key, value]) => ({ key, value, enabled: true })),
-      body: opts.redactor.redactString(ex.responseBody ?? ''),
+      // (a picture or a download was not recorded: the example has no body, never the line that stands for it)
+      body: notKept(ex.responseBody, resType) ? '' : opts.redactor.redactString(ex.responseBody ?? ''),
       createdAt: ex.time,
     };
     const existing = byKey.get(key);
@@ -223,7 +270,10 @@ export function recordingToCollection(
     const contentType = ex.requestHeaders.find(([k]) => /^content-type$/i.test(k))?.[1];
     const headers: KeyValue[] = ex.requestHeaders.filter(([k, v]) => KEEP_HEADER(k) && !(/^accept$/i.test(k) && v === '*/*')).map(([key, value]) => ({ key, value, enabled: true }));
     const params: KeyValue[] = [...new URLSearchParams(query)].map(([key, value]) => ({ key, value, enabled: true }));
-    const spec: HttpRequestSpec = { method: ex.method, url: `{{baseUrl}}${pathOnly}`, params, headers, body: bodyOf(ex.requestBody, contentType) };
+    // an upload or another body that is not text was forwarded but not recorded: the request is saved without a body, and says so
+    const lostBody = notKept(ex.requestBody, contentType);
+    if (lostBody && !byKey.has(key)) notes.push(`${key}: the body (${ex.requestBody!.slice(1, -1)}) was not recorded: choose the file or the form fields again before sending`);
+    const spec: HttpRequestSpec = { method: ex.method, url: `{{baseUrl}}${pathOnly}`, params, headers: lostBody ? headers.filter((h) => !/^content-type$/i.test(h.key) || !/multipart/i.test(h.value)) : headers, body: lostBody ? undefined : bodyOf(ex.requestBody, contentType) };
     const { request, placeholders: ph } = externalizeSecrets(spec, opts.redactor);
     for (const p of ph) if (!placeholders.some((x) => x.variable === p.variable)) placeholders.push(p);
     const node: SavedHttpRequest = { kind: 'http', id: shortId('req-'), name: key, request, examples: [example], assertions: [{ type: 'status', expected: ex.status }] };
@@ -249,5 +299,5 @@ export function recordingToCollection(
     items: root,
     updatedAt: new Date().toISOString(),
   };
-  return { collection, placeholders, requests: byKey.size };
+  return { collection, placeholders, requests: byKey.size, notes };
 }

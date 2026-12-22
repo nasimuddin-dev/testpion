@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { call } from '../api';
 import { toastError } from '../store';
-import { Busy, Modal } from './ui';
+import { Busy, Modal, Toggle } from './ui';
 import { PartsTable } from './PartsTable';
 
 /**
@@ -26,9 +26,7 @@ export function GitItemDiffDialog({ file, itemId, onClose }: { file: string; ite
         <Busy>Reading both versions…</Busy>
       ) : (
         <div className="grid gap-2">
-          <label className="flex items-center gap-1 text-xs text-muted justify-end">
-            <input type="checkbox" checked={onlyDiffs} onChange={(e) => setOnlyDiffs(e.target.checked)} /> Only the parts that changed
-          </label>
+          <Toggle className="justify-self-end text-xs text-muted" checked={onlyDiffs} onChange={setOnlyDiffs} label="Only the parts that changed" />
           <div className="rounded-lg border border-line" data-item-diff>
             <PartsTable
               rows={rows}

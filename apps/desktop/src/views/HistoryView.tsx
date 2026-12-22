@@ -1,8 +1,9 @@
 import { plural } from '../lib/format';
+import { latestOnly } from '../lib/latest';
 import { trafficKindLabel, trafficKindOptions } from '../lib/traffic-kinds';
 import { CompareView, type Compared } from '../components/ResponseHistory';
 import { Database, History, RotateCcw, Trash2 } from 'lucide-react';
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { asError, call } from '../api';
 import { useApp } from '../store';
 import { confirmDelete } from '../lib/undo-delete';
@@ -13,11 +14,11 @@ import { DurationBar } from '../components/charts';
 import { OutputActions } from '../components/output/OutputFrame';
 import type { OutputSpec } from '../components/output/output-core';
 import { JsonTree } from '../components/JsonView';
-import { Badge, Bar, Busy, Button, cx, Empty, FilterInput, IconButton, SECTION_LABEL, Select, Split, statusTone, VirtualList } from '../components/ui';
+import { Badge, Bar, Busy, Button, Checkbox, cx, Empty, FilterInput, IconButton, SECTION_LABEL, Select, Split, statusTone, VirtualList } from '../components/ui';
 import { NodeMenu, TreeBadge, treeKeys } from '../components/TreeParts';
 import { TreeRowShell } from '../components/TreeRowShell';
 import type { NodeMenuCtx } from '../lib/node-menu';
-import { saveAsTest } from '../lib/save-test';
+import { historyMenu } from '../lib/history-menu';
 import { outputFileName, type ItemRef } from '@testpion/shared';
 import { AskSearchButton } from '../components/ai/AskSearchButton';
 import { ASK_SCOPE } from '../components/ai/ask-search';
@@ -145,11 +146,13 @@ export function HistoryView() {
   const [dataset, setDataset] = useState<string[]>();
   // Ctrl/⌘+click a second entry: compare the two responses (older first)
   const [pair, setPair] = useState<{ before: Entry; after: Entry; result?: Compared; error?: string }>();
+  const latestCompare = useRef(latestOnly()).current;
   const pick = (e: Entry, ev: React.MouseEvent) => {
     if ((ev.ctrlKey || ev.metaKey) && sel && sel.id !== e.id) {
       const [before, after] = sel.timestamp <= e.timestamp ? [sel, e] : [e, sel];
       setPair({ before, after });
-      void call<Compared>('history.compare', { before: before.id, after: after.id }).then(
+      // only the pair picked last is shown (an earlier comparison may answer later)
+      void latestCompare(call<Compared>('history.compare', { before: before.id, after: after.id })).then(
         (result) => setPair({ before, after, result }),
         (err) => setPair({ before, after, error: asError(err).message }),
       );
@@ -194,31 +197,15 @@ export function HistoryView() {
   const maxMs = useMemo(() => Math.max(1, ...items.map((e) => e.durationMs ?? 0)), [items]);
   // in the editor of its kind, with what was sent (the whole entry is read: the list holds previews)
   const reopen = (e: Entry) => void openRef({ kind: 'history', historyId: e.id }, { edit: true });
-  // a history entry cannot be put back (the registry's delete policy): it asks first, through the one helper
-  const remove = (e: Entry) =>
-    confirmDelete({
-      kind: 'history',
-      name: e.name,
-      run: async () => {
-        await call('history.delete', { id: e.id });
+  /** An entry's menu (lib/history-menu.ts, one with the History pane's); the details header shows it without Open, which is the details themselves. */
+  const entryMenu = (e: Entry, o: { details?: boolean } = {}): NodeMenuCtx =>
+    historyMenu(e, {
+      ...(o.details ? {} : { open: () => reopen(e) }),
+      onDeleted: async () => {
         if (sel?.id === e.id) setSel(undefined);
         await load(true);
       },
     });
-  // one menu for an entry, on its row (right-click, ⋯) and above its details: open · related items · test · delete
-  /** An entry's menu (lib/node-menu.ts builds it; the details header shows it without Open, which is the details themselves). */
-  const entryMenu = (e: Entry, o: { details?: boolean } = {}): NodeMenuCtx => ({
-    ref: { kind: 'history', historyId: e.id },
-    name: e.name,
-    on: {
-      ...(o.details ? {} : { open: () => reopen(e) }),
-      ...(e.collectionId && e.requestId ? { openRequest: () => void openRef({ kind: 'request', collectionId: e.collectionId!, requestId: e.requestId! }) } : {}),
-      ...(e.traceId ? { openTrace: () => void openRef({ kind: 'trace', traceId: e.traceId! }) } : {}),
-      // a capture session is not a request: nothing to save as a test (its collection or flow is where tests come from)
-      ...(e.capture ? {} : { testFile: () => void saveAsTest({ ref: { kind: 'history', historyId: e.id }, name: e.name }) }),
-      delete: () => void remove(e),
-    },
-  });
   return (
     <>
     <Split id="history" initial={45}>
@@ -233,9 +220,7 @@ export function HistoryView() {
               </option>
             ))}
           </Select>
-          <label className="flex items-center gap-1 text-xs text-muted whitespace-nowrap" title="Only responses that failed: 4xx/5xx, transport errors, non-OK gRPC codes, MCP tool errors">
-            <input type="checkbox" checked={failedOnly} onChange={(e) => setFailedOnly(e.target.checked)} /> Failed
-          </label>
+          <Checkbox className="text-xs text-muted whitespace-nowrap" title="Only responses that failed: 4xx/5xx, transport errors, non-OK gRPC codes, MCP tool errors" checked={failedOnly} onChange={setFailedOnly} label="Failed" />
           <AskSearchButton scope={ASK_SCOPE.history} />
           <Button
             variant="ghost"
@@ -339,6 +324,14 @@ export function HistoryView() {
               );
             }}
           />
+        ) : query.trim() || kind || failedOnly ? (
+          <Empty
+            icon={<History size={24} />}
+            title="No entries match"
+            actions={[{ label: 'Clear filter', onClick: () => (setQuery(''), setKind(''), setFailedOnly(false)) }]}
+          >
+            {failedOnly ? 'No failed request matches what is typed and chosen above.' : 'No entry matches what is typed and chosen above.'}
+          </Empty>
         ) : (
           <Empty
             icon={<History size={24} />}

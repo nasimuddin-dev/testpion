@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { call } from '../api';
 import { toastError, useApp } from '../store';
 import { Button, Field, Input, Modal, Select, Toggle, Textarea } from './ui';
+import { typedAnything } from './modal-guard';
 import { plural } from '../lib/format';
 
 interface Outline {
@@ -36,6 +37,8 @@ export function GenerateDataDialogBody({ onClose, onDone }: { onClose(): void; o
   const [source, setSource] = useState<'operation' | 'schema'>('operation');
   const [schema, setSchema] = useState(SAMPLE_SCHEMA);
   const [name, setName] = useState('');
+  /** The name the operation gave it (not typed by the person). */
+  const [suggested, setSuggested] = useState('');
   const [rows, setRows] = useState('20');
   const [overwrite, setOverwrite] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -58,7 +61,10 @@ export function GenerateDataDialogBody({ onClose, onDone }: { onClose(): void; o
   }, [ops]);
   useEffect(() => {
     // a name from the operation, until the person types one
-    if (source === 'operation' && operation && !name) setName(operation.split(' ')[1]!.replace(/[{}]/g, '').split('/').filter(Boolean).join('-') || 'data');
+    if (source !== 'operation' || !operation || name) return;
+    const from = operation.split(' ')[1]!.replace(/[{}]/g, '').split('/').filter(Boolean).join('-') || 'data';
+    setSuggested(from);
+    setName(from);
   }, [operation, source]);
 
   const generate = async () => {
@@ -84,11 +90,15 @@ export function GenerateDataDialogBody({ onClose, onDone }: { onClose(): void; o
       title="Generate test data"
       onClose={onClose}
       onSubmit={() => void generate()}
+      dirty={overwrite || typedAnything([name, suggested], [schema, SAMPLE_SCHEMA], [rows, '20'])}
       width={620}
       footer={
-        <Button variant="primary" icon={<Wand2 size={13} />} disabled={busy || (source === 'operation' && !operation)} reason={busy ? 'Still generating' : 'Choose an operation first'} onClick={() => void generate()}>
-          Generate
-        </Button>
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" icon={<Wand2 size={13} />} disabled={busy || (source === 'operation' && !operation)} reason={busy ? 'Still generating' : 'Choose an operation first'} onClick={() => void generate()}>
+            Generate
+          </Button>
+        </>
       }
     >
       <div className="grid gap-3 text-sm" data-generate-data>

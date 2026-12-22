@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { kindOfPath } from '@testpion/shared';
 import { ApsError } from '../errors.js';
 import { atomicWrite } from '../storage/fsutil.js';
-import { secretKeys, type SecretStore } from '../storage/secrets.js';
+import { secretKeys, workspaceSecrets, type SecretStore } from '../storage/secrets.js';
 import type { WorkspaceStore } from '../storage/workspace.js';
 import type { Environment } from '../model/types.js';
 import { workspaceFile } from './item-address.js';
@@ -36,7 +36,8 @@ interface StagedFixResult {
 /** Kinds whose fix goes through the store (see fixCommittableSecrets). */
 const STORE_KINDS = new Set(['collection', 'environment', 'workspace']);
 
-export async function fixStagedFiles(store: WorkspaceStore, secrets: SecretStore | undefined, o: { files: string[]; environmentId: string; dryRun?: boolean }): Promise<StagedFixResult> {
+export async function fixStagedFiles(store: WorkspaceStore, given: SecretStore | undefined, o: { files: string[]; environmentId: string; dryRun?: boolean }): Promise<StagedFixResult> {
+  const secrets = given && workspaceSecrets(given, store);
   const env = store.listEnvironments().find((e) => e.id === o.environmentId);
   if (!env)
     throw new ApsError('ValidationError', `No environment ${o.environmentId} to keep the secret variables in`, {

@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { call } from '../api';
 import { selectEnvironments, toastError, useApp } from '../store';
 import { hasNativeDialogs, pickTextFile } from '../lib/files';
-import { Button, Field, Input, Modal, Segmented, Select, Toggle, cx } from './ui';
+import { Button, Checkbox, cx, Field, Input, Modal, Segmented, Select, Toggle } from './ui';
 import { EnvSelect } from './EnvSelect';
 
 interface DataFile {
@@ -154,7 +154,7 @@ export function RunWithDataDialog({ file, initial = 'data', onClose, onStarted }
             <Toggle checked={bail} onChange={setBail} label="Stop at the first failing row" />
           </>
         ) : (
-          <Field label="Environments" hint="The flow runs once in each, side by side: each step's status and time, and the values it extracted with those that differ marked.">
+          <Field as="group" label="Environments" hint="The flow runs once in each, side by side: each step's status and time, and the values it extracted with those that differ marked.">
             <div className="flex flex-col rounded-md border border-line max-h-64 overflow-auto" role="group" aria-label="Environments">
               {usable.length ? (
                 // a group (a tenant) first: one tick for every environment of it
@@ -163,19 +163,13 @@ export function RunWithDataDialog({ file, initial = 'data', onClose, onStarted }
                   const names = g.environments.map((e) => environmentRef(usable, e));
                   const all = names.every((n) => chosen.includes(n));
                   return (
-                    <label key={`group:${g.group}`} className="flex items-center gap-2 px-2.5 py-1.5 text-sm border-b border-line/50 cursor-pointer hover:bg-hover font-medium">
-                      <input type="checkbox" checked={all} data-matrix-group={g.group} onChange={() => setChosen((c) => (all ? c.filter((x) => !names.includes(x)) : [...c, ...names.filter((n) => !c.includes(n))]))} />
-                      {g.group} ▸ every environment ({names.length})
-                    </label>
+                    <Checkbox key={`group:${g.group}`} className="flex px-2.5 py-1.5 text-sm border-b border-line/50 hover:bg-hover font-medium" checked={all} data-matrix-group={g.group} onChange={() => setChosen((c) => (all ? c.filter((x) => !names.includes(x)) : [...c, ...names.filter((n) => !c.includes(n))]))} label={<>{g.group} ▸ every environment ({names.length})</>} />
                   );
                 }), ...usable.map((e) => {
                   const ref = environmentRef(usable, e);
                   const on = chosen.includes(ref);
                   return (
-                    <label key={e.id ?? ref} className={cx('flex items-center gap-2 px-2.5 py-1.5 text-sm border-b border-line/50 last:border-0 cursor-pointer hover:bg-hover', on && 'bg-accent/5')}>
-                      <input type="checkbox" checked={on} data-matrix-env={e.name} onChange={() => setChosen((c) => (on ? c.filter((x) => x !== ref) : [...c, ref]))} />
-                      {environmentLabel(e)}
-                    </label>
+                    <Checkbox key={e.id ?? ref} className={cx('flex px-2.5 py-1.5 text-sm border-b border-line/50 last:border-0 hover:bg-hover', on && 'bg-accent/5')} checked={on} data-matrix-env={e.name} onChange={() => setChosen((c) => (on ? c.filter((x) => x !== ref) : [...c, ref]))} label={environmentLabel(e)} />
                   );
                 })]
               ) : (

@@ -13,6 +13,7 @@ import { pickImportFiles, pickImportFolder } from '../lib/import-files';
 import { bundleRequestOf, openImportBundle } from '../lib/transfer';
 import { plural } from '../lib/format';
 import { Button, Field, Input, LinkButton, Modal, Segmented, Select, Spinner, Textarea, Toggle } from './ui';
+import { typedAnything } from './modal-guard';
 import { ImportReportView, ImportTree } from './ImportReport';
 import { DiffText } from './GitCommitPanel';
 
@@ -162,11 +163,13 @@ export function ImportDialog({ onClose, onDone, initial, tool: toolIn, migrate }
       title={step === 'source' ? (guide ? `Migrate from ${guide.label}` : 'Import') : step === 'preview' ? 'Import: preview' : 'Import: done'}
       onClose={onClose}
       onSubmit={() => (step === 'source' ? void run({ text }) : step === 'preview' ? void apply() : onClose())}
+      dirty={!applied && typedAnything(text, link)}
+      busy={busy}
       width={720}
       footer={
         step === 'source' ? (
           <>
-            <Button variant="ghost" onClick={onClose}>
+            <Button onClick={onClose}>
               Cancel
             </Button>
             <Button icon={<Upload size={13} />} variant={text.trim() ? 'default' : 'primary'} loading={busy} onClick={pick(() => pickImportFiles(IMPORT_FILE_ACCEPT))}>
@@ -181,7 +184,7 @@ export function ImportDialog({ onClose, onDone, initial, tool: toolIn, migrate }
           </>
         ) : step === 'preview' ? (
           <>
-            <Button variant="ghost" onClick={onClose}>
+            <Button onClick={onClose}>
               Cancel
             </Button>
             <Button variant="ghost" onClick={() => setStep('source')} className="mr-auto">

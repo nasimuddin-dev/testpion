@@ -82,7 +82,23 @@ function authOf(blocks: BruBlock[], mode: string | undefined): Any | undefined {
       return { mode, 'akamai-edgegrid': get('akamai-edgegrid') };
     case 'oauth2': {
       const o = get('oauth2');
-      return { mode, oauth2: { grantType: o.grant_type, accessTokenUrl: o.access_token_url, clientId: o.client_id, clientSecret: o.client_secret, scope: o.scope } };
+      // (every field the grants use: the password grant's user, the authorization code grant's addresses and PKCE)
+      return {
+        mode,
+        oauth2: {
+          grantType: o.grant_type,
+          accessTokenUrl: o.access_token_url,
+          authorizationUrl: o.authorization_url,
+          callbackUrl: o.callback_url,
+          clientId: o.client_id,
+          clientSecret: o.client_secret,
+          scope: o.scope,
+          username: o.username,
+          password: o.password,
+          pkce: o.pkce,
+          credentialsPlacement: o.credentials_placement,
+        },
+      };
     }
     default:
       return { mode };

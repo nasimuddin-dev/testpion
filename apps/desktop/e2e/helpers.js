@@ -19,6 +19,9 @@ window.__t = (() => {
       (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       await sleep(350);
+      // a dialog that holds typed input (or waits for a result) asks before it closes: a plan that closes everything means yes
+      const yes = [...document.querySelectorAll('[role=dialog]')].filter((d) => /^(Discard your changes\?|Close while this is still working\?)/.test(d.textContent.trim())).map((d) => [...d.querySelectorAll('button')].find((x) => /^(Discard|Close anyway)$/.test(x.textContent.trim())))[0];
+      if (yes) { yes.click(); await sleep(350); }
     }
   };
   return {
@@ -63,6 +66,17 @@ window.__t = (() => {
     },
     requests: async () => { await esc(); window.dispatchEvent(new KeyboardEvent('keydown', { key: '2', ctrlKey: true, altKey: true, bubbles: true })); await waitFor(() => aside() && rows().length, 3000); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); return !!aside(); },
     expand: async (text) => { const r = row(text); if (!r) return `NO ROW ${text}`; if (r.getAttribute('aria-expanded') === 'false') r.click(); await sleep(500); return 'ok'; },
+    // the examples' MCP servers: the collection "MCP servers" and its folders opened, so every server's row is on screen
+    servers: async () => {
+      await window.__t.requests();
+      const node = (id) => document.querySelector('aside [data-node-id="' + id + '"] [data-tree-row]');
+      const home = await waitFor(() => node('mcp-servers'), 5000);
+      if (!home) return 'NO COLLECTION MCP servers';
+      if (home.getAttribute('aria-expanded') === 'false') { home.click(); await sleep(400); }
+      for (const f of [...document.querySelectorAll('aside [data-node-id^="mcp-servers:mcp-fld-"] [data-tree-row][aria-expanded="false"]')]) { f.click(); await sleep(150); }
+      await sleep(300);
+      return 'ok';
+    },
     // opens for good (a click previews, WF-19; the double-click keeps it), as a user opening several requests does
     open: async (text) => { const r = row(text); if (!r) return `NO ROW ${text}`; r.click(); r.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); await sleep(1800); return 'ok'; },
     // a single click: a preview tab, replaced by the next one opened that way

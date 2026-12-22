@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Backend } from '../../apps/desktop/backend/backend.js';
 import { checkRpcParams, guardHandler } from '../../apps/desktop/backend/rpc-params.js';
 import { yamlPrefix } from '../../apps/desktop/backend/test-preview.js';
-import { HISTORY_KINDS, historyKindOf, secretKeys } from '../../packages/core/src/index.js';
+import { HISTORY_KINDS, historyKindOf, secretKeys, workspaceSecrets } from '../../packages/core/src/index.js';
 
 /** The desktop backend's robustness fixes (audit 2026-10-09): parameter checks, tests.preview, ws.update secrets, unknown environments. */
 const open: Backend[] = [];
@@ -108,13 +108,13 @@ describe('ws.update with a secret workspace variable', () => {
     await call('ws.update', { variables: [{ key: 'apiKey', value: 'sk-robust-123456', secret: true }] });
     const ws = (await call('ws.current')) as { variables: Array<{ key: string; value: string }> };
     expect(ws.variables.find((v) => v.key === 'apiKey')?.value).toBe('');
-    expect(be.secrets.get(secretKeys.workspaceVar(be.ws.id, 'apiKey'))).toBe('sk-robust-123456');
+    expect(workspaceSecrets(be.secrets, be.ws).get(secretKeys.workspaceVar(be.ws.id, 'apiKey'))).toBe('sk-robust-123456');
   });
 
   it('fails the save, and changes nothing, when the secret store refuses the value', async () => {
     const { be, call, root } = fresh();
     const before = readFileSync(join(root, 'workspace.json'), 'utf8');
-    (be.secrets as unknown as { set: () => Promise<void> }).set = async () => {
+    (be.secrets.parts![0] as unknown as { set: () => Promise<void> }).set = async () => {
       throw new Error('the keychain is locked');
     };
     const e = err(await call('ws.update', { name: 'Renamed', variables: [{ key: 'apiKey', value: 'sk-robust-123456', secret: true }] }).catch((x) => x));

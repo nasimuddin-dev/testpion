@@ -2,10 +2,10 @@ import { VIEW_NAME } from '../lib/ui-names';
 import { ChevronDown, ChevronRight, FileCheck2, FilePlus2, Folder, Play, Workflow } from 'lucide-react';
 import { memo, useCallback, useMemo, useRef, type RefObject } from 'react';
 import { useApp } from '../store';
-import { Empty, IconButton, rowActionClass, VirtualList } from '../components/ui';
+import { Empty, IconButton, rowActionClass, VirtualList, type MenuItem } from '../components/ui';
 import { TEST_KINDS, TreeBadge } from '../components/TreeParts';
 import { TreeRowShell } from '../components/TreeRowShell';
-import type { NodeMenuCtx } from '../lib/node-menu';
+import { buildNodeMenu, type NodeMenuCtx } from '../lib/node-menu';
 import type { TreeOpen } from '../lib/tree-state';
 
 /** A file or folder of the workspace's tests/ folder, as tests.tree answers. */
@@ -14,6 +14,32 @@ export interface TestNode {
   path: string;
   kind: 'file' | 'dir';
   children?: TestNode[];
+}
+
+/** How many files the tree holds (its header's count). */
+export const countFiles = (nodes: readonly TestNode[]): number => nodes.reduce((n, x) => n + (x.kind === 'file' ? 1 : countFiles(x.children ?? [])), 0);
+
+const NOT_A_TEST = 'Only a YAML or JSON test file';
+const NOT_ONE_TEST = 'Only a YAML or JSON test file, not a suite';
+
+/**
+ * A file tab's own items, above the strip's Rename and Close: the run and share ones of the file's menu in the tree (the
+ * same words, icons and order: lib/node-menu.ts). What the file cannot do is shown disabled, as in every tab menu.
+ */
+export function testTabItems(file: NodeMenuCtx): MenuItem[] {
+  const never = () => undefined;
+  const { run = never, runWithData = never, runInEnvironments = never, exposeMcp = never } = file.on;
+  return buildNodeMenu('test', {
+    name: file.name,
+    ref: file.ref,
+    on: { run, runWithData, runInEnvironments, exposeMcp },
+    disabled: {
+      ...(file.on.run ? {} : { run: NOT_A_TEST }),
+      ...(file.on.runWithData ? {} : { runWithData: NOT_ONE_TEST }),
+      ...(file.on.runInEnvironments ? {} : { runInEnvironments: NOT_ONE_TEST }),
+      ...(file.on.exposeMcp ? {} : { exposeMcp: NOT_A_TEST }),
+    },
+  });
 }
 
 /** What a test file is (by its folder: rest/ → HTTP, ai/ → AI …; a suite; else its format), as the one badge. */

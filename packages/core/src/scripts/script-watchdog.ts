@@ -5,6 +5,9 @@
  * script (the engine replays it, each pass with its own limit), so it adds one limit to the budget. What is left is always the
  * REMAINING budget, never the whole limit again: a script that sends requests in a loop cannot postpone the watchdog forever.
  */
+/** The longest a script really waits for the timers it awaits, in all (per pass); past it the timers run at once. */
+export const MAX_TIMER_WAIT_MS = 10_000;
+
 export class WatchBudget {
   private budget: number;
   private spent = 0;
@@ -33,6 +36,11 @@ export class WatchBudget {
   /** The host answered a request: the script runs one more pass. */
   grantPass(): void {
     this.budget += this.limitMs;
+  }
+
+  /** The engine will wait this long for a timer the script awaits: the wait is not work. */
+  extend(ms: number): void {
+    if (ms > 0) this.budget += ms;
   }
 
   get remainingMs(): number {

@@ -81,8 +81,8 @@ const steps = [
   [
     'hover-says-who-changed-it',
     `(async () => {
-      await __t.requests(); await __t.sleep(800);
-      const row = await __t.waitFor(() => document.querySelector('[data-node-id="mcp:deepwiki"] [data-tree-row]'), 5000); if (!row) return 'NO ROW';
+      await __t.servers(); await __t.sleep(800);
+      const row = await __t.waitFor(() => document.querySelector('[data-node-id="mcp-servers:mcp:deepwiki"] [data-tree-row]'), 5000); if (!row) return 'NO ROW';
       row.scrollIntoView({ block: 'center' }); await __t.sleep(200);
       await __t.real.move(row);
       const card = await __t.waitFor(() => document.querySelector('[data-git-who]'), 4000); if (!card) return 'NO CARD';

@@ -78,6 +78,42 @@ function responseSchema(doc: OpenApiDoc, response: any): any {
 }
 
 /**
+ * A schema with its `allOf` members folded in (references followed): their properties, required names, type, enum, items
+ * and alternatives become those of one schema, the way a client sees the value. Without it a schema built by composition
+ * (a base type plus its own fields) has nothing to compare, and a field removed from it would go unreported.
+ */
+function flatten(doc: OpenApiDoc, s: any, depth = 0, seen: Set<string> = new Set()): any {
+  const x = deref(doc, s);
+  if (!x || typeof x !== 'object' || !Array.isArray(x.allOf) || depth > MAX_DEPTH) return x;
+  const { allOf, ...own } = x as Json;
+  const out: Json = { ...own };
+  const properties: Json = { ...(own.properties ?? {}) };
+  const required = new Set<string>(Array.isArray(own.required) ? own.required : []);
+  for (const m of allOf as any[]) {
+    const ref = typeof m?.$ref === 'string' ? m.$ref : undefined;
+    // (a type that is composed of itself)
+    if (ref && seen.has(ref)) continue;
+    const part = flatten(doc, m, depth + 1, ref ? new Set(seen).add(ref) : seen);
+    if (!part || typeof part !== 'object') continue;
+    // the member's fields; one the schema itself (or an earlier member) describes stays as described there
+    for (const [k, v] of Object.entries(part.properties ?? {})) if (!(k in properties)) properties[k] = v;
+    for (const k of Array.isArray(part.required) ? part.required : []) required.add(k);
+    for (const k of ['type', 'enum', 'items', 'oneOf', 'anyOf']) if (out[k] === undefined && part[k] !== undefined) out[k] = part[k];
+  }
+  if (Object.keys(properties).length) out.properties = properties;
+  if (required.size) out.required = [...required];
+  return out;
+}
+
+/** The alternatives of a schema (`oneOf` / `anyOf`) by what names each: its `$ref`, else its place in the list. */
+function variants(s: any): Map<string, any> | undefined {
+  const list = Array.isArray(s?.oneOf) ? s.oneOf : Array.isArray(s?.anyOf) ? s.anyOf : undefined;
+  if (!list) return undefined;
+  return new Map((list as any[]).map((v, i) => [typeof v?.$ref === 'string' ? v.$ref : `#${i}`, v]));
+}
+const variantName = (k: string) => (k.startsWith('#/') ? k.split('/').pop()! : `alternative ${Number(k.slice(1)) + 1}`);
+
+/**
  * Compare two schemas. `direction` decides what breaks: in a request, new required fields and
  * narrowed enums break clients; in a response, removed fields (or fields that became optional) do.
  */
@@ -89,8 +125,8 @@ function compareSchemas(a: { doc: OpenApiDoc; s: any }, b: { doc: OpenApiDoc; s:
     if (seen.has(key)) return;
     seen = new Set(seen).add(key);
   }
-  const x = deref(a.doc, a.s);
-  const y = deref(b.doc, b.s);
+  const x = flatten(a.doc, a.s);
+  const y = flatten(b.doc, b.s);
   if (!x || !y) return;
   const tx = typeOf(x);
   const ty = typeOf(y);
@@ -107,6 +143,22 @@ function compareSchemas(a: { doc: OpenApiDoc; s: any }, b: { doc: OpenApiDoc; s:
   if ((tx ?? ty) === 'array') {
     compareSchemas({ doc: a.doc, s: x.items }, { doc: b.doc, s: y.items }, direction, `${where}[]`, push, depth + 1, seen);
     return;
+  }
+  // alternatives (oneOf / anyOf): each one against the one of the same name (its $ref) or place; one a request lost breaks a client that sends it
+  const vx = variants(x);
+  const vy = variants(y);
+  if (vx && vy) {
+    for (const [k, v] of vx) {
+      if (!vy.has(k)) {
+        if (direction === 'request') push({ level: 'breaking', kind: 'request-variant-removed', at: where, message: `no longer accepts ${variantName(k)} (one of the documented alternatives)` });
+        else push({ level: 'non-breaking', kind: 'response-variant-removed', at: where, message: `no longer returns ${variantName(k)} (one of the documented alternatives)` });
+        continue;
+      }
+      compareSchemas({ doc: a.doc, s: v }, { doc: b.doc, s: vy.get(k) }, direction, where, push, depth + 1, seen);
+    }
+    for (const k of vy.keys()) if (!vx.has(k)) push({ level: 'non-breaking', kind: `${direction}-variant-added`, at: where, message: direction === 'request' ? `also accepts ${variantName(k)}` : `can now return ${variantName(k)} (clients that know a closed list of shapes may need an update)` });
+  } else if (vx || vy) {
+    push({ level: 'non-breaking', kind: `${direction}-composition-changed`, at: where, message: `${vx ? 'was' : 'is now'} one of several alternatives (oneOf / anyOf): the two versions were not compared field by field here, check it by hand` });
   }
   const px: Json = x.properties ?? {};
   const py: Json = y.properties ?? {};

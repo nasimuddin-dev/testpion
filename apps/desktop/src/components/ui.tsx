@@ -12,6 +12,7 @@ import { LABEL } from '../lib/vocabulary';
 import { focusTab, tabKeyTarget } from '../lib/tablist-keys';
 import { openDocs } from '../lib/docs-link';
 import { Menu, type MenuItem } from './Menu';
+import { closeDecision, dialogShown, guardedClose, type CloseGuard } from './modal-guard';
 
 // icons drawn in every tab and menu row, made once (React skips an element it has already rendered)
 const TAB_CLOSE_ICON = <X size={12} />;
@@ -279,22 +280,41 @@ export function NamedOptions({ items }: { items?: ReadonlyArray<{ id: string; na
   );
 }
 
-export function Field({ label, hint, children, className }: { label: string; hint?: ReactNode; children: ReactNode; className?: string }) {
-  return (
-    <label className={cx('flex flex-col gap-1.5 text-xs', className)}>
+/** A named field of a form. `as="group"` names a group of controls (a list of boxes, a few buttons): a `<label>` around those would give its clicks to the first of them. */
+export function Field({ label, hint, children, className, as = 'label', 'aria-label': name }: { label: ReactNode; hint?: ReactNode; children: ReactNode; className?: string; as?: 'label' | 'group'; /** The group's name (default: the text of `label`). */ 'aria-label'?: string }) {
+  const inside = (
+    <>
       <span className="text-fg/80 font-medium">{label}</span>
       {children}
       {hint && <span className="text-muted leading-snug">{hint}</span>}
+    </>
+  );
+  const box = cx('flex flex-col gap-1.5 text-xs', className);
+  return as === 'group' ? <div role="group" aria-label={name ?? textOf(label)} className={box}>{inside}</div> : <label className={box}>{inside}</label>;
+}
+
+/**
+ * The one tick box: a choice from a list, a filter of a bar (a single on/off option of a form is a Toggle). It takes the
+ * text size of its place; `label` is its text (without one, give an `aria-label`). `className` is for the row (`flex`: a
+ * whole line of a list, not only as wide as its text); data-* and aria-* go to the input. `disabled` says why in `reason`.
+ */
+export function Checkbox({ checked, onChange, label, disabled, reason, title, className, ...input }: { checked: boolean; onChange(next: boolean): void; label?: ReactNode; disabled?: boolean; reason?: string; title?: string; className?: string } & Record<`data-${string}` | `aria-${string}`, string | boolean | undefined>) {
+  return (
+    <label className={cx('items-center gap-2 select-none', !/(^| )flex( |$)/.test(className ?? '') && 'inline-flex', disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer', className)} title={disabled && reason ? reason : title}>
+      <input type="checkbox" className="shrink-0 cursor-[inherit]" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} {...input} />
+      {label}
     </label>
   );
 }
 
-export function Toggle({ checked, onChange, label, title, ...data }: { checked: boolean; onChange(v: boolean): void; label?: ReactNode; title?: string } & Record<`data-${string}`, string | undefined>) {
+/** The one on/off control (a setting, an option of a dialog); in a table row, without a visible text, `aria-label` names it. `disabled` says why in `reason` (its tooltip while it is off limits). */
+export function Toggle({ checked, onChange, label, title, disabled, reason, className, ...data }: { checked: boolean; onChange(v: boolean): void; label?: ReactNode; title?: string; disabled?: boolean; reason?: string; className?: string; 'aria-label'?: string } & Record<`data-${string}`, string | undefined>) {
   return (
-    <label className="inline-flex items-center gap-2.5 cursor-pointer select-none text-sm" title={title}>
+    <label className={cx('inline-flex items-center gap-2.5 select-none text-sm', disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer', className)} title={disabled && reason ? reason : title}>
       <SwitchPrimitive.Root
         checked={checked}
         onCheckedChange={onChange}
+        disabled={disabled}
         {...data}
         className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full shadow-sm transition-colors duration-200 data-[state=checked]:bg-accent data-[state=unchecked]:bg-line-strong"
       >
@@ -364,6 +384,9 @@ export function Tabs<T extends string>({
   const stop = tabs.some((t) => t.id === value) ? value : tabs[0]?.id;
   const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.altKey || e.ctrlKey || e.metaKey || (e.target as HTMLElement).getAttribute('role') !== 'tab') return;
+    // the × of a tab is for the mouse (a button inside a tab is no Tab stop): Delete closes the focused tab
+    const closing = e.key === 'Delete' ? tabs.find((t) => t.id === (e.target as HTMLElement).dataset.tabId)?.onClose : undefined;
+    if (closing) return (e.preventDefault(), closing());
     const next = tabKeyTarget(e.key, tabs.map((t) => t.id), value);
     if (next === undefined) return;
     e.preventDefault();
@@ -390,6 +413,7 @@ export function Tabs<T extends string>({
           data-tab-id={t.id}
           data-overflow={hiddenTabs.includes(t.id) || undefined}
           aria-selected={value === t.id}
+          aria-keyshortcuts={t.onClose ? 'Delete' : undefined}
           tabIndex={t.id === stop ? 0 : -1}
           title={t.title}
           onClick={() => onChange(t.id)}
@@ -622,6 +646,15 @@ export function Callout({
   );
 }
 
+/** Something that failed to load or run, where its result would be: the message (announced), and `retry` as a button when asking again can help. */
+export function ErrorNote({ children, retry, className, ...data }: { children: ReactNode; retry?(): void; className?: string } & Record<`data-${string}`, string | undefined>) {
+  return (
+    <Callout tone="bad" role="alert" className={cx('[overflow-wrap:anywhere]', className)} action={retry && <Button size="sm" onClick={() => retry()}>Retry</Button>} {...data}>
+      {children}
+    </Callout>
+  );
+}
+
 export function Spinner({ size = 14 }: { size?: number }) {
   return <Loader2 size={size} className="spin text-muted" />;
 }
@@ -676,13 +709,23 @@ const MODAL_FIRST_FIELD =
 const MODAL_NO_SUBMIT_INPUTS = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'range', 'color']);
 
 /**
- * Accessible dialog (focus trap, Escape, click outside) with an open animation. Mount it to show it. It opens with the
+ * Accessible dialog (focus trap, Escape, click outside) with an open animation. `dirty` (it holds typed input) or `busy`
+ * (it waits for a result it asked for): Escape, × and a click outside ask first (the app's usual question); a dialog with
+ * neither closes at once. Mount it to show it. It opens with the
  * focus in its first field (else on its main button, never on Close), so the user types at once. `onSubmit`: Enter in
  * a single-line field (Ctrl+Enter in a multi-line one) runs the footer's main action, the `variant="primary"` button,
  * unless that button is disabled (so the dialog's own rules hold). `help`: the docs page of this dialog, as a ? beside
  * Close.
  */
-export function Modal({ title, onClose, children, footer, width = 560, onSubmit, help }: { title: ReactNode; onClose(): void; children: ReactNode; footer?: ReactNode; width?: number; onSubmit?(): void; help?: string }) {
+export function Modal({ title, onClose, children, footer, width = 560, onSubmit, help, dirty, busy }: { title: ReactNode; onClose(): void; children: ReactNode; footer?: ReactNode; width?: number; onSubmit?(): void; help?: string } & CloseGuard) {
+  // a dialog that holds input or waits for a result does not close by accident (modal-guard.ts): it asks first
+  const asking = useRef(false);
+  const tryClose = (e?: Event) => {
+    if (closeDecision({ dirty, busy }) === 'close') return e ? undefined : onClose();
+    e?.preventDefault();
+    void guardedClose({ dirty, busy }, asking, (q) => import('../store').then((m) => m.confirmAction(q)), onClose); // (on demand: the shared components do not load the app's store)
+  };
+  useEffect(dialogShown, []);
   const content = useRef<HTMLDivElement>(null);
   const footerBox = useRef<HTMLDivElement>(null);
   const primaryButton = () => footerBox.current?.querySelector<HTMLButtonElement>('button[data-variant=primary]');
@@ -711,7 +754,7 @@ export function Modal({ title, onClose, children, footer, width = 560, onSubmit,
     onSubmit();
   };
   return (
-    <DialogPrimitive.Root open onOpenChange={(o) => !o && onClose()}>
+    <DialogPrimitive.Root open onOpenChange={(o) => !o && tryClose()}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-[var(--overlay)] backdrop-blur-[2px] animate-in fade-in-0 duration-200" />
         <DialogPrimitive.Content
@@ -719,6 +762,9 @@ export function Modal({ title, onClose, children, footer, width = 560, onSubmit,
           aria-describedby={undefined}
           onOpenAutoFocus={focusFirst}
           onKeyDown={onKeyDown}
+          // a press on the dimmed page, not focus that moves (a second dialog opening on top takes it); a message's own buttons leave the dialog open
+          onPointerDownOutside={(e) => ((e.detail.originalEvent.target as Element | null)?.closest?.('[data-sonner-toaster]') ? e.preventDefault() : tryClose(e))}
+          onEscapeKeyDown={tryClose}
           className="fixed left-1/2 top-[9vh] z-50 -translate-x-1/2 bg-popover border border-line rounded-2xl shadow-lg max-h-[82vh] flex flex-col outline-none animate-in fade-in-0 zoom-in-[0.97] slide-in-from-top-2 duration-200"
           style={{ width, maxWidth: '94vw' }}
         >

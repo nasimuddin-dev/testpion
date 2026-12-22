@@ -1,7 +1,7 @@
 import { plural } from '../lib/format';
 import type { AuthConfig } from '../types';
 import { useState } from 'react';
-import { Button, Callout, Field, Input, Select, Textarea } from './ui';
+import { Button, Callout, Field, Input, Select, Textarea, Toggle } from './ui';
 import { call } from '../api';
 import { toastError, useApp } from '../store';
 import { KeyValueEditor } from './KeyValueEditor';
@@ -278,18 +278,20 @@ export function AuthEditor({
               </>
             )}
           </div>
-          <label className="text-sm flex items-center gap-2" title="RFC 9449: the token is bound to a key, and every request carries a proof signed with it, so a stolen token is of no use without the key">
-            <input type="checkbox" data-testid="oauth-dpop" checked={a.dpop === true} onChange={(e) => set({ dpop: e.target.checked || undefined })} /> Bind the token to a key (DPoP)
-          </label>
+          <Toggle
+            title="RFC 9449: the token is bound to a key, and every request carries a proof signed with it, so a stolen token is of no use without the key"
+            data-testid="oauth-dpop"
+            checked={a.dpop === true}
+            onChange={(on) => set({ dpop: on || undefined })}
+            label="Bind the token to a key (DPoP)"
+          />
           {a.dpop && (
             <Field label="DPoP private key" hint="Optional. PEM or JWK (ES256, RS256 or Ed25519), kept in a secret variable. Empty: a key is made for this session.">
               <Input className="mono" type="password" data-testid="oauth-dpop-key" placeholder="{{dpopKey}}" value={a.dpopKey ?? ''} onChange={(e) => set({ dpopKey: e.target.value || undefined })} />
             </Field>
           )}
           {a.grantType === 'authorization_code' && (
-            <label className="text-sm flex items-center gap-2">
-              <input type="checkbox" checked={a.usePkce !== false} onChange={(e) => set({ usePkce: e.target.checked })} /> Use PKCE (S256)
-            </label>
+            <Toggle checked={a.usePkce !== false} onChange={(usePkce) => set({ usePkce })} label="Use PKCE (S256)" />
           )}
           <div className="flex items-center gap-3">
             <p className="text-xs text-muted flex-1">Tokens are cached in memory until they expire (then refreshed with the refresh token, when the provider gave one) and are redacted from history, traces and reports.</p>
@@ -409,9 +411,7 @@ export function AuthEditor({
               <Input value={a.dlg ?? ''} onChange={(e) => set({ dlg: e.target.value || undefined })} />
             </Field>
           </div>
-          <label className="text-sm flex items-center gap-2">
-            <input type="checkbox" checked={!!a.includePayloadHash} onChange={(e) => set({ includePayloadHash: e.target.checked || undefined })} /> Include the body hash (text bodies)
-          </label>
+          <Toggle checked={!!a.includePayloadHash} onChange={(on) => set({ includePayloadHash: on || undefined })} label="Include the body hash (text bodies)" />
           <p className="text-xs text-muted">Signed when the request is sent, with a new nonce and timestamp.</p>
         </>
       )}

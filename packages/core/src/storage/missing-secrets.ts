@@ -5,7 +5,7 @@
  * Values are never read out: only whether one exists.
  */
 import type { SecretReader } from '../vars/variables.js';
-import { envNameForSecret, secretKeys } from './secrets.js';
+import { envNameForSecret, secretKeys, workspaceSecretReader } from './secrets.js';
 import type { WorkspaceStore } from './workspace.js';
 
 export interface MissingSecret {
@@ -24,7 +24,8 @@ export interface MissingSecrets {
   text: string;
 }
 
-export function missingSecrets(store: Pick<WorkspaceStore, 'id' | 'listEnvironments' | 'workspace'>, secrets: SecretReader): MissingSecrets {
+export function missingSecrets(store: Pick<WorkspaceStore, 'id' | 'listEnvironments' | 'workspace'>, given: SecretReader): MissingSecrets {
+  const secrets = workspaceSecretReader(given, store); // this workspace's own, not another's of the same names
   const items: MissingSecret[] = [];
   for (const env of store.listEnvironments()) {
     for (const v of env.variables) if (v.secret && v.enabled !== false && !secrets.get(secretKeys.envVar(env.id, v.key))) items.push({ scope: 'environment', environment: env.name, key: v.key, envVar: envNameForSecret(secretKeys.envVar(env.id, v.key)) });

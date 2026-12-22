@@ -6,8 +6,62 @@ const STOPWORDS = new Set(
   ),
 );
 
+const ASCII = /^[\u0000-\u007f]*$/;
+/** A run of letters, digits and the marks that belong to them (the vowel signs of Bengali or Hindi, Arabic and Hebrew points, Thai tone marks). */
+const WORD_RUN = /[\p{L}\p{N}\p{M}]+/gu;
+/** The accents NFKD splits off Latin, Greek and Cyrillic letters (é → e + ́): dropped, so "résumé" and "resume" are one word. */
+const ACCENTS = /[\u0300-\u036f]/g;
+/** Scripts written without spaces between words: a run of them is a sentence, not a word. */
+const SPACELESS = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\u30fc]/u;
+const SPACELESS_RUN = /(?:[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\u30fc]\p{M}*)+/gu;
+/** One written unit of such a script: a character with the marks on it. */
+const UNIT = /[^\p{M}]\p{M}*/gu;
+
+/**
+ * The words of a run of letters. A script with spaces: the run is the word. A script without (Chinese, Japanese, Thai …): the
+ * overlapping pairs of its characters (机器学习 → 机器, 器学, 学习), the usual way to compare such text without a dictionary; a
+ * single character stands alone. The same text always gives the same words (no dictionary that changes between versions).
+ */
+function splitRun(run: string, out: string[]): void {
+  if (!SPACELESS.test(run)) {
+    out.push(run);
+    return;
+  }
+  let last = 0;
+  for (const m of run.matchAll(SPACELESS_RUN)) {
+    if (m.index > last) out.push(run.slice(last, m.index));
+    const units = m[0].match(UNIT) ?? [];
+    if (units.length === 1) out.push(units[0]!);
+    for (let i = 0; i + 1 < units.length; i++) out.push(units[i]! + units[i + 1]!);
+    last = m.index + m[0].length;
+  }
+  if (last < run.length) out.push(run.slice(last));
+}
+
+/**
+ * Lower-case words of a text in any script. `foldAccents`: é counts as e (Latin, Greek, Cyrillic). The marks of the other
+ * scripts stay in their word; text without spaces between words is cut into character pairs (see `splitRun`).
+ */
+export function words(text: string, o: { foldAccents?: boolean } = {}): string[] {
+  const lower = text.toLowerCase();
+  // plain ASCII (most text here): nothing to normalise, a run is a word
+  if (ASCII.test(lower)) return lower.match(/[a-z0-9]+/g) ?? [];
+  const norm = o.foldAccents ? lower.normalize('NFKD').replace(ACCENTS, '') : lower.normalize('NFKC');
+  const out: string[] = [];
+  for (const run of norm.match(WORD_RUN) ?? []) {
+    // a mark with no letter under it is not a word
+    const word = run.replace(/^\p{M}+/u, '');
+    if (word) splitRun(word, out);
+  }
+  return out;
+}
+
+/** A word of one written unit in a script where that is a word (一, 好): kept, where a single Latin letter is dropped. */
+const ONE_UNIT_WORD = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]\p{M}*$/u;
+
+/** The words the heuristic checks compare: lower case, accents folded, single letters dropped (digits kept). */
 export function tokenize(text: string): string[] {
-  return (text.toLowerCase().normalize('NFKD').match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length > 1 || /\d/.test(w));
+  return words(text, { foldAccents: true }).filter((w) => w.length > 1 || /\d/.test(w) || ONE_UNIT_WORD.test(w));
 }
 
 function contentWords(text: string): string[] {
@@ -16,7 +70,8 @@ function contentWords(text: string): string[] {
 
 export function sentences(text: string): string[] {
   return text
-    .split(/(?<=[.!?])\s+|\n+/)
+    // (a full stop of Chinese or Japanese, or a danda, ends a sentence without a space after it)
+    .split(/(?<=[.!?])\s+|(?<=[。！？।॥])\s*|\n+/)
     .map((s) => s.trim())
     .filter((s) => contentWords(s).length > 0);
 }

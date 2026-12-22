@@ -102,6 +102,51 @@ export class CliError extends Error {
 /** `--json` output goes through the one writer of the envelope (output.ts). */
 export { printJson, respond } from './output.js';
 
+/**
+ * A whole number an option takes (`-c 4`, `--retries 2`, `--timeout 30000`), or undefined when it was not given. Text that is
+ * not one ("abc", "30s", "1.5") is a configuration error before anything runs: as NaN it made a run wait for ever or crash.
+ */
+export function numberOption(value: unknown, flag: string, min = 0): number | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  const n = typeof value === 'number' ? value : /^\s*\d+\s*$/.test(String(value)) ? Number(value) : NaN;
+  if (!Number.isInteger(n) || n < min) throw new CliError(`${flag} is a whole number of ${min} or more, not "${String(value).slice(0, 40)}"`, EXIT.CONFIG_ERROR);
+  return n;
+}
+
+/** The report formats a run can write, besides the console. */
+export const REPORT_FORMATS = ['junit', 'json', 'html', 'markdown', 'sarif', 'ctrf', 'allure'] as const;
+
+/**
+ * The reporters of `-r`: names apart or joined by commas (`-r junit,html`, as Newman writes them), `cli` for `console`. A name
+ * that is no reporter is a configuration error before the run, not a crash after it (the run was then not recorded).
+ */
+export function reporterNames(given: string[] | undefined): string[] {
+  const names = [...new Set((given ?? []).flatMap((r) => String(r).split(',')).map((r) => r.trim().toLowerCase()).filter(Boolean).map((r) => (r === 'cli' ? 'console' : r === 'md' ? 'markdown' : r)))];
+  const unknown = names.filter((r) => r !== 'console' && !(REPORT_FORMATS as readonly string[]).includes(r));
+  if (unknown.length) throw new CliError(`Unknown reporter${unknown.length === 1 ? '' : 's'}: ${unknown.join(', ')}. Reporters: console, ${REPORT_FORMATS.join(', ')}`, EXIT.CONFIG_ERROR);
+  return names;
+}
+
+/** `Name: value` as a header; text without a name before a colon is a configuration error (it used to be sent as a garbled header). */
+export function headerOption(h: string, flag = '--header'): { key: string; value: string } {
+  const i = h.indexOf(':');
+  if (i < 1 || !h.slice(0, i).trim()) throw new CliError(`${flag} is "Name: value", not "${h}"`, EXIT.CONFIG_ERROR);
+  return { key: h.slice(0, i).trim(), value: h.slice(i + 1).trim() };
+}
+
+/**
+ * Run `stop` when the command is told to end: Ctrl+C (SIGINT), and what a CI server or `docker stop` sends (SIGTERM; SIGBREAK
+ * on Windows). Without the last two a cancelled pipeline killed the run at once: no reports, no tear-down. Returns what takes
+ * the handlers off again.
+ */
+export function onStopSignals(stop: () => void): () => void {
+  const signals = ['SIGINT', 'SIGTERM', 'SIGBREAK'] as const;
+  for (const s of signals) process.on(s, stop);
+  return () => {
+    for (const s of signals) process.off(s, stop);
+  };
+}
+
 export function collectVar(v: string, prev: Record<string, string> = {}): Record<string, string> {
   const i = v.indexOf('=');
   if (i <= 0) throw new CliError(`--var expects key=value, got "${v}"`, EXIT.CONFIG_ERROR);
@@ -240,7 +285,7 @@ export async function* readResults(file: string): AsyncGenerator<TestResult> {
 
 export function printLoad(s: LoadSnapshot): void {
   console.log(bold('\nLoad test results'));
-  if (s.stopped) console.log(`  stopped early ${s.stopped.reason === 'threshold' ? `the rule ${s.stopped.rule} was lost` : s.stopped.reason === 'error' ? 'an iteration failed (--on-error stopTest)' : s.stopped.reason === 'data' ? 'every row of the data feed was used' : s.stopped.reason === 'users' ? 'every user stopped after a failed iteration (--on-error stopUser)' : 'every iteration was done'}`);
+  if (s.stopped) console.log(`  stopped early ${s.stopped.reason === 'threshold' ? `the rule ${s.stopped.rule} was lost` : s.stopped.reason === 'error' ? 'an iteration failed (--on-error stopTest)' : s.stopped.reason === 'data' ? 'every row of the data feed was used' : s.stopped.reason === 'users' ? 'every user stopped after a failed iteration (--on-error stopUser)' : s.stopped.reason === 'cancelled' ? 'it was stopped (Ctrl+C or a signal): the numbers are of the part that ran' : 'every iteration was done'}`);
   if (s.dropped !== undefined) console.log(`  arrivals      ${s.dropped} dropped (every user was busy)${s.dropped ? ': the server did not keep up with the rate, or raise --max-users' : ''}`);
   if (s.agents) console.log(`  agents        ${s.agents} machine${s.agents === 1 ? '' : 's'} · ${s.generators} generator${s.generators === 1 ? '' : 's'}`);
   else if (s.generators) console.log(`  generators    ${s.generators} threads`);

@@ -1,6 +1,6 @@
 // An MCP server in a collection folder: a folder's New request ▸ New MCP server adds a server that is placed in that
-// folder (it stays in the workspace's list of MCP servers), its row sits among the folder's requests, a real drag moves
-// it to another folder, and Move to ▸ Out of the collection takes it out again without deleting the server.
+// folder, its row sits among the folder's requests, a real drag moves
+// it to another folder, and deleting that folder takes the server with it (Undo brings both back).
 // Part of the end-to-end UI regression suite (see e2e/run-e2e.mjs and .claude/skills/ui-regression).
 const { withExpect, step } = require('../lib.cjs');
 
@@ -38,7 +38,7 @@ const steps = [
      const seen = (b) => b.getBoundingClientRect().width > 0;
      const save = await __t.waitFor(() => { const c = [...document.querySelectorAll('main button')].find((b) => b.textContent.trim() === 'Connect' && seen(b)); return c && [...c.parentElement.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Save' && !b.disabled); }, 5000);
      if (!save) return 'NO SAVE BUTTON';
-     // another transport is still a server of this folder (the choice used to drop the place: the server showed under MCP servers only)
+     // another transport is still a server of this folder (the choice used to drop the place)
      const transport = [...document.querySelectorAll('main select[aria-label="Transport"]')].find(seen); if (!transport) return 'NO TRANSPORT';
      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(transport, 'streamable-http'); transport.dispatchEvent(new Event('change', { bubbles: true })); await __t.sleep(400);
      save.click();
@@ -57,18 +57,21 @@ const steps = [
      await __t.waitFor(async () => ((await placed())[0]?.folderId === 'e2e-mb' ? true : null), 4000);
      return 'placed: ' + (await where());`,
   ),
+  // the folder goes with what is in it: the server too (it used to stay behind in a list of its own), and Undo brings both back
   step(
-    'move-out-of-the-collection-keeps-the-server',
+    'deleting-the-folder-takes-its-server-and-undo-brings-both-back',
     `${H}
      const s = (await placed())[0]; if (!s) return 'NO SERVER';
-     if (!(await openSub(node('e2e-mcpcol:mcp:' + s.id), 'Move to'))) { const all = items().map((m) => m.textContent.trim()).join(' | '); await __t.esc(); return 'NO SUBMENU: ' + all; }
-     const out = await __t.waitFor(() => items().find((m) => m.textContent.trim().startsWith('Out of the collection')), 3000);
-     if (!out) { await __t.esc(); return 'NO ITEM'; }
-     out.click();
-     await __t.waitFor(async () => ((await placed()).length ? null : true), 4000);
-     await __t.sleep(400);
-     const kept = (await window.aps.invoke('mcp.servers')).some((x) => x.id === s.id);
-     return 'placed: ' + (await where()) + ' | row: ' + !!node('e2e-mcpcol:mcp:' + s.id) + ' | kept: ' + kept;`,
+     const row = node('e2e-mcpcol:e2e-mb'); if (!row) return 'NO FOLDER';
+     row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 60, clientY: 200 }));
+     const del = await __t.waitFor(() => items().find((m) => m.textContent.trim() === 'Delete…'), 3000); if (!del) { await __t.esc(); return 'NO ITEM'; }
+     del.click();
+     const undo = await __t.waitFor(() => [...document.querySelectorAll('[data-sonner-toast]')].flatMap((t) => [...t.querySelectorAll('button')]).find((b) => b.textContent.trim() === 'Undo'), 5000); if (!undo) return 'NO UNDO';
+     const gone = !!(await __t.waitFor(async () => ((await window.aps.invoke('mcp.servers')).some((x) => x.id === s.id) ? null : true), 4000));
+     undo.click();
+     const back = !!(await __t.waitFor(async () => ((await placed())[0]?.folderId === 'e2e-mb' ? true : null), 5000));
+     const shown = !!(await __t.waitFor(() => node('e2e-mcpcol:e2e-mb'), 4000));
+     return 'gone: ' + gone + ' | back in the folder: ' + back + ' | folder: ' + shown;`,
   ),
   step(
     'clean-up',
@@ -82,6 +85,6 @@ const steps = [
 module.exports = withExpect(steps, {
   'new-mcp-server-in-a-folder': /^placed: New MCP server@e2e-ma \| row: true \| badge: true \| in the list of servers: true$/,
   'a-server-dragged-onto-another-folder-moves-into-it': /^placed: New MCP server@e2e-mb$/,
-  'move-out-of-the-collection-keeps-the-server': /^placed: none \| row: false \| kept: true$/,
+  'deleting-the-folder-takes-its-server-and-undo-brings-both-back': /^gone: true \| back in the folder: true \| folder: true$/,
   'clean-up': /^done$/,
 });

@@ -7,7 +7,8 @@ import { OFFLINE_DEMO_LABEL } from '../../lib/offline-demo';
 import { useCollectionTree } from '../../lib/collections-store';
 import { useApp, toastError, type AssistantRequest } from '../../store';
 import type { CheckConfig, ProviderConfig } from '../../types';
-import { Badge, Button, Field, Input, Modal, NamedOptions, Select, useDebounced, EmptyNote } from '../ui';
+import { Badge, Button, Checkbox, EmptyNote, Field, Input, Modal, NamedOptions, Select, useDebounced } from '../ui';
+import { typedAnything } from '../modal-guard';
 import { AiPreviewDialog } from './AiPreviewDialog';
 import { AiBusyLine, AiErrorPanel, AiHintField, AiPrimaryButton, AiRunFooter, AiTitle, discardProposal, useAiEstimate, useAiRun } from './ai-run';
 import { AiEstimateLine } from './AiEstimateLine';
@@ -162,6 +163,8 @@ export function GenerateCasesDialog({ draft, evaluation, providers, initialHint,
         title={<AiTitle>Generate test cases with AI</AiTitle>}
         onClose={() => (stop(), onClose())}
         onSubmit={() => !busy && void generate()}
+        dirty={typedAnything([hint, initialHint])}
+        busy={!!busy}
         width={760}
         footer={
           <AiRunFooter busy={!!busy} previewDisabled={!!why} onPreview={openPreview} onCancel={() => (stop(), onClose())} onStop={stop}>
@@ -202,22 +205,38 @@ export function GenerateCasesDialog({ draft, evaluation, providers, initialHint,
             </Field>
           )}
           {source === 'documents' && (
-            <Field label="Documents of the workspace" hint="Markdown, text and HTML files. Tick a folder to use everything in it.">
+            <Field as="group" label="Documents of the workspace" hint="Markdown, text and HTML files. Tick a folder to use everything in it.">
               <div className="border border-line rounded-lg max-h-40 overflow-auto" data-gen-cases-files>
                 {!files.length && !folders.length && <EmptyNote inset>No documents in the workspace yet. Add markdown or text files to it first.</EmptyNote>}
                 {folders.map((f) => (
-                  <label key={`d-${f.path}`} className="flex items-center gap-2 px-2 py-1 border-b border-line/60 hover:bg-hover">
-                    <input type="checkbox" checked={picked.includes(f.path)} onChange={() => setPicked((p) => (p.includes(f.path) ? p.filter((x) => x !== f.path) : [...p, f.path]))} aria-label={`Folder ${f.path}`} />
-                    <span className="font-medium">{f.path}/</span>
-                    <Badge>{f.docs} documents</Badge>
-                  </label>
+                  <Checkbox
+                    key={`d-${f.path}`}
+                    className="flex px-2 py-1 border-b border-line/60 hover:bg-hover"
+                    checked={picked.includes(f.path)}
+                    onChange={() => setPicked((p) => (p.includes(f.path) ? p.filter((x) => x !== f.path) : [...p, f.path]))}
+                    aria-label={`Folder ${f.path}`}
+                    label={
+                      <>
+                        <span className="font-medium">{f.path}/</span>
+                        <Badge>{f.docs} documents</Badge>
+                      </>
+                    }
+                  />
                 ))}
                 {files.map((f) => (
-                  <label key={f.path} className="flex items-center gap-2 px-2 py-1 border-b border-line/60 hover:bg-hover">
-                    <input type="checkbox" checked={picked.includes(f.path)} onChange={() => setPicked((p) => (p.includes(f.path) ? p.filter((x) => x !== f.path) : [...p, f.path]))} aria-label={f.path} />
-                    <FileText size={12} className="text-muted" />
-                    <span className="truncate">{f.path}</span>
-                  </label>
+                  <Checkbox
+                    key={f.path}
+                    className="flex px-2 py-1 border-b border-line/60 hover:bg-hover"
+                    checked={picked.includes(f.path)}
+                    onChange={() => setPicked((p) => (p.includes(f.path) ? p.filter((x) => x !== f.path) : [...p, f.path]))}
+                    aria-label={f.path}
+                    label={
+                      <>
+                        <FileText size={12} className="text-muted" />
+                        <span className="truncate">{f.path}</span>
+                      </>
+                    }
+                  />
                 ))}
               </div>
             </Field>

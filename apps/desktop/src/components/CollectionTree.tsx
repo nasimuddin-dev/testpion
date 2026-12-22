@@ -13,6 +13,8 @@ import { dropBefore, followersOf, followersOfMany } from '../lib/call-places';
 import { confirmAction, promptText, toastError, useApp, attempt } from '../store';
 import { deleteWithUndo, restoreDeleted } from '../lib/undo-delete';
 import { MoveDialog, subtreeIds } from './MoveDialog';
+import { NEW_REQUEST, type NewRequestKind } from '../lib/request-names';
+import { requestIcon } from './nav';
 import { closeTabsFor } from './EditorTabs';
 import { plural, uid } from '../lib/format';
 import { FolderEditor } from './FolderEditor';
@@ -30,34 +32,33 @@ import { openRef } from '../lib/open-ref';
 import { openExportBundle } from '../lib/transfer';
 import { deferDrop, useDragSession } from '../lib/drag-ref';
 import { buildTreeRows, callShown, examplesOpenKey, findTreeRow, folderOpenKey, isOpenKey, scopedNodeId, treeRowKey, type ExtraGroup, type PlacedKind, type TreeRow } from '../lib/tree-rows';
-import { CATEGORY_META, CollectionRow, EmptyRow, ExampleRow, ExtraItemRow, FolderRow, RequestRow, SAVED_ITEM_MIME, type DropMode, type RowContext } from './CollectionTreeRows';
+import { CollectionRow, EmptyRow, ExampleRow, ExtraItemRow, FolderRow, RequestRow, SAVED_ITEM_MIME, type DropMode, type RowContext } from './CollectionTreeRows';
 import { useOpenRequestId } from './open-request-id';
 import { pickRequest, type Picked } from '../lib/picked-requests';
 import { PickedBar } from './PickedBar';
+import { useRowMenus } from '../lib/open-request-menu';
 
 // THE badge lives in TreeParts; the panels that drew a method badge through this module keep their import
 export { TreeBadge } from './TreeParts';
 export { CATEGORY_META } from './CollectionTreeRows';
 export type { ExtraGroup } from '../lib/tree-rows';
 
-/** The one name of "new request of this kind" in every menu and button: New HTTP request, New GraphQL request … */
-const newRequestOf = (cat: RequestCategory) => (cat === 'rest' ? 'New HTTP request' : `New ${CATEGORY_META[cat].label} request`);
 /** What the WebSocket editor connects with: each is a kind of request of its own in the New request menu. */
 export type ConnectionMode = 'websocket' | 'socketio' | 'mqtt' | 'kafka';
 /**
  * Every other kind of request a collection or a folder can get (New request ▸), named as its new tab is
- * (NEW_TAB_TITLE). WebSocket, Socket.IO, MQTT and Kafka share one editor and each has its own entry.
+ * (lib/request-names.ts). WebSocket, Socket.IO, MQTT and Kafka share one editor and each has its own entry.
  */
-const OTHER_KINDS: ReadonlyArray<{ cat: Exclude<RequestCategory, 'rest'> | 'mcp'; mode?: ConnectionMode; label: string }> = [
-  { cat: 'graphql', label: newRequestOf('graphql') },
-  { cat: 'soap', label: newRequestOf('soap') },
-  { cat: 'grpc', label: newRequestOf('grpc') },
-  { cat: 'websocket', mode: 'websocket', label: 'New WebSocket request' },
-  { cat: 'websocket', mode: 'socketio', label: 'New Socket.IO request' },
-  { cat: 'websocket', mode: 'mqtt', label: 'New MQTT request' },
-  { cat: 'websocket', mode: 'kafka', label: 'New Kafka connection' },
+const OTHER_KINDS: ReadonlyArray<{ cat: Exclude<RequestCategory, 'rest'> | 'mcp'; mode?: ConnectionMode; kind: NewRequestKind }> = [
+  { cat: 'graphql', kind: 'graphql' },
+  { cat: 'soap', kind: 'soap' },
+  { cat: 'grpc', kind: 'grpc' },
+  { cat: 'websocket', mode: 'websocket', kind: 'websocket' },
+  { cat: 'websocket', mode: 'socketio', kind: 'socketio' },
+  { cat: 'websocket', mode: 'mqtt', kind: 'mqtt' },
+  { cat: 'websocket', mode: 'kafka', kind: 'kafka' },
   // an MCP server is kept in the workspace's server list; made here, it is placed in this collection or folder as well
-  { cat: 'mcp', label: 'New MCP server' },
+  { cat: 'mcp', kind: 'mcp' },
 ];
 
 /** Per collection: sent requests and how many are failing now; refreshed after requests and runs (debounced). */
@@ -122,10 +123,13 @@ export const CollectionTree = memo(function CollectionTree({
   revealKey,
   revealId,
   owners,
+  startMove,
 }: {
   collections: Collection[];
   /** The owners of each collection from CODEOWNERS, by id: shown on its row. */
   owners?: Record<string, string[]>;
+  /** Open Move to… on this request (a favorite's menu, outside the tree); a new `nonce` asks again. */
+  startMove?: { c: Collection; n: CollectionNode; nonce: number };
   /** Open a request; `preview`: a single click (a preview tab, WF-19), double-click opens it for good. */
   onOpen(c: Collection, node: CollectionNode, o?: { preview?: boolean }): void;
   /**
@@ -223,6 +227,10 @@ export const CollectionTree = memo(function CollectionTree({
   };
   const health = useCollectionsHealth();
   const [moving, setMoving] = useState<{ c: Collection; n: CollectionNode }>();
+  useEffect(() => {
+    if (startMove) setMoving({ c: startMove.c, n: startMove.n });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startMove?.nonce]);
   const inGit = useGitRepo();
   /** A copy of the collection with everything it holds (its gRPC calls and connections too). */
   const duplicateCollection = async (c: Collection) => {
@@ -522,13 +530,13 @@ export const CollectionTree = memo(function CollectionTree({
   const collectionMenu = (c: Collection): NodeMenuCtx => {
     if (c.problem) return { name: c.name, on: {} };
     const ref = { kind: 'collection' as const, collectionId: c.id };
-    const others = onNewOfCategory ? OTHER_KINDS.map((k) => ({ label: k.label, icon: <FilePlus2 size={14} />, onSelect: () => onNewOfCategory(c, k.cat, undefined, k.mode) })) : [];
+    const others = onNewOfCategory ? OTHER_KINDS.map((k) => ({ label: NEW_REQUEST[k.kind], icon: requestIcon(k.kind), onSelect: () => onNewOfCategory(c, k.cat, undefined, k.mode) })) : [];
     return {
       ref,
       name: c.name,
       repo: canHistory,
       // the other kinds of request fold into New request ▸ (the menu stays short)
-      create: [{ label: newRequestLabel ?? 'New HTTP request', icon: <FilePlus2 size={14} />, onSelect: () => newRequest(c) }, ...(others.length ? [{ label: LABEL.newRequest, icon: <FilePlus2 size={14} />, onSelect: () => undefined, items: others }] : [])],
+      create: [{ label: newRequestLabel ?? NEW_REQUEST.rest, icon: requestIcon('rest'), onSelect: () => newRequest(c) }, ...(others.length ? [{ label: LABEL.newRequest, icon: <FilePlus2 size={14} />, onSelect: () => undefined, items: others }] : [])],
       on: {
         newFolder: newFolderIn(c),
         expandAll: () => setSubtree(c, undefined, true),
@@ -563,8 +571,8 @@ export const CollectionTree = memo(function CollectionTree({
       repo: canHistory,
       // any kind of request in any folder: New request ▸ GraphQL, SOAP, gRPC, WebSocket, Socket.IO, MQTT, Kafka, MCP server into this folder
       create: [
-        { label: newRequestLabel ?? 'New HTTP request', icon: <FilePlus2 size={14} />, onSelect: () => newRequest(c, n.id) },
-        ...(onNewOfCategory ? [{ label: LABEL.newRequest, icon: <FilePlus2 size={14} />, onSelect: () => undefined, items: OTHER_KINDS.map((k) => ({ label: k.label, icon: <FilePlus2 size={14} />, onSelect: () => onNewOfCategory(c, k.cat, n.id, k.mode) })) }] : []),
+        { label: newRequestLabel ?? NEW_REQUEST.rest, icon: requestIcon('rest'), onSelect: () => newRequest(c, n.id) },
+        ...(onNewOfCategory ? [{ label: LABEL.newRequest, icon: <FilePlus2 size={14} />, onSelect: () => undefined, items: OTHER_KINDS.map((k) => ({ label: NEW_REQUEST[k.kind], icon: requestIcon(k.kind), onSelect: () => onNewOfCategory(c, k.cat, n.id, k.mode) })) }] : []),
       ],
       on: {
         newFolder: newFolderIn(c, n.id),
@@ -625,6 +633,13 @@ export const CollectionTree = memo(function CollectionTree({
       },
     };
   };
+  // the open request's ⋯ is this row's menu
+  useRowMenus((ref) => {
+    if (ref.kind !== 'request') return undefined;
+    const c = collections.find((x) => x.id === ref.collectionId);
+    const n = c && findNode(c.items, ref.requestId);
+    return c && n && n.kind !== 'folder' ? requestMenu(c, n) : undefined;
+  });
   const [editing, setEditing] = useState<{ c: Collection; folder: CollectionFolder }>();
   const f = filter?.trim().toLowerCase();
   // several requests of one collection picked (Ctrl/⌘+click, Shift+click), to run, move or delete together; Esc lets go

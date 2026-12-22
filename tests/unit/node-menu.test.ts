@@ -155,22 +155,29 @@ describe('node menus', () => {
   });
 
   it('section, folder and category nodes are generated from their kind', () => {
-    expect(baseKind('section:mcp-server')).toBe('mcp-server');
+    expect(baseKind('section:dataset')).toBe('dataset');
     expect(baseKind('folder:spec')).toBe('spec');
     // New folder only where the kind has folders
-    expect(flat('section:mcp-server').map((i) => i.label)).toContain(LABEL.newFolder);
+    expect(flat('section:dataset').map((i) => i.label)).toContain(LABEL.newFolder);
     expect(flat('section:environment').map((i) => i.label)).not.toContain(LABEL.newFolder);
-    for (const k of ['mcp-server', 'spec', 'dataset'] as KindId[]) expect(KIND_INFO[k].folders, k).not.toBe('none');
+    for (const k of ['spec', 'dataset'] as KindId[]) expect(KIND_INFO[k].folders, k).not.toBe('none');
   });
 
   it('a shape per kind (any change to a menu shows here)', () => {
     expect(Object.fromEntries(NODE_KINDS.map((k) => [k, nodeMenuShape(k)]))).toMatchSnapshot();
   });
 
+  it('Recently deleted… is on the section of every kind that keeps deleted items, and on no other', () => {
+    for (const k of sectionNodeKinds()) {
+      const has = flat(`section:${k.id}`).some((i) => i.label === LABEL.recentlyDeleted);
+      expect(has, k.id).toBe(k.capabilities.trash === true);
+    }
+  });
+
   it('section and folder nodes come from the registry: every live kind with folders has a folder node, every listed kind a section node', () => {
-    // today's ten folder kinds and eleven section kinds, derived, not listed
-    expect(folderNodeKinds().map((k) => k.id)).toEqual(['grpc-call', 'ws-connection', 'test', 'dataset', 'spec', 'mcp-server', 'prompt', 'load-test', 'evaluation', 'monitor', 'rag-target']);
-    expect(sectionNodeKinds().map((k) => k.id)).toEqual(['collection', 'environment', 'test', 'dataset', 'spec', 'mcp-server', 'provider', 'prompt', 'load-test', 'evaluation', 'monitor', 'rag-target']);
+    // today's folder kinds and section kinds (an MCP server is in a collection: it has neither), derived, not listed
+    expect(folderNodeKinds().map((k) => k.id)).toEqual(['grpc-call', 'ws-connection', 'test', 'dataset', 'spec', 'prompt', 'load-test', 'evaluation', 'monitor', 'rag-target']);
+    expect(sectionNodeKinds().map((k) => k.id)).toEqual(['collection', 'environment', 'test', 'dataset', 'spec', 'provider', 'prompt', 'load-test', 'evaluation', 'monitor', 'rag-target']);
     for (const k of liveKinds()) {
       const folders = typeof k.folders === 'object' || (k.folders === 'dirs' && !k.variantOf && k.opens !== 'none');
       expect(NODE_KINDS.includes(`folder:${k.id}`), `folder:${k.id}`).toBe(folders);
@@ -217,7 +224,7 @@ describe('node menus', () => {
       expect(shape.creates, kind).toBe(nodeMenuGroups(kind, fullCtx(kind))[0]!.items.some((i) => i.label === 'New …'));
     }
     expect(nodeMenusOf('request').map((n) => n.node)).toEqual(['request', 'favorites']);
-    expect(nodeMenusOf('mcp-server').map((n) => n.node)).toEqual(['mcp-server', 'section:mcp-server', 'folder:mcp-server']);
+    expect(nodeMenusOf('mcp-server').map((n) => n.node)).toEqual(['mcp-server']);
   });
 
   it('builds a menu in well under a millisecond per kind', () => {

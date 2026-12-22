@@ -9,6 +9,7 @@ import { AiEstimateLine, estimateText } from '../ai/AiEstimateLine';
 import { AiPreviewDialog } from '../ai/AiPreviewDialog';
 import { EvidenceList } from '../Results';
 import { Badge, Button, Callout, Field, Input, Modal, Segmented, Select, Spinner, Textarea, Toggle, NamedOptions } from '../ui';
+import { typedAnything } from '../modal-guard';
 
 type Source = 'probe' | 'type';
 
@@ -141,6 +142,8 @@ export function RagTryDialog({
         }
         onClose={onClose}
         onSubmit={() => void run()}
+        dirty={typedAnything([q, initial?.question ?? question])}
+        busy={!!busy}
         width={900}
         footer={
           <>

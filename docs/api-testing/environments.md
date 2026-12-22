@@ -45,6 +45,12 @@ Dynamic values (`{{$uuid}}`, `{{$timestamp}}` …) and `{{$env.NAME}}` count as 
 
 A request whose host is a variable without a value (`{{baseurl}}/users` when no scope defines `baseurl`) is not sent: it could only fail with "ENOTFOUND {{baseurl}}". The error names the variable and the defined one it most likely meant (`{{baseUrl}}`: names are case-sensitive), and **Add baseurl to …** opens the current environment with a new row for it, ready for its value. The CLI and the MCP server report the same error, with the same suggestions.
 
+## A variable inside a variable {#nesting}
+
+A variable you define can use other variables: `baseUrl` = `https://{{host}}/v1` in an environment, a collection, the workspace, the globals or a test file's `vars:` resolves `{{host}}` when it is used.
+
+A value that a **run** produces is text, and is sent as it is: what a script sets (`tp.variables.set`, `tp.environment.set` …), what a step extracts from a response, a dataset row's fields, the items of `forEach`, a flow's inputs and a webhook's fields. A `{{name}}` inside such a value is not resolved again, so a response or a data file cannot make a request read your secrets or `{{$env.NAME}}`. A script that wants the references resolved does it when it sets the value: `tp.variables.set('url', tp.variables.replaceIn('{{baseUrl}}/users'))`.
+
 ## Variable types {#types}
 
 A variable is text unless you say otherwise. In the **Type** column of an environment, of the workspace variables and of a collection's variables you can make it a **Number**, a **Boolean** or **JSON**.

@@ -5,9 +5,9 @@ import type { Collection, Environment, Library, McpServerConfig, ProviderConfig,
 import { SCHEMA_VERSION } from '../model/types.js';
 import { ApsError } from '../errors.js';
 import { matchEnvironment } from '@testpion/shared';
-import { shortId, slugify } from '../util/ids.js';
+import { safeFileName, shortId, slugify, uniqueId } from '../util/ids.js';
 import { sha1Hex } from '../util/hash.js';
-import { onOwnWrite, writeJsonAsync, atomicWriteAsync, atomicWrite, deepFreeze, readJson, readJsonShared, relativeInside, readTextCached, samePath, writeDerived, writeDerivedAsync, writeJson, removeOwned } from './fsutil.js';
+import { onOwnWrite, writeJsonAsync, atomicWriteAsync, atomicWrite, deepFreeze, readJson, readJsonShared, relativeInside, readTextCached, realPathOf, writeDerived, writeDerivedAsync, writeJson, removeOwned } from './fsutil.js';
 import { assertNotNewerOnDisk, looksLikeWorkspace, normalizeCollection, normalizeEnvironment, scanString } from './normalize.js';
 
 export { isWorkspaceDir, looksLikeWorkspace, normalizeCollection, normalizeEnvironment } from './normalize.js';
@@ -15,6 +15,8 @@ import { openMetaStore, type MetaStore } from './metastore.js';
 import { WriteQueue } from './serial-writes.js';
 import type { Baseline } from '../report/regression.js';
 import { moveToTrash } from './trash.js';
+import { moveTestPath } from './test-move.js';
+import { environmentFilePath } from './environment-files.js';
 import { writeGitFiles } from './git-files.js';
 import { collectionFileValue, environmentFileValue, libraryFileValue, mcpServersFileValue, normalizeText, providersFileValue, workspaceFileValue } from './stable-files.js';
 import { adoptLooseRequests, describeAdoption, type AdoptedRequests } from './loose-requests.js';
@@ -168,7 +170,12 @@ export class WorkspaceStore {
       atomicWrite(`${file}.bak-${original.schemaVersion ?? '0.9'}`, JSON.stringify(original, null, 2));
       writeJson(file, workspaceFileValue(ws));
     }
-    const store = new WorkspaceStore(root, ws as unknown as Workspace);
+    // The id names files outside the workspace (current values, trust lists, secrets): one that is not a plain name
+    // ("../secrets", "a/b", "con") is replaced, for this computer only, by a safe name made from it — always the same one.
+    const given = (ws as { id?: unknown }).id;
+    const id = typeof given === 'string' && given ? safeFileName(given, { fallback: 'ws' }) : `ws-${sha1Hex(realPathOf(root).toLowerCase()).slice(0, 16)}`;
+    const store = new WorkspaceStore(root, { ...(ws as unknown as Workspace), id });
+    if (id !== given) store.warn(`The workspace id in workspace.json (${JSON.stringify(given)}) cannot name files: "${id}" is used instead on this computer.`);
     store.migrationsApplied.push(...applied);
     // every saved request belongs to a collection: older versions saved gRPC calls and connections outside one
     try {
@@ -244,13 +251,24 @@ export class WorkspaceStore {
     const out: Array<Collection & { problem?: string }> = [];
     const seen = new Set<string>();
     const meta = this.readLocalMeta(); // once for the whole list, not once per collection
-    for (const f of readdirSync(dir).filter((f) => f.endsWith('.json')).sort()) {
+    const files = readdirSync(dir).filter((f) => f.endsWith('.json')).sort();
+    // the file named after an id keeps it, whatever the order of the names ("users - Copy.json" sorts before "users.json")
+    const ownerHas = (id: string, f: string) => {
+      const owner = `${slugify(id)}.json`;
+      if (owner === f || !files.includes(owner)) return false;
+      try {
+        return readJsonShared<Collection>(join(dir, owner)).id === id;
+      } catch {
+        return false;
+      }
+    };
+    for (const f of files) {
       try {
         const c = normalizeCollection(readJson<Collection>(join(dir, f)));
-        // two files with the same id (a copied file, an older import): the second gets its file name as id,
+        // two files with the same id (a copied file, an older import): the copy gets its file name as id (made unique),
         // so each one opens, saves and expands on its own (see collectionFile)
         const base = f.slice(0, -'.json'.length);
-        if (!c.id || seen.has(c.id)) c.id = base;
+        if (!c.id || seen.has(c.id) || ownerHas(c.id, f)) c.id = uniqueId(seen, base);
         seen.add(c.id);
         const etag = o.etag ? this.handOut(join(dir, f)) : undefined;
         out.push(etag ? { ...this.withLocalMeta(c, meta), etag } : this.withLocalMeta(c, meta));
@@ -272,6 +290,9 @@ export class WorkspaceStore {
     const named = this.path('collections', `${slugify(id)}.json`);
     if (existsSync(named)) return named;
     const dir = this.path('collections');
+    // a copy listed under its file name ("users - Copy"): that very file (found in the folder, never built from the id)
+    const own = readdirSync(dir).find((f) => f === `${id}.json`);
+    if (own) return join(dir, own);
     // a cheap scan: only files whose text holds the id are parsed; a broken file is skipped and left untouched
     const quoted = JSON.stringify(id);
     for (const f of readdirSync(dir).filter((f) => f.endsWith('.json')).sort()) {
@@ -537,7 +558,7 @@ export class WorkspaceStore {
     // the workspace's own only: a shared environment's place is its folder's
     const sorted = [...envs].filter((e) => !e.shared).sort((a, b) => rank(a) - rank(b));
     sorted.forEach((e, order) => {
-      if (e.order !== order && !e.problem) writeJson(this.path('environments', `${slugify(e.id)}.json`), environmentFileValue({ ...e, order }));
+      if (e.order !== order && !e.problem) writeJson(environmentFilePath(this.path('environments'), e.id), environmentFileValue({ ...e, order }));
     });
     return this.listEnvironments();
   }
@@ -577,7 +598,7 @@ export class WorkspaceStore {
     void _readOnly;
     const clean: Environment = { ...rest, name: typeof env.name === 'string' ? env.name : env.id, variables: (Array.isArray(env.variables) ? env.variables : []).map((v) => (v.secret ? { ...v, value: '' } : v)) };
     // the position is owned by reorderEnvironments; a save from a stale editor copy must not move it
-    const file = this.path('environments', `${slugify(env.id)}.json`);
+    const file = environmentFilePath(this.path('environments'), env.id); // the file that holds the id, however it is named
     if (existsSync(file)) {
       let order: number | undefined;
       try {
@@ -596,7 +617,7 @@ export class WorkspaceStore {
   /** Moves the environment to the trash (restorable for 30 days; its secret values stay in the secret store). */
   deleteEnvironment(id: string): void {
     refuseSharedEnvironment(this, id, 'delete');
-    moveToTrash(this, 'environment', this.path('environments', `${slugify(id)}.json`));
+    moveToTrash(this, 'environment', environmentFilePath(this.path('environments'), id));
   }
 
   /* providers & MCP servers */
@@ -728,32 +749,9 @@ export class WorkspaceStore {
     removeOwned(target, { recursive: true });
   }
 
-  /**
-   * Move a test file, or a folder with everything in it, to another path inside tests/ in one call (the window made two
-   * calls per file): written at the new path first, then the old one removed, so a failure in between leaves a copy,
-   * never a loss. A folder never goes onto another folder. Returns the old and new path of each file.
-   */
+  /** Move a test file, or a folder with everything in it, to another path inside tests/ (storage/test-move.ts: nothing is lost by a refused or failed move). */
   moveTestPath(from: string, to: string): Array<{ from: string; to: string }> {
-    const base = this.path('tests');
-    const src = this.safePath(from, base);
-    const dst = this.safePath(to, base);
-    if (samePath(src, dst)) return [];
-    const files: string[] = [];
-    if (statSync(src).isDirectory()) {
-      if (existsSync(dst)) throw new ApsError('ValidationError', `tests/${to} exists already`);
-      const walk = (dir: string, rel: string) => {
-        for (const e of readdirSync(dir, { withFileTypes: true })) (e.isDirectory() ? walk(join(dir, e.name), `${rel}/${e.name}`) : files.push(`${rel}/${e.name}`));
-      };
-      walk(src, '');
-    } else files.push('');
-    const moved = files.map((f) => ({ from: `${from}${f}`, to: `${to}${f}` }));
-    // a test file through the writer (YAML text normalised); anything else in a folder byte for byte
-    for (const m of moved) {
-      if (TEST_FILE_EXT.test(m.from)) this.writeTestFile(m.to, this.readTestFile(m.from));
-      else atomicWrite(this.safePath(m.to, base), readFileSync(this.safePath(m.from, base)));
-    }
-    this.deleteTestFile(from);
-    return moved;
+    return moveTestPath(this, from, to);
   }
 
   /* traces */

@@ -2,7 +2,8 @@ import { Bot, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { call } from '../api';
 import { confirmAction, toastError, useApp } from '../store';
-import { Button, Field, IconButton, Input, Modal, Textarea } from './ui';
+import { Button, Checkbox, Field, IconButton, Input, Modal, Textarea } from './ui';
+import { sameInput } from './modal-guard';
 
 interface FlowInput {
   name: string;
@@ -112,6 +113,7 @@ export function ExposeFlowDialog({ path, onClose, onChanged }: { path: string; o
       }
       onClose={onClose}
       onSubmit={() => void save()}
+      dirty={!sameInput({ tool, description, inputs }, { tool: loaded.expose?.tool ?? loaded.suggested, description: loaded.expose?.description, inputs: loaded.expose?.inputs ?? [] })}
       width={640}
       footer={
         <>
@@ -121,7 +123,7 @@ export function ExposeFlowDialog({ path, onClose, onChanged }: { path: string; o
             </Button>
           )}
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" loading={busy} disabled={!!problem} title={problem} onClick={() => void save()}>
+          <Button variant="primary" loading={busy} disabled={!!problem} reason={problem} onClick={() => void save()}>
             {exposed ? 'Save' : 'Expose'}
           </Button>
         </>
@@ -176,12 +178,7 @@ export function ExposeFlowDialog({ path, onClose, onChanged }: { path: string; o
                       <Input aria-label="Input default" value={i.default ?? ''} onChange={(e) => update(n, { default: e.target.value })} placeholder="none" spellCheck={false} />
                     </td>
                     <td className="text-center">
-                      <input
-                        type="checkbox"
-                        aria-label="Input required"
-                        checked={(i.required ?? i.default === undefined) || i.default === ''}
-                        onChange={(e) => update(n, { required: e.target.checked })}
-                      />
+                      <Checkbox aria-label="Input required" checked={(i.required ?? i.default === undefined) || i.default === ''} onChange={(required) => update(n, { required })} />
                     </td>
                     <td className="w-8">
                       <IconButton label="Remove input" onClick={() => setInputs(inputs.filter((_, j) => j !== n))}>

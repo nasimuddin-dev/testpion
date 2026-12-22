@@ -5,7 +5,8 @@ import type { AuthConfig } from '../../model/types.js';
 import { ApsError } from '../../errors.js';
 import type { Redactor } from '../../util/redact.js';
 import { BoundedMap } from '../../util/collections.js';
-import { netFetch } from '../../net/proxy.js';
+import { currentNet, netFetch } from '../../net/proxy.js';
+import { assertUrlAllowed } from '../../net/policy.js';
 import { createDpopKey, dpopProof, readDpopKey, tokenExchange, tokenLifetimeSec, withDpop, type DpopKey } from './oauth-dpop.js';
 import { clearDiscoveryCache, clientAssertionFields, DEVICE_GRANT, discoverEndpoints, pause, requestDeviceCode, type DeviceCodeNotice } from './oauth-more.js';
 
@@ -162,7 +163,18 @@ export function signJwt(payloadJson: string, secret: string, alg: 'HS256' | 'HS3
 
 // (a token is bound to the key it was asked with: another DPoP key is another token; the key itself is not kept in the name)
 const dpopMark = (auth: Extract<AuthConfig, { type: 'oauth2' }>) => (!auth.dpop ? '' : auth.dpopKey?.trim() ? `dpop:${createHash('sha256').update(auth.dpopKey.trim()).digest('hex').slice(0, 16)}` : 'dpop');
-const oauth2Key = (auth: Extract<AuthConfig, { type: 'oauth2' }>) => [auth.grantType, auth.tokenUrl, auth.clientId, auth.scope ?? '', auth.username ?? '', auth.audience ?? '', auth.issuer ?? '', auth.subjectToken ?? '', auth.resource ?? '', dpopMark(auth)].join('|');
+/**
+ * The secrets a token was asked with, as a short hash (never the values: a cache key is kept and compared, and may be logged). A
+ * wrong secret or password is then another entry, so it is sent to the server and refused there, not answered from a token an
+ * earlier, right one got.
+ */
+const secretMark = (auth: Extract<AuthConfig, { type: 'oauth2' }>) => {
+  const parts = [auth.clientSecret, auth.password, auth.privateKey, auth.subjectToken, auth.actorToken].map((x) => x ?? '');
+  return parts.some(Boolean) ? createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 16) : '';
+};
+// (per session, `currentNet().id`: on a server with several users one user's token is never another's)
+const oauth2Key = (auth: Extract<AuthConfig, { type: 'oauth2' }>) =>
+  [currentNet().id, auth.grantType, auth.tokenUrl, auth.clientId, auth.scope ?? '', auth.username ?? '', auth.audience ?? '', auth.issuer ?? '', auth.resource ?? '', secretMark(auth), dpopMark(auth)].join('|');
 
 /** What "Get token" shows: whether the token call works, when the token ends, its scope, and the token itself masked. */
 export interface OAuth2TokenInfo {
@@ -310,6 +322,8 @@ async function requestToken(auth: Extract<AuthConfig, { type: 'oauth2' }>, form:
   const headers: Record<string, string> = { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' };
   clientCredentials(auth, form, headers, ctx, auth.tokenUrl);
   const f = ctx.fetchImpl ?? netFetch;
+  // the network policy applies to the provider too (an address written out is never looked up, so only this check sees it)
+  await assertUrlAllowed(auth.tokenUrl);
   // (redirect manual: the client's secret goes to the address that was given, and nowhere else)
   const post = (nonce?: string) =>
     f(auth.tokenUrl, {
@@ -384,6 +398,10 @@ async function authorizationCodeFlow(
   ctx: AuthContext,
 ): Promise<{ code: string; verifier?: string; redirectUri: string }> {
   if (!auth.authUrl) throw new ApsError('ConfigurationError', 'Authorization URL is required for the authorization_code grant');
+  // the address is handed to the operating system to open: only a web address (a file, a UNC path or another program's scheme in a
+  // collection someone else wrote would start that program)
+  if (!webAddress(auth.authUrl))
+    throw new ApsError('ConfigurationError', 'The authorization URL must be an http:// or https:// address', { suggestions: ['Check the Auth URL of the OAuth 2.0 auth: it is the page of the provider where you sign in.'] });
   if (!ctx.openExternal)
     throw new ApsError('ConfigurationError', 'The authorization_code grant needs a browser and is only available in the desktop app', {
       suggestions: ['Use client_credentials in CI, or obtain a token in the desktop app and store it as a secret variable.'],
@@ -466,6 +484,15 @@ async function authorizationCodeFlow(
         ),
       );
   });
+}
+
+/** Whether a text is an http(s) address. */
+function webAddress(url: string): boolean {
+  try {
+    return /^https?:$/.test(new URL(url.trim()).protocol);
+  } catch {
+    return false;
+  }
 }
 
 /** Where a redirect leads, as its host only (an address may carry a token in its path or query). */

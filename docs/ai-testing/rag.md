@@ -49,7 +49,7 @@ On a finished run, **Map by meaning…** (the metrics view) places the questions
 - **Look-alikes** are retrieved documents that read almost like a right one they are not. The bot may take the wrong one.
 - **Far questions** are questions that no document seen is near. The documents may not cover them.
 
-It asks an embedding model, not your bot. The text of the run's questions and retrieved documents is sent to that model, so choose one on your computer (such as Ollama) when they are private. Choose one as `provider/model`, or leave it empty to use the provider of the AI reviewer. On the command line, use `testpion rag map <run> [--embedder provider/model] [--json]`.
+It asks an embedding model, not your bot. The text of the run's questions and retrieved documents is sent to that model, so choose one on your computer (such as Ollama) when they are private. It obeys the AI settings like a judge call: Local only refuses a model that is not on this computer, such a model needs the privacy level Full, the text is redacted first, and the calls are in the usage view. Choose one as `provider/model`, or leave it empty to use the provider of the AI reviewer. On the command line, use `testpion rag map <run> [--embedder provider/model] [--json]`.
 
 ## Which document mattered? {#ablation}
 
@@ -485,7 +485,7 @@ requires to be on this computer) and `reward-score` (a Nemotron reward model on 
 *Local only*, one ledger row per call.
 
 
-**Without an export file.** `testpion rag import --listen -o datasets/from-traces.jsonl` receives the traces itself: it listens on `http://127.0.0.1:4318` (another port: `--listen 4400`; a free one: `--listen 0`) until Ctrl+C or `--for <seconds>`, then writes the records. Point the application at it for the session:
+**Without an export file.** `testpion rag import --listen -o datasets/from-traces.jsonl` receives the traces itself: it listens on `http://127.0.0.1:4318` (another port: `--listen 4400`; a free one: `--listen 0`) until Ctrl+C or `--for <seconds>`, then writes the records. It takes traces from an exporter on this computer only: a request from a web page (one with an `Origin`), under another host name, or with a media type other than `application/x-protobuf` or `application/json` is refused. Point the application at it for the session:
 
 ```bash
 OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf python app.py

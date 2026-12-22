@@ -1,6 +1,7 @@
 import { Plus, type LucideIcon } from 'lucide-react';
 import type { ItemRef } from '@testpion/shared';
 import type { LibraryTab } from '../lib/library-tabs';
+import type { ViewId } from '../store';
 import { DocTabStrip } from './DocTabStrip';
 import { noteClosedTabs } from '../lib/closed-tabs';
 import { Empty } from './ui';
@@ -12,6 +13,7 @@ import { Empty } from './ui';
  */
 export function LibraryTabStrip({
   label,
+  view,
   library,
   refOf,
   tabs,
@@ -21,11 +23,15 @@ export function LibraryTabStrip({
   onSelect,
   onClose,
   onKeep,
+  onRename,
+  renameReason,
   onNew,
   newLabel,
   fixed,
 }: {
   label: string;
+  /** The view it is the strip of: Ctrl+W, Close other and Close all tabs act on it while the view shows. */
+  view: ViewId;
   /** The library the items are saved in (a closed tab can be reopened: Ctrl+Shift+T). */
   library: string;
   /** The item a tab shows, as a ref (Ctrl+Shift+T reopens it); default `{ kind: 'saved', library, itemId }`. */
@@ -38,6 +44,10 @@ export function LibraryTabStrip({
   onSelect(id: string): void;
   onClose(ids: string[]): void;
   onKeep(id: string): void;
+  /** Rename the item a tab shows (in place, as in its list); a tab not saved yet has no name to change. */
+  onRename?(savedId: string, name: string): unknown;
+  /** Why this tab's item cannot be renamed here (a shared environment). */
+  renameReason?(tab: LibraryTab): string | undefined;
   /** The + for a new tab; without it, none (a view whose tabs only open from its list). */
   onNew?(): void;
   newLabel?: string;
@@ -47,8 +57,17 @@ export function LibraryTabStrip({
   return (
     <DocTabStrip<LibraryTab>
       label={label}
+      view={view}
       className="border-b border-line shrink-0"
-      tabs={tabs.map((t) => ({ id: t.id, title: titleOf(t), preview: t.preview, dirty: t.id === active && dirty, data: t, ...(fixed?.(t) ? { closable: false, pinned: true } : {}) }))}
+      tabs={tabs.map((t) => ({
+        id: t.id,
+        title: titleOf(t),
+        preview: t.preview,
+        dirty: t.id === active && dirty,
+        data: t,
+        ...(!onRename ? {} : !t.savedId || renameReason?.(t) ? { renameReason: t.savedId ? renameReason!(t) : 'Save it first' } : { rename: 'inline' as const }),
+        ...(fixed?.(t) ? { closable: false, pinned: true } : {}),
+      }))}
       activeId={active}
       onSelect={(t) => onSelect(t.id)}
       onClose={(ids, closing) => {
@@ -61,6 +80,7 @@ export function LibraryTabStrip({
         onClose(ids);
       }}
       onKeep={(t) => onKeep(t.id)}
+      onRename={onRename && ((t, name) => name && name !== t.title && t.data?.savedId && void onRename(t.data.savedId, name))}
       afterTabs={
         onNew && (
           <button aria-label={newLabel} title={newLabel} className="mx-1 mb-1 shrink-0 grid place-items-center h-7 w-7 rounded-md text-muted hover:text-fg hover:bg-hover" onClick={onNew}>

@@ -1,6 +1,7 @@
+import { SaveButton } from '../components/SaveButton';
 import { ItemBreadcrumb } from '../components/ItemBreadcrumb';
 import { openItemMenu } from '../lib/item-menu';
-import { FileCode2, RotateCcw, Save, Sparkles, Upload } from 'lucide-react';
+import { FileCode2, RotateCcw, Sparkles, Upload } from 'lucide-react';
 import { startFlowGenerate } from '../components/ai/flow-generate';
 import { startAiAnalysis } from '../components/ai/ai-analysis';
 import { useAiEnabled } from '../lib/use-ai-enabled';
@@ -200,16 +201,9 @@ export function ApiDefinitionView() {
             </Button>
           </>
         )}
-        <Button
-          className={isAsync || !aiOn ? 'ml-auto' : undefined}
-          icon={<Save size={14} />}
-          disabled={!dirty || !!shared}
-          reason={shared ? `Shared from ${shared}: change it in that workspace` : 'Nothing changed yet'}
-          onClick={() => void save()}
-          title="Save (Ctrl+S)"
-        >
-          Save
-        </Button>
+        <span className={isAsync || !aiOn ? 'ml-auto' : undefined}>
+          <SaveButton saved dirty={dirty} onSave={save} reason={shared ? `Shared from ${shared}: change it in that workspace` : undefined} />
+        </span>
       </div>
       <Tabs label="API definition"
         value={tab}

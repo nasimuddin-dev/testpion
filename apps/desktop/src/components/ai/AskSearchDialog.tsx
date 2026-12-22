@@ -8,7 +8,9 @@ import { formatMs, formatCost, timeAgo } from '../../lib/format';
 import { openRef } from '../../lib/open-ref';
 import type { AskSearchRequest } from '../../store';
 import { Badge, Button, Callout, IconButton, Input, Modal, Select, Spinner, useDebounced, EmptyNote } from '../ui';
+import { typedAnything } from '../modal-guard';
 import { AiEstimateLine, estimateOf, type EstimateState } from './AiEstimateLine';
+import { AiTitle } from './ai-run';
 
 /** What `search.fields` tells the editor: the fields, the sources and the operator labels. */
 interface Catalog {
@@ -309,13 +311,11 @@ export function AskSearchDialog({ request, onClose }: { request: AskSearchReques
   };
   return (
     <Modal
-      title={
-        <span className="flex items-center gap-2">
-          <Sparkles size={16} /> Ask about history, runs and traces
-        </span>
-      }
+      title={<AiTitle>Ask about history, runs and traces</AiTitle>}
       onClose={() => (stop(), onClose())}
       width={760}
+      dirty={typedAnything([question, request.question])}
+      busy={!!busy}
       footer={<Button onClick={() => (stop(), onClose())}>Close</Button>}
     >
       <div className="grid gap-3 text-sm" data-ask-dialog>

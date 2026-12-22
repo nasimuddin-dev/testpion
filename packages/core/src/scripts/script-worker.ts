@@ -67,7 +67,7 @@ async function run(job: Job): Promise<unknown> {
   const a = job.args as never[];
   switch (job.op) {
     case 'script': {
-      const opts = { ...(a[2] as object), ...(job.hasSend ? { sendRequest: (r: never) => sendRequest(job.id, r) } : {}), ...(job.hasPackages ? { requirePackage: (n: string) => requirePackage(job.id, n) } : {}) };
+      const opts = { ...(a[2] as object), onSleep: (ms: number) => port.postMessage({ type: 'sleep', id: job.id, ms }), ...(job.hasSend ? { sendRequest: (r: never) => sendRequest(job.id, r) } : {}), ...(job.hasPackages ? { requirePackage: (n: string) => requirePackage(job.id, n) } : {}) };
       return runScriptInThread(a[0], a[1], opts as never);
     }
     case 'expression':

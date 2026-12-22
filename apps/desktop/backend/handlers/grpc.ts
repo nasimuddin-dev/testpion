@@ -37,6 +37,7 @@ export function grpcHandlers(be: Backend): Handlers {
       const id = p.id ?? shortId('grpc-');
       const ctrl = linkedController();
       be.controllers.set(id, ctrl);
+      const store = be.ws; // the workspace the call belongs to: its history row never goes to one opened meanwhile
       const ctx = be.context({ environment: p.environment });
       const live = be.batched<unknown>('grpc.messages', 100);
       try {
@@ -51,8 +52,8 @@ export function grpcHandlers(be: Backend): Handlers {
         };
         const r = await executeGrpc(spec, { signal: ctrl.signal, redactor: ctx.redactor, onMessage: (data, atMs) => live.push({ id, data, atMs }) });
         be.logger.info(`gRPC ${r.method} → ${r.codeName}`, { target: r.target, ms: r.durationMs });
-        be.record('history entry', () =>
-        be.ws.meta.addHistory({
+        if (be.store === store) be.record('history entry', () =>
+        store.meta.addHistory({
           id: shortId('h-'),
           timestamp: new Date().toISOString(),
           kind: 'grpc',

@@ -910,7 +910,8 @@ export function debuggerHandlers(be: Backend): Handlers {
       state.session.load(loaded, append);
       if (append) for (const e of loaded) changed(state, e);
       else replaced(state);
-      state.dirty = false;
+      // opened in place of the session, it is what the file holds; joined to it, the session has exchanges no file has yet
+      state.dirty = !!append;
       be.host.emit('debug.exchange', { phase: 'session' });
       return { ...status(), loaded: loaded.length };
     },

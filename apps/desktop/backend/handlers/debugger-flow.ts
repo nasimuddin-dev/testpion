@@ -5,7 +5,7 @@
  * noise is left out, secrets become variables to set). A dry run previews it for the dialog; nothing is written then.
  */
 import { existsSync } from 'node:fs';
-import { ApsError, collectionFromExchanges, flowFromExchanges, flowWithThinkTimes, isSecretRef, parseDurationSec, recordCaptureSession, recordedFlowPath, secretKeys, type CaptureGrouping, type DebuggerExchange, type FlowFromExchangesResult } from '@testpion/core';
+import { ApsError, collectionFromExchanges, flowFromExchanges, flowWithThinkTimes, isSecretRef, parseDurationSec, recordCaptureSession, recordedFlowPath, secretKeys, workspaceSecrets, type CaptureGrouping, type DebuggerExchange, type FlowFromExchangesResult } from '@testpion/core';
 import type { Backend, Handlers } from '../backend.js';
 
 interface CreateFlowParams {
@@ -86,7 +86,7 @@ export function debuggerFlowHandlers(be: Backend): Handlers {
       name: env.name,
       variables: env.variables
         .filter((v) => !isSecretRef(v.value))
-        .map((v) => ({ key: v.key, enabled: v.enabled, secret: v.secret, value: v.secret ? (be.secrets.get(secretKeys.envVar(env.id, v.key)) ?? '') : v.value })),
+        .map((v) => ({ key: v.key, enabled: v.enabled, secret: v.secret, value: v.secret ? (workspaceSecrets(be.secrets, be.ws).get(secretKeys.envVar(env.id, v.key)) ?? '') : v.value })),
     };
   };
   const freePath = (name: string, overwrite?: boolean) => {

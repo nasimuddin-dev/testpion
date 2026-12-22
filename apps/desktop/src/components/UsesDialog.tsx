@@ -3,7 +3,7 @@ import type { ItemRef } from '@testpion/shared';
 import { asError, call } from '../api';
 import { useApp } from '../store';
 import { openRef } from '../lib/open-ref';
-import { EmptyNote, LinkButton, Modal } from './ui';
+import { EmptyNote, ErrorNote, LinkButton, Modal } from './ui';
 
 interface UseRow {
   kind: string;
@@ -74,7 +74,7 @@ export function UsesDialog() {
   return (
     <Modal title={data ? `Uses and used by: ${data.item.name}` : 'Uses and used by'} onClose={close} width={620}>
       {error ? (
-        <p className="text-sm text-bad">{error}</p>
+        <ErrorNote>{error}</ErrorNote>
       ) : !data ? (
         <EmptyNote>Reading the workspace…</EmptyNote>
       ) : (

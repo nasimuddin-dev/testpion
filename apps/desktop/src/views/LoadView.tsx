@@ -1,4 +1,5 @@
 import { useLibraryTabs } from '../lib/library-tabs';
+import { closeLibraryTabs } from '../lib/unsaved-work';
 import { AiAction } from '../components/ai/AiAction';
 import { LibraryTabStrip, NoOpenItems } from '../components/LibraryTabStrip';
 import { ItemBreadcrumb } from '../components/ItemBreadcrumb';
@@ -16,7 +17,7 @@ import { FolderList } from '../components/FolderList';
 import { SidebarShell } from '../components/SidebarShell';
 import { EnvironmentsPane } from '../components/SidebarPanes';
 import { useLibrary } from '../lib/library';
-import { useIntent } from '../hooks';
+import { useIntent, useSaveShortcut } from '../hooks';
 import { Badge, Button, Callout, cx, Empty, Field, Input, Metric, MetricGrid, PageHeader, Select, Split, Tabs, Toggle, Textarea, NamedOptions } from '../components/ui';
 import { ErrorPanel } from '../components/Results';
 import { LoadShape, LoadTimeline, StatusCodes } from '../components/LoadCharts';
@@ -31,6 +32,8 @@ import { LoadObserved, LoadObserveFields, observeOf, type MetricsOutView, type S
 import { OutputActions } from '../components/output/OutputFrame';
 import { ACCESS_LOG_DEFAULTS, AccessLogFields, JmxExportButton, accessLogOf } from '../components/LoadExtras';
 import type { OutputSpec } from '../components/output/output-core';
+import { sameData } from '../lib/same-data';
+import { SaveButton } from '../components/SaveButton';
 
 interface Snapshot {
   elapsedSec: number;
@@ -52,7 +55,7 @@ interface Snapshot {
   model?: 'users' | 'arrivals';
   dropped?: number;
   /** Why it ended before its time. */
-  stopped?: { reason: 'threshold' | 'error' | 'iterations' | 'data' | 'users'; rule?: string };
+  stopped?: { reason: 'threshold' | 'error' | 'iterations' | 'data' | 'users' | 'cancelled'; rule?: string };
   /** How many threads sent it, when more than one. */
   generators?: number;
   perRequest?: Array<{ name: string; requests: number; errors: number; latency: LatencyStats; transaction?: true }>;
@@ -321,7 +324,7 @@ export function LoadView() {
           }),
       },
     });
-  const dirty = !!current && JSON.stringify(current.data) !== JSON.stringify(d);
+  const dirty = !!current && !sameData({ ...drafts.defaults, ...current.data }, d);
   const [startWhenReady, setStartWhenReady] = useState(false);
   const openSaved = async (savedItem: string, thenRun = false, preview = false) => {
     const it = await saved.find(savedItem);
@@ -330,7 +333,7 @@ export function LoadView() {
     if (thenRun) setStartWhenReady(true);
   };
   // the Collections explorer / search open a saved load test
-  useIntent('load', (p) => p?.savedId && void openSaved(p.savedId));
+  useIntent('load', (p) => (p?.savedId ? void openSaved(p.savedId) : p?.new && tabs.newTab(drafts.defaults)));
   const saveLoad = async (asNew = false, folder?: string) => {
     // what is saved is what this view would run: the test file or collection shown as chosen is written down (testpion load --saved reads it as it is)
     const chosen = { ...(d.kind === 'flow' && !d.testFile && testFiles[0] ? { testFile: testFiles[0] } : {}), ...(d.kind === 'collection' && !d.collectionId && collections[0] ? { collectionId: collections[0].id } : {}) };
@@ -346,6 +349,8 @@ export function LoadView() {
     if (!name) return;
     tabs.setSaved(await saved.put({ name, folder, data }));
   };
+  // Ctrl+S, as in every editor
+  useSaveShortcut('load', () => !tabs.empty && (!current || dirty) && void saveLoad());
   useEffect(() => {
     void call<ProviderConfig[]>('ai.providers').then(setProviders);
     const a = on<{ id: string; snapshot: Snapshot }>('load.snapshot', (p) => {
@@ -566,14 +571,16 @@ export function LoadView() {
     <div className="h-full flex flex-col min-w-0">
     <LibraryTabStrip
       label="Open load tests"
+      view="load"
       library="load-tests"
       tabs={tabs.tabs}
       active={tabs.active.id}
       titleOf={(t) => saved.lib.items.find((i) => i.id === t.savedId)?.name ?? 'New load test'}
       dirty={dirty}
       onSelect={tabs.select}
-      onClose={(ids) => tabs.close(ids, drafts.defaults)}
+      onClose={(ids) => void closeLibraryTabs(tabs, ids, drafts.defaults, { dirty, title: current?.name ?? 'New load test' })}
       onKeep={tabs.keep}
+      onRename={saved.ops.renameItem}
       onNew={() => tabs.newTab(drafts.defaults)}
       newLabel="New load test"
     />
@@ -589,7 +596,7 @@ export function LoadView() {
         <div className="-mx-3">
           <ItemBreadcrumb
             label="Where this load test is"
-            crumbs={[{ label: 'Load tests' }, ...(current?.folder ? [{ label: current.folder }] : [])]}
+            crumbs={[{ label: 'Load tests', view: 'load' }, ...(current?.folder ? [{ label: current.folder }] : [])]}
             name={current ? current.name : 'Not saved yet'}
             dirty={dirty}
             actions={current ? currentMenu(current) : undefined}
@@ -599,13 +606,11 @@ export function LoadView() {
           help="performance/load-testing"
           icon={<Gauge size={18} />}
           title={current ? current.name : 'New load test'}
-          subtitle={current ? (dirty ? 'Unsaved changes' : 'Saved load test') : 'Not saved yet'}
+          subtitle={current ? 'Saved load test' : 'Not saved yet'}
           actions={
             <>
             <JmxExportButton request={() => ({ ...loadParams(), environment: env, name: current?.name })} reason={NO_JMX[d.kind]} />
-            <Button size="sm" icon={<Save size={12} />} title={current ? `Save changes to "${current.name}"` : 'Save this load test to run it again later'} onClick={() => void saveLoad()}>
-              {current && dirty ? 'Save*' : 'Save'}
-            </Button>
+            <SaveButton size="sm" saved={!!current} dirty={dirty} onSave={() => saveLoad()} />
             </>
           }
         />
@@ -957,8 +962,8 @@ export function LoadView() {
               <Badge tone={s.done ? 'ok' : 'accent'}>{s.done ? 'finished' : 'running'}</Badge>
               {ranIn && <EnvBadge name={ranIn.name} className="text-sm" />}
               {s.stopped && (
-                <Badge tone={s.stopped.reason === 'iterations' || s.stopped.reason === 'data' ? 'default' : 'bad'} title="Why it ended before its time">
-                  {s.stopped.reason === 'threshold' ? `stopped: ${s.stopped.rule ?? 'a rule'} was lost` : s.stopped.reason === 'error' ? 'stopped on an error' : s.stopped.reason === 'data' ? 'every row of the data was used' : s.stopped.reason === 'users' ? 'every user stopped after an error' : 'every iteration was done'}
+                <Badge tone={s.stopped.reason === 'iterations' || s.stopped.reason === 'data' || s.stopped.reason === 'cancelled' ? 'default' : 'bad'} title="Why it ended before its time">
+                  {s.stopped.reason === 'threshold' ? `stopped: ${s.stopped.rule ?? 'a rule'} was lost` : s.stopped.reason === 'error' ? 'stopped on an error' : s.stopped.reason === 'data' ? 'every row of the data was used' : s.stopped.reason === 'users' ? 'every user stopped after an error' : s.stopped.reason === 'cancelled' ? 'stopped by you' : 'every iteration was done'}
                 </Badge>
               )}
               <span className="text-sm text-muted">

@@ -3,20 +3,22 @@
  * token F1, ROUGE-1/2/L) and the retrieval against the gold chunk ids (precision and recall by id). Each has its
  * worked example in tests/unit/rag-measures.test.ts and in docs/ai-testing/rag.md.
  */
+import { words } from '../text.js';
 
 /** SQuAD normalisation: lower case, punctuation removed, the articles a/an/the removed, spaces collapsed. */
 export function normalizeAnswer(s: string): string {
   return s
     .toLowerCase()
     .normalize('NFKC')
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    // (marks belong to their letter: the vowel signs of Bengali or Hindi are not punctuation)
+    .replace(/[^\p{L}\p{N}\p{M}\s]/gu, ' ')
     .replace(/\b(a|an|the)\b/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-/** Lower-case word tokens (letters and digits), nothing removed. */
-export const wordTokens = (s: string): string[] => s.toLowerCase().normalize('NFKC').match(/[\p{L}\p{N}]+/gu) ?? [];
+/** Lower-case word tokens (letters and digits, in any script: eval/text.ts `words`), nothing removed. */
+export const wordTokens = (s: string): string[] => words(s);
 
 interface Prf {
   precision: number;

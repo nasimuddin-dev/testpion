@@ -99,7 +99,7 @@ The `openapi` check verifies that a response keeps the API's contract, as docume
 1. The request is matched to an operation by method and path. Server base paths (`servers`, `basePath`) and templates such as `/pets/{id}` are understood, and literal paths win over templated ones. Give `operationId` to name the operation yourself.
 2. The response status must be documented for that operation (exactly, as `2XX`, or through `default`).
 3. Its content type must be documented.
-4. The body must match the documented schema, including `$ref`s, `nullable`, enums, formats and `additionalProperties`. Every violation is listed, e.g. `/species must be equal to one of the allowed values: cat, dog`.
+4. The body must match the documented schema, including `$ref`s, `nullable`, enums, formats and `additionalProperties`. Every violation is listed, e.g. `/species must be equal to one of the allowed values: cat, dog`. A response, path or request body that is itself a `$ref` is followed. Only references inside the document are read: one that points at another file or a link fails the check and says which reference it is (bundle the document into one file first).
 
 ```yaml
 name: Get a pet

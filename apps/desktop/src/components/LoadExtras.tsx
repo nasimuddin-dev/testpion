@@ -185,6 +185,7 @@ export function AccessLogFields({ value: d, onChange }: { value: AccessLogDraft;
       />
       <Toggle checked={!!d.logKeepStatic} onChange={(logKeepStatic) => set({ logKeepStatic })} data-access-log-static="" label="Replay images, styles, scripts and fonts too" />
       <Field
+        as="group"
         label="Headers"
         hint="Sent with every request, for example an authorization the test system asks for. Nothing but the method and the path is taken from the log: no cookies, no credentials, no bodies."
       >
@@ -311,7 +312,7 @@ export function JmxExportButton({ request, reason }: { request(): Record<string,
           footer={
             done ? (
               <Button variant="primary" data-jmx-close="" onClick={close}>
-                Done
+                Close
               </Button>
             ) : (
               <>

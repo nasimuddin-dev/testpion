@@ -1,5 +1,5 @@
 import type { Command } from 'commander';
-import { secretKeys, VAULT_PASSPHRASE_ENV } from '@testpion/core';
+import { scopedSecretName, secretKeys, secretScopeOf, VAULT_PASSPHRASE_ENV } from '@testpion/core';
 import { bold, CliError, cliVault, dim, EXIT, green, JSON_RESULT_OPTION, printJson, red, withWorkspace } from '../shared.js';
 
 /**
@@ -57,10 +57,12 @@ export function registerVaultCommands(program: Command): void {
     if (!o.environment && !o.global) return name;
     if (!o.workspace) throw new CliError('Name the workspace with -w: a secret variable belongs to one workspace', EXIT.CONFIG_ERROR);
     return withWorkspace(o.workspace, (store) => {
-      if (o.global) return secretKeys.workspaceVar(store.workspace.id, name);
+      // kept in this workspace's own scope of the vault (another workspace with an environment of that name does not read it): the name a run looks up
+      const scoped = (plain: string) => scopedSecretName(secretScopeOf(store).token, plain);
+      if (o.global) return scoped(secretKeys.workspaceVar(store.id, name));
       const env = store.getEnvironment(String(o.environment));
       if (!env) throw new CliError(`No environment "${o.environment}"`, EXIT.CONFIG_ERROR);
-      return secretKeys.envVar(env.id, name);
+      return scoped(secretKeys.envVar(env.id, name));
     });
   };
 

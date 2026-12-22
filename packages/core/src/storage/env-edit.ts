@@ -2,7 +2,7 @@ import type { Collection, Environment } from '../model/types.js';
 import type { WorkspaceStore } from './workspace.js';
 import { ApsError } from '../errors.js';
 import { slugify } from '../util/ids.js';
-import { secretKeys, type SecretStore } from './secrets.js';
+import { secretKeys, workspaceSecrets, type SecretStore } from './secrets.js';
 import { environmentLabel, environmentRef, environmentsOfGroup, matchEnvironment , variableTypeProblem, type VariableType } from '@testpion/shared';
 
 /**
@@ -127,7 +127,7 @@ export function setEnvironmentVariables(store: WorkspaceStore, ref: string, valu
 export function setEnvironmentVariables(store: WorkspaceStore, ref: string, values: Record<string, string>, opts: { create?: boolean; secrets?: SecretStore; types?: Record<string, VariableType> } = {}): Environment | Promise<Environment> {
   const { env, secretValues } = applyEnvironmentVariables(store, ref, values, opts);
   if (!opts.secrets) return env;
-  const secrets = opts.secrets;
+  const secrets = workspaceSecrets(opts.secrets, store);
   return Promise.all(secretValues.map(([name, value]) => secrets.set(name, value))).then(() => env);
 }
 
@@ -151,8 +151,9 @@ export async function copyVariableToEnvironment(
   from: string,
   to: string,
   key: string,
-  opts: { secrets?: SecretStore } = {},
+  given: { secrets?: SecretStore } = {},
 ): Promise<{ from: string; to: string; key: string; secret: boolean; replaced: boolean; secretCopied: boolean }> {
+  const opts = { secrets: given.secrets && workspaceSecrets(given.secrets, store) };
   const src = requireEnvironment(store, from);
   const dst = requireEnvironment(store, to);
   if (src.id === dst.id) throw new ApsError('ValidationError', 'Pick two different environments');
@@ -203,8 +204,9 @@ export async function addVariablesToEnvironments(
   from: string,
   keys: string[],
   to: string[],
-  opts: { copy?: boolean; secrets?: SecretStore } = {},
+  given: { copy?: boolean; secrets?: SecretStore } = {},
 ): Promise<Array<{ environment: string; added: string[] }>> {
+  const opts = { copy: given.copy, secrets: given.secrets && workspaceSecrets(given.secrets, store) };
   const src = requireEnvironment(store, from);
   const wanted = [...new Set(keys)].map((k) => src.variables.find((v) => v.key === k)).filter((v): v is NonNullable<typeof v> => !!v);
   if (!wanted.length) return [];

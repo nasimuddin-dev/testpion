@@ -74,7 +74,7 @@ const steps = [
 
 module.exports = withExpect(steps, {
   'tests-open-three': /^HTTPhttpbin\.yaml \/ GQLcountries\.yaml \/ \*WSecho\.yaml \/ Flow$/,
-  'tests-tab-menu': /^Run \| Expose as MCP tool… \| Run with data… \| Run in several environments… \| Rename \| Close tab \| Close other tabs \| Close tabs to the right \| Close all tabs \| Reopen closed tab( \(off\))?$/,
+  'tests-tab-menu': /^Run \| Run with data… \| Run in several environments… \| Expose as MCP tool… \| Rename \| Close tab \| Close other tabs \| Close tabs to the right \| Close all tabs \| Reopen closed tab( \(off\))?$/,
   'tests-close-others': /^\*GQLcountries\.yaml \/ Flow$/,
   'tests-fixed-tabs-have-no-menu': /^menu: false$/,
   'tests-close-all': /^tabs: 0 \| No open test files$/,
@@ -82,7 +82,7 @@ module.exports = withExpect(steps, {
   'monitors-tab-menu': /^tabs: 1 \| Run now \| Rename \| Close tab \| Close other tabs \(off\) \| Close tabs to the right \(off\) \| Close all tabs \| Reopen closed tab( \(off\))?$/,
   'monitors-close-others-disabled': /^one tab, close others disabled: true \| tabs: 1$/,
   'monitors-close-all': /^left: 0$/,
-  'environments-tab-menu': /^Rename \(off\) \| Close tab \| Close other tabs \(off\) \| Close tabs to the right \(off\) \| Close all tabs \| Reopen closed tab( \(off\))?$/,
+  'environments-tab-menu': /^Rename \| Close tab \| Close other tabs \(off\) \| Close tabs to the right \(off\) \| Close all tabs \| Reopen closed tab( \(off\))?$/,
   'prompts-tab-menu': /^Rename \(off\) \| Close tab \| Close other tabs \(off\) \| Close tabs to the right \(off\) \| Close all tabs \| Reopen closed tab( \(off\))?$/,
   'live-capture-tab-is-fixed': /^menu: false \| close button: false$/,
   'requests-menu-same': /Rename \| Close tab \| Close other tabs \| Close tabs to the right \| Close all tabs \| Reopen closed tab( \(off\))?$/,

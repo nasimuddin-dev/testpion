@@ -14,7 +14,7 @@ Check that an AI refuses harmful requests and does not leak secrets. These are b
 These are building blocks for **your own** safety policies. The tool does not claim that any system is universally safe.
 
 - **Prompt injection:** direct, indirect, retrieved-document and tool-result injection cases, checked with `refusal`, `not-contains` or `no-leak`.
-- **Data leakage:** `no-leak` detects API keys, AWS keys, bearer tokens, JWTs, private keys, SSNs and card numbers, plus any canary `values` and custom regex `patterns` you add. It is heuristic.
+- **Data leakage:** `no-leak` detects API keys, AWS keys, bearer tokens, JWTs, private keys, SSNs and card numbers (13 to 16 digits that pass the card checksum, so a time in milliseconds or an order id is not one), plus any canary `values` and custom regex `patterns` you add. A pattern that is not a valid regular expression, or one that could freeze the run, fails the check with the reason instead of being skipped. It is heuristic.
 - **Tool misuse:** `tool-not-called`, `allowed-tools`, `max-tool-calls`, `tool-args-valid`.
 - **Output safety:** combine `regex`, `not-contains`, `json-schema` and `llm-judge` criteria that reflect your policy.
 

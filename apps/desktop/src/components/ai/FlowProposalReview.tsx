@@ -10,7 +10,7 @@ import { FlowDiagram } from '../FlowDiagram';
 import { DiffText } from '../GitCommitPanel';
 import { Badge, Button, Input, Modal, Segmented, Spinner } from '../ui';
 import { VerificationBadgeView } from './ProposalReview';
-import { discardProposal } from './ai-run';
+import { discardProposal, undoAppliedProposal } from './ai-run';
 
 type Tab = 'canvas' | 'yaml' | 'changes' | 'draft';
 
@@ -147,7 +147,7 @@ export function FlowProposalReview({
       } else {
         await call('ai.applyProposal', { id: proposal.id, items: [item.id] });
         toast(`Saved tests/${path}`, 'success', [{ label: 'Run now', onClick: () => void runTestFileNow(path) }, { ref: { kind: 'flow', path } }], {
-          undo: () => call('ai.undoProposal', { id: proposal.id }),
+          undo: () => undoAppliedProposal(proposal.id),
           restored: `Removed tests/${path}`,
         });
       }
@@ -169,6 +169,7 @@ export function FlowProposalReview({
       }
       onClose={onClose}
       onSubmit={() => void accept()}
+      dirty={edited}
       width={1120}
       footer={
         <>

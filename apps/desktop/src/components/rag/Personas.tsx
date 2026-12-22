@@ -5,6 +5,7 @@ import { call } from '../../api';
 import { toastError, useApp } from '../../store';
 import { useRpc } from '../../lib/use-rpc';
 import { Badge, Button, Field, IconButton, Input, Modal, Spinner, Textarea, Toggle } from '../ui';
+import { sameInput } from '../modal-guard';
 
 interface Draft {
   id: string;
@@ -27,6 +28,8 @@ export function Personas() {
   const [stamp, setStamp] = useState(0);
   const list = useRpc<ListedPersona[]>('rag.personas', { stamp }, { keep: true });
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [opened, setOpened] = useState<Draft>(EMPTY);
+  const open = (d: Draft) => (setOpened(d), setDraft(d));
   const [busy, setBusy] = useState(false);
   const reload = () => setStamp((s) => s + 1);
   if (!list)
@@ -77,7 +80,7 @@ export function Personas() {
           <UserRound size={15} /> Personas for simulated users
         </h3>
         <div className="flex-1" />
-        <Button size="sm" icon={<Plus size={12} />} onClick={() => setDraft(EMPTY)} data-rag-persona-new>
+        <Button size="sm" icon={<Plus size={12} />} onClick={() => open(EMPTY)} data-rag-persona-new>
           New persona
         </Button>
       </div>
@@ -101,7 +104,7 @@ export function Personas() {
             </div>
             {p.source === 'workspace' && (
               <>
-                <IconButton label={`Edit ${p.label}`} onClick={() => setDraft({ id: p.id, label: p.label, text: p.text, attack: !!p.attack, existing: true })}>
+                <IconButton label={`Edit ${p.label}`} onClick={() => open({ id: p.id, label: p.label, text: p.text, attack: !!p.attack, existing: true })}>
                   <Pencil />
                 </IconButton>
                 <IconButton label={`Delete ${p.label}`} onClick={() => void remove(p)} data-rag-persona-delete={p.id}>
@@ -117,9 +120,10 @@ export function Personas() {
           title={draft.existing ? `Edit the persona ${draft.id}` : 'New persona'}
           onClose={() => setDraft(null)}
           onSubmit={() => void (!why && !busy && save())}
+          dirty={!sameInput(draft, opened)}
           footer={
             <>
-              <Button variant="ghost" onClick={() => setDraft(null)}>
+              <Button onClick={() => setDraft(null)}>
                 Cancel
               </Button>
               <Button variant="primary" disabled={!!why || busy} reason={why} onClick={() => void save()} data-rag-persona-save>

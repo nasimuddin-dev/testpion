@@ -547,6 +547,9 @@ export async function runTests(opts: RunOptions): Promise<RunSummary> {
     );
   };
 
+  /** Steps in flight that only wait for the steps they depend on, and how many of them the source's backpressure leaves out. */
+  let waitingForSteps = 0;
+  let waitingAllowance = 0;
   const exec = async (t: TestCase, sig: AbortSignal = signal) => {
     const id = t.id ?? t.name;
     if (t.skip) return record(skippedResult(t, 'marked skip'));
@@ -556,7 +559,15 @@ export async function runTests(opts: RunOptions): Promise<RunSummary> {
       return record(skippedResult(t, reason));
     };
     if (t.dependsOn?.length) {
-      const statuses = await Promise.all(t.dependsOn.map((d) => (statusById.has(d) ? statusById.get(d)! : dep(d).promise)));
+      // (counted: when every step in flight waits for one not read yet, the source is read on, see the backpressure below)
+      const waits = t.dependsOn.some((d) => !statusById.has(d));
+      if (waits) waitingForSteps++;
+      let statuses: Array<TestStatus | 'missing'>;
+      try {
+        statuses = await Promise.all(t.dependsOn.map((d) => (statusById.has(d) ? statusById.get(d)! : dep(d).promise)));
+      } finally {
+        if (waits) waitingForSteps--;
+      }
       const all = t.dependsOn.map((d, i) => [d, statuses[i]] as const);
       const late = t.dependsOn.filter((d) => finallyIds.has(d));
       if (late.length) return record(skippedResult(t, `it waits for ${late.join(', ')}, a finally step (finally steps run after every other step)`));
@@ -577,10 +588,14 @@ export async function runTests(opts: RunOptions): Promise<RunSummary> {
       }
       if (!ok) return notTaken(`if: ${t.if} is false`);
     }
-    const release = await acquire(t);
-    running++;
+    let release: (() => void) | undefined;
+    let counted = false;
     let unlock: (() => void) | undefined;
     try {
+      // (inside the try: a run stopped while this step waits for a worker ends the step as skipped, never the run with an error)
+      release = await acquire(t);
+      running++;
+      counted = true;
       // under load, one user at a time through the steps of a lock (the wait is not part of the step's time)
       if (t.load && opts.services.stepWait && (t.load.rate || t.load.together)) await opts.services.stepWait(t.name, t.load, sig);
       if (t.load?.lock && opts.services.stepLock) unlock = await opts.services.stepLock(t.load.lock, sig);
@@ -622,8 +637,8 @@ export async function runTests(opts: RunOptions): Promise<RunSummary> {
       } else settle(id, 'skipped');
     } finally {
       unlock?.();
-      running--;
-      release();
+      if (counted) running--;
+      release?.();
     }
   };
 
@@ -684,7 +699,18 @@ export async function runTests(opts: RunOptions): Promise<RunSummary> {
       }
       // backpressure: never pull more than 2×concurrency tests from the source ahead of the workers (a parallel group's steps may go a little further, to run together)
       const limit = concurrency * 2 + (t.parallel ? 64 : 0);
-      while (inflight.size >= limit && !signal.aborted) await Promise.race(inflight);
+      for (;;) {
+        waitingAllowance = Math.min(waitingAllowance, waitingForSteps);
+        if (inflight.size < limit + waitingAllowance || signal.aborted) break;
+        if (inflight.size === waitingForSteps) {
+          // every step in flight waits for a step that has not been read (it comes later in the file, or never: filtered out,
+          // misspelt): none of them will end before the source is read on, so they stop counting against it
+          await new Promise<void>((r) => setImmediate(r)); // (a step whose wait has just ended is past it by now)
+          if (inflight.size === waitingForSteps) waitingAllowance = waitingForSteps;
+          continue;
+        }
+        await Promise.race(inflight);
+      }
       const mine = fileInflight.get(fileKey) ?? fileInflight.set(fileKey, new Set()).get(fileKey)!;
       const p: Promise<void> = exec(t).finally(() => {
         inflight.delete(p);
@@ -695,7 +721,14 @@ export async function runTests(opts: RunOptions): Promise<RunSummary> {
     }
     // dependencies that never appeared in the stream
     for (const [id, d] of deferreds) if (!seen.has(id)) d.resolve('missing');
-    await Promise.all(inflight);
+    while (inflight.size) {
+      // every step left waits for another of them (a waits for b, b for a): none can start, so each is told its step is not coming
+      if (inflight.size === waitingForSteps) {
+        await new Promise<void>((r) => setImmediate(r)); // (a step whose wait has just ended is past it by now)
+        if (inflight.size && inflight.size === waitingForSteps) for (const d of deferreds.values()) d.resolve('missing');
+      }
+      if (inflight.size) await Promise.race(inflight);
+    }
   } finally {
     // the finally steps run whatever happened: after their file's other steps, also when the run failed, bailed or was stopped
     for (const f of [...finallyByFile.keys()]) flushFinally(f);

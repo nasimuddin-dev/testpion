@@ -11,8 +11,8 @@ const H = `
   const focusedText = () => { const a = document.activeElement; return (a?.textContent?.trim() || a?.getAttribute('aria-label') || a?.tagName || '') + (a?.closest('[role=dialog]') ? '' : ' (outside a dialog)'); };
   /** Delete the DeepWiki MCP server from the sidebar (no question: Undo and Recently deleted). */
   const deleteDeepWiki = async () => {
-    await __t.requests();
-    const row = await __t.waitFor(() => document.querySelector('[data-node-id="mcp:deepwiki"] [data-tree-row]'), 3000); if (!row) return 'NO ROW';
+    await __t.servers();
+    const row = await __t.waitFor(() => document.querySelector('[data-node-id="mcp-servers:mcp:deepwiki"] [data-tree-row]'), 3000); if (!row) return 'NO ROW';
     row.scrollIntoView({ block: 'center' }); await __t.sleep(200);
     await __t.real.rightClick(row);
     const del = await __t.waitFor(() => [...document.querySelectorAll('[role=menuitem]')].find((m) => m.textContent.trim() === 'Delete…'), 2000); if (!del) return 'NO DELETE';

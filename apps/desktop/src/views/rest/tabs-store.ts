@@ -6,7 +6,9 @@
  */
 import { create } from 'zustand';
 import { call } from '../../api';
-import { confirmAction, toastError } from '../../store';
+import { toastError } from '../../store';
+import { confirmCloseUnsaved } from '../../lib/unsaved-work';
+import { dropDraft, loadDraft, saveDraft } from '../../lib/draft-store';
 import type { Collection, SavedHttpRequest } from '../../types';
 import { findNode, folderIdsTo, mapNodes } from '../../lib/collection-nodes';
 import { refreshCollection } from '../../lib/collections-store';
@@ -33,9 +35,58 @@ interface RestTabsState {
   setResults(u: Update<Record<string, SendResult>>): void;
 }
 
+/**
+ * How the tabs are kept (the workspace's draft): an index (`rest`: the ids in order and the active one) and one entry
+ * per tab (`rest:tab:<id>`), so an edit writes its own tab, not every open tab again. Saved examples (whole response
+ * bodies) are not kept in the draft: they are read again from the collection (RestView). Until 0.60.1 the draft was one
+ * entry with every tab in it (`{ tabs, active }`): it is still read, and written in the new form with the next change.
+ */
+export interface DraftIo {
+  save(key: string, value: unknown): void;
+  drop(key: string): void;
+}
+export const tabDraftKey = (id: string): string => `rest:tab:${id}`;
+/** A tab as its draft keeps it: everything but the saved examples. */
+export function draftOfTab(t: RestTab): RestTab {
+  if (t.examples === undefined) return t;
+  const { examples: _examples, ...rest } = t;
+  return rest;
+}
+/**
+ * Write what changed between two lists of tabs: the changed tabs, the closed ones (dropped) and the index. `kept` are
+ * the tabs that have an entry of their own already; a tab without one (it came from a draft in the old form) is
+ * written even when it did not change, so the first change after an upgrade moves every tab to the new form.
+ */
+export function persistTabs(io: DraftIo, kept: Set<string>, prev: RestTab[] | undefined, next: RestTab[], active: string): void {
+  const before = new Map((prev ?? []).map((t) => [t.id, t]));
+  const now = new Set(next.map((t) => t.id));
+  for (const t of next) {
+    if (kept.has(t.id) && before.get(t.id) === t) continue;
+    io.save(tabDraftKey(t.id), draftOfTab(t));
+    kept.add(t.id);
+  }
+  for (const id of new Set([...before.keys(), ...kept])) {
+    if (now.has(id)) continue;
+    io.drop(tabDraftKey(id));
+    kept.delete(id);
+  }
+  io.save('rest', { v: 2, ids: next.map((t) => t.id), active });
+}
+/** The tabs of a draft in either form (`read`: one tab's entry); a tab whose entry is missing is left out. */
+export function tabsOfDraft(d: { tabs?: RestTab[]; ids?: string[] } | undefined, read: (key: string) => RestTab | undefined): RestTab[] {
+  if (Array.isArray(d?.ids)) return d.ids.map((id) => read(tabDraftKey(id))).filter((t): t is RestTab => !!t && typeof t === 'object' && !!t.request);
+  return Array.isArray(d?.tabs) ? d.tabs : [];
+}
+const draftIo: DraftIo = { save: saveDraft, drop: dropDraft };
+/** The tabs of the open workspace that have a draft entry of their own (see persistTabs). */
+const keptTabs = new Set<string>();
+
 /** The tabs as the workspace's draft has them. */
 function fromDraft(): Pick<RestTabsState, 'tabs' | 'active'> {
-  const d = drafts.load();
+  const raw = drafts.load();
+  const d = { ...raw, tabs: tabsOfDraft(raw, (k) => loadDraft<RestTab>(k)) };
+  keptTabs.clear();
+  if (Array.isArray(raw?.ids)) for (const t of d.tabs) keptTabs.add(t.id);
   // drafts from before the URL/params sync kept the query only in the Params table; a first launch gets a blank request,
   // and a window whose every tab was closed (active saved as '') keeps none
   const tabs = d.tabs.length ? d.tabs.map((t) => (t.request.url.includes('?') ? t : { ...t, request: fromEngineRequest(t.request) })) : d.active === '' ? [] : [blankRequest()];
@@ -55,22 +106,13 @@ export const orderedTabs = (tabs: RestTab[]): RestTab[] => [...tabs.filter((t) =
 
 const patchTab = (id: string, patch: Partial<RestTab>) => useRestTabs.getState().setTabs((ts) => ts.map((x) => (x.id === id ? { ...x, ...patch } : x)));
 
-/** Close several tabs, asking once when any has unsaved changes. */
-export async function closeRestTabs(ids: string[]): Promise<void> {
+/** Close several tabs, asking once when any has unsaved changes (`confirmed`: the tab strip already asked). */
+export async function closeRestTabs(ids: string[], confirmed = false): Promise<void> {
   const closing = useRestTabs.getState().tabs.filter((x) => ids.includes(x.id));
   if (!closing.length) return;
   const dirty = closing.filter((x) => x.dirty);
-  if (
-    dirty.length &&
-    !(await confirmAction({
-      title: 'Unsaved changes',
-      message: dirty.length === 1 ? `"${dirty[0]!.name}" has unsaved changes.` : `${dirty.length} of the tabs you are closing have unsaved changes.`,
-      detail: 'Close anyway and discard them? Save with Ctrl+S to keep them.',
-      confirmLabel: 'Discard changes',
-      danger: true,
-    }))
-  )
-    return;
+  // the one question of every tab strip (lib/unsaved-work.ts)
+  if (!confirmed && dirty.length && !(await confirmCloseUnsaved(dirty.map((x) => x.name)))) return;
   // a saved request's tab can be reopened (Ctrl+Shift+T); a draft's cannot (its changes were discarded)
   noteClosedTabs(closing.map((x) => (x.collectionId && x.requestId ? { ref: { kind: 'request', collectionId: x.collectionId, requestId: x.requestId }, label: x.name } : undefined)));
   const { tabs, active, results } = useRestTabs.getState();
@@ -152,8 +194,8 @@ const stripTab = (t: RestTab): EditorTab => ({
   preview: t.preview,
   onKeep: () => patchTab(t.id, { preview: false }),
   onSelect: () => useRestTabs.getState().setActive(t.id),
-  onClose: () => void closeRestTabs([t.id]),
-  closeMany: (keys: string[]) => void closeRestTabs(keys.map((k) => k.replace(/^rest:/, ''))),
+  onClose: (confirmed?: boolean) => void closeRestTabs([t.id], confirmed),
+  closeMany: (keys: string[], confirmed?: boolean) => void closeRestTabs(keys.map((k) => k.replace(/^rest:/, '')), confirmed),
   // the tab menu itself is the shared one (EditorTabs), the same on every request tab
   onRenameTo: (name: string) => renameTabTo(t, name),
   onDuplicate: () => duplicateTab(t),
@@ -170,12 +212,15 @@ function publish(): void {
 
 useRestTabs.subscribe((s, prev) => {
   if (s.tabs === prev.tabs && s.active === prev.active) return;
-  drafts.save({ tabs: s.tabs, active: s.active });
+  persistTabs(draftIo, keptTabs, prev.tabs, s.tabs, s.active);
   publish();
 });
 publish();
 // another workspace: its own tabs (the draft is per workspace); responses do not cross over
-afterScopeChange(() => useRestTabs.setState({ ...fromDraft(), results: {} }));
+afterScopeChange(() => {
+  useRestTabs.setState({ ...fromDraft(), results: {} });
+  void hydrateExamples();
+});
 
 /**
  * Open requests follow their saved version when files change outside the app (GIT-103 / GIT-302, WF-15): a tab without
@@ -223,4 +268,54 @@ export function tabFromSaved(n: SavedHttpRequest): RestTab {
     dirty: false,
     base: savedSnapshot(n),
   };
+}
+
+/** What a tab's editor holds, as text: two tabs with the same text hold the same request. */
+export const tabContent = (t: RestTab): string => savedSnapshot({ name: t.name, request: t.request, preRequestScript: t.preRequestScript, testScript: t.testScript, assertions: t.assertions, description: t.description });
+
+/**
+ * A tab after its save came back. `sent` is the tab as it was when the save began: what was typed since then is not in
+ * the file, so the tab stays dirty (and keeps its edits); only a tab that still holds what was sent is clean.
+ */
+export function tabAfterSave(now: RestTab, sent: RestTab, saved: { name: string; collectionId: string; requestId: string; base: string }): RestTab {
+  const same = tabContent({ ...now, name: sent.name }) === tabContent(sent);
+  return { ...now, name: now.name === sent.name ? saved.name : now.name, collectionId: saved.collectionId, requestId: saved.requestId, dirty: !same, base: saved.base, saveNear: undefined };
+}
+
+/** A tab shows its saved request again, as the collection has it now (a save conflict settled with the version on disk); false when it is not there. */
+export async function reloadRestTab(id: string): Promise<boolean> {
+  const t = useRestTabs.getState().tabs.find((x) => x.id === id);
+  if (!t?.collectionId || !t.requestId) return false;
+  const c = await call<Collection>('col.get', { id: t.collectionId }).catch(() => undefined);
+  const n = c && findNode(c.items, t.requestId);
+  if (n?.kind !== 'http') return false;
+  useRestTabs.getState().setTabs((ts) => ts.map((x) => (x.id === id ? { ...x, ...tabFromSaved(n), id: x.id, collectionId: x.collectionId, pinned: x.pinned } : x)));
+  return true;
+}
+
+/** Keep a finished send's result only for a tab that is still open (a tab closed meanwhile would hold its response for good). */
+export function setResultOf(tabId: string, result: SendResult): void {
+  const s = useRestTabs.getState();
+  if (s.tabs.some((t) => t.id === tabId)) s.setResults((rs) => ({ ...rs, [tabId]: result }));
+}
+
+/** `tabs` with the saved examples of those that have none loaded (`examples === undefined`, a tab back from its draft); the same list when nothing is missing. */
+export function withExamples(tabs: RestTab[], examplesOf: (collectionId: string, requestId: string) => RestTab['examples']): RestTab[] {
+  if (!tabs.some(needsExamples)) return tabs;
+  return tabs.map((t) => (needsExamples(t) ? { ...t, examples: examplesOf(t.collectionId!, t.requestId!) ?? [] } : t));
+}
+const needsExamples = (t: RestTab) => !!t.collectionId && !!t.requestId && t.examples === undefined;
+
+/** Read the saved examples of the open tabs that came back from the draft (once per collection). */
+export async function hydrateExamples(): Promise<void> {
+  const ids = [...new Set(useRestTabs.getState().tabs.filter(needsExamples).map((t) => t.collectionId!))];
+  if (!ids.length) return;
+  const cols = new Map<string, Collection | undefined>();
+  await Promise.all(ids.map(async (id) => cols.set(id, await call<Collection>('col.get', { id }).catch(() => undefined))));
+  useRestTabs.getState().setTabs((ts) =>
+    withExamples(ts, (c, r) => {
+      const n = cols.get(c) && findNode(cols.get(c)!.items, r);
+      return n?.kind === 'http' ? n.examples : undefined;
+    }),
+  );
 }

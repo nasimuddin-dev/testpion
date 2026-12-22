@@ -8,7 +8,7 @@ import { toastError, useApp, type AiAnalysisRequest, type AssistantRequest } fro
 import { Badge, Button, Modal, Spinner } from '../ui';
 import { AiEstimateLine, estimateOf, type EstimateState } from './AiEstimateLine';
 import { AiPreviewDialog, type AiPrivacy } from './AiPreviewDialog';
-import { AiBusyLine, AiErrorPanel, AiHintField, AiPrimaryButton, AiPrivacyRow, AiRunFooter, AiTitle, initialPrivacy, proposalReviewProps, useAiRun } from './ai-run';
+import { AiBusyLine, AiErrorPanel, AiHintField, AiPrimaryButton, AiPrivacyRow, AiRunFooter, AiTitle, initialPrivacy, proposalReviewProps, undoAppliedProposal, useAiRun } from './ai-run';
 import { Findings } from './Findings';
 import { ProposalReview } from './ProposalReview';
 
@@ -100,7 +100,7 @@ export function AiAnalysisDialog({ request, onClose }: { request: Exclude<AiAnal
       const findings = new Set(items.map((i) => i.finding).filter(Boolean));
       const resultIds = [...new Set((proposal.findings ?? []).filter((f) => findings.has(f.id)).flatMap((f) => f.resultIds ?? []))].slice(0, 2000);
       setApplied({ proposal, resultIds, count: r.applied.length });
-      const undo = () => call('ai.undoProposal', { id: proposal.id });
+      const undo = () => undoAppliedProposal(proposal.id);
       useApp
         .getState()
         .toast(
@@ -126,7 +126,7 @@ export function AiAnalysisDialog({ request, onClose }: { request: Exclude<AiAnal
           r.attempt.verdict === 'stable' ? 'success' : 'info',
           undefined,
           {
-            undo: () => call('ai.undoProposal', { id: proposal.id }).then(() => setAttempt(undefined)),
+            undo: () => undoAppliedProposal(proposal.id).then(() => setAttempt(undefined)),
           },
         );
     } catch (e) {
@@ -151,7 +151,7 @@ export function AiAnalysisDialog({ request, onClose }: { request: Exclude<AiAnal
             </Button>
             <Button
               icon={<Undo2 size={13} />}
-              onClick={() => void call('ai.undoProposal', { id: applied.proposal.id }).then(() => (useApp.getState().toast('Undone', 'success'), setApplied(undefined)), toastError)}
+              onClick={() => void undoAppliedProposal(applied.proposal.id).then(() => (useApp.getState().toast('Undone', 'success'), setApplied(undefined)), toastError)}
             >
               Undo
             </Button>

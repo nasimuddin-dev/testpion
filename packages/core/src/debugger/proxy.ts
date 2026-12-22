@@ -609,6 +609,7 @@ export async function startDebuggerProxy(opts: DebuggerProxyOptions = {}): Promi
     if (e.redirectedTo && !keepHost) h.host = target.host;
     const speed = shapes.get(e);
     const hold = !!(decision?.hold || breakpoint);
+    let clientGone = false;
     const secure = target.protocol === 'https:';
     const sni = keepHost && !isIP(e.host.replace(/:\d+$/, '')) ? { servername: e.host.replace(/:\d+$/, '') } : {};
     const answered = async (ures: IncomingMessage) => {
@@ -668,7 +669,7 @@ export async function startDebuggerProxy(opts: DebuggerProxyOptions = {}): Promi
           done();
         });
         ures.on('error', (err) => {
-          e.error = err.message;
+          if (!clientGone) e.error = err.message;
           e.open = undefined;
           sink.end();
           done();
@@ -693,7 +694,7 @@ export async function startDebuggerProxy(opts: DebuggerProxyOptions = {}): Promi
           done();
         });
         ures.on('error', (err) => {
-          e.error = err.message;
+          if (!clientGone) e.error = err.message;
           res.end();
           done();
         });
@@ -762,6 +763,7 @@ export async function startDebuggerProxy(opts: DebuggerProxyOptions = {}): Promi
       if (listed) record(e, 'response');
     };
     const failed = (err: NodeJS.ErrnoException) => {
+      if (clientGone && e.durationMs !== undefined) return; // the exchange ended when the program left
       e.error = err.code === 'ENOTFOUND' ? `Unknown host ${target.hostname}` : err.message;
       e.durationMs = Date.now() - t0;
       if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain' });
@@ -779,6 +781,17 @@ export async function startDebuggerProxy(opts: DebuggerProxyOptions = {}): Promi
     // the request's 60 s timeout only emitted an event nobody listened to: a stalled upstream never ended the exchange
     up.on('timeout', () => up.destroy(Object.assign(new Error('The server did not answer within 60 s'), { code: 'ETIMEDOUT' })));
     up.on('error', failed);
+    // The program went away before it had the whole answer (it closed an event stream, cancelled a download, gave up waiting):
+    // the server is not read to the end for nobody. An event stream ends that way every time; anything else is cut short.
+    res.once('close', () => {
+      if (res.writableEnded || e.durationMs !== undefined) return;
+      clientGone = true;
+      const stream = /text\/event-stream/i.test(e.contentType ?? '');
+      if (e.status !== undefined && !stream) e.error = 'The program closed the connection before the response ended';
+      up.destroy(new Error('The program closed the connection before the server answered'));
+      e.open = undefined;
+      if (e.status !== undefined) done();
+    });
     up.on('socket', (sock) => {
       const at = () => (e.serverAddress = sock.remoteAddress ? `${sock.remoteAddress}:${sock.remotePort}` : undefined);
       if (sock.remoteAddress) at();
@@ -852,7 +865,9 @@ export async function startDebuggerProxy(opts: DebuggerProxyOptions = {}): Promi
     delete h['proxy-connection'];
     delete h['proxy-authorization']; // the pairing secret of a device on the network is for this proxy, not for the server
     // frame rules read the frames: the server is asked not to compress them
-    const frameRules = decision?.frames?.length ? decision.frames : undefined;
+    // (another protocol's upgrade, `Upgrade: tcp` of docker attach, SPDY of kubectl exec, is passed on and counted, not read as frames)
+    const isWs = /^websocket$/i.test(String(req.headers.upgrade ?? '').trim());
+    const frameRules = isWs && decision?.frames?.length ? decision.frames : undefined;
     if (frameRules) delete h['sec-websocket-extensions'];
     const keepHost = !!(e.redirectedTo && decision?.redirect?.preserveHost);
     if (e.redirectedTo && !keepHost) h.host = target.host;
@@ -889,8 +904,8 @@ export async function startDebuggerProxy(opts: DebuggerProxyOptions = {}): Promi
       const toServer = relayWriter(clientWaits('full'), upSocket);
       const toClient = relayWriter(serverWaits('full'), socket);
       const held = (side: ReturnType<typeof clientWaits>) => (full: boolean) => (full ? side.pause() : side.resume());
-      const sent = frameRules ? createFrameRelay({ direction: 'sent', decide: frameDecider(frameRules, 'sent', pause), write: toServer, onFrame: frame, onBacklog: held(clientWaits('rules')) }) : webSocketFrameParser('sent', frame);
-      const received = frameRules ? createFrameRelay({ direction: 'received', decide: frameDecider(frameRules, 'received', pause), write: toClient, onFrame: frame, onBacklog: held(serverWaits('rules')) }) : webSocketFrameParser('received', frame);
+      const sent = frameRules ? createFrameRelay({ direction: 'sent', decide: frameDecider(frameRules, 'sent', pause), write: toServer, onFrame: frame, onBacklog: held(clientWaits('rules')) }) : isWs ? webSocketFrameParser('sent', frame) : { push: (c: Buffer) => void (e.requestBodyBytes += c.length) };
+      const received = frameRules ? createFrameRelay({ direction: 'received', decide: frameDecider(frameRules, 'received', pause), write: toClient, onFrame: frame, onBacklog: held(serverWaits('rules')) }) : isWs ? webSocketFrameParser('received', frame) : { push: (c: Buffer) => void (e.responseBodyBytes += c.length) };
       const plain = !frameRules;
       if (head.length) (sent.push(head), plain && toServer(head));
       if (upHead.length) (received.push(upHead), plain && toClient(upHead));
@@ -929,8 +944,15 @@ export async function startDebuggerProxy(opts: DebuggerProxyOptions = {}): Promi
   });
   async function onConnect(req: IncomingMessage, socket: Socket, head: Buffer) {
     const t0 = Date.now();
-    const [host, portText] = (req.url ?? '').split(':');
-    const port = Number(portText) || 443;
+    // host:port, or [v6]:port (an IPv6 address has colons of its own)
+    const named = /^(?:\[([^\]]*)\]|([^:]*))(?::(\d+))?$/.exec(req.url ?? '');
+    const host = named?.[1] ?? named?.[2] ?? '';
+    const port = Number(named?.[3]) || 443;
+    if (!host) return void socket.end('HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n');
+    const hostUrl = host.includes(':') ? `[${host}]` : host;
+    // a CONNECT inside a tunnel a device on the network opened: the inner stream has no address of its own (it would count as this
+    // computer), and the tunnel was opened, and checked, for one host only
+    if (tlsOrigins.get(socket)?.remote) return void socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n');
     if (unpaired(socket, req.headers['proxy-authorization'])) return void socket.end('HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="TestPion HTTP Debugger"\r\nContent-Length: 0\r\n\r\n');
     if (await refusedTarget(socket, host ?? '')) return void socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n');
     const e: DebuggerExchange = {
@@ -938,8 +960,8 @@ export async function startDebuggerProxy(opts: DebuggerProxyOptions = {}): Promi
       startedAt: new Date(t0).toISOString(),
       kind: 'tunnel',
       method: 'CONNECT',
-      url: `https://${host}:${port}`,
-      host: `${host}:${port}`,
+      url: `https://${hostUrl}:${port}`,
+      host: `${hostUrl}:${port}`,
       clientPort: socket.remotePort ?? 0,
       requestHeaders: flattenHeaders(req.headers),
       requestBodyBytes: 0,
@@ -989,7 +1011,7 @@ export async function startDebuggerProxy(opts: DebuggerProxyOptions = {}): Promi
 
     /** Read the requests inside the tunnel: TLS to the program first (https), then HTTP/1.1 or HTTP/2 as it chose. */
     function readTunnel(scheme: 'http' | 'https', h2cPreface = false) {
-      const origin: TunnelOrigin = { remote: remoteExchanges.has(e), scheme, host: host!, port, clientPort: e.clientPort, requests: 0, id: shortId('conn-') };
+      const origin: TunnelOrigin = { remote: remoteExchanges.has(e), scheme, host: hostUrl, port, clientPort: e.clientPort, requests: 0, id: shortId('conn-') };
       let reported = false;
       // the program did not accept our certificate (an alert, or it hung up without a request): a tunnel that failed, with what to do
       const failed = (why?: string) => {

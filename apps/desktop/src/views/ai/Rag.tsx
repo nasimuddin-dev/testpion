@@ -21,7 +21,7 @@ import { inSettings } from '../../lib/ui-names';
  */
 export function Rag({ side, openTarget, connectAt }: { side: 'bots' | 'questions' | 'metrics'; openTarget?: { id: string; at: number }; /** Open the connect dialog for a new bot (changes with every request). */ connectAt?: number }) {
   const targets = useLibrary<RagTarget>('rag-targets');
-  const [dialog, setDialog] = useState<{ id?: string }>();
+  const [dialog, setDialog] = useState<{ id?: string; folder?: string }>();
   const [selected, setSelected] = useState<string>();
   const [metric, setMetric] = useState<{ id?: string }>();
   const [info, setInfo] = useState<RagTargetInfo[]>([]);
@@ -69,7 +69,7 @@ export function Rag({ side, openTarget, connectAt }: { side: 'bots' | 'questions
             selected={selected}
             onSelect={setSelected}
             onOpen={(id) => setDialog({ id })}
-            onAdd={() => setDialog({})}
+            onAdd={(folder) => setDialog({ folder })}
             ops={targets.ops}
             items={items}
             empty={
@@ -91,7 +91,7 @@ export function Rag({ side, openTarget, connectAt }: { side: 'bots' | 'questions
               evaluation like any other measure.
             </p>
             <Button variant="primary" icon={<Plus size={13} />} onClick={() => setMetric({})}>
-              New measure
+              New metric
             </Button>
           </>
         ) : (
@@ -120,7 +120,7 @@ export function Rag({ side, openTarget, connectAt }: { side: 'bots' | 'questions
         )}
       </div>
       {metric && <MetricEditor id={metric.id} onClose={() => setMetric(undefined)} onSaved={(id) => setMetric((m) => (m && !m.id ? { id } : m))} />}
-      {dialog && <RagConnectDialog id={dialog.id} onClose={() => setDialog(undefined)} onSaved={(id) => (void targets.reload(), setSelected(id))} />}
+      {dialog && <RagConnectDialog id={dialog.id} folder={dialog.folder} onClose={() => setDialog(undefined)} onSaved={(id) => (void targets.reload(), setSelected(id))} />}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { Plus } from 'lucide-react';
 import { memo, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { baseKind, type ItemRef } from '@testpion/shared';
+import { deferDrop, draggedRefs, useDragSession } from '../lib/drag-ref';
 import { deleteWithUndo } from '../lib/undo-delete';
 import { useApp } from '../store';
 import type { NodeKind, NodeMenuCtx } from '../lib/node-menu';
@@ -8,14 +9,14 @@ import { treeKey, useTreeOpen } from '../lib/tree-state';
 import { restoreFolder } from './FolderList';
 import { TreeRowShell } from './TreeRowShell';
 import type { GitTarget } from './GitMark';
-import { CLOSED_ICON, CountPill, FOLDER_ICON, OPEN_ICON, askFolderName, focusRow, moveToFolderItem } from './TreeParts';
+import { CLOSED_ICON, CountPill, FOLDER_ICON, OPEN_ICON, askFolderName, emptyFolderText, focusRow, moveToFolderItem } from './TreeParts';
 import { DEFAULT_FOLDER, DEFAULT_FOLDER_WHY, folderNamesOf, groupByFolder, keptFolders } from '../lib/folders';
 import { Button } from './ui';
 import { sameProps } from '../lib/same-node';
 import { useIsOpenItem } from './open-request-id';
 
 /*
- * The explorer's sections (Favorites, MCP servers, API definitions, Datasets): each header is the section's node, each
+ * The explorer's sections (Favorites, API definitions, Datasets): each header is the section's node, each
  * folder a `folder:<kind>` node, each row its kind's node, all on the one row (TreeRowShell) with the one menu
  * (lib/node-menu.ts). Open/closed state is the workspace's tree state (`explorer` record).
  */
@@ -187,15 +188,22 @@ function deleteFolderIn(ops: FolderOps, name: string, itemNoun: string) {
   });
 }
 
+/** Put items in a folder (a new one is kept too). General stores no folder. */
+async function moveToFolder(ops: FolderOps, itemIds: readonly string[], to: string | undefined) {
+  if (to && to !== DEFAULT_FOLDER && !ops.folders.includes(to)) await ops.setFolders((fs) => keptFolders([...fs, to]));
+  await ops.assign((id, folder) => (itemIds.includes(id) ? (to === DEFAULT_FOLDER ? undefined : to) : folder));
+}
+
+/** The items of a section of this kind that are being dragged (their ids: an API definition's path, a dataset's name). */
+const draggedIds = (kind: NodeKind): string[] =>
+  draggedRefs().flatMap((r) => (r.kind !== baseKind(kind) ? [] : r.kind === 'spec' ? [r.path] : r.kind === 'dataset' ? [r.name] : []));
+
 /** "Move to folder ▸" of an item: each folder (General included), or a new one. Moving to General stores no folder. */
 export function moveToFolderSubmenu(ops: FolderOps, all: Array<{ folder?: string }>, itemId: string, current: string | undefined) {
   return moveToFolderItem({
     folders: folderNames(ops, all),
     current,
-    move: async (to) => {
-      if (to && to !== DEFAULT_FOLDER && !ops.folders.includes(to)) await ops.setFolders((fs) => keptFolders([...fs, to]));
-      await ops.assign((id, folder) => (id === itemId ? to : folder));
-    },
+    move: (to) => moveToFolder(ops, [itemId], to),
   }).items!;
 }
 
@@ -243,7 +251,7 @@ export function FolderedRows<T extends { id: string; folder?: string }>({
         return (
           <div key={key}>
             <SectionFolderRow kind={kind as NodeKind} section={section} name={name} count={inside.length} open={isOpen} renaming={renaming === name} host={host} />
-            {isOpen && <div role="group">{inside.length ? inside.map((i) => row(i)) : <p className="pl-10 py-1 text-xs text-muted">Empty folder</p>}</div>}
+            {isOpen && <div role="group">{inside.length ? inside.map((i) => row(i)) : <p className="pl-10 py-1 text-xs text-muted">{emptyFolderText(itemNoun)}</p>}</div>}
           </div>
         );
       })}
@@ -264,9 +272,28 @@ interface FolderHost {
 const SectionFolderRow = memo(function SectionFolderRow({ kind, section, name, count, open, renaming, host }: { kind: NodeKind; section: string; name: string; count: number; open: boolean; renaming: boolean; host: RefObject<FolderHost> }) {
   const h = () => host.current;
   const key = folderKey(section, name);
+  // an item of this section dropped on the folder moves into it, as its Move to folder does
+  const [over, setOver] = useState(false);
+  useDragSession(() => setOver(false));
   return (
     <TreeRowShell
       kind={kind}
+      drop={{
+        onDragOver: (e) => {
+          if (!draggedIds(kind).length) return;
+          e.preventDefault();
+          setOver(true);
+        },
+        onDragLeave: () => setOver(false),
+        onDrop: (e) => {
+          const ids = draggedIds(kind);
+          setOver(false);
+          if (!ids.length) return;
+          e.preventDefault();
+          deferDrop(() => void moveToFolder(h().ops, ids, name));
+        },
+        over,
+      }}
       nodeId={key}
       label={name}
       depth={1}

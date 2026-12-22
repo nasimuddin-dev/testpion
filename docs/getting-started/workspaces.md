@@ -17,7 +17,7 @@ Click the workspace name at the top left (or right-click it) to open the switche
 
 - **Find a workspace:** type to filter by name or folder. **Enter** opens the first match.
 - Each workspace shows its folder. The open one is marked **current**.
-- Click a workspace to switch to it.
+- Click a workspace to switch to it. What still runs for the one you leave stops: requests being sent, gRPC calls, AI answers, load tests and fuzz runs (like its mock servers, connections and runs), so nothing of it is kept in the workspace you open.
 - **New**, **Open folder**, **Import** and **Export** are at the bottom. **Open folder** adds an existing workspace folder, such as a git checkout. **Import** takes a TestPion workspace export, a bundle or the file of earlier versions (it opens as a new workspace named *… (imported)*, with exactly the export's environments), or a Postman, Insomnia, Bruno or Hoppscotch collection, OpenAPI, HAR or `.env` file (added to the open workspace). **Export** saves the open workspace (collections, environments, tests, providers, MCP servers and the files of specs/, datasets/, mocks/ and protos/) to one `<name>.testpion.zip` bundle (a small workspace of text only is `<name>.testpion.json`) and says where, which secrets it replaced by variables and what it left out; cancelling the save dialog does nothing. Secret values are never exported ([what an export holds](/api-testing/collections#export-the-whole-workspace)).
 
 ### Workspace actions

@@ -241,13 +241,16 @@ export function registerAiCommands(program: Command): void {
   ai.command('undo')
     .description('put back what an applied AI proposal replaced')
     .argument('<id>', 'proposal id (ai-…)')
+    .option('--force', 'also put back what was edited since the proposal was applied (those edits are lost)')
     .option(...WORKSPACE_OPTION)
     .option(...JSON_RESULT_OPTION)
-    .action((id: string, o: { workspace?: string; json?: boolean }) =>
+    .action((id: string, o: { force?: boolean; workspace?: string; json?: boolean }) =>
       withWorkspace(o.workspace, (store) => {
-        const r = undoProposal(store, id);
+        const r = undoProposal(store, id, { force: o.force });
         if (o.json || machine()) return printJson(r);
         console.log(green(`Restored ${r.restored} change(s) of ${id}.`));
+        for (const s of r.skipped ?? []) console.log(yellow(`– ${s.path}  ${s.reason}`));
+        if (r.skipped?.length) console.log(dim(`to lose those edits and undo all the same: testpion ai undo ${id} --force`));
       }),
     );
 

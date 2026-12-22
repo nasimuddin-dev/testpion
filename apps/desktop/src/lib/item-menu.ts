@@ -20,7 +20,7 @@ export function openItemMenu(kind: KindId, ctx: OpenItemCtx): MenuItem[] {
   const on: NodeMenuCtx['on'] = {
     openNewTab: () => void openRef(ref, { newTab: true }),
     // what the explorer shows (collections, their requests and calls, API definitions, datasets, MCP servers) is revealed there
-    ...(info?.parent === 'collection' || info?.id === 'collection' || info?.id === 'spec' || info?.id === 'dataset' || info?.id === 'mcp-server'
+    ...(info?.parent === 'collection' || info?.id === 'collection' || info?.id === 'spec' || info?.id === 'dataset'
       ? { revealInSidebar: () => revealInSidebar(ref) }
       : {}),
     ...ctx.on,

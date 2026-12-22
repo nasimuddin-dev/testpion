@@ -65,3 +65,39 @@ export function slugify(name: string, o: { max?: number; fallback?: string } = {
       .slice(0, o.max ?? 64) || (o.fallback ?? 'item');
   return isDeviceFileName(slug) ? `${slug}-item` : slug;
 }
+
+/**
+ * Whether an id can name a file or a folder as it is, on every system: one name (no `/` or `\`, not `.` or `..`), no
+ * character Windows refuses (`<>:"|?*`, control characters), no dot or space at either end, not a device name (con,
+ * nul …), at most 100 characters. Ids the app makes (`ws-…`, slugs) and ordinary names with spaces or letters of any
+ * language pass.
+ */
+export function isSafeFileId(id: unknown): id is string {
+  if (typeof id !== 'string' || !id || id.length > 100) return false;
+  // eslint-disable-next-line no-control-regex
+  if (/[\\/<>:"|?*\u0000-\u001f\u007f]/.test(id)) return false;
+  if (/^[. ]|[. ]$/.test(id)) return false;
+  return !isDeviceFileName(id);
+}
+
+/** A short hash of text for names (FNV-1a, twice with different seeds: 16 hex characters), the same on every run. */
+function nameHash(text: string): string {
+  let a = 0x811c9dc5;
+  let b = 0x01000193;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193);
+    b = Math.imul(b ^ c, 0x85ebca6b) + 0x9e3779b9;
+  }
+  return (a >>> 0).toString(16).padStart(8, '0') + (b >>> 0).toString(16).padStart(8, '0');
+}
+
+/**
+ * A file name for an id: the id itself when it is safe (`isSafeFileId`), else its slug with a hash of the exact id
+ * (`secrets-1a2b3c4d5e6f7a8b` for `../secrets`) — always the same name for the same id, and never a path. For files and folders named after an id that comes from a file someone else wrote (a workspace id).
+ */
+export function safeFileName(id: unknown, o: { fallback?: string } = {}): string {
+  if (isSafeFileId(id)) return id;
+  const text = typeof id === 'string' ? id : '';
+  return `${slugify(text, { max: 40, fallback: o.fallback ?? 'id' })}-${nameHash(text)}`;
+}

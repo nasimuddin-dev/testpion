@@ -54,12 +54,13 @@ export function RecordDialog({ onClose }: { onClose(): void }) {
   };
   const save = async () => {
     await attempt(async () => {
-      const r = await call<{ collectionId: string; name: string; requests: number; placeholders: string[] }>('record.save', { name });
+      const r = await call<{ collectionId: string; name: string; requests: number; placeholders: string[]; notes?: string[] }>('record.save', { name });
       await useApp.getState().refreshWorkspace();
       useApp.getState().toast(
         `Saved ${plural(r.requests, 'request')} to "${r.name}"${r.placeholders.length ? `. Secrets were replaced by variables: set ${r.placeholders.join(', ')} as secret environment variables` : ''}`,
         'success',
       );
+      if (r.notes?.length) useApp.getState().toast(r.notes.join(' '), 'info');
     });
   };
   return (

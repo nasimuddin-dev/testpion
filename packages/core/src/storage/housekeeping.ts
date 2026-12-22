@@ -89,10 +89,14 @@ export function sweepWorkspace(store: WorkspaceStore, o: { now?: number; keepRun
   out.trash = expireTrash(store, now);
   out.pruned = pruneRuns(store, retentionOf(o.retention), { now, keep }).deleted;
 
+  // Without the real history database (locked by another program, written by a newer version, damaged and set aside) no row
+  // says which response bodies and runs are in use: the store in its place is empty, and every file would look like an orphan.
+  const known = !store.meta.problem;
+  if (!known) (out.warnings ??= []).push(`Unused response bodies and unfinished runs were not cleaned up: ${store.meta.problem!.message}`);
   const refs = store.meta.referencedFiles();
   // response bodies that no history row points at (a send that failed after its body arrived, a deleted row whose file was in use)
   const payloads = join(root, 'payloads');
-  if (existsSync(payloads)) {
+  if (known && existsSync(payloads)) {
     const used = new Set([...refs.payloads].map((p) => resolve(root, p)));
     for (const f of readdirSync(payloads)) {
       const path = resolve(payloads, f);
@@ -109,7 +113,7 @@ export function sweepWorkspace(store: WorkspaceStore, o: { now?: number; keepRun
         for (const g of readdirSync(path)) if (ageOf(join(path, g), now) > HOUR && rm(join(path, g))) out.inline++;
         continue;
       }
-      if (NOT_RUNS.has(f) || f.startsWith('.') || refs.runIds.has(f) || keep.has(f)) continue;
+      if (!known || NOT_RUNS.has(f) || f.startsWith('.') || refs.runIds.has(f) || keep.has(f)) continue;
       // another process's run (the CLI, a second window) marks its folder while it works
       if (runInProgress(path, now)) continue;
       // no history row and no summary: a run that was cut short (the app quit, the folder was made and the run never started)

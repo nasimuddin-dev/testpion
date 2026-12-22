@@ -120,7 +120,11 @@ export function collectionsHandlers(be: Backend): Handlers {
     'col.delete': ({ id }: { id: string }) => {
       void be.mocks.get(id)?.close();
       be.mocks.delete(id);
-      return removeItem(be.ws, { kind: 'collection', collectionId: id });
+      const servers = be.ws.getMcpServers().filter((s) => s.collectionId === id);
+      const removed = removeItem(be.ws, { kind: 'collection', collectionId: id });
+      // its MCP servers went with it: nothing of them stays connected
+      for (const s of servers) void be.handlers['mcp.disconnect']!({ serverId: s.id });
+      return removed;
     },
     /** Save a response as an example of a saved request (sensitive headers and values are masked). */
     'col.addExample': async (p: { collectionId: string; requestId: string; name: string; environment?: string; response: Parameters<typeof exampleFromResponse>[0]; request?: SavedExample['request'] }) => {
@@ -526,6 +530,8 @@ export function collectionsHandlers(be: Backend): Handlers {
           ? exportPostmanCollection(c)
           : { collection: { ...c, ...(savedItems ? { savedItems } : {}) } as unknown as Record<string, unknown>, notes: [] as string[] };
       if (format === 'postman' && savedItems) notes.push(`${Object.values(savedItems).reduce((n, l) => n + (l?.length ?? 0), 0)} gRPC call(s) or connection(s) aren't in the Postman file (its format has no place for them); export in TestPion's format to keep them`);
+      const servers = be.ws.getMcpServers().filter((s) => s.collectionId === c.id).length;
+      if (servers) notes.push(`${servers} MCP server(s) aren't in a collection file; use Export with everything it uses to take them along`);
       const name = format === 'postman' ? `${c.name}.postman_collection.json` : `${c.name}.collection.json`;
       return { ...(await saveText(be, name, [{ name: 'Collection', extensions: ['json'] }], JSON.stringify(collection, null, 2), 'application/json')), name, notes };
     },

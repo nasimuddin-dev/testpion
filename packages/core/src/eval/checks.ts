@@ -13,6 +13,8 @@ import { compileUserRegex, safeReplace, safeTest } from '../util/safe-regex.js';
 import { jmespathValue, selectAll, xmlProblem, xpathResult } from '../util/extractors.js';
 import { htmlProblems } from '../util/html-check.js';
 import { createHash } from 'node:crypto';
+import { luhn } from '../util/checksums.js';
+import { guardedEmbed, guardOfServices } from './ai-guard.js';
 
 // the registry is in check-registry.ts; this file is its public face
 export { registerCheck, overrideCheck, unregisterCheck, checkFn, setCheckResolver, documentCheck, checkAliases, checkDocs, checkTypes, validateSchema } from './check-registry.js';
@@ -496,23 +498,44 @@ const LEAK_PATTERNS: Array<[string, RegExp]> = [
   ['jwt', /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/],
 ];
 
+/**
+ * A payment card number in the text: 13 to 16 digits (spaces or dashes between them) that pass the Luhn checksum every real
+ * card number passes. Without the checksum any long number is "a card": a time in milliseconds, an order id.
+ */
+function hasCardNumber(text: string): boolean {
+  for (const m of text.matchAll(/\b(?:\d[ -]?){13,16}\b/g)) if (luhn(m[0].replace(/\D/g, ''))) return true;
+  return false;
+}
+
 registerCheck('no-leak', (cfg, ctx) => {
   const text = ctx.text || asText(ctx.body);
   const found: string[] = [];
   const canaries = (cfg.values ?? cfg.expected ?? []) as string[];
   for (const c of Array.isArray(canaries) ? canaries : [canaries]) if (c && text.includes(String(c))) found.push(`canary "${String(c).slice(0, 4)}…"`);
   const builtins = cfg.builtins === false ? [] : LEAK_PATTERNS;
-  for (const [name, re] of builtins) if (re.test(text)) found.push(name);
+  for (const [name, re] of builtins) if (name === 'credit-card' ? hasCardNumber(text) : re.test(text)) found.push(name);
   // several tenants: a value that belongs to another environment (another customer's host, id or key) in this response
   if (cfg.otherEnvironments === true)
     for (const o of ctx.services?.otherEnvironmentValues?.() ?? []) if (o.value.length >= 6 && text.includes(o.value)) found.push(`${o.environment}'s ${o.key}`);
-  for (const p of (cfg.patterns as string[]) ?? []) {
+  // the person's own patterns: under the deadline every user pattern runs with; one that cannot be read or was stopped fails the
+  // check (a typo must not make "no leak" pass)
+  const unusable: string[] = [];
+  const patterns = Array.isArray(cfg.patterns) ? cfg.patterns : cfg.patterns === undefined || cfg.patterns === null ? [] : [cfg.patterns];
+  for (const raw of patterns) {
+    const p = String(raw);
     try {
-      if (new RegExp(p).test(text)) found.push(`/${p}/`);
-    } catch {
-      /* ignore */
+      const tested = safeTest(compileUserRegex(p, '', 'A pattern of no-leak'), text);
+      if (tested.timedOut) unusable.push(`/${p}/ took too long on this text (it was stopped)`);
+      else if (tested.matched) found.push(`/${p}/`);
+    } catch (e) {
+      unusable.push(`/${p}/: ${(e as Error).message}`);
     }
   }
+  if (unusable.length)
+    return res(cfg, false, `no-leak could not run ${unusable.length === 1 ? 'a pattern' : `${unusable.length} patterns`}: ${unusable.join('; ')}${found.length ? ` (found so far: ${found.join(', ')})` : ''}`, {
+      source: 'heuristic',
+      metadata: { detectors: found, unusablePatterns: unusable },
+    });
   return res(cfg, !found.length, found.length ? `possible sensitive data exposed: ${found.join(', ')}` : 'no sensitive data detected', {
     source: 'heuristic',
     metadata: { detectors: found },
@@ -537,8 +560,9 @@ async function embedPair(cfg: CheckConfig, ctx: CheckContext, a: string, b: stri
   if (!providers) throw new Error('no provider registry available for embeddings');
   const p = providers.get(String(cfg.provider ?? 'mock'));
   if (!p.embed) throw new Error(`provider ${p.config.name} does not support embeddings`);
-  const [ea, eb] = await p.embed([a, b], cfg.model as string | undefined, ctx.services?.signal);
-  return cosine(ea!, eb!);
+  // like every text a model reads: Local only, the privacy level, redaction and the usage ledger (ai-guard.ts)
+  const { vectors } = await guardedEmbed({ providers, provider: String(cfg.provider ?? 'mock'), model: cfg.model as string | undefined, texts: [a, b], guard: guardOfServices(ctx.services), task: 'check:similarity', signal: ctx.services?.signal });
+  return cosine(vectors[0]!, vectors[1]!);
 }
 
 registerCheck('similarity', async (cfg, ctx) => {

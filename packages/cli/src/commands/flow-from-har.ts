@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, extname } from 'node:path';
 import type { Command } from 'commander';
-import { ApsError, flowFromHar, harFlowWithThinkTimes, parseDurationSec, isSecretRef, recordedFlowPath, Redactor, requireEnvironment, secretKeys } from '@testpion/core';
+import { ApsError, flowFromHar, harFlowWithThinkTimes, parseDurationSec, isSecretRef, recordedFlowPath, Redactor, requireEnvironment, secretKeys, workspaceSecrets } from '@testpion/core';
 import { cliSecrets, dim, green, printJson, withWorkspace, yellow, WORKSPACE_OPTION, groupOptions, subcommand } from '../shared.js';
 
 export function registerFlowFromHarCommand(program: Command): void {
@@ -36,7 +36,7 @@ export function registerFlowFromHarCommand(program: Command): void {
       return withWorkspace(workspace, (store) => {
         const name = o.name?.trim() || basename(file, extname(file));
         const env = o.environment ? requireEnvironment(store, o.environment) : undefined;
-        const secrets = cliSecrets();
+        const secrets = workspaceSecrets(cliSecrets(), store);
         const r = (think ? harFlowWithThinkTimes : flowFromHar)(text, {
           ...think,
           name,

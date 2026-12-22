@@ -53,17 +53,38 @@ const tv4 = {
   validateResult(data, schema) { const r = __schemaCheck(data, schema); return { valid: r.valid, error: r.valid ? null : { message: r.errors[0] || 'invalid' }, missing: [] }; },
   validateMultiple(data, schema) { const r = __schemaCheck(data, schema); return { valid: r.valid, errors: r.errors.map((m) => ({ message: m })), missing: [] }; },
 };
-function __replaceIn(str) {
-  return String(str).replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (m, k) => { let v = __resolve(k.trim()); if (v === undefined && k.trim()[0] === '$') v = JSON.parse(__host_dynamic(k.trim())) ?? undefined; return v === undefined ? m : typeof v === 'object' ? JSON.stringify(v) : String(v); });
+/* ---------------- values that differ from run to run ---------------- */
+// A script that calls tp.sendRequest runs again from the start with the responses (see tp.sendRequest below). The clock, the
+// random numbers, uuids and {{$dynamic}} values answer on every pass what they answered on the first, so a request built with
+// a nonce or a timestamp is the same request each time (one call sends one request). Values are kept in the order they were
+// asked for, separately for the code of each sendRequest callback (a callback runs earlier on a later pass).
+const __tapeIn = __in.tape && typeof __in.tape === 'object' ? __in.tape : {};
+const __tapeOut = {};
+let __tapeCtx = '';
+let __tapeSize = 0;
+function __tape(make) {
+  const list = __tapeOut[__tapeCtx] || (__tapeOut[__tapeCtx] = []);
+  const known = __tapeIn[__tapeCtx];
+  const v = known && list.length < known.length ? known[list.length] : make();
+  if (__tapeSize < 5000) { __tapeSize++; list.push(v); }
+  return v;
 }
+__out.tape = __tapeOut;
+const __uuid = () => __tape(() => __host_uuid());
+function __replaceIn(str) {
+  return String(str).replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (m, k) => { let v = __resolve(k.trim()); if (v === undefined && k.trim()[0] === '$') v = __tape(() => JSON.parse(__host_dynamic(k.trim()))) ?? undefined; return v === undefined ? m : typeof v === 'object' ? JSON.stringify(v) : String(v); });
+}
+// a name set after it was unset is set (and the other way round): the host applies the sets, then the unsets
+const __dropFrom = (list, k) => { for (let i = list.length - 1; i >= 0; i--) if (list[i] === k) list.splice(i, 1); };
 function __scope(name) {
   const store = __scopes[name];
+  const unset = (k) => { delete store[k]; delete __local[k]; delete __out.scopeSets[name][k]; __dropFrom(__out.scopeUnsets[name], k); __out.scopeUnsets[name].push(k); };
   return {
     get: (k) => store[k],
-    set: (k, v) => { store[k] = v; __local[k] = v; __out.scopeSets[name][k] = v; },
-    unset: (k) => { delete store[k]; delete __local[k]; __out.scopeUnsets[name].push(k); },
+    set: (k, v) => { store[k] = v; __local[k] = v; __out.scopeSets[name][k] = v; __dropFrom(__out.scopeUnsets[name], k); },
+    unset,
     has: (k) => Object.prototype.hasOwnProperty.call(store, k),
-    clear: () => { for (const k of Object.keys(store)) { delete store[k]; __out.scopeUnsets[name].push(k); } },
+    clear: () => { for (const k of Object.keys(store)) unset(k); },
     toObject: () => Object.assign({}, store),
     replaceIn: __replaceIn,
     name,
@@ -71,8 +92,8 @@ function __scope(name) {
 }
 const __variables = {
   get: (k) => __resolve(k),
-  set: (k, v) => { __local[k] = v; __out.vars[k] = v; },
-  unset: (k) => { delete __local[k]; __out.unset.push(k); },
+  set: (k, v) => { __local[k] = v; __out.vars[k] = v; __dropFrom(__out.unset, k); },
+  unset: (k) => { delete __local[k]; delete __out.vars[k]; __dropFrom(__out.unset, k); __out.unset.push(k); },
   has: (k) => __resolve(k) !== undefined,
   toObject: () => Object.assign({}, __scopes.globals, __scopes.collectionVariables, __scopes.environment, __scopes.iterationData, __local),
   replaceIn: __replaceIn,
@@ -80,7 +101,7 @@ const __variables = {
 
 /* ---------------- chai-style assertions ---------------- */
 function __chai(actual, state) {
-  const st = Object.assign({ neg: false, deep: false, own: false }, state || {});
+  const st = Object.assign({ neg: false, deep: false, own: false, contains: false, any: false }, state || {});
   const self = {};
   const assert = (cond, msg, negMsg) => {
     if (st.neg ? cond : !cond) throw new Error(st.neg ? (negMsg || 'expected not: ' + msg) : msg);
@@ -142,11 +163,29 @@ function __chai(actual, state) {
   self.jsonSchema = (schema) => { const r = __schemaCheck(actual, schema); return assert(r.valid, 'expected ' + S + ' to match the JSON schema: ' + r.errors.join('; ')); };
   self.string = (s) => assert(String(actual).indexOf(s) >= 0, 'expected ' + S + ' to contain ' + __fmt(s));
   self.oneOf = (arr) => assert(arr.some((x) => __deepEq(x, actual)), 'expected ' + S + ' to be one of ' + __fmt(arr));
-  self.keys = function () {
-    const want = Array.isArray(arguments[0]) ? arguments[0] : Array.prototype.slice.call(arguments);
-    return assert(actual && want.every((k) => Object.prototype.hasOwnProperty.call(actual, k)), 'expected ' + S + ' to have keys ' + __fmt(want));
+  // as chai: .keys names every key and .members every member; after .include / .contain they may be some of them, .any.keys needs one
+  const keysOf = (args, some) => {
+    const first = args[0];
+    const want = Array.isArray(first) ? first : first && typeof first === 'object' ? Object.keys(first) : Array.prototype.slice.call(args);
+    const own = actual instanceof Map || actual instanceof Set ? Array.from(actual.keys()).map(String) : actual !== null && actual !== undefined ? Object.keys(Object(actual)) : [];
+    const has = (k) => own.indexOf(String(k)) >= 0;
+    const ok = actual !== null && actual !== undefined && (st.any ? want.some(has) : want.every(has) && (some || own.length === want.length));
+    return assert(ok, 'expected ' + S + ' to ' + (some ? 'contain' : 'have') + (st.any ? ' any of the' : '') + ' keys ' + __fmt(want));
   };
-  self.members = (arr) => assert(Array.isArray(actual) && arr.every((m) => actual.some((x) => __deepEq(x, m))), 'expected ' + S + ' to have members ' + __fmt(arr));
+  const membersOf = (arr, some) => {
+    const want = Array.isArray(arr) ? arr : [];
+    const ok = Array.isArray(actual) && Array.isArray(arr) && want.every((m) => actual.some((x) => __deepEq(x, m))) && (some || (actual.length === want.length && actual.every((x) => want.some((m) => __deepEq(x, m)))));
+    return assert(ok, 'expected ' + S + ' to ' + (some ? 'include the' : 'have the same') + ' members ' + (some ? '' : 'as ') + __fmt(arr));
+  };
+  self.keys = self.key = function () { return keysOf(arguments, !!st.contains); };
+  self.members = (arr) => membersOf(arr, !!st.contains);
+  Object.defineProperty(self, 'any', { get: () => __chai(actual, Object.assign({}, st, { any: true })) });
+  Object.defineProperty(self, 'all', { get: () => __chai(actual, Object.assign({}, st, { any: false })) });
+  for (const f of [inc]) {
+    f.keys = f.key = function () { return keysOf(arguments, true); };
+    f.members = (arr) => membersOf(arr, true);
+    for (const w of ['all', 'any', 'deep', 'have', 'own']) Object.defineProperty(f, w, { get: () => __chai(actual, Object.assign({}, st, { contains: true, any: w === 'any' ? true : w === 'all' ? false : st.any })) });
+  }
   self.instanceOf = (C) => assert(actual instanceof C, 'expected instance');
   self.satisfy = (fn) => assert(!!fn(actual), 'expected ' + S + ' to satisfy the predicate');
   self.status = (code) => assert(actual && (actual.code === code || actual.status === code), 'expected status ' + code);
@@ -226,24 +265,35 @@ function xml2Json(xml) {
   return out;
 }
 
-/* ---------------- timers: callbacks run after the script, in delay order (no real waiting) ---------------- */
+/* ---------------- timers ---------------- */
+// The host runs the callbacks one at a time, in delay order, each followed by the promise jobs it started (sandbox.ts). After the
+// script has finished they run at once, without waiting. While the script is still waiting for one of them
+// (await new Promise((r) => setTimeout(r, 500))) the host really waits that long first, up to a total per script.
 const __timers = [];
 let __timerSeq = 0;
-function setTimeout(fn, ms) { const id = ++__timerSeq; if (typeof fn === 'function') __timers.push({ id: id, fn: fn, at: Number(ms) || 0, args: Array.prototype.slice.call(arguments, 2) }); return id; }
+// the timers' own clock: a timer is due ms after the moment it was made (the script's start, or the timer that made it)
+let __clock = 0;
+// whether the script's body has finished (the host waits for timers only while it has not)
+const __main = { done: false };
+function setTimeout(fn, ms) { const id = ++__timerSeq; if (typeof fn === 'function') __timers.push({ id: id, fn: fn, at: __clock + (Number(ms) > 0 ? Number(ms) : 0), args: Array.prototype.slice.call(arguments, 2) }); return id; }
 const setInterval = setTimeout; // runs once: there is no clock to repeat on
 const clearTimeout = (id) => { const i = __timers.findIndex((t) => t.id === id); if (i >= 0) __timers.splice(i, 1); };
 const clearInterval = clearTimeout;
 const setImmediate = (fn) => setTimeout(fn, 0);
-function __runTimers() {
-  for (let n = 0; __timers.length && n < 1000; n++) {
-    __timers.sort((a, b) => a.at - b.at || a.id - b.id);
-    const t = __timers.shift();
-    const base = t.at;
-    // timers created inside a callback are relative to its time
-    const before = __timers.length;
-    t.fn.apply(null, t.args);
-    for (let i = before; i < __timers.length; i++) __timers[i].at += base;
-  }
+// "wait|done|replaying" for the next timer: the milliseconds until it is due (-1: there is none), whether the script's body has
+// finished, and whether the script is still going through requests answered on an earlier pass (their waits were made then)
+function __timerPoll() {
+  if (!__timers.length) return '-1|' + (__main.done ? 1 : 0) + '|0';
+  __timers.sort((a, b) => a.at - b.at || a.id - b.id);
+  return Math.max(0, __timers[0].at - __clock) + '|' + (__main.done ? 1 : 0) + '|' + (__sendUsed < __sent.length ? 1 : 0);
+}
+function __timerRun() {
+  __timers.sort((a, b) => a.at - b.at || a.id - b.id);
+  const t = __timers.shift();
+  if (!t) return;
+  if (t.at > __clock) __clock = t.at;
+  // an error thrown by a callback is the script's error (the timers after it still run, as in a browser)
+  try { t.fn.apply(null, t.args); } catch (e) { if (!__out.error) __out.error = e && e.stack ? String(e) + '\n' + e.stack : String(e); }
 }
 
 /* ---------------- request ---------------- */
@@ -333,7 +383,7 @@ if (__in.response) {
   const res = __in.response;
   const hdrs = (res.headers || []).map((h) => ({ key: h[0], value: h[1] }));
   const code = res.status;
-  const reasons = { 200: 'OK', 201: 'Created', 202: 'Accepted', 204: 'No Content', 301: 'Moved Permanently', 302: 'Found', 304: 'Not Modified', 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 409: 'Conflict', 422: 'Unprocessable Entity', 429: 'Too Many Requests', 500: 'Internal Server Error', 502: 'Bad Gateway', 503: 'Service Unavailable' };
+  const reasons = { 100: 'Continue', 101: 'Switching Protocols', 200: 'OK', 201: 'Created', 202: 'Accepted', 203: 'Non-Authoritative Information', 204: 'No Content', 205: 'Reset Content', 206: 'Partial Content', 207: 'Multi-Status', 300: 'Multiple Choices', 301: 'Moved Permanently', 302: 'Found', 303: 'See Other', 304: 'Not Modified', 307: 'Temporary Redirect', 308: 'Permanent Redirect', 400: 'Bad Request', 401: 'Unauthorized', 402: 'Payment Required', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 406: 'Not Acceptable', 407: 'Proxy Authentication Required', 408: 'Request Timeout', 409: 'Conflict', 410: 'Gone', 411: 'Length Required', 412: 'Precondition Failed', 413: 'Payload Too Large', 414: 'URI Too Long', 415: 'Unsupported Media Type', 416: 'Range Not Satisfiable', 417: 'Expectation Failed', 418: "I'm a teapot", 421: 'Misdirected Request', 422: 'Unprocessable Entity', 423: 'Locked', 424: 'Failed Dependency', 425: 'Too Early', 426: 'Upgrade Required', 428: 'Precondition Required', 429: 'Too Many Requests', 431: 'Request Header Fields Too Large', 451: 'Unavailable For Legal Reasons', 500: 'Internal Server Error', 501: 'Not Implemented', 502: 'Bad Gateway', 503: 'Service Unavailable', 504: 'Gateway Timeout', 505: 'HTTP Version Not Supported', 507: 'Insufficient Storage', 511: 'Network Authentication Required' };
   const jsonBody = () => JSON.parse(res.body || 'null');
   const respAssert = (neg) => {
     const a = (cond, msg) => { if (neg ? cond : !cond) throw new Error((neg ? 'expected not: ' : '') + msg); return chain; };
@@ -431,6 +481,8 @@ function __cookieJar() {
 // responses are keyed by request signature + occurrence, so calls added by callbacks don't shift them
 const __sendSeen = {};
 const __sent = __in.sent || [];
+// answered requests the script has reached on this pass
+let __sendUsed = 0;
 __out.pendingRequests = [];
 function __normRequest(req) {
   if (typeof req === 'string') return { method: 'GET', url: req, headers: [], body: undefined };
@@ -462,9 +514,15 @@ function __sendRequest(req, cb) {
   const key = sig + '#' + __sendSeen[sig];
   const done = __sent.find((x) => x.key === key);
   if (done) {
+    __sendUsed++;
     if (typeof cb === 'function') {
-      if (done.error) cb(new Error(done.error), null);
-      else cb(null, __responseObject(done.response));
+      // the callback's clock and random values are its own (see __tape): running it here does not shift the script's
+      const outer = __tapeCtx;
+      __tapeCtx = key;
+      try {
+        if (done.error) cb(new Error(done.error), null);
+        else cb(null, __responseObject(done.response));
+      } finally { __tapeCtx = outer; }
       return;
     }
     // without a callback: a promise, for "const res = await tp.sendRequest(…)"
@@ -614,7 +672,7 @@ const require = (name) => {
   if (name === 'csv-parse/lib/sync' || name === 'csv-parse/sync') return name === 'csv-parse/sync' ? { parse: __csvParse } : __csvParse;
   if (name === 'cheerio') return cheerio;
   if (name === 'crypto-js') return CryptoJS;
-  if (name === 'uuid') return { v4: () => __host_uuid() };
+  if (name === 'uuid') return { v4: __uuid };
   if (name === 'tv4') return tv4;
   if (name === 'lodash' && typeof _ === 'function') return _;
   if (name === 'moment' && typeof moment === 'function') return moment;
@@ -638,7 +696,13 @@ function __pmTest(name, fn) {
     }
     const r = fn();
     // async tests: the result counts when the promise settles
-    if (r && typeof r.then === 'function') return void r.then(() => rec(), (e) => rec(e || new Error('rejected')));
+    if (r && typeof r.then === 'function') {
+      let settled = false;
+      r.then(() => { settled = true; rec(); }, (e) => { settled = true; rec(e || new Error('rejected')); });
+      // (a test that waits for a request not sent yet settles on the next pass)
+      __pendingDone.push(() => { if (!settled && !__out.pendingRequests.length) { settled = true; rec(new Error('the test did not finish: it awaits something that never happens')); } });
+      return;
+    }
     rec();
   } catch (e) { rec(e); }
 }
@@ -692,7 +756,7 @@ const pm = {
     },
     clear: () => { __out.visualizer = null; },
   },
-  uuid: () => __host_uuid(),
+  uuid: __uuid,
   crypto: {
     sha256: (s) => __host_hash('sha256', String(s)),
     md5: (s) => __host_hash('md5', String(s)),
@@ -746,5 +810,7 @@ console.info = console.log; console.warn = console.log; console.error = console.
 /** Appended after the user script: legacy `tests["name"] = bool` assertions from old Postman scripts. */
 export const EPILOGUE = String.raw`
 for (const f of __pendingDone) f();
+if (!__main.done && !__out.error && !__out.pendingRequests.length) __out.error = 'The script did not finish: it awaits something that never happens (a promise nothing resolves, or a timer past the 1000 a script runs)';
+if (!__out.pendingRequests.length) delete __out.tape;
 for (const k of Object.keys(tests)) __out.tests.push({ name: k, passed: !!tests[k], message: tests[k] ? undefined : 'tests["' + k + '"] was false' });
 `;

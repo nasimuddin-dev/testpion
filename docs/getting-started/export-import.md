@@ -16,9 +16,9 @@ A bundle is a **selection**, not a nesting: nothing moves on disk, and the same 
 Every list has Export… in its header menu and on each item's menu (right-click, or <kbd>Shift</kbd>+<kbd>F10</kbd>):
 
 - **On an item** (an environment, an API definition, a dataset, an MCP server, a test file, a saved call …): Export… opens the dialog for that item.
-- **On a section header** (Datasets, API definitions, MCP servers, Monitors …): Export… takes the whole list.
+- **On a section header** (Datasets, API definitions, Monitors …): Export… takes the whole list.
 - **On a folder or a request of a collection**: Export… takes that part as a collection of its own. The folders above it come along with their own headers, auth, variables and scripts, so a request behaves the same after the import; the rest of the collection stays out. Its name says which part it is (`Clinic / Pets`), so importing it next to the original never clashes.
-- **On a folder of a list** (a folder of API definitions, datasets, MCP servers, saved calls, prompts, monitors or test files): Export… takes the items in it.
+- **On a folder of a list** (a folder of API definitions, datasets, saved calls, prompts, monitors or test files): Export… takes the items in it.
 - **On a collection**: Export ▸ **Export with everything it uses…** adds what the collection needs, found by reading it: the environments that define the `{{variables}}` it uses, the API definitions its contract checks name, the datasets, protos and mock files its text points at, the MCP servers its requests name, the script packages it `tp.require`s, the gRPC calls, connections, monitors and load tests that belong to it, and the test and flow files that refer to it (with the datasets and MCP servers *they* use). Something that is named but not in the workspace is listed as **missing**, so a bundle never claims more than it holds.
 - **File ▸ Export ▸ Bundle…** exports the whole workspace.
 

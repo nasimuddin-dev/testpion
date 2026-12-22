@@ -1,6 +1,7 @@
+import { SaveButton } from '../components/SaveButton';
 import { ItemBreadcrumb } from '../components/ItemBreadcrumb';
 import { openItemMenu } from '../lib/item-menu';
-import { Copy, Database, Play, RotateCcw, Save } from 'lucide-react';
+import { Copy, Database, Play, RotateCcw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { asError, call, on } from '../api';
 import { persisted, useApp, attempt } from '../store';
@@ -138,6 +139,7 @@ export function DatasetView() {
         label="Where this dataset is"
         crumbs={[{ label: 'Datasets' }, ...(file?.shared ? [{ label: `shared from ${file.shared}` }] : name.split('/').slice(0, -1).map((f) => ({ label: f })))]}
         name={name.split('/').pop()!}
+        dirty={dirty}
         actions={openItemMenu('dataset', { ref: { kind: 'dataset', name }, name, on: { revealFile: () => void attempt(() => call('workspace.revealFile', { path: datasetPath(name) })), copyPath: () => void copyText(datasetPath(name), 'the path'), runWithDataset: runCollection, useInTest } })}
       />
       <div className="flex items-center gap-2 px-3 py-2 border-b border-line shrink-0 min-w-0">
@@ -160,9 +162,7 @@ export function DatasetView() {
           Use in a test
         </Button>
         {!file?.binary && (
-          <Button icon={<Save size={14} />} disabled={!dirty || !!file?.shared} reason={file?.shared ? `Shared from ${file.shared}: change it in that workspace` : 'Nothing changed yet'} onClick={() => void save()} title="Save (Ctrl+S)">
-            Save
-          </Button>
+          <SaveButton saved dirty={dirty} onSave={save} reason={file?.shared ? `Shared from ${file.shared}: change it in that workspace` : undefined} />
         )}
       </div>
       {file?.shared && <SharedNote className="m-2" from={file.shared}>Collection runs read it as one of this workspace&apos;s (a test file names it by its path from the test file); Duplicate (its menu) makes a copy of your own to change.</SharedNote>}

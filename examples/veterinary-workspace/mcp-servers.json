@@ -6,7 +6,8 @@
       "name": "customer-mcp",
       "transport": "stdio",
       "command": "node",
-      "args": ["{{workspaceDir}}/../servers/mcp-server.mjs"]
+      "args": ["{{workspaceDir}}/../servers/mcp-server.mjs"],
+      "collectionId": "veterinary-api"
     }
   ]
 }

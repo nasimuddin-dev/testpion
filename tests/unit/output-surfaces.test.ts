@@ -90,6 +90,7 @@ describe('output surfaces', () => {
       'components/ResponseViewer.tsx': 'marked per tab',
       'components/JwtView.tsx': 'inside response.jwt',
       'components/TraceView.tsx': 'inside response.trace',
+      'components/TracePane.tsx': 'the one trace loader with its states, drawn inside a marked surface (response.trace, run.results) or a reviewed one (a RAG sample)',
       'views/RestView.tsx': 'the live event list (SseEvents is marked itself)',
       'components/CollectionRunner.tsx': 'renders RunPanel (marked run.results)',
       'views/EvaluationsView.tsx': 'renders RunPanel / EvalMatrix (marked)',

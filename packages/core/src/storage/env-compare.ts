@@ -1,7 +1,7 @@
 import type { Environment } from '../model/types.js';
 import type { WorkspaceStore } from './workspace.js';
 import type { SecretStore } from './secrets.js';
-import { secretKeys } from './secrets.js';
+import { secretKeys, workspaceSecretReader } from './secrets.js';
 import { Redactor } from '../util/redact.js';
 
 /**
@@ -39,7 +39,7 @@ export interface EnvDiff {
 interface EnvDiffOptions {
   /** Include values (masked when secret or sensitive). Default false: statuses only (for agents). */
   values?: boolean;
-  /** To tell whether secret variables have a value stored. */
+  /** To tell whether secret variables have a value stored: the workspace's own view of the store (`workspaceSecrets(store, workspace)`). */
   secrets?: SecretStore;
   redactor?: Redactor;
 }
@@ -112,7 +112,10 @@ interface EnvMatrixRow {
  * Every variable across every environment (statuses only, never values): what is missing, empty or disabled where,
  * incomplete variables first. Secrets count as set when the secret store has a value.
  */
-export function environmentMatrix(source: Pick<WorkspaceStore, 'listEnvironments' | 'getEnvironment'> | Environment[], opts: { secrets?: SecretStore } = {}): { environments: string[]; rows: EnvMatrixRow[]; incomplete: number } {
+export function environmentMatrix(source: Pick<WorkspaceStore, 'listEnvironments' | 'getEnvironment'> | Environment[], given: { secrets?: SecretStore } = {}): { environments: string[]; rows: EnvMatrixRow[]; incomplete: number } {
+  // a workspace's secrets are read in its scope; a bare list of environments reads the store as it is given (the caller scopes it: `workspaceSecrets`)
+  const ws = Array.isArray(source) ? undefined : (source as Partial<Pick<WorkspaceStore, 'id' | 'root'>>);
+  const opts = { secrets: given.secrets && ws?.id ? (workspaceSecretReader(given.secrets, { id: ws.id, root: ws.root }) as SecretStore) : given.secrets };
   const envs = Array.isArray(source) ? source : source.listEnvironments().map((e) => source.getEnvironment(e.id)!).filter(Boolean);
   const keys = [...new Set(envs.flatMap((e) => e.variables.filter((v) => v.key).map((v) => v.key)))];
   const rows: EnvMatrixRow[] = keys.map((key) => {

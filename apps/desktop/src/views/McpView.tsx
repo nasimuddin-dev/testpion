@@ -1,11 +1,11 @@
-import { ItemBreadcrumb } from '../components/ItemBreadcrumb';
+import { RequestBreadcrumb } from '../components/RequestBreadcrumb';
+import { useSaveInCollection } from '../lib/save-in-collection';
 import { openItemMenu } from '../lib/item-menu';
-import { ArrowDownLeft, ArrowUpRight, Braces, CircleDot, Copy, Plug, Plus, Radio, Save, Trash2, Unplug } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, Braces, CircleDot, Copy, Plug, Plus, Radio, Trash2, Unplug } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAssistantContext } from '../lib/assistant-context';
 import { asError, call, on, type NormalizedError } from '../api';
 import { ask, persisted, promptText, toastError, useApp, attempt } from '../store';
-import { restoreFolder } from '../components/FolderList';
 import { deleteMcpServerWithUndo } from '../lib/undo-delete';
 import { useDoc, useDocs } from '../lib/docs';
 import { useIntent, useSaveShortcut } from '../hooks';
@@ -17,10 +17,9 @@ import { JsonTree } from '../components/JsonView';
 import { useSticky } from '../lib/sticky';
 import { KeyValueEditor } from '../components/KeyValueEditor';
 import { ErrorPanel } from '../components/Results';
-import { type FolderListOps } from '../components/FolderList';
 import { NEW_TAB_TITLE, useSingleEditorTab } from '../components/EditorTabs';
 import { McpUsage } from '../components/McpUsage';
-import { Bar, Button, cx, Empty, Field, FilterInput, Input, type MenuItem, MoreMenu, SectionTitle, Select, Split, Tabs, Textarea, VirtualList } from '../components/ui';
+import { Bar, Button, cx, Empty, Field, FilterInput, Input, type MenuItem, SectionTitle, Select, Split, Tabs, Textarea, VirtualList } from '../components/ui';
 import { treeKeys } from '../components/TreeParts';
 import { TreeRowShell } from '../components/TreeRowShell';
 import { PromptsPanel, ResourcesPanel, type Discovery } from '../components/mcp/McpPanels';
@@ -36,6 +35,7 @@ import { VarInput } from '../components/VarInput';
 import { useExternalChange } from '../lib/external-change';
 
 import { mergeEventBatch, mergeEvents, type McpEvent } from '../lib/mcp-events';
+import { SaveButton } from '../components/SaveButton';
 
 type Tab = 'tools' | 'calls' | 'resources' | 'prompts' | 'usage' | 'trace' | 'info' | 'settings';
 
@@ -63,14 +63,15 @@ export function McpView() {
     setServers(s);
     setSelected((cur) => cur ?? s[0]?.id);
     useApp.getState().set({ mcpConnected: s.filter((x) => x.connected).length });
+    return s;
   }, []);
   useEffect(() => {
     void load();
     return on<Array<{ serverId: string; event: McpEvent }>>('mcp.events', (items) => setEvents((ev) => mergeEventBatch(ev, items)));
   }, [load]);
-  /** `place`: New MCP server of a collection or one of its folders, where the new server is shown as well. */
-  const addServer = (folder?: string, place?: { collectionId: string; folderId?: string }) => {
-    setDraft({ id: uid('mcp-'), name: NEW_TAB_TITLE.mcp, transport: 'stdio', command: 'node', args: [], ...(folder ? { folder } : {}), ...(place ?? {}) });
+  /** `place`: New MCP server of a collection or one of its folders, where the new server goes. */
+  const addServer = (place?: { collectionId: string; folderId?: string }) => {
+    setDraft({ id: uid('mcp-'), name: NEW_TAB_TITLE.mcp, transport: 'stdio', command: 'node', args: [], ...(place ?? {}) });
     setTab('settings');
   };
   const selectServer = (id: string) => {
@@ -79,7 +80,7 @@ export function McpView() {
   };
   useIntent('mcp', (p) => {
     if (p?.serverId) selectServer(p.serverId);
-    if (p?.addServer) addServer(undefined, typeof p.collectionId === 'string' ? { collectionId: p.collectionId, ...(typeof p.folderId === 'string' ? { folderId: p.folderId } : {}) } : undefined);
+    if (p?.addServer) addServer(typeof p.collectionId === 'string' ? { collectionId: p.collectionId, ...(typeof p.folderId === 'string' ? { folderId: p.folderId } : {}) } : undefined);
     if (p?.tab) setTab(p.tab as Tab);
     if (p?.serverId && p.connect) void connect(p.serverId as string);
     if (p?.serverId && p.call && typeof p.call.tool === 'string') {
@@ -200,45 +201,20 @@ It runs with your permissions. Allow it only if you know where this workspace co
       await load();
     });
   };
-  // folders of the server list (empty folders included) live in the workspace library "mcp"
-  const [folders, setFolders] = useState<string[]>([]);
-  useEffect(() => {
-    void call<{ folders: string[] }>('lib.get', { kind: 'mcp' }).then((l) => setFolders(l.folders), () => undefined);
-  }, []);
-  const saveFolders = async (next: string[]) => {
-    setFolders(next);
-    await call('lib.save', { kind: 'mcp', library: { folders: next, items: [] } });
-  };
-  // a server's Delete is the shared one (deleteMcpServerWithUndo), not a list op
-  const serverOps: Omit<FolderListOps, 'deleteItem'> = {
-    renameItem: (id, name) => saveServers(servers.map((s) => (s.id === id ? { ...s, name } : s))),
-    moveItem: (id, folder) => saveServers(servers.map((s) => (s.id === id ? { ...s, folder } : s))),
-    duplicateItem: (id) => {
+  // a server's Delete is the shared one (deleteMcpServerWithUndo); moving it is the sidebar's
+  const serverOps = {
+    renameItem: (id: string, name: string) => saveServers(servers.map((s) => (s.id === id ? { ...s, name } : s))),
+    duplicateItem: (id: string) => {
       const s = servers.find((x) => x.id === id);
-      if (s) return saveServers([...servers, { ...s, id: uid('mcp-'), name: `${s.name} copy` }]);
-    },
-    setFolders: saveFolders,
-    renameFolder: async (from, to) => {
-      await saveFolders(folders.map((f) => (f === from ? to : f)));
-      await saveServers(servers.map((s) => (s.folder === from ? { ...s, folder: to } : s)));
-    },
-    deleteFolder: async (name) => {
-      const at = folders.indexOf(name);
-      const was = new Set(servers.filter((s) => s.folder === name).map((s) => s.id));
-      await saveFolders(folders.filter((f) => f !== name));
-      await saveServers(servers.map((s) => (s.folder === name ? { ...s, folder: undefined } : s)));
-      return async () => {
-        const lib = await call<{ folders: string[] }>('lib.get', { kind: 'mcp' });
-        await saveFolders(restoreFolder(lib.folders, name, at));
-        await saveServers((await call<McpServerConfig[]>('mcp.servers')).map((s) => (was.has(s.id) && !s.folder ? { ...s, folder: name } : s)));
-      };
+      if (s) return saveServers([...servers, { ...s, id: uid('mcp-'), name: `${s.name} copy`, ...(s.collectionId ? { after: s.id } : {}) }]);
     },
   };
   const saveServers = async (list: McpServerConfig[]) => {
     await call('mcp.saveServers', { servers: list.map(({ connected: _c, ...s }) => s) });
-    await load();
+    return load();
   };
-  /** Save the server on screen (new or edited); returns its id. */
+  const saveDialog = useSaveInCollection('Save MCP server');
+  /** Save the server on screen (new or edited); returns its id. `quiet` (Connect saves first): a new one without a place goes into "MCP servers", without asking. */
   const saveForm = async (quiet = false): Promise<string | undefined> => {
     if (!form) return undefined;
     if (!form.name.trim()) {
@@ -246,12 +222,22 @@ It runs with your permissions. Allow it only if you know where this workspace co
       setTab('settings');
       return undefined;
     }
+    let next = form;
+    // every saved request belongs to a collection: the same dialog as a REST request's asks which (and its folder)
+    if (draft && !form.collectionId && !quiet) {
+      const to = await saveDialog.ask({ name: form.name });
+      if (!to) return undefined;
+      next = { ...form, name: to.name, collectionId: to.collectionId, ...(to.folderId ? { folderId: to.folderId } : {}) };
+    }
     try {
-      const exists = servers.some((x) => x.id === form.id);
-      await saveServers(exists ? servers.map((x) => (x.id === form.id ? form : x)) : [...servers, form]);
+      const exists = servers.some((x) => x.id === next.id);
+      const list = await saveServers(exists ? servers.map((x) => (x.id === next.id ? next : x)) : [...servers, next]);
+      // as it was saved: a server without a place was given one
+      const now = list.find((x) => x.id === next.id);
+      if (now) setForm(configOf(now));
       setDraft(null);
       setSelected(form.id);
-      if (!quiet) useApp.getState().toast(`Saved "${form.name}"`, 'success');
+      if (!quiet) useApp.getState().toast(`Saved "${next.name}"`, 'success');
       return form.id;
     } catch (e) {
       toastError(e);
@@ -272,7 +258,7 @@ It runs with your permissions. Allow it only if you know where this workspace co
     if (await deleteMcpServerWithUndo({ id, name: current.name }, { after: load })) setSelected(undefined);
   };
   /**
-   * The open server's ⋯ (the breadcrumb's and the toolbar's, one list): what this editor can do (ping, save as mock),
+   * The open server's ⋯ (the breadcrumb's): what this editor can do (ping, save as mock),
    * then the server's node menu as the sidebar builds it (connect, copy its config, export, git, rename, duplicate,
    * Delete… with Undo). A server being added only offers Discard.
    */
@@ -320,16 +306,18 @@ It runs with your permissions. Allow it only if you know where this workspace co
   );
   return (
     <>
+    {saveDialog.modal}
     <div className="h-full flex flex-col min-w-0">
       {current && form ? (
         <>
-          {/* WF-11: MCP servers › folder › server, like every item view */}
-          <ItemBreadcrumb
-            label="Where this MCP server is"
-            crumbs={[{ label: 'MCP servers' }, ...(form.folder ? [{ label: form.folder }] : [])]}
+          {/* WF-11: collection › folder › server, like every request (its place is the saved one: the sidebar moves it) */}
+          <RequestBreadcrumb
+            collectionId={current.collectionId}
+            folderId={current.folderId}
             name={form.name || NEW_TAB_TITLE.mcp}
             dirty={dirty}
-            actions={draft ? undefined : serverMenu()}
+            onSave={draft ? () => void saveForm() : undefined}
+            actions={serverMenu}
           />
           <div className="flex items-center gap-2 px-3 py-2 border-b border-line shrink-0">
             <Select className="w-44 shrink-0" aria-label="Transport" value={form.transport} onChange={(e) => setForm(withTransport(form, e.target.value as McpServerConfig['transport']))}>
@@ -341,7 +329,7 @@ It runs with your permissions. Allow it only if you know where this workspace co
             </Select>
             <TargetInput s={form} onChange={setForm} />
             {server?.connected && !draft ? (
-              <Button variant="primary" icon={<Unplug size={14} />} onClick={() => disconnect(current.id)}>
+              <Button icon={<Unplug size={14} />} onClick={() => disconnect(current.id)}>
                 Disconnect
               </Button>
             ) : (
@@ -349,10 +337,7 @@ It runs with your permissions. Allow it only if you know where this workspace co
                 Connect
               </Button>
             )}
-            <Button icon={<Save size={14} />} onClick={() => void saveForm()} title="Save (Ctrl+S)">
-              Save
-            </Button>
-            <MoreMenu label="More server actions" items={serverMenu()} />
+            <SaveButton saved={!draft} dirty={dirty} onSave={() => saveForm()} />
           </div>
           <Tabs label="MCP server"
             value={tab}
@@ -371,7 +356,7 @@ It runs with your permissions. Allow it only if you know where this workspace co
           <div className="flex-1 min-h-0">
             {connError && tab !== 'trace' && tab !== 'settings' && tab !== 'usage' && <ErrorPanel error={connError} context={{ server }} />}
             {tab === 'settings' ? (
-              <ServerSettings s={form} onChange={setForm} folders={folders} />
+              <ServerSettings s={form} onChange={setForm} />
             ) : tab === 'usage' ? (
               <McpUsage serverId={current.id} />
             ) : tab === 'trace' ? (
@@ -431,11 +416,10 @@ const TRANSPORTS: Array<[McpServerConfig['transport'], string]> = [
   ['mock', 'Mock'],
 ];
 
-/** Switch transport, keeping the name and folder. */
+/** Switch transport, keeping the name and the place in a collection. */
 function withTransport(s: McpServerConfig, t: McpServerConfig['transport']): McpServerConfig {
   if (t === s.transport) return s;
-  // the place in a collection stays too (New MCP server of a collection or folder): without it the server showed under MCP servers only
-  const base = { id: s.id, name: s.name, folder: s.folder, ...(s.collectionId ? { collectionId: s.collectionId, ...(s.folderId ? { folderId: s.folderId } : {}) } : {}) };
+  const base = { id: s.id, name: s.name, ...(s.collectionId ? { collectionId: s.collectionId, ...(s.folderId ? { folderId: s.folderId } : {}), ...(s.after ? { after: s.after } : {}) } : {}) };
   return t === 'stdio' ? { ...base, transport: 'stdio', command: 'node', args: [] } : t === 'mock' ? { ...base, transport: 'mock', mockFile: 'mocks/server.mcp-mock.yaml' } : { ...base, transport: t, url: 'http://127.0.0.1:3000/mcp', headers: [] };
 }
 
@@ -471,7 +455,7 @@ function TargetInput({ s, onChange }: { s: McpServerConfig; onChange(s: McpServe
 }
 
 /** The Settings tab: every field of the server, or its JSON. */
-function ServerSettings({ s, onChange, folders = [] }: { s: McpServerConfig; onChange(s: McpServerConfig): void; folders?: string[] }) {
+function ServerSettings({ s, onChange }: { s: McpServerConfig; onChange(s: McpServerConfig): void }) {
   const [json, setJson] = useState(false);
   const [jsonText, setJsonText] = useState('');
   const envMap = s.transport === 'stdio' ? (s.env ?? {}) : {};
@@ -524,19 +508,9 @@ function ServerSettings({ s, onChange, folders = [] }: { s: McpServerConfig; onC
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Name">
-                <Input value={s.name} onChange={(e) => onChange({ ...s, name: e.target.value })} />
-              </Field>
-              <Field label="Folder" hint="Optional: groups servers in the list.">
-                <Input list="mcp-folders" value={s.folder ?? ''} placeholder="(top level)" onChange={(e) => onChange({ ...s, folder: e.target.value.trim() ? e.target.value : undefined })} />
-                <datalist id="mcp-folders">
-                  {folders.map((f) => (
-                    <option key={f} value={f} />
-                  ))}
-                </datalist>
-              </Field>
-            </div>
+            <Field label="Name">
+              <Input value={s.name} onChange={(e) => onChange({ ...s, name: e.target.value })} />
+            </Field>
             {s.transport === 'stdio' ? (
               <>
                 <div className="grid grid-cols-2 gap-3">
@@ -551,7 +525,7 @@ function ServerSettings({ s, onChange, folders = [] }: { s: McpServerConfig; onC
                   <Textarea className="field mono min-h-20" value={(s.args ?? []).join('\n')} onChange={(e) => onChange({ ...s, args: e.target.value.split('\n').filter((x) => x !== '') })} />
                 </Field>
                 <Field label="Environment variables" hint="Use {{variables}} to reference secrets instead of pasting them here.">
-                  <KeyValueEditor rows={envRows} onChange={changeEnv} />
+                  <KeyValueEditor rows={envRows} onChange={changeEnv} noToggle />
                 </Field>
               </>
             ) : s.transport === 'mock' ? (
@@ -582,7 +556,7 @@ function ServerSettings({ s, onChange, folders = [] }: { s: McpServerConfig; onC
             )}
           </>
         )}
-        <p className="text-xs text-muted">Save with Ctrl+S; Connect saves first. Servers are kept in the workspace (mcp-servers.json).</p>
+        <p className="text-xs text-muted">Save with Ctrl+S; Connect saves first. To move the server to another collection or folder, drag its row in the sidebar or use Move to in its menu there.</p>
       </div>
     </div>
   );

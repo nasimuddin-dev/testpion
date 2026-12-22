@@ -44,21 +44,108 @@ export const CODE_LANGUAGES: CodeLanguage[] = [
 
 const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const dq = (s: string) => JSON.stringify(s);
+/**
+ * A double-quoted string for a language whose escapes are not JSON's. `dollar`: "$" starts an interpolation (Kotlin, Dart).
+ * `braces`: a code point is written `\u{1f}` and there is no `\b` / `\f` (Rust, Swift). `noFormFeed`: no `\f` (Kotlin).
+ * Written character by character, so a backslash of the value is never mistaken for one of an escape.
+ */
+function quoted(s: string, o: { dollar?: boolean; braces?: boolean; noFormFeed?: boolean } = {}): string {
+  let out = '"';
+  for (const ch of s) {
+    const c = ch.codePointAt(0)!;
+    if (ch === '"') out += '\\"';
+    else if (ch === '\\') out += '\\\\';
+    else if (ch === '\n') out += '\\n';
+    else if (ch === '\r') out += '\\r';
+    else if (ch === '\t') out += '\\t';
+    else if (ch === '$' && o.dollar) out += '\\$';
+    else if (ch === '\b' && !o.braces) out += '\\b';
+    else if (ch === '\f' && !o.braces && !o.noFormFeed) out += '\\f';
+    // control characters, the line separators some languages end a line at, and half a surrogate pair
+    else if (c < 0x20 || c === 0x7f || c === 0x2028 || c === 0x2029 || (c >= 0xd800 && c <= 0xdfff)) out += o.braces ? `\\u{${(c >= 0xd800 ? 0xfffd : c).toString(16)}}` : `\\u${(c >= 0xd800 ? 0xfffd : c).toString(16).padStart(4, '0')}`;
+    else out += ch;
+  }
+  return out + '"';
+}
 /** A double-quoted string for Kotlin and Dart, where "$" starts an interpolation. */
-const kq = (s: string) => dq(s).replace(/\$/g, '\\$');
+const kq = (s: string) => quoted(s, { dollar: true, noFormFeed: true });
+/** A double-quoted string for Rust and Swift (`\u{…}` escapes; Swift's interpolation `\(` cannot appear: every backslash is doubled). */
+const bq = (s: string) => quoted(s, { braces: true });
+/**
+ * A single-quoted string for PHP and Ruby: nothing is interpolated in one (a double-quoted string reads `$name`, `{$x}` and
+ * `#{code}` as code), and only the backslash and the quote are escaped.
+ */
+const phq = (s: string) => `'${s.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+/**
+ * A single-quoted PowerShell string: no `$variable`, no `$(command)` and no backtick escape is read in one. A quote is
+ * doubled; PowerShell takes the typographic quotes (‘ ’ ‚ ‛) for a quote too, so they are doubled as well.
+ */
+const psq = (s: string) => `'${s.replace(/['\u2018\u2019\u201a\u201b]/g, '$&$&')}'`;
+/**
+ * An argument for cmd.exe. Two readers take it apart: cmd, then the program's own argument parser. For the program the
+ * argument is in double quotes with `\"` for a quote (and the backslashes before a quote doubled). For cmd every character
+ * it gives a meaning to is escaped with a caret, the quotes included, so cmd never is "inside quotes" and `&`, `|`, `<`,
+ * `>` or `^` of a value can never end the command or start another. A `%` is followed by a caret (`%^NAME%`): cmd looks
+ * for a variable before it reads carets, finds none of that name, and leaves the text (a caret before the `%` would not
+ * stop `%PATH:~0,3%`). A line break is `^` and an empty line (the form browsers write in "Copy as cURL (cmd)", which the
+ * cURL import reads back). For the command prompt, not a .cmd file (a batch file reads `%` differently).
+ */
+const cmdq = (s: string) => {
+  const arg = `"${s.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`;
+  let out = '';
+  let afterPercent = false;
+  for (const ch of arg.replace(/\r\n?/g, '\n')) {
+    if (ch === '\n') out += '^\n\n';
+    else out += (afterPercent || /[()!^"<>&|]/.test(ch) ? '^' : '') + ch;
+    afterPercent = ch === '%';
+  }
+  return out;
+};
+/** An HTTP method as a shell word: as it is when it is a plain token, else quoted (a method is text from a file too). */
+const word = (method: string, quote: (s: string) => string) => (/^[A-Za-z0-9_-]+$/.test(method) ? method : quote(method));
+const oneLine = (s: string) => s.replace(/[\r\n\u2028\u2029]+/g, ' ');
 const isJson = (r: SnippetRequest) => r.headers.some(([k, v]) => /^content-type$/i.test(k) && /json/i.test(v));
+
+/** JSON text without the white space between its tokens (what is inside a string stays). */
+function compactJson(text: string): string {
+  let out = '';
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (inString) {
+      out += ch;
+      if (ch === '\\') out += text[++i] ?? '';
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') {
+      inString = true;
+      out += ch;
+    } else if (!/\s/.test(ch)) out += ch;
+  }
+  return out;
+}
+/**
+ * The value of a JSON body, only when writing it as a literal of the language sends the same body: the text parses, and
+ * reading it and writing it again gives it back (a number too large for a double, `1.0`, a `\u` escape or a `__proto__`
+ * key would come out changed). Undefined otherwise: the body is then sent as the text it is.
+ */
+function losslessJson(body: string): { value: unknown } | undefined {
+  if (body.includes('__proto__')) return undefined;
+  try {
+    const value: unknown = JSON.parse(body);
+    return JSON.stringify(value) === compactJson(body) ? { value } : undefined;
+  } catch {
+    return undefined;
+  }
+}
 const hasBody = (r: SnippetRequest) => (r.body !== undefined && r.body !== '') || !!r.form?.length;
 const skipHeader = (k: string) => /^(content-length|host)$/i.test(k);
 const hdrs = (r: SnippetRequest) => r.headers.filter(([k]) => !skipHeader(k) && !(r.form && /^content-type$/i.test(k)));
 
-/** A JSON body as a Python literal (True / False / None outside strings); undefined when it isn't JSON. */
+/** A JSON body as a Python literal (True / False / None outside strings); undefined when it isn't JSON, or would not be sent as it is written. */
 function pyLiteral(body: string): string | undefined {
-  let v: unknown;
-  try {
-    v = JSON.parse(body);
-  } catch {
-    return undefined;
-  }
+  const parsed = losslessJson(body);
+  if (!parsed) return undefined;
+  const v = parsed.value;
   const lit = (x: unknown, pad: string): string => {
     if (x === null) return 'None';
     if (x === true) return 'True';
@@ -81,22 +168,22 @@ function indentJson(body: string, pad: string): string {
 
 const generators: Record<string, (r: SnippetRequest) => string> = {
   curl(r) {
-    const lines = [`curl --location --request ${r.method} ${sq(r.url)}`];
+    const lines = [`curl --location --request ${word(r.method, sq)} ${sq(r.url)}`];
     for (const [k, v] of hdrs(r)) lines.push(`  --header ${sq(`${k}: ${v}`)}`);
     for (const f of r.form ?? []) lines.push(`  --form ${sq(`${f.key}=${f.file ? '@' : ''}${f.value}`)}`);
     if (r.body && !r.form) lines.push(`  --data-raw ${sq(r.body)}`);
     return lines.join(' \\\n');
   },
   'curl-windows'(r) {
-    const esc = (s: string) => `"${s.replace(/"/g, '\\"').replace(/%/g, '%%')}"`;
-    const lines = [`curl --location --request ${r.method} ${esc(r.url)}`];
+    const esc = cmdq;
+    const lines = [`curl --location --request ${word(r.method, esc)} ${esc(r.url)}`];
     for (const [k, v] of hdrs(r)) lines.push(`  --header ${esc(`${k}: ${v}`)}`);
     for (const f of r.form ?? []) lines.push(`  --form ${esc(`${f.key}=${f.file ? '@' : ''}${f.value}`)}`);
-    if (r.body && !r.form) lines.push(`  --data-raw ${esc(r.body.replace(/\r?\n/g, ' '))}`);
+    if (r.body && !r.form) lines.push(`  --data-raw ${esc(r.body)}`);
     return lines.join(' ^\n');
   },
   httpie(r) {
-    const parts = [`http ${r.method} ${sq(r.url)}`];
+    const parts = [`http ${word(r.method, sq)} ${sq(r.url)}`];
     for (const [k, v] of hdrs(r)) parts.push(sq(`${k}:${v}`));
     for (const f of r.form ?? []) parts.push(sq(`${f.key}${f.file ? '@' : '='}${f.value}`));
     const pre = r.body && !r.form ? `printf '%s' ${sq(r.body)} | ` : '';
@@ -104,16 +191,17 @@ const generators: Record<string, (r: SnippetRequest) => string> = {
   },
   powershell(r) {
     const lines = ['$headers = @{'];
-    for (const [k, v] of hdrs(r)) lines.push(`    ${dq(k)} = ${dq(v)}`);
+    // single-quoted strings throughout: PowerShell reads $name, $(command) and the backtick in a double-quoted one
+    for (const [k, v] of hdrs(r)) lines.push(`    ${psq(k)} = ${psq(v)}`);
     lines.push('}');
-    let call = `$response = Invoke-RestMethod -Uri ${dq(r.url)} -Method ${r.method} -Headers $headers`;
+    let call = `$response = Invoke-RestMethod -Uri ${psq(r.url)} -Method ${psq(r.method)} -Headers $headers`;
     if (r.form) {
       lines.push('$form = @{');
-      for (const f of r.form) lines.push(`    ${dq(f.key)} = ${f.file ? `Get-Item ${dq(f.value)}` : dq(f.value)}`);
+      for (const f of r.form) lines.push(`    ${psq(f.key)} = ${f.file ? `Get-Item -LiteralPath ${psq(f.value)}` : psq(f.value)}`);
       lines.push('}');
       call += ' -Form $form';
     } else if (r.body) {
-      lines.push(`$body = @'\n${r.body}\n'@`);
+      lines.push(`$body = ${psq(r.body)}`);
       call += ' -Body $body';
     }
     lines.push(call, '$response | ConvertTo-Json -Depth 10');
@@ -125,16 +213,24 @@ const generators: Record<string, (r: SnippetRequest) => string> = {
     if (h.length) opts.push(`  headers: {\n${h.map(([k, v]) => `    ${dq(k)}: ${dq(v)},`).join('\n')}\n  },`);
     let pre = '';
     if (r.form) {
-      pre = `const form = new FormData();\n${r.form.map((f) => (f.file ? `form.append(${dq(f.key)}, fileInput.files[0]); // ${f.value}` : `form.append(${dq(f.key)}, ${dq(f.value)});`)).join('\n')}\n\n`;
+      pre = `const form = new FormData();\n${r.form.map((f) => (f.file ? `form.append(${dq(f.key)}, fileInput.files[0]); // ${oneLine(f.value)}` : `form.append(${dq(f.key)}, ${dq(f.value)});`)).join('\n')}\n\n`;
       opts.push('  body: form,');
-    } else if (r.body) opts.push(`  body: ${isJson(r) ? `JSON.stringify(${indentJson(r.body, '  ')})` : dq(r.body)},`);
+    } else if (r.body) opts.push(`  body: ${isJson(r) && losslessJson(r.body) ? `JSON.stringify(${indentJson(r.body, '  ')})` : dq(r.body)},`);
     return `${pre}const response = await fetch(${dq(r.url)}, {\n${opts.join('\n')}\n});\n\nconsole.log(response.status, await response.text());`;
   },
   axios(r) {
-    const lines = ["import axios from 'axios';", '', 'const response = await axios.request({', `  method: ${dq(r.method.toLowerCase())},`, `  url: ${dq(r.url)},`];
+    const files = !!r.form?.some((f) => f.file);
+    const lines = ["import axios from 'axios';", ...(files ? ["import { readFile } from 'node:fs/promises';"] : []), ''];
+    if (r.form) {
+      // (the form's content type, with its boundary, is set by axios)
+      lines.push('const form = new FormData();', ...r.form.map((f) => (f.file ? `form.append(${dq(f.key)}, new Blob([await readFile(${dq(f.value)})]), ${dq(f.value.split(/[\\/]/).pop() ?? f.value)});` : `form.append(${dq(f.key)}, ${dq(f.value)});`)), '');
+    }
+    lines.push('const response = await axios.request({', `  method: ${dq(r.method.toLowerCase())},`, `  url: ${dq(r.url)},`);
     const h = hdrs(r);
     if (h.length) lines.push(`  headers: {\n${h.map(([k, v]) => `    ${dq(k)}: ${dq(v)},`).join('\n')}\n  },`);
-    if (r.body && !r.form) lines.push(`  data: ${isJson(r) ? indentJson(r.body, '  ') : dq(r.body)},`);
+    if (r.form) lines.push('  data: form,');
+    // (a JSON body that is not sent as an object is sent as its text: axios does not change a string)
+    else if (r.body) lines.push(`  data: ${isJson(r) && losslessJson(r.body) ? indentJson(r.body, '  ') : dq(r.body)},`);
     lines.push('});', '', 'console.log(response.status, response.data);');
     return lines.join('\n');
   },
@@ -153,7 +249,8 @@ const generators: Record<string, (r: SnippetRequest) => string> = {
         lines.push(`payload = ${py}`);
         args += ', json=payload';
       } else {
-        lines.push(`payload = ${dq(r.body)}`);
+        // (as bytes: requests would send text that is not Latin-1 wrongly, or refuse it)
+        lines.push(`payload = ${dq(r.body)}.encode("utf-8")`);
         args += ', data=payload';
       }
     }
@@ -179,21 +276,39 @@ const generators: Record<string, (r: SnippetRequest) => string> = {
   },
   go(r) {
     const body = r.body && !r.form;
+    // a raw string keeps the body readable; it cannot hold a carriage return (Go drops it), so such a body is an escaped string
+    const payload = body ? (r.body!.includes('\r') ? quoted(r.body!) : `${'`'}${r.body!.replace(/`/g, '` + "`" + `')}${'`'}`) : '';
+    const files = (r.form ?? []).some((f) => f.file);
+    const form: string[] = [];
+    if (r.form) {
+      form.push('\tbody := &bytes.Buffer{}', '\tform := multipart.NewWriter(body)');
+      r.form.forEach((f, i) => {
+        if (!f.file) return void form.push(`\t_ = form.WriteField(${quoted(f.key)}, ${quoted(f.value)})`);
+        form.push(`\tfile${i}, err := os.Open(${quoted(f.value)})`, '\tif err != nil {\n\t\tpanic(err)\n\t}', `\tpart${i}, _ := form.CreateFormFile(${quoted(f.key)}, filepath.Base(${quoted(f.value)}))`, `\t_, _ = io.Copy(part${i}, file${i})`, `\tfile${i}.Close()`);
+      });
+      form.push('\tform.Close()');
+    }
     return [
       'package main',
       '',
       'import (',
+      r.form ? '\t"bytes"' : '',
       '\t"fmt"',
       '\t"io"',
+      r.form ? '\t"mime/multipart"' : '',
       '\t"net/http"',
+      files ? '\t"os"' : '',
+      files ? '\t"path/filepath"' : '',
       body ? '\t"strings"' : '',
       ')',
       '',
       'func main() {',
-      body ? `\tpayload := strings.NewReader(${'`'}${r.body!.replace(/`/g, '` + "`" + `')}${'`'})` : '',
-      `\treq, err := http.NewRequest(${dq(r.method)}, ${dq(r.url)}, ${body ? 'payload' : 'nil'})`,
+      body ? `\tpayload := strings.NewReader(${payload})` : '',
+      ...form,
+      `\treq, err := http.NewRequest(${quoted(r.method)}, ${quoted(r.url)}, ${body ? 'payload' : r.form ? 'body' : 'nil'})`,
       '\tif err != nil {\n\t\tpanic(err)\n\t}',
-      ...hdrs(r).map(([k, v]) => `\treq.Header.Add(${dq(k)}, ${dq(v)})`),
+      ...hdrs(r).map(([k, v]) => `\treq.Header.Add(${quoted(k)}, ${quoted(v)})`),
+      r.form ? '\treq.Header.Set("Content-Type", form.FormDataContentType())' : '',
       '\tres, err := http.DefaultClient.Do(req)',
       '\tif err != nil {\n\t\tpanic(err)\n\t}',
       '\tdefer res.Body.Close()',
@@ -288,37 +403,65 @@ const generators: Record<string, (r: SnippetRequest) => string> = {
     return lines.join('\n');
   },
   php(r) {
+    // single-quoted strings: PHP reads $name and {$x} in a double-quoted one
     const opts = [
-      `  CURLOPT_URL => ${dq(r.url)},`,
+      `  CURLOPT_URL => ${phq(r.url)},`,
       '  CURLOPT_RETURNTRANSFER => true,',
       '  CURLOPT_FOLLOWLOCATION => true,',
-      `  CURLOPT_CUSTOMREQUEST => ${dq(r.method)},`,
+      `  CURLOPT_CUSTOMREQUEST => ${phq(r.method)},`,
     ];
-    if (r.form) opts.push(`  CURLOPT_POSTFIELDS => [${r.form.map((f) => `${dq(f.key)} => ${f.file ? `new CURLFile(${dq(f.value)})` : dq(f.value)}`).join(', ')}],`);
-    else if (r.body) opts.push(`  CURLOPT_POSTFIELDS => ${dq(r.body)},`);
+    if (r.form) opts.push(`  CURLOPT_POSTFIELDS => [${r.form.map((f) => `${phq(f.key)} => ${f.file ? `new CURLFile(${phq(f.value)})` : phq(f.value)}`).join(', ')}],`);
+    else if (r.body) opts.push(`  CURLOPT_POSTFIELDS => ${phq(r.body)},`);
     const h = hdrs(r);
-    if (h.length) opts.push(`  CURLOPT_HTTPHEADER => [\n${h.map(([k, v]) => `    ${dq(`${k}: ${v}`)},`).join('\n')}\n  ],`);
+    if (h.length) opts.push(`  CURLOPT_HTTPHEADER => [\n${h.map(([k, v]) => `    ${phq(`${k}: ${v}`)},`).join('\n')}\n  ],`);
     return `<?php\n$curl = curl_init();\ncurl_setopt_array($curl, [\n${opts.join('\n')}\n]);\n$response = curl_exec($curl);\ncurl_close($curl);\necho $response;`;
   },
   ruby(r) {
     const cls = r.method.charAt(0) + r.method.slice(1).toLowerCase();
-    const lines = ["require 'net/http'", "require 'uri'", '', `url = URI(${dq(r.url)})`, 'http = Net::HTTP.new(url.host, url.port)', "http.use_ssl = url.scheme == 'https'", `request = Net::HTTP::${/^(Get|Post|Put|Patch|Delete|Head|Options)$/.test(cls) ? cls : 'Get'}.new(url)`];
-    for (const [k, v] of hdrs(r)) lines.push(`request[${dq(k)}] = ${dq(v)}`);
-    if (r.body && !r.form) lines.push(`request.body = ${dq(r.body)}`);
+    // single-quoted strings: Ruby runs #{code} in a double-quoted one
+    const lines = ["require 'net/http'", "require 'uri'", '', `url = URI(${phq(r.url)})`, 'http = Net::HTTP.new(url.host, url.port)', "http.use_ssl = url.scheme == 'https'", `request = Net::HTTP::${/^(Get|Post|Put|Patch|Delete|Head|Options)$/.test(cls) ? cls : 'Get'}.new(url)`];
+    for (const [k, v] of hdrs(r)) lines.push(`request[${phq(k)}] = ${phq(v)}`);
+    if (r.form) lines.push(`request.set_form([${r.form.map((f) => `[${phq(f.key)}, ${f.file ? `File.open(${phq(f.value)})` : phq(f.value)}]`).join(', ')}], 'multipart/form-data')`);
+    else if (r.body) lines.push(`request.body = ${phq(r.body)}`);
     lines.push('response = http.request(request)', 'puts response.code, response.read_body');
     return lines.join('\n');
   },
   rust(r) {
-    const lines = ['let client = reqwest::Client::new();', `let response = client.request(reqwest::Method::from_bytes(b${dq(r.method)})?, ${dq(r.url)})`];
-    for (const [k, v] of hdrs(r)) lines.push(`    .header(${dq(k)}, ${dq(v)})`);
-    if (r.body && !r.form) lines.push(`    .body(${dq(r.body)})`);
+    const lines: string[] = [];
+    if (r.form) {
+      // (reqwest with its "multipart" and "stream" features)
+      lines.push('let form = reqwest::multipart::Form::new()');
+      for (const f of r.form) lines.push(f.file ? `    .file(${bq(f.key)}, ${bq(f.value)})\n    .await?` : `    .text(${bq(f.key)}, ${bq(f.value)})`);
+      lines[lines.length - 1] += ';';
+    }
+    lines.push('let client = reqwest::Client::new();', `let response = client.request(reqwest::Method::from_bytes(${bq(r.method)}.as_bytes())?, ${bq(r.url)})`);
+    for (const [k, v] of hdrs(r)) lines.push(`    .header(${bq(k)}, ${bq(v)})`);
+    if (r.form) lines.push('    .multipart(form)');
+    else if (r.body) lines.push(`    .body(${bq(r.body)})`);
     lines.push('    .send()', '    .await?;', 'println!("{} {}", response.status(), response.text().await?);');
     return lines.join('\n');
   },
   swift(r) {
-    const lines = ['import Foundation', '', `var request = URLRequest(url: URL(string: ${dq(r.url)})!)`, `request.httpMethod = ${dq(r.method)}`];
-    for (const [k, v] of hdrs(r)) lines.push(`request.addValue(${dq(v)}, forHTTPHeaderField: ${dq(k)})`);
-    if (r.body && !r.form) lines.push(`request.httpBody = ${dq(r.body)}.data(using: .utf8)`);
+    const lines = ['import Foundation', '', `var request = URLRequest(url: URL(string: ${bq(r.url)})!)`, `request.httpMethod = ${bq(r.method)}`];
+    for (const [k, v] of hdrs(r)) lines.push(`request.addValue(${bq(v)}, forHTTPHeaderField: ${bq(k)})`);
+    if (r.form) {
+      // Foundation has no multipart builder: the parts are written one by one
+      lines.push(
+        'let boundary = "Boundary-\\(UUID().uuidString)"',
+        'request.addValue("multipart/form-data; boundary=\\(boundary)", forHTTPHeaderField: "Content-Type")',
+        'var body = Data()',
+        'func part(_ name: String, _ value: Data, fileName: String? = nil) {',
+        '  let quote = { (s: String) in s.replacingOccurrences(of: "\\"", with: "%22") }',
+        '  var head = "--\\(boundary)\\r\\nContent-Disposition: form-data; name=\\"\\(quote(name))\\""',
+        '  if let fileName { head += "; filename=\\"\\(quote(fileName))\\"\\r\\nContent-Type: application/octet-stream" }',
+        '  body.append(Data((head + "\\r\\n\\r\\n").utf8))',
+        '  body.append(value)',
+        '  body.append(Data("\\r\\n".utf8))',
+        '}',
+      );
+      for (const f of r.form) lines.push(f.file ? `part(${bq(f.key)}, try Data(contentsOf: URL(fileURLWithPath: ${bq(f.value)})), fileName: URL(fileURLWithPath: ${bq(f.value)}).lastPathComponent)` : `part(${bq(f.key)}, Data(${bq(f.value)}.utf8))`);
+      lines.push('body.append(Data("--\\(boundary)--\\r\\n".utf8))', 'request.httpBody = body');
+    } else if (r.body) lines.push(`request.httpBody = ${bq(r.body)}.data(using: .utf8)`);
     lines.push('', 'let (data, response) = try await URLSession.shared.data(for: request)', 'print((response as! HTTPURLResponse).statusCode, String(data: data, encoding: .utf8)!)');
     return lines.join('\n');
   },

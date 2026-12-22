@@ -8,7 +8,8 @@ import { toastAiError } from '../../lib/ai-errors';
 import { AiAction } from '../ai/AiAction';
 import { useLibrary } from '../../lib/library';
 import { parseYaml, stringifyYaml } from '../../lib/yaml';
-import { Badge, Button, Callout, Field, FooterHint, Input, Modal, Select, Spinner, Toggle, type MenuItem, NamedOptions } from '../ui';
+import { Badge, Button, Callout, Field, FooterHint, Input, Modal, NamedOptions, Select, Spinner, Textarea, Toggle, type MenuItem } from '../ui';
+import { typedAnything } from '../modal-guard';
 import { CodeEditor } from '../CodeEditor';
 import { JsonTree } from '../JsonView';
 import { AiPreviewDialog } from '../ai/AiPreviewDialog';
@@ -58,7 +59,7 @@ const FIELD_SLOTS = RAG_MAP_SLOTS.filter((s) => s.slot !== 'answer.pieces');
  * can also be typed), see the sample the mapping reads, and save the target. The one dialog for new and existing targets,
  * opened from AI Lab ▸ RAG and from an evaluation of type RAG.
  */
-export function RagConnectDialog({ id, onClose, onSaved }: { id?: string; onClose(): void; onSaved?(id: string, name: string): void }) {
+export function RagConnectDialog({ id, folder, onClose, onSaved }: { id?: string; /** The folder a new bot is saved in. */ folder?: string; onClose(): void; onSaved?(id: string, name: string): void }) {
   const env = useApp((s) => s.environment);
   const targets = useLibrary<SavedRagTarget>('rag-targets');
   const existing = id ? targets.lib.items.find((i) => i.id === id) : undefined;
@@ -198,7 +199,7 @@ export function RagConnectDialog({ id, onClose, onSaved }: { id?: string; onClos
     try {
       const { problems: p } = await call<{ problems: string[] }>('rag.check', { target });
       if (p.length) return void setError(p[0]);
-      const savedId = await targets.put({ id, name: name.trim(), folder: existing?.folder, data: target });
+      const savedId = await targets.put({ id, name: name.trim(), folder: existing ? existing.folder : folder, data: target });
       useApp.getState().toast(`Saved the bot "${name.trim()}"`, 'success');
       onSaved?.(savedId, name.trim());
       onClose();
@@ -220,6 +221,8 @@ export function RagConnectDialog({ id, onClose, onSaved }: { id?: string; onClos
         title={existing ? `Bot · ${existing.name}` : 'Connect a bot'}
         onClose={onClose}
         onSubmit={() => void save()}
+        dirty={existing ? loaded && (name !== existing.name || stepText !== stringifyYaml(existing.data.step)) : typedAnything(name) || stepText !== ragStepTemplate(protocol)}
+        busy={busy}
         width={1040}
         footer={
           <>
@@ -343,8 +346,8 @@ export function RagConnectDialog({ id, onClose, onSaved }: { id?: string; onClos
               <details className="text-xs" open={!!mapping.meta && Object.keys(mapping.meta).length > 0} data-rag-meta>
                 <summary className="cursor-pointer text-muted select-none py-0.5">Under test (optional): what the bot says about itself</summary>
                 <p className="text-muted my-1">One line each, a name and where its value is in the response, for example Corpus version: $.meta.corpus. A run records them, and its report says when one changed since the last run.</p>
-                <textarea
-                  className="field mono text-xs min-h-14 w-full"
+                <Textarea
+                  className="mono text-xs min-h-14 w-full"
                   aria-label="Under test"
                   placeholder={'Corpus version: $.meta.corpus\nTop k: $.meta.top_k'}
                   value={Object.entries(mapping.meta ?? {}).map(([k, v]) => `${k}: ${v}`).join('\n')}

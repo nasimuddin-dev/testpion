@@ -45,13 +45,14 @@ export function afterRedirect(spec: HttpRequestSpec, status: number, location: s
   } catch {
     /* not a URL: treated as another origin */
   }
-  const dropped = new Set([...(asGet ? ['content-type', 'content-length'] : []), ...(elsewhere ? ['authorization'] : [])]);
+  const dropped = new Set([...(asGet ? ['content-type', 'content-length'] : []), ...(elsewhere ? ['authorization', 'proxy-authorization', 'cookie'] : [])]);
   const next: HttpRequestSpec = { ...spec, url: location, params: undefined, pathVariables: undefined, headers: spec.headers?.filter((h) => !dropped.has(h.key.toLowerCase())) };
   if (asGet) {
     next.method = 'GET';
     next.body = undefined;
   }
   if (elsewhere && next.auth) next.auth = { type: 'none' } as HttpRequestSpec['auth'];
+  if (elsewhere && next.cookies) next.cookies = undefined; // the request's own cookies stay with the origin they were written for
   return next;
 }
 

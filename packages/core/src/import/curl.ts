@@ -24,9 +24,9 @@ export function shellSplit(input: string): string[] {
       i += ansi ? 2 : 1;
       while (i < s.length && s[i] !== "'") {
         if (ansi && s[i] === '\\' && i + 1 < s.length) {
-          const n = s[i + 1]!;
-          cur += n === 'n' ? '\n' : n === 't' ? '\t' : n === 'r' ? '\r' : n;
-          i += 2;
+          const e = ansiEscape(s, i + 1);
+          cur += e.text;
+          i = e.end;
         } else cur += s[i++];
       }
       i++;
@@ -52,6 +52,44 @@ export function shellSplit(input: string): string[] {
   if (has) out.push(cur);
   return out;
 }
+
+const ANSI_SIMPLE: Record<string, string> = { n: '\n', t: '\t', r: '\r', a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', v: '\v' };
+
+/**
+ * One escape of an ANSI-C `$'…'` string, `at` being the character after the backslash: `\n` and its kin, `\uXXXX` and
+ * `\UXXXXXXXX` (a browser's "Copy as cURL" writes `!` as `\u0021` and every non-ASCII character this way), `\xHH`, and an
+ * octal `\NNN`. Anything else is the character itself (`\\`, `\'`, `\"`).
+ */
+function ansiEscape(s: string, at: number): { text: string; end: number } {
+  const n = s[at]!;
+  if (n in ANSI_SIMPLE) return { text: ANSI_SIMPLE[n]!, end: at + 1 };
+  const hex = n === 'u' ? /^[0-9a-fA-F]{1,4}/ : n === 'U' ? /^[0-9a-fA-F]{1,8}/ : n === 'x' ? /^[0-9a-fA-F]{1,2}/ : undefined;
+  if (hex) {
+    const m = hex.exec(s.slice(at + 1, at + 9));
+    if (!m) return { text: n, end: at + 1 };
+    const code = parseInt(m[0], 16);
+    return { text: code <= 0x10ffff ? String.fromCodePoint(code) : '\ufffd', end: at + 1 + m[0].length };
+  }
+  const oct = /^[0-7]{1,3}/.exec(s.slice(at, at + 3));
+  if (oct) return { text: String.fromCharCode(parseInt(oct[0], 8) & 0xff), end: at + oct[0].length };
+  return { text: n, end: at + 1 };
+}
+
+/** Short options of curl that take a value (`-XPOST`, `-o file`): in a group of letters the rest of the word is the value. */
+const SHORT_WITH_VALUE = new Set('AbcCdDeEFHKmoPQrtTuUwxXyYz'.split(''));
+/** Options whose value is read and left out (nothing of a request): the value must never be taken for the URL. */
+const IGNORED_WITH_VALUE = new Set([
+  '-o', '--output', '-w', '--write-out', '--connect-timeout', '--retry', '-c', '--cookie-jar', '--cacert', '--cert', '--key',
+  '-C', '--continue-at', '-D', '--dump-header', '-E', '-K', '--config', '-P', '--ftp-port', '-Q', '--quote', '-r', '--range', '-t', '--telnet-option', '-U', '--proxy-user',
+  '-y', '--speed-time', '-Y', '--speed-limit', '-z', '--time-cond',
+  '--retry-delay', '--retry-max-time', '--resolve', '--connect-to', '--limit-rate', '--max-filesize', '--cert-type', '--key-type', '--pass', '--capath', '--ciphers',
+  '--tls13-ciphers', '--curves', '--interface', '--dns-servers', '--dns-interface', '--dns-ipv4-addr', '--dns-ipv6-addr', '--unix-socket', '--abstract-unix-socket',
+  '--trace', '--trace-ascii', '--trace-config', '--stderr', '--netrc-file', '--keepalive-time', '--keepalive-cnt', '--tls-max', '--proto', '--proto-default', '--proto-redir',
+  '--request-target', '--noproxy', '--local-port', '--expect100-timeout', '--happy-eyeballs-timeout-ms', '--variable', '--output-dir', '--create-file-mode', '--pinnedpubkey',
+  '--crlfile', '--engine', '--egd-file', '--random-file', '--rate', '--login-options', '--service-name', '--proxy-cacert', '--proxy-cert', '--proxy-key', '--proxy-pass',
+  '--preproxy', '--socks4', '--socks4a', '--socks5', '--socks5-hostname', '--delegation', '--krb', '--hostpubmd5', '--hostpubsha256', '--pubkey', '--mail-from', '--mail-rcpt',
+  '--mail-auth', '--ftp-account', '--ftp-method', '--ftp-alternative-to-user', '--alt-svc', '--hsts', '--doh-url', '--ech', '--ipfs-gateway', '--sasl-authzid', '--haproxy-clientip',
+]);
 
 export function isCurlCommand(text: string): boolean {
   return /^\s*curl(\.exe)?\s/i.test(text);
@@ -85,6 +123,12 @@ export function parseCurlArgs(args: string[]): HttpRequestSpec {
   const data: string[] = [];
   const urlencoded: string[] = [];
   const form: Array<KeyValue & { kind?: 'text' | 'file' }> = [];
+  /** The data options in the order given (`-d` text and `--data-urlencode` values make one body). */
+  const parts: Array<{ kind: 'data' | 'urlencode'; value: string }> = [];
+  /** A body read from a file: `-d @file`, `--data-binary @file`, `-T file`. */
+  let bodyFile: string | undefined;
+  let upload = false;
+  let bearerToken: string | undefined;
   let json = false;
   let get = false;
   let auth: AuthConfig | undefined;
@@ -92,16 +136,24 @@ export function parseCurlArgs(args: string[]): HttpRequestSpec {
   let sigv4: string | undefined;
   const cookies: KeyValue[] = [];
   const settings: HttpRequestSpec['settings'] = {};
+  const urlQuery: KeyValue[] = [];
   const next = (i: number) => {
     if (i + 1 >= args.length) throw new ApsError('ValidationError', `Missing value for ${args[i]}`);
     return args[i + 1]!;
   };
+  args = [...args];
   for (let i = 1; i < args.length; i++) {
     const a = args[i]!;
     // --flag=value form
     const eq = a.startsWith('--') ? a.indexOf('=') : -1;
-    const flag = eq > 0 ? a.slice(0, eq) : a;
-    const inline = eq > 0 ? a.slice(eq + 1) : undefined;
+    let flag = eq > 0 ? a.slice(0, eq) : a;
+    let inline = eq > 0 ? a.slice(eq + 1) : undefined;
+    // short options written together: -XPOST and -ofile carry their value, -sSL is three switches
+    if (/^-[A-Za-z0-9#]./.test(a)) {
+      flag = a.slice(0, 2);
+      if (SHORT_WITH_VALUE.has(a[1]!)) inline = a.slice(2);
+      else args.splice(i + 1, 0, `-${a.slice(2)}`);
+    }
     const val = () => (inline !== undefined ? inline : next(i++));
     switch (flag) {
       case '-X':
@@ -127,16 +179,47 @@ export function parseCurlArgs(args: string[]): HttpRequestSpec {
       case '--data':
       case '--data-raw':
       case '--data-binary':
-      case '--data-ascii':
-        data.push(val().replace(/^@/, '@'));
+      case '--data-ascii': {
+        // (`--data-raw` sends an @ as it is; the others read the file it names)
+        const v = val();
+        if (flag !== '--data-raw' && v.startsWith('@') && v.length > 1) bodyFile ??= v.slice(1);
+        data.push(v);
+        parts.push({ kind: 'data', value: v });
         break;
-      case '--data-urlencode':
-        urlencoded.push(val());
+      }
+      case '--data-urlencode': {
+        const v = val();
+        urlencoded.push(v);
+        parts.push({ kind: 'urlencode', value: v });
         break;
-      case '--json':
-        data.push(val());
+      }
+      case '--json': {
+        const v = val();
+        if (v.startsWith('@') && v.length > 1) bodyFile ??= v.slice(1);
+        data.push(v);
+        parts.push({ kind: 'data', value: v });
         json = true;
         break;
+      }
+      case '-T':
+      case '--upload-file':
+        bodyFile = val();
+        upload = true;
+        break;
+      case '--oauth2-bearer':
+        bearerToken = val();
+        break;
+      case '--max-redirs': {
+        const n = Number(val());
+        if (Number.isInteger(n) && n >= 0) settings.maxRedirects = n;
+        break;
+      }
+      case '--url-query': {
+        const v = val();
+        const e = v.indexOf('=');
+        urlQuery.push({ key: e >= 0 ? v.slice(0, e) : v, value: e >= 0 ? v.slice(e + 1) : '' });
+        break;
+      }
       case '-F':
       case '--form':
       case '--form-string': {
@@ -205,22 +288,10 @@ export function parseCurlArgs(args: string[]): HttpRequestSpec {
       case '--max-time':
         settings.timeoutMs = Number(val()) * 1000;
         break;
-      // flags that take a value we ignore
-      case '-o':
-      case '--output':
-      case '-w':
-      case '--write-out':
-      case '--connect-timeout':
-      case '--retry':
-      case '-c':
-      case '--cookie-jar':
-      case '--cacert':
-      case '--cert':
-      case '--key':
-        val();
-        break;
       default:
-        if (!a.startsWith('-') && !url) url = a;
+        // options whose value is not part of the request: read past it, so it is never taken for the URL
+        if (IGNORED_WITH_VALUE.has(flag)) val();
+        else if (!a.startsWith('-') && !url) url = a;
       // other boolean flags (--compressed, -s, -v, -i …) are ignored
     }
   }
@@ -250,22 +321,43 @@ export function parseCurlArgs(args: string[]): HttpRequestSpec {
     }
   }
 
+  params.push(...urlQuery);
+
   let body: BodyConfig | undefined;
-  if (get) {
+  const contentType = headers.find((h) => /^content-type$/i.test(h.key))?.value;
+  // a body that is a file (`-d @body.json`, `-T file`) and nothing else: the file, never the text "@body.json"
+  if (!get && !form.length && bodyFile !== undefined && (upload || parts.length === 1)) body = { type: 'binary', filePath: bodyFile, ...(contentType ? { contentType: contentType.split(';')[0]!.trim() } : {}) };
+  else if (get) {
     for (const d of [...data, ...urlencoded]) for (const part of d.split('&')) {
       const e = part.indexOf('=');
       params.push({ key: e >= 0 ? part.slice(0, e) : part, value: e >= 0 ? part.slice(e + 1) : '' });
     }
   } else if (form.length) body = { type: 'multipart', fields: form };
-  else if (urlencoded.length && !data.length)
+  else if (urlencoded.length) {
+    // `-d a=1 --data-urlencode "b=x y"` is one form body: every part is a field, in the order written
+    const dec = (x: string) => {
+      try {
+        return decodeURIComponent(x.replace(/\+/g, ' '));
+      } catch {
+        return x;
+      }
+    };
     body = {
       type: 'form-urlencoded',
-      fields: urlencoded.map((u) => {
-        const e = u.indexOf('=');
-        return { key: e >= 0 ? u.slice(0, e) : u, value: e >= 0 ? u.slice(e + 1) : '' };
+      fields: parts.flatMap((p) => {
+        if (p.kind === 'urlencode') {
+          const e = p.value.indexOf('=');
+          return [{ key: e >= 0 ? p.value.slice(0, e) : p.value, value: e >= 0 ? p.value.slice(e + 1) : '' }];
+        }
+        return p.value.split('&').filter(Boolean).map((x) => {
+          const e = x.indexOf('=');
+          return { key: dec(e >= 0 ? x.slice(0, e) : x), value: dec(e >= 0 ? x.slice(e + 1) : '') };
+        });
       }),
     };
-  else if (data.length) {
+    const i = headers.findIndex((h) => /^content-type$/i.test(h.key) && /x-www-form-urlencoded/i.test(h.value));
+    if (i >= 0) headers.splice(i, 1);
+  } else if (data.length) {
     const raw = data.join('&');
     const ct = headers.find((h) => /^content-type$/i.test(h.key))?.value ?? '';
     if (/json/i.test(ct) || (!ct && /^\s*[{[]/.test(raw))) body = { type: 'json', content: prettyMaybe(raw) };
@@ -300,13 +392,14 @@ export function parseCurlArgs(args: string[]): HttpRequestSpec {
     auth = { type: 'awsv4', accessKey: auth.username, secretKey: auth.password, region, service, ...(session >= 0 ? { sessionToken: headers[session]!.value } : {}) };
     if (session >= 0) headers.splice(session, 1);
   }
+  if (bearerToken !== undefined && !auth) auth = { type: 'bearer', token: bearerToken };
   const bearer = headers.findIndex((h) => /^authorization$/i.test(h.key) && /^bearer\s/i.test(h.value));
   if (bearer >= 0 && !auth) {
     auth = { type: 'bearer', token: headers[bearer]!.value.replace(/^bearer\s+/i, '') };
     headers.splice(bearer, 1);
   }
   return {
-    method: method ?? (body ? 'POST' : 'GET'),
+    method: method ?? (upload ? 'PUT' : body ? 'POST' : 'GET'),
     url: base,
     params,
     headers,

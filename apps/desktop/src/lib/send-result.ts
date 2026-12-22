@@ -5,6 +5,20 @@ const MAX_EVENTS = 10_000;
 const MAX_EVENT_CHARS = 32 * 1024 * 1024;
 
 /** The events of the sends in progress, as `http.sse` delivers them: kept to the engine's limits, and handed to the finished result. */
+/** The most text kept of one response while it streams (as the events: MAX_EVENT_CHARS). */
+export const MAX_STREAM_CHARS = MAX_EVENT_CHARS;
+
+/**
+ * A chunk of a streamed response, added to the text of its send. Only a send this view started is kept (`streams` has
+ * its id from the moment it goes out until it finished): chunks of other senders — another view, a test run — or of a
+ * send that already finished would stay for good. The text of one response stops growing at `max`.
+ */
+export function appendStreamChunk(streams: Record<string, string>, id: string, chunk: string, max = MAX_STREAM_CHARS): void {
+  const cur = streams[id];
+  if (cur === undefined || cur.length >= max) return;
+  streams[id] = cur.length + chunk.length > max ? cur + chunk.slice(0, max - cur.length) : cur + chunk;
+}
+
 export interface LiveEvents {
   events: unknown[];
   chars: number;

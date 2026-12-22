@@ -44,6 +44,16 @@ export function closeTabs(s: TabsState, ids: string[]): TabsState {
   return { tabs: left, active };
 }
 
+/**
+ * Where a change to the draft of tab `id` goes, when it is made after an await (a save or a run that finished): into
+ * the editor when that tab is still the one on screen, else into the tab's own stored draft. Never into whichever tab
+ * is on screen now: its unsaved edits would be replaced by another tab's result.
+ */
+export const draftTarget = (id: string, onScreen: string): 'screen' | 'stored' => (id === onScreen ? 'screen' : 'stored');
+
+/** The tabs of `ids` whose unsaved changes a close would drop: only the tab on screen knows it has some. */
+export const dirtyClosing = (ids: string[], active: string, dirty: boolean): boolean => dirty && ids.includes(active);
+
 interface Drafts<D> {
   forDoc(docId?: string): { load(): D; save(v: D): void };
 }
@@ -82,6 +92,14 @@ export function useLibraryTabs<D>(group: string, drafts: Drafts<D>, opts: { keep
   const setD = (f: D | ((d: D) => D)) => {
     setCur((c) => ({ ...c, d: typeof f === 'function' ? (f as (d: D) => D)(c.d) : f }));
     if (tab.preview) keep(tab.id);
+  };
+  /** Change the draft of one tab, whichever tab is on screen by now (see draftTarget): for what happens after an await. */
+  const curRef = useRef(cur);
+  curRef.current = cur;
+  const setDFor = (id: string, f: D | ((d: D) => D)) => {
+    const next = (d: D) => (typeof f === 'function' ? (f as (d: D) => D)(d) : f);
+    if (draftTarget(id, curRef.current.id) === 'screen') return setCur((c) => (c.id === id ? { ...c, d: next(c.d) } : c));
+    if (stRef.current.tabs.some((t) => t.id === id)) draftsOf(id).save(next(draftsOf(id).load()));
   };
   /**
    * Open a saved item: its tab when it has one, else a new tab of its own.
@@ -122,5 +140,5 @@ export function useLibraryTabs<D>(group: string, drafts: Drafts<D>, opts: { keep
   /** The active tab now shows this saved item (after Save, or Save as). */
   const setSaved = (savedId: string | undefined) => update((x) => ({ ...x, tabs: x.tabs.map((t) => (t.id === x.active ? { ...t, savedId, preview: false } : t)) }));
 
-  return { tabs: st.empty ? [] : st.tabs, empty: !!st.empty, active: tab, d: cur.d, setD, open, newTab, select, close, keep, setSaved };
+  return { tabs: st.empty ? [] : st.tabs, empty: !!st.empty, active: tab, d: cur.d, setD, setDFor, open, newTab, select, close, keep, setSaved };
 }

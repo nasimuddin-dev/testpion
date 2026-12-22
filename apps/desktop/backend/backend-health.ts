@@ -8,6 +8,11 @@ import type { Backend } from './backend.js';
  * and a bounded shutdown. Functions of the backend, in a module of their own so backend.ts stays small.
  */
 
+/** The longest each part of Backend.dispose waits: the Debugger session being saved, the runs writing their results, cookies, and all network closes together. */
+export const DISPOSE = { debuggerMs: 6000, runsMs: 3000, closeMs: 1000 } as const;
+/** The longest dispose can take when everything hangs (the saves, then the closes): the host that quits waits this long, never less. */
+export const DISPOSE_BUDGET_MS = DISPOSE.debuggerMs + DISPOSE.runsMs + 2 * DISPOSE.closeMs;
+
 /** Waits for the promises, but never longer than `ms`; failures are ignored (this is shutdown). */
 export async function settleWithin(promises: Array<Promise<unknown> | undefined | void>, ms: number): Promise<void> {
   const live = promises.filter((p): p is Promise<unknown> => !!p);
@@ -108,7 +113,7 @@ export function reportStartupProblem(be: Backend, path: string | undefined, e: u
  * only here; not on a server, where the app folder is not a person's), then TESTPION_SECRET_* environment variables.
  */
 export function appSecrets(be: Backend, host: { appDir: string; cipher?: ConstructorParameters<typeof EncryptedFileSecretStore>[1]; serverMode?: boolean }): ChainSecretStore {
-  const stores: SecretStore[] = [host.cipher ? encryptedSecrets(be, join(host.appDir, 'secrets.json'), host.cipher) : new MemorySecretStore()];
+  const stores: SecretStore[] = [host.cipher ? encryptedSecrets(be, join(host.appDir, 'secrets.json'), host.cipher) : new MemorySecretStore({ scoped: true })];
   if (!host.serverMode) stores.push(readOnlySecrets(new VaultSecretStore(host.appDir)));
   stores.push(new EnvSecretStore());
   return new ChainSecretStore(stores);

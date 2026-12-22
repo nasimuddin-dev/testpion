@@ -5,7 +5,7 @@ import { stepProblem } from './problems';
 import { railTarget } from './rail';
 import { reopenClosedTab } from './closed-tabs';
 import { runAgain } from './run-again';
-import { comboOf, commandFor, isTextCombo } from './shortcuts';
+import { comboOf, commandFor, keptByField } from './shortcuts';
 import { focusTerminal, newTerminal } from './terminal';
 import { getRail, goToRail } from './use-rail';
 import { hasUndo, undoLatest } from './undo';
@@ -61,7 +61,10 @@ const RUN: Record<string, () => void | false> = {
 };
 
 /** Keys typed into a field are text, not shortcuts. */
-export const isTyping = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || !!t.closest('.monaco-editor'));
+export const isTyping = (t: EventTarget | null) => t instanceof HTMLElement && isField(t);
+/** What makes an element a place to type: a field, or anything inside the code editor (checked without a browser in the tests). */
+export const isField = (t: { isContentEditable?: boolean; tagName?: string; closest?(selector: string): unknown } | null | undefined): boolean =>
+  !!t && (!!t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName ?? '') || !!t.closest?.('.monaco-editor'));
 
 /**
  * The app's global key handler: the person's bindings (Settings ▸ Keyboard) and Ctrl/Cmd+Alt+1…9 for the views shown on
@@ -83,6 +86,6 @@ export function handleGlobalKey(e: KeyboardEvent): void {
     return;
   }
   const id = commandFor(combo, getBindings());
-  if (!id || (isTextCombo(combo) && isTyping(e.target))) return;
+  if (!id || (keptByField(combo) && isTyping(e.target))) return;
   if (RUN[id]?.() !== false) e.preventDefault();
 }

@@ -132,6 +132,8 @@ export function collectUses(store: WorkspaceStore, roots: readonly BundleRef[], 
             const d = isRecord(i.data) ? i.data : {};
             if (i.collectionId === from.id || d.collectionId === from.id) use(from, { kind, id: i.id }, `belongs to the collection`);
           }
+      // the MCP servers in it
+      if (!isPart) for (const s of store.getMcpServers()) if (s.collectionId === from.id) use(from, { kind: 'mcp-server', id: s.id }, `belongs to the collection`);
       // test and flow files that refer to the collection by id or name
       tests ??= listOf('test').flatMap((t) => {
         const ref: BundleRef = { kind: 'test', id: t.id };

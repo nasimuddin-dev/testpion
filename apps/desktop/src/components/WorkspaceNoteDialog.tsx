@@ -3,6 +3,7 @@ import { WORKSPACE_NOTE_LIMIT } from '@testpion/shared';
 import { call } from '../api';
 import { attempt, useApp } from '../store';
 import { Button, Field, Modal, Textarea } from './ui';
+import { typedAnything } from './modal-guard';
 
 const NOTE_LIMIT = WORKSPACE_NOTE_LIMIT;
 
@@ -31,13 +32,15 @@ export function WorkspaceNoteDialog({ note, onClose }: { note: string; onClose()
       title="A note for your team"
       onClose={onClose}
       onSubmit={() => void save()}
+      dirty={typedAnything([text, note])}
+      busy={busy}
       width={560}
       footer={
         <>
-          <Button variant="primary" onClick={() => void save()} disabled={!!why || busy} title={why || undefined} data-note-save>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" onClick={() => void save()} disabled={!!why || busy} reason={why || undefined} data-note-save>
             Save note
           </Button>
-          <Button onClick={onClose}>Cancel</Button>
         </>
       }
     >

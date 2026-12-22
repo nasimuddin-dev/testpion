@@ -106,6 +106,7 @@ export function collectionRequestToTest(collection: Collection, ref: CollectionR
     // folder variables sit under the iteration's data row
     variables: ref.folders.some((f) => f.variables?.length) ? { ...folderVariables(ref.folders), ...(extra.data ?? {}) } : extra.data,
     assertions: ref.node.assertions,
+    ...(extra.data ? { dataKeys: Object.keys(extra.data) } : {}),
   };
   // collection, folder (outer to inner) and request scripts run for GraphQL requests too, as in Postman
   const scripts = {
@@ -217,7 +218,7 @@ export async function runCollection(opts: CollectionRunOptions): Promise<RunSumm
           seen.set(t.id!, n);
           const id = `${t.id}@${it + 1}${n > 1 ? `#${n}` : ''}`;
           const done = waitFor(id);
-          yield { ...t, id, name: iterations > 1 ? `#${it + 1} ${t.name}` : t.name, variables: row ? { ...(t.variables ?? {}), ...row } : t.variables };
+          yield { ...t, id, name: iterations > 1 ? `#${it + 1} ${t.name}` : t.name, variables: row ? { ...(t.variables ?? {}), ...row } : t.variables, ...(row ? { dataKeys: [...(t.dataKeys ?? []), ...Object.keys(row)] } : {}) };
           if (!(await done)) return false;
         }
         return true;

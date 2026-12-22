@@ -6,7 +6,7 @@ import { toastError, useApp } from '../store';
 import { plural } from '../lib/format';
 import { toastWithUndo } from '../lib/git-items';
 import { asError } from '../api';
-import { Badge, Button, Callout, Busy, Modal, Toggle } from './ui';
+import { Badge, Busy, Button, ErrorNote, Modal, Toggle } from './ui';
 
 const STATE: Record<GitFixStep['state'], { label: string; tone: 'accent' | 'warn' | undefined }> = {
   todo: { label: 'Will fix', tone: 'accent' },
@@ -94,9 +94,9 @@ export function GitFixDialog({ onClose, onDone }: { onClose(): void; onDone(): v
       }
     >
       {problem ? (
-        <Callout tone="bad" role="alert" action={<Button size="sm" onClick={() => setAttempt((n) => n + 1)}>Retry</Button>}>
+        <ErrorNote retry={() => setAttempt((n) => n + 1)}>
           Could not look at the workspace: {problem}. Check that git is installed and the workspace folder is readable, then retry.
-        </Callout>
+        </ErrorNote>
       ) : !shown ? (
         <Busy>Looking at the workspace…</Busy>
       ) : (

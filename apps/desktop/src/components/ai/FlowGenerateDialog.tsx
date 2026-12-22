@@ -6,7 +6,8 @@ import { useCollectionTree } from '../../lib/collections-store';
 import { AiEstimateLine } from './AiEstimateLine';
 import { useApp, type AssistantRequest, type FlowGenerateRequest } from '../../store';
 import type { CollectionNode } from '../../types';
-import { Badge, Button, Field, Input, Modal, Segmented, Select, Spinner, Textarea, Toggle, useDebounced, NamedOptions, EmptyNote } from '../ui';
+import { Badge, Button, Checkbox, EmptyNote, Field, Input, Modal, NamedOptions, Segmented, Select, Spinner, Textarea, Toggle, useDebounced } from '../ui';
+import { typedAnything } from '../modal-guard';
 import { AiPreviewDialog, type AiPrivacy } from './AiPreviewDialog';
 import { FlowProposalReview } from './FlowProposalReview';
 import { ProposalReview } from './ProposalReview';
@@ -207,6 +208,8 @@ export function FlowGenerateDialog({ request, onClose }: { request: FlowGenerate
       title={<AiTitle>{mode === 'spec' ? 'Generate tests from a spec with AI' : mode === 'security' ? 'Generate security tests with AI' : 'Generate integration flow with AI'}</AiTitle>}
       onClose={cancel}
       width={680}
+      dirty={typedAnything(description, hint, owner, other) || (!!proposal && !written)}
+      busy={!!busy}
       footer={
         <AiRunFooter busy={!!busy} previewDisabled={!ready} onPreview={() => setPreviewing(asRequest())} onCancel={cancel} onStop={stop}>
           <AiPrimaryButton disabled={!ready} reason="Choose a source with something to generate from first" onClick={() => void generate()} data-flow-generate="">
@@ -243,9 +246,7 @@ export function FlowGenerateDialog({ request, onClose }: { request: FlowGenerate
               </Field>
               <div className="flex items-center gap-3 flex-wrap" role="group" aria-label="Kinds of tests">
                 {SPEC_CATEGORIES.map((c) => (
-                  <label key={c} className="inline-flex items-center gap-1.5">
-                    <input type="checkbox" checked={categories.includes(c)} onChange={(e) => setCategories(e.target.checked ? [...categories, c] : categories.filter((x) => x !== c))} data-spec-category={c} /> {c}
-                  </label>
+                  <Checkbox key={c} checked={categories.includes(c)} onChange={(on) => setCategories(on ? [...categories, c] : categories.filter((x) => x !== c))} label={c} data-spec-category={c} />
                 ))}
                 <Toggle checked={gapsOnly} onChange={setGapsOnly} label="Only what the gaps need" />
               </div>
@@ -310,9 +311,7 @@ export function FlowGenerateDialog({ request, onClose }: { request: FlowGenerate
               <div className="grid gap-3" data-security-tests>
                 <div className="flex items-center gap-3 flex-wrap" role="group" aria-label="Probes">
                   {PROBES.map((p) => (
-                    <label key={p.id} className="inline-flex items-center gap-1.5" title={p.title}>
-                      <input type="checkbox" checked={probes.includes(p.id)} onChange={(e) => setProbes(e.target.checked ? [...probes, p.id] : probes.filter((x) => x !== p.id))} data-security-probe={p.id} /> {p.label}
-                    </label>
+                    <Checkbox key={p.id} title={p.title} checked={probes.includes(p.id)} onChange={(on) => setProbes(on ? [...probes, p.id] : probes.filter((x) => x !== p.id))} label={p.label} data-security-probe={p.id} />
                   ))}
                 </div>
                 <div className="grid grid-cols-2 gap-3">

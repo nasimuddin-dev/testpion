@@ -6,13 +6,13 @@ import { Activity, FileBarChart, GitCompare, Square, Target, RotateCcw, ScanSear
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { call, on } from '../api';
 import { toastError, useApp } from '../store';
-import type { RunSummary, TestResult, Trace } from '../types';
+import type { RunSummary, TestResult } from '../types';
 import { EnvBadge } from './EnvSelect';
 import { runCiMenuItems } from '../lib/run-ci';
 import { triageRunItems } from './ai/ai-analysis';
 import { formatCost, formatMs, plural, timeAgo } from '../lib/format';
 import { CheckList, ErrorPanel, StatusIcon } from './Results';
-import { TraceView } from './TraceView';
+import { TracePane } from './TracePane';
 import { RunCharts } from './RunCharts';
 import { RunTimeline } from './RunTimeline';
 
@@ -22,8 +22,9 @@ import { viewContent } from '../lib/files';
 import { runOutputSpec } from './output/run-specs';
 import { OutputActions } from './output/OutputFrame';
 import type { OutputSpec } from './output/output-core';
-import { Badge, Busy, Button, cx, Empty, Field, FilterInput, IconButton, Input, Metric, MetricGrid, Modal, MoreMenu, SectionTitle, Segmented, Select, Split, Tabs, Textarea, useDebounced, VirtualList } from './ui';
+import { Badge, Button, cx, Empty, Field, FilterInput, IconButton, Input, Metric, MetricGrid, Modal, MoreMenu, SectionTitle, Segmented, Select, Split, Tabs, Textarea, useDebounced, VirtualList } from './ui';
 import { usePersisted } from '../lib/sticky';
+import { typedAnything } from './modal-guard';
 
 interface Progress {
   completed: number;
@@ -193,7 +194,7 @@ export function RunPanel({ runId, expectedTotal, onRerunFailed, focusName }: { r
             <Activity size={15} className="text-accent" />
             <span className="text-sm font-medium">Running…</span>
             <Button size="sm" variant="danger" icon={<Square size={11} />} onClick={() => void call('runs.cancel', { runId }).catch(toastError)}>
-              Cancel
+              Stop
             </Button>
           </>
         ) : (
@@ -364,6 +365,8 @@ function ReviewButtons({ r, runId, onReviewed }: { r: TestResult; runId: string;
       .then((review) => onReviewed({ ...r, review: review ?? undefined }))
       .catch((e) => toastError(e));
   const rate = (rating: 'good' | 'bad') => void save({ rating: r.review?.rating === rating ? null : rating });
+  // what was typed and not saved is dropped: the dialog opens with the saved note again
+  const closeNote = () => (setNoteOpen(false), setNote(r.review?.note ?? ''));
   const saveNote = () => {
     setNoteOpen(false);
     void save({ note: note.trim() || null });
@@ -382,12 +385,13 @@ function ReviewButtons({ r, runId, onReviewed }: { r: TestResult; runId: string;
       {noteOpen && (
         <Modal
           title={`Review: ${r.name}`}
-          onClose={() => setNoteOpen(false)}
+          onClose={closeNote}
           onSubmit={saveNote}
+          dirty={typedAnything([note, r.review?.note])}
           width={480}
           footer={
             <>
-              <Button onClick={() => setNoteOpen(false)}>Cancel</Button>
+              <Button onClick={closeNote}>Cancel</Button>
               <Button variant="primary" onClick={saveNote}>
                 Save note
               </Button>
@@ -403,14 +407,9 @@ function ReviewButtons({ r, runId, onReviewed }: { r: TestResult; runId: string;
 
 export function ResultDetail({ r, runId, onReviewed, initialTab = 'checks' }: { r: TestResult; runId?: string; onReviewed?(r: TestResult): void; /** The tab shown first (the flow debugger opens Input / output). */ initialTab?: 'checks' | 'io' | 'variables' }) {
   const [tab, setTab] = useState<'checks' | 'io' | 'variables' | 'trace' | 'history' | 'meta'>(initialTab);
-  const [trace, setTrace] = useState<Trace | null>();
   useEffect(() => {
-    setTrace(undefined);
     setTab(initialTab === 'variables' && !r.variables ? 'checks' : initialTab);
   }, [r, initialTab]);
-  useEffect(() => {
-    if (tab === 'trace' && r.traceId && trace === undefined) void call<Trace | null>('traces.get', { id: r.traceId }).then((t) => setTrace(t ?? null));
-  }, [tab, r.traceId, trace]);
   return (
     <div className="h-full flex flex-col min-h-0">
       <div className="px-3 py-2 border-b border-line">
@@ -502,7 +501,7 @@ export function ResultDetail({ r, runId, onReviewed, initialTab = 'checks' }: { 
           </div>
         )}
         {tab === 'variables' && <VariablesTable vars={r.variables ?? {}} empty="No variables after this step." />}
-        {tab === 'trace' && (trace ? <TraceView trace={trace} /> : trace === null ? <Empty title="No trace stored for this result" /> : <Busy>Loading the trace…</Busy>)}
+        {tab === 'trace' && <TracePane id={r.traceId} none="No trace stored for this result" />}
         {tab === 'history' && runId && <TestHistory id={r.id} name={r.name} runId={runId} />}
         {tab === 'meta' && <CodeBlock className="p-3 mono text-xs whitespace-pre-wrap" language={'json'} text={JSON.stringify(r.metadata ?? {}, null, 2)} />}
       </div>

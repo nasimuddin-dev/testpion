@@ -11,10 +11,11 @@ const H = `
   const toastText = (re) => toasts().map((t) => t.textContent.trim()).find((t) => re.test(t));
   const toastButton = (re, label) => toasts().find((t) => re.test(t.textContent))?.querySelector('button[data-button]:not([data-cancel])') ?? toasts().flatMap((t) => [...t.querySelectorAll('button')]).find((b) => b.textContent.trim() === label);
   const dialogs = () => document.querySelectorAll('[role=dialog], [role=alertdialog]').length;
-  const order = async () => (await window.aps.invoke('mcp.servers')).map((s) => s.id + (s.folder ? '@' + s.folder : '')).join(',');
-  const serverRow = () => document.querySelector('[data-node-id="mcp:deepwiki"] [data-tree-row]');
+  const order = async () => (await window.aps.invoke('mcp.servers')).map((s) => s.id + (s.folderId ? '@' + s.folderId : '')).join(',');
+  const serverRow = () => document.querySelector('[data-node-id="mcp-servers:mcp:deepwiki"] [data-tree-row]');
   /** Right-click the DeepWiki row and choose Delete… from its menu (real input). */
   const deleteDeepWiki = async () => {
+    await __t.servers();
     const row = await __t.waitFor(serverRow, 3000); if (!row) return 'NO ROW';
     row.scrollIntoView({ block: 'center' }); await __t.sleep(200);
     await __t.real.rightClick(row);
@@ -24,10 +25,11 @@ const H = `
   };
   /** Open DeepWiki's tab (a click on its row) and choose Delete… from the tab's ⋯ menu (real input): the same Delete. */
   const deleteFromTab = async () => {
+    await __t.servers();
     const row = await __t.waitFor(serverRow, 3000); if (!row) return 'NO ROW';
     row.scrollIntoView({ block: 'center' });
     await __t.real.click(row);
-    const more = await __t.waitFor(() => [...document.querySelectorAll('button[aria-label="More server actions"]')].find((x) => x.offsetParent), 4000); if (!more) return 'NO ⋯ BUTTON';
+    const more = await __t.waitFor(() => [...document.querySelectorAll('main nav[aria-label="Where this request is saved"] button[aria-label^="More actions for"]')].find((x) => x.offsetParent), 4000); if (!more) return 'NO ⋯ BUTTON';
     await __t.real.click(more);
     const del = await __t.waitFor(() => [...document.querySelectorAll('[role=menuitem]')].find((m) => m.textContent.trim() === 'Delete…'), 2000); if (!del) return 'NO DELETE';
     await __t.real.click(del);

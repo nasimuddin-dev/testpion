@@ -10,6 +10,7 @@
 import type { TestResult, TestStatus } from '../model/types.js';
 import { ApsError } from '../errors.js';
 import { round } from '../util/stats.js';
+import { qualityScore } from './score-direction.js';
 
 /** The tags a person wrote: an evaluation run also tags each case with the prompt it was sent with (`prompt:<hash>`, runner/prompt-versions.ts), which is not a filter to show. */
 const userTags = (tags: string[] | undefined): string[] | undefined => {
@@ -50,17 +51,13 @@ export function compareEvalCell(cur: EvalCellValue | undefined, base: EvalCellVa
   return { change: 'unchanged', ...d };
 }
 
-/** The mean of a result's scored checks, rounded to 4 decimals; undefined when no check has a score. */
+/**
+ * The mean of a result's scored checks as "how good it is", rounded to 4 decimals; undefined when no check has a score. A
+ * metric where lower is better (hallucination, noise sensitivity) counts as 1 − score (score-direction.ts), so a cell whose
+ * hallucination rate rose is a regression against the baseline, never an improvement.
+ */
 export function resultScore(r: Pick<TestResult, 'checks'>): number | undefined {
-  let sum = 0;
-  let n = 0;
-  for (const c of r.checks ?? []) {
-    if (typeof c.score === 'number' && Number.isFinite(c.score)) {
-      sum += c.score;
-      n++;
-    }
-  }
-  return n ? round(sum / n, 4) : undefined;
+  return qualityScore(r.checks);
 }
 
 /* ------------------------------------------------------------------ building */

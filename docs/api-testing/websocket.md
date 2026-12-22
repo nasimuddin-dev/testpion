@@ -75,9 +75,9 @@ Each received message is `{ topic, key, partition, offset, headers, data }`, wit
 
 Saved connections (URL, subprotocols, handshake headers and the message) belong to a [collection](./collections.md) and are listed in the Collections explorer in their collection folders, next to the folders' other requests of any kind:
 
-- **Save** stores the current connection, or saves the changes to the one you opened (*Save\**). A new connection asks for its name, collection (or a new one) and folder: every saved connection is in a collection. An unsaved tab connects and sends all the same.
+- **Save** stores the current connection, or saves the changes to the one you opened (the tab shows a dot while there are changes). A new connection asks for its name, collection (or a new one) and folder: every saved connection is in a collection. An unsaved tab connects and sends all the same.
 - Click a connection in the explorer to open it. Its `⋯` / right-click menu has **Open**, **Save as test…**, **Copy URL**, **Rename**, **Duplicate**, **Move to collection ▸** (a collection's top level or one of its folders) and **Delete…**; drag it onto a folder or another collection to move it there.
-- A new connection: the explorer's **+** ▸ **WebSocket, Socket.IO, MQTT or Kafka**, or **New request ▸ New WebSocket request**, **New Socket.IO request**, **New MQTT request** or **New Kafka connection** in the menu of a collection or a folder (it is saved there).
+- A new connection: the **+** at the end of the tab bar, or **New request ▸ New WebSocket request**, **New Socket.IO request**, **New MQTT request** or **New Kafka connection** in the menu of a collection or a folder (it is saved there).
 
 **Saved messages:** above the message editor, **Save message** keeps the current message under a name (for Socket.IO, with its event), and the list next to it puts one back in the editor to send again. They are saved with the connection, so a connection can carry the handful of messages you send to it (subscribe, ping, unsubscribe …).
 

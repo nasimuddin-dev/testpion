@@ -1,4 +1,5 @@
 import { Maximize2 } from 'lucide-react';
+import { dropHold, mayReleaseOffset } from './flow-drop-hold';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import {
   flowGraph,
@@ -302,6 +303,9 @@ export function FlowDiagram({
   const dragged = useRef(false);
   // a note dragged (moved, or resized from its corner) and the note whose text is being edited
   const noteDrag = useRef<{ id: string; resize: boolean; x: number; y: number; moved: boolean } | undefined>(undefined);
+  // a dropped step or note keeps its place until the new layout arrives; the next drag ends that wait
+  const offsetHold = useRef(dropHold()).current;
+  const noteHold = useRef(dropHold()).current;
   const [noteOffset, setNoteOffset] = useState<{ id: string; resize: boolean; dx: number; dy: number }>();
   const [editing, setEditing] = useState<string>();
   const snapTo = (v: number) => (snap ? Math.round(v / GRID) * GRID : v);
@@ -379,6 +383,7 @@ export function FlowDiagram({
       n.moved = true;
       const p = placeDrag(n, (e.clientX - n.x) / k, (e.clientY - n.y) / k);
       setGuides(p.lines);
+      offsetHold.cancel(); // this drag owns the offset now: an earlier drop's wait must not clear it
       setOffset({ ids: new Set(n.ids), dx: p.dx, dy: p.dy });
       return;
     }
@@ -393,6 +398,7 @@ export function FlowDiagram({
         dx = nd.resize ? snapTo(note.x + note.w + dx) - note.x - note.w : snapTo(note.x + dx) - note.x;
         dy = nd.resize ? snapTo(note.y + note.h + dy) - note.y - note.h : snapTo(note.y + dy) - note.y;
       }
+      noteHold.cancel();
       setNoteOffset({ id: nd.id, resize: nd.resize, dx, dy });
       return;
     }
@@ -429,7 +435,7 @@ export function FlowDiagram({
       const note = notes?.find((x) => x.id === nd.id);
       if (nd.moved && note && noteOffset) {
         onNoteChange?.(nd.id, nd.resize ? { w: Math.max(80, Math.round(note.w + noteOffset.dx)), h: Math.max(48, Math.round(note.h + noteOffset.dy)) } : { x: Math.round(note.x + noteOffset.dx), y: Math.round(note.y + noteOffset.dy) });
-        setTimeout(() => setNoteOffset(undefined), 3000);
+        noteHold.hold(() => setNoteOffset(undefined));
       } else {
         setNoteOffset(undefined);
         // a click on a note selects it (Shift adds it to the selection): Delete then removes it
@@ -472,7 +478,7 @@ export function FlowDiagram({
         // a step dragged by itself is the selected one afterwards (as a click on it would make it)
         if (!n.frame && !chosen.has(n.lead)) onSelectionChange?.({ steps: [n.lead] });
         // the node stays where it was dropped until the new layout arrives (or the move failed)
-        setTimeout(() => setOffset(undefined), 3000);
+        offsetHold.hold(() => setOffset(undefined));
       }
       return;
     }
@@ -498,8 +504,10 @@ export function FlowDiagram({
     }
   };
   // the steps' places stay with the dropped offset until the new steps (with their new positions) come in
-  useEffect(() => setOffset(undefined), [steps]);
-  useEffect(() => setNoteOffset(undefined), [notes]);
+  // the new layout arrived: the kept offset goes, unless a drag started since is using it (flow-drop-hold)
+  useEffect(() => void (mayReleaseOffset(nodeDrag.current) && setOffset(undefined)), [steps]);
+  useEffect(() => void (mayReleaseOffset(noteDrag.current) && setNoteOffset(undefined)), [notes]);
+  useEffect(() => () => (offsetHold.cancel(), noteHold.cancel()), [offsetHold, noteHold]);
 
   const clickNode = (s: FlowStep, e: React.MouseEvent) => {
     if (dragged.current) {

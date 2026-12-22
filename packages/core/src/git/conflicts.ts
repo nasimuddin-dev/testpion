@@ -247,6 +247,17 @@ export async function gitResolve(ws: string, path: string, side: 'ours' | 'their
   const kind = kindOfPath(path, { raw: true })?.kind;
   const [base, ours, theirs] = await conflictStages(ws, path);
   const abs = workspaceFile(ws, path);
+  // One side deleted the file (a modify/delete conflict: that side has no version in the index). There is nothing to merge
+  // and `git checkout --ours|--theirs` has no version to take: the choice is the whole file — kept as the other side has it,
+  // or deleted.
+  const present = await stagesPresent(ws, path);
+  if (present.size && (!present.has(2) || !present.has(3))) {
+    if (present.has(side === 'ours' ? 2 : 3)) {
+      await runGit(ws, ['checkout', `--${side}`, '--', path]);
+      await runGit(ws, ['add', '--', path]);
+    } else await runGit(ws, ['rm', '--quiet', '--force', '--ignore-unmatch', '--', path]);
+    return;
+  }
   const meaning = !isBinaryPath(path) && mergeModeOfPath(path) ? mergeWorkspaceTexts(base, ours, theirs, {}, path) : undefined;
   if (meaning) {
     // every conflict without a choice takes the side asked for
@@ -257,6 +268,17 @@ export async function gitResolve(ws: string, path: string, side: 'ours' | 'their
     atomicWrite(abs, matchEol(safeRead(abs), applyHunks(base, ours, theirs, side, resolutions, isStepFile(path, kind))));
   } else await runGit(ws, ['checkout', `--${side}`, '--', path]);
   await runGit(ws, ['add', '--', path]);
+}
+
+/** Which versions of a conflicted file the index holds: 1 the common ancestor, 2 ours, 3 theirs (none when the file is not in conflict). */
+async function stagesPresent(ws: string, path: string): Promise<Set<number>> {
+  const out = await runGit(ws, ['ls-files', '--unmerged', '-z', '--', path]);
+  const stages = new Set<number>();
+  for (const line of out.split('\0')) {
+    const m = /^\d+ [0-9a-f]+ ([123])\t/.exec(line);
+    if (m) stages.add(Number(m[1]));
+  }
+  return stages;
 }
 
 const safeRead = (abs: string): string | undefined => {

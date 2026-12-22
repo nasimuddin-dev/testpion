@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { execFileChecked } from '../net/process.js';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isIP } from 'node:net';
 import { homedir } from 'node:os';
 import { ApsError } from '../errors.js';
 import { sha1Hex, sha256Hex } from '../util/hash.js';
@@ -155,7 +156,9 @@ export function leafSigner(root: RootCertificate): (host: string) => LeafCertifi
   const keyPem = forge().pki.privateKeyToPem(keys.privateKey);
   const cache = new Map<string, LeafCertificate>();
   return (host: string) => {
-    const name = host.replace(/:\d+$/, '').toLowerCase();
+    // (an IPv6 address ends in ":digits" too: it has no port to take off)
+    const bare = host.replace(/^\[|\]$/g, '');
+    const name = (isIP(bare) === 6 ? bare : host.replace(/:\d+$/, '')).toLowerCase();
     const hit = cache.get(name);
     if (hit) return hit;
     const cert = forge().pki.createCertificate();

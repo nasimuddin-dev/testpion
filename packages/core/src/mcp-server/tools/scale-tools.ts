@@ -17,6 +17,7 @@ import { flowRunTimeline, flowRunTimelineHtml, runTimeline } from '../../runner/
 
 import { readScaleRows, readScaleRun, readScaleRunSteps, saveScaleRun, scaleRunId, scaleRunRow, ScaleRowsWriter, type RowFilter } from '../../runner/flow-scale-runs.js';
 import type { FlowToolDeps } from './flow-tools.js';
+import { exportTarget } from './export-target.js';
 import { str, type Tool } from '../tool.js';
 
 const step = (r: TestResult) => ({
@@ -29,7 +30,7 @@ const step = (r: TestResult) => ({
   ...(r.output ? { output: r.output.slice(0, 2000) } : {}),
 });
 
-export function scaleTools(d: FlowToolDeps): Tool[] {
+export function scaleTools(d: FlowToolDeps & { /** A read-only server: flow_timeline writes no file. */ readOnly?: boolean }): Tool[] {
   const { store } = d;
   /** A flow file inside tests/ (not a suite), as its path there and on disk. */
   const flowFile = (ref: unknown) => {
@@ -181,16 +182,19 @@ export function scaleTools(d: FlowToolDeps): Tool[] {
         properties: {
           file: str('The flow file, a path inside tests/ (or leave it out and give run_id: the timeline of the whole run)'),
           run_id: str('The run (default: the latest of the file)'),
-          html: str('Write the HTML report here (a path inside the workspace, e.g. reports/checkout-timeline.html)'),
+          html: str('Write the HTML report here (a new file, e.g. exports/checkout-timeline.html)'),
         },
       },
       run: async (a) => {
         const runId = typeof a.run_id === 'string' && a.run_id ? a.run_id : undefined;
         const rel = a.file ? flowFile(a.file).rel : undefined;
         if (!rel && !runId) throw new ApsError('ValidationError', 'Give the flow file, or a run_id');
+        const wantsHtml = typeof a.html === 'string' && !!a.html;
+        // a new file under exports/, never over a file of the workspace; a read-only server writes nothing (said before anything is read)
+        if (wantsHtml && d.readOnly) throw new ApsError('ValidationError', 'This server is read-only: `html` writes a file');
+        const out = wantsHtml ? exportTarget(store, a.html as string, { what: 'Reports', arg: 'html' }) : '';
         const t = rel ? await flowRunTimeline(store, rel, runId) : await runTimeline(store, runId!);
-        if (typeof a.html === 'string' && a.html) {
-          const out = store.safePath(a.html);
+        if (wantsHtml) {
           mkdirSync(dirname(out), { recursive: true });
           const h = await flowRunTimelineHtml(store, rel, t.runId);
           writeFileSync(out, h.html);

@@ -1,5 +1,8 @@
 import { ApsError } from '../errors.js';
 
+/** A limit a semaphore can work with: at least 1, and 1 for what is not a number (NaN from a setting that did not parse compares false with everything, so nothing would ever start). */
+const usableLimit = (n: number): number => (typeof n === 'number' && !Number.isNaN(n) ? Math.max(1, n) : 1);
+
 /** Counting semaphore used to bound concurrency. */
 export class Semaphore {
   /** Waiters in arrival order (a Set keeps it): taking the first and cancelling one are O(1), where shift() and indexOf+splice were O(n). */
@@ -7,7 +10,7 @@ export class Semaphore {
   private active = 0;
 
   constructor(private limit: number) {
-    if (limit < 1) this.limit = 1;
+    this.limit = usableLimit(limit);
   }
 
   get inUse(): number {
@@ -19,7 +22,7 @@ export class Semaphore {
   }
 
   setLimit(n: number): void {
-    this.limit = Math.max(1, n);
+    this.limit = usableLimit(n);
     this.drain();
   }
 

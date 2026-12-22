@@ -73,7 +73,6 @@ export type MenuLabelKey =
   | 'connect'
   | 'disconnect'
   | 'copyMcpConfig'
-  | 'openMcpInspector'
   | 'lint'
   | 'apiCoverage'
   | 'compareVersions'
@@ -166,7 +165,7 @@ const isSectionNode = (k: NodeKind) => k.startsWith('section:');
 
 /**
  * Whether a kind's list has folders of its own that are nodes with a menu: virtual folders (API definitions, datasets,
- * MCP servers, library items), or the folders of a tree of files that opens (test files; not protos, which open from
+ * library items), or the folders of a tree of files that opens (test files; not protos, which open from
  * their gRPC call, and not a variant such as flows, stored as its base kind).
  */
 const hasFolderNodes = (k: ItemKindInfo): boolean => typeof k.folders === 'object' || (k.folders === 'dirs' && !k.variantOf && k.opens !== 'none');
@@ -185,10 +184,10 @@ export const NODE_KINDS: readonly NodeKind[] = [
 
 /* ------------------------------------------------------------------ registry predicates (no kind names) */
 
-/** A gRPC call or a connection: a library item that belongs to a collection (Move to ▸ the collections). */
+/** A gRPC call, a connection or an MCP server: an item kept in its own file that belongs to a collection (Move to ▸ the collections). */
 const movesBetweenCollections = (kind: NodeKind): boolean => {
   const i = kindInfoOf(kind);
-  return !!i && i.parent === 'collection' && i.storage.layout === 'library';
+  return !!i && i.parent === 'collection' && (i.storage.layout === 'library' || i.storage.layout === 'items-in-file');
 };
 /** A request: nested in a collection and opens in an editor (Copy as ▸ its code forms). */
 const isRequest = (kind: NodeKind): boolean => {
@@ -341,7 +340,6 @@ const EXPLORER_ACTIONS = [
   { id: 'connect', group: 'run', label: 'connect', icon: 'plug', kinds: ['mcp-server'] },
   { id: 'disconnect', group: 'run', label: 'disconnect', icon: 'unplug', kinds: ['mcp-server'] },
   { id: 'copyMcpConfig', group: 'share', label: 'copyMcpConfig', icon: 'braces', kinds: ['mcp-server'] },
-  { id: 'openMcpInspector', group: 'open', label: 'openMcpInspector', icon: 'square-arrow-out-up-right', kinds: ['section:mcp-server'] },
   // API definitions
   { id: 'lint', group: 'run', label: 'lint', icon: 'list-checks', kinds: ['spec'] },
   { id: 'apiCoverage', group: 'run', label: 'apiCoverage', icon: 'scan-search', kinds: ['spec'] },
@@ -356,10 +354,13 @@ const EXPLORER_ACTIONS = [
   { id: 'generateData', group: 'create', label: 'generateData', icon: 'sparkles', kinds: ['section:dataset'] },
 ] as const satisfies readonly ActionDef[];
 
+/** The section of every kind whose deletes go to Recently deleted (`trash` in the registry). */
+const trashSections = (): NodeKind[] => sectionNodeKinds().filter((k) => k.capabilities.trash === true).map((k) => `section:${k.id}` as const);
+
 /** The actions of the library views (monitors, load tests, evaluations, prompts), the Tests tree and the record lists. */
 const LIST_ACTIONS = [
-  // monitors
-  { id: 'edit', group: 'open', label: 'edit', icon: 'pencil', kinds: ['monitor'] },
+  // monitors (and a RAG metric: its editor is a dialog)
+  { id: 'edit', group: 'open', label: 'edit', icon: 'pencil', kinds: ['monitor', 'metric'] },
   { id: 'pause', group: 'run', label: 'pause', icon: 'pause', kinds: ['monitor'] },
   { id: 'resume', group: 'run', label: 'resume', icon: 'play', kinds: ['monitor'] },
   // test files and runs
@@ -383,7 +384,7 @@ const LIST_ACTIONS = [
   // the order of the environments is changed by dragging a row, or by these (and Alt+↑ / Alt+↓ on a focused row)
   { id: 'moveUp', group: 'edit', label: 'moveUp', icon: 'arrow-up', kinds: ['environment'], shortcut: 'Alt+↑' },
   { id: 'moveDown', group: 'edit', label: 'moveDown', icon: 'arrow-down', kinds: ['environment'], shortcut: 'Alt+↓' },
-  { id: 'recentlyDeleted', group: 'open', label: 'recentlyDeleted', icon: 'archive-restore', kinds: ['section:environment', 'section:collection'] },
+  { id: 'recentlyDeleted', group: 'open', label: 'recentlyDeleted', icon: 'archive-restore', kinds: trashSections() },
 ] as const satisfies readonly ActionDef[];
 
 /** Every kind's own actions; the shared groups come from the capabilities. */

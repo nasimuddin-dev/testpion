@@ -10,6 +10,7 @@ import type { CheckContext } from '../checks.js';
 import { CLAIMS } from './judge-prompts-more.js';
 import { FAITHFULNESS_ON_CLAIMS } from './judge-prompts-more.js';
 import type { JudgedMetric } from './judge-prompts.js';
+import { alignItems } from './align.js';
 import { addUsage, judgePanel, noUsage, panelOf, round3, single, type JudgeHost, type PanelItem, type PanelOptions, type Usage } from './judged-kit.js';
 import { CHUNK_RELEVANCE, CLAIMS_OF_REFERENCE, CLAIMS_VS_REFERENCE, REFERENCE_CLAIMS_IN_CONTEXTS, REFERENCE_CLAIMS_VS_ANSWER } from './prompts-r2.js';
 
@@ -73,14 +74,17 @@ async function verdicts(env: PassEnv, key: string, m: JudgedMetric, input: Recor
   return remembered(env, key, async () => {
     if (!texts.length) return { texts, flags: [], items: [], usage: noUsage(), redactions: 0, judge: { provider: '', model: '', metric: m.id, promptVersion: m.version }, reasoning: '' };
     const judges = env.panel.judges ?? [];
-    // the judge answers in the order it was given; a missing verdict is a "no"
-    const flagsOf = (p: Pass) => texts.map((_, i) => p.items[i]?.ok === true);
+    // each verdict goes to the claim it names (align.ts: by text, by position when the counts are equal); a claim the judge gave no verdict is a "no"
+    const flagsOf = (p: Pass) => {
+      const { index } = alignItems(texts, p.items);
+      return index.map((i) => p.items[i]?.ok === true);
+    };
     if (judges.length < 2) {
-      const p = await ask(env, m, input, single(env.panel), () => texts);
+      const p = await ask(env, m, input, { ...single(env.panel), expect: texts }, () => texts);
       return { ...p, texts, flags: flagsOf(p) };
     }
     // a jury votes claim by claim; the extraction of the claims stays with the first judge
-    const parts = await Promise.all(judges.map((j) => ask(env, m, input, single({ ...env.panel, judges: [j] }), () => texts)));
+    const parts = await Promise.all(judges.map((j) => ask(env, m, input, { ...single({ ...env.panel, judges: [j] }), expect: texts }, () => texts)));
     const votes = parts.map(flagsOf);
     const how = env.panel.aggregate ?? 'majority';
     const count = (i: number) => votes.filter((v) => v[i]).length;

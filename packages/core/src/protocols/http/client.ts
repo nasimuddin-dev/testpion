@@ -252,7 +252,8 @@ async function buildBody(body: BodyConfig | undefined, headers: Headers): Promis
       for (const f of body.fields) {
         if (f.enabled === false || !f.key) continue;
         if (f.kind === 'file') {
-          const blob = await openAsBlob(f.value, { type: f.contentType });
+          // a file of the host computer, like a certificate: only inside the user's own folder where local files are off
+          const blob = await openAsBlob(assertHostPath(f.value, 'Body file'), { type: f.contentType });
           fd.append(f.key, blob, basename(f.value));
           preview.push(`${f.key}=@${basename(f.value)} (${blob.size} bytes)`);
         } else {
@@ -265,7 +266,7 @@ async function buildBody(body: BodyConfig | undefined, headers: Headers): Promis
       return { body: fd, preview: preview.join('\n') };
     }
     case 'binary': {
-      const blob = await openAsBlob(body.filePath);
+      const blob = await openAsBlob(assertHostPath(body.filePath, 'Body file'));
       setCT(body.contentType ?? 'application/octet-stream');
       return { body: blob, preview: `<binary ${basename(body.filePath)} ${blob.size} bytes>` };
     }
@@ -308,7 +309,10 @@ export async function prepareHttpRequest(spec: HttpRequestSpec, opts: HttpExecOp
     opts.redactor?.addSecret(headers.get('authorization') ?? undefined);
   }
   if (spec.auth?.type === 'awsv4') {
-    signAwsV4(method, url, headers, sent, spec.auth);
+    // a file body is signed by its bytes: only S3 takes a request whose payload is not signed (UNSIGNED-PAYLOAD), every other
+    // service compares the signature with the hash of what arrived. (A form with files has no bytes before it is sent.)
+    const file = spec.auth.service !== 's3' && typeof Blob !== 'undefined' && sent instanceof Blob && sent.size <= MAX_SIGNED_FILE_BYTES ? Buffer.from(await sent.arrayBuffer()) : undefined;
+    signAwsV4(method, url, headers, file ?? sent, spec.auth);
     opts.redactor?.addSecret(headers.get('authorization') ?? undefined);
   }
   // Hawk and EdgeGrid sign what is sent: a body that is a form or a file (not text or bytes) is left out of the signature
@@ -332,6 +336,19 @@ function setJarCookies(headers: Headers, jar: CookieJar, url: URL, explicitCooki
 }
 
 const REDIRECT_CODES = new Set([301, 302, 303, 307, 308]);
+/** The largest file body read into memory to be hashed for an AWS signature (a larger one is sent unsigned, as before). */
+const MAX_SIGNED_FILE_BYTES = 64 * 1024 * 1024;
+
+/**
+ * The headers of a request that carry its credentials besides Authorization and Cookie: the API key header, the headers of a
+ * "headers" auth, the session token of an AWS signature. They stay with the origin the request was written for.
+ */
+function credentialHeaderNames(auth: HttpRequestSpec['auth']): string[] {
+  if (auth?.type === 'apiKey') return auth.in === 'query' || !auth.key ? [] : [auth.key];
+  if (auth?.type === 'headers') return auth.headers.filter((h) => h.enabled !== false && h.key).map((h) => h.key);
+  if (auth?.type === 'awsv4') return ['x-amz-security-token'];
+  return [];
+}
 
 /**
  * The wait before a retry: the server's Retry-After when it gave one (exact), else base * 2^attempt capped at 10 s, spread over its upper
@@ -497,10 +514,18 @@ async function executeHttpAttemptOn(spec: HttpRequestSpec, opts: HttpExecOptions
   let ntlmStage: 0 | 1 | 2 = ntlm ? 1 : 0;
   if (ntlm) headers.set('authorization', `NTLM ${ntlmNegotiate(ntlm)}`);
   let res;
-  // with private networks blocked, every redirect hop is checked here (not followed inside undici)
-  const guarded = getNetworkPolicy().blockPrivateNetworks;
-  // Postman's redirect options are applied hop by hop, so redirects are followed here when one is set
-  const custom = !!(s.followOriginalMethod || s.followAuthorizationHeader || s.removeRefererOnRedirect || dpop);
+  // Redirects are always followed here, hop by hop (never inside undici): every hop is checked against the network policy, takes
+  // the cookies of its own address, and gets the request's credentials only while it stays on the origin they were written for.
+  // The request's own Cookie header, until a redirect leaves that origin
+  let ownCookie = explicitCookie;
+  // a request's own proxy is a connection like any other: not to an address of this computer or its network where those are blocked
+  if (s.proxy?.trim()) {
+    try {
+      await assertUrlAllowed(s.proxy.trim());
+    } catch (e) {
+      if (e instanceof ApsError) throw e; // (a proxy that is not a URL is reported when the connection is made)
+    }
+  }
   // the connection the (first) request goes over: DNS, TCP and TLS phases when it is a new one
   let watch = watchSend(url, method);
   let staleRetried = false;
@@ -517,7 +542,7 @@ async function executeHttpAttemptOn(spec: HttpRequestSpec, opts: HttpExecOptions
         method: curMethod,
         headers: headers as unknown as Record<string, string>,
         body: (ntlmStage === 1 ? undefined : curBody) as never,
-        redirect: follow && !jar && !guarded && !custom ? 'follow' : 'manual',
+        redirect: 'manual',
         signal: opts.signal,
         dispatcher: pool ?? dispatcherFor(spec, undefined, opts.poolConnections),
         // duplex is required by undici for streamed (Blob/FormData) bodies
@@ -551,6 +576,15 @@ async function executeHttpAttemptOn(spec: HttpRequestSpec, opts: HttpExecOptions
         headers.set('authorization', `NTLM ${answer}`);
         continue;
       }
+      // No challenge (the address needs no NTLM): the first message went without the body, so this answer is to a request nobody
+      // wrote. The real request is sent now, with its body. (A redirect that is followed sends it on by itself.)
+      const moves = follow && REDIRECT_CODES.has(res.status) && !!res.headers.get('location');
+      if (curBody !== undefined && curBody !== null && isReplayableBody(curBody) && !moves) {
+        jar?.storeFromResponse(current, res.headers.getSetCookie());
+        await res.body?.cancel().catch(() => undefined);
+        headers.delete('authorization');
+        continue;
+      }
     }
     if (dpop && res.status === 401 && !dpopNonceAnswered && res.headers.get('dpop-nonce') && /use_dpop_nonce/i.test(res.headers.get('www-authenticate') ?? '') && isReplayableBody(curBody)) {
       dpopNonceAnswered = true;
@@ -572,7 +606,6 @@ async function executeHttpAttemptOn(spec: HttpRequestSpec, opts: HttpExecOptions
         continue;
       }
     }
-    if (!jar && !(follow && (guarded || custom))) break;
     jar?.storeFromResponse(current, res.headers.getSetCookie());
     const location = res.headers.get('location');
     if (!follow || !REDIRECT_CODES.has(res.status) || !location || hops >= (s.maxRedirects ?? 20)) break;
@@ -584,12 +617,16 @@ async function executeHttpAttemptOn(spec: HttpRequestSpec, opts: HttpExecOptions
       headers.delete('content-type');
       headers.delete('content-length');
     }
-    // credentials don't follow a redirect to another origin (unless the request says so)
-    if (next.origin !== current.origin && !s.followAuthorizationHeader) headers.delete('authorization');
+    // credentials don't follow a redirect to another origin (unless the request says so): Authorization, the request's own Cookie
+    // header, and the headers its auth added (an API key, an AWS session token). The jar's cookies for the new address still go.
+    if (next.origin !== current.origin && !s.followAuthorizationHeader) {
+      for (const name of ['authorization', 'proxy-authorization', 'cookie', ...credentialHeaderNames(spec.auth)]) headers.delete(name);
+      ownCookie = undefined;
+    }
     if (s.removeRefererOnRedirect) headers.delete('referer');
     current = next;
     hops++;
-    if (jar) setJarCookies(headers, jar, current, explicitCookie);
+    if (jar) setJarCookies(headers, jar, current, ownCookie);
   }
   const sent = watch.result();
   watch.stop();

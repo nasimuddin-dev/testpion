@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { call } from '../../api';
 import { toastError, useApp } from '../../store';
 import { openRef } from '../../lib/open-ref';
-import { Badge, Button, Callout, Field, Input, Modal, SectionTitle, Spinner, statusTone, Toggle, useDebounced, EmptyNote } from '../ui';
+import { Badge, Button, Callout, Checkbox, EmptyNote, Field, Input, Modal, SectionTitle, Spinner, statusTone, Toggle, useDebounced } from '../ui';
 import { EnvSelect } from '../EnvSelect';
 import { plural } from '../../lib/format';
 
@@ -117,28 +117,46 @@ export function CreateFlowDialog({ ids, since, onClose }: { ids?: string[]; sinc
               <SectionTitle size="sm" className="mb-1">Steps ({preview.steps.length})</SectionTitle>
               <div className="border border-line rounded-lg divide-y divide-line max-h-[34vh] overflow-auto" data-flow-steps>
                 {preview.steps.map((s, i) => (
-                  <label key={s.id} className="flex items-start gap-2 px-2 py-1.5 hover:bg-hover cursor-pointer" data-flow-step={s.id}>
-                    <input type="checkbox" className="mt-1" checked aria-label={`Keep step ${i + 1}`} onChange={() => setDrop((d) => [...d, s.exchangeId])} />
-                    <span className="w-5 text-right text-muted tabular-nums">{i + 1}</span>
-                    <span className={`mono text-xs w-14 shrink-0 mt-0.5 method-${s.method}`}>{s.method}</span>
-                    <span className="flex-1 min-w-0">
-                      <span className="mono text-xs break-all">{s.url}</span>
-                      <span className="block text-xs text-muted">
-                        {s.dependsOn.length ? `waits for ${s.dependsOn.map((d) => preview.steps.findIndex((x) => x.id === d) + 1).join(', ')}` : 'first step'}
-                        {Object.keys(s.extract).length ? ` · extracts ${Object.keys(s.extract).join(', ')}` : ''}
-                      </span>
-                    </span>
-                    {s.status !== undefined && <Badge tone={statusTone(s.status)}>{s.status}</Badge>}
-                  </label>
+                  <div key={s.id} data-flow-step={s.id}>
+                    <Checkbox
+                      className="flex items-start px-2 py-1.5 hover:bg-hover [&>input]:mt-1"
+                      checked
+                      aria-label={`Keep step ${i + 1}`}
+                      onChange={() => setDrop((d) => [...d, s.exchangeId])}
+                      label={
+                        <>
+                          <span className="w-5 text-right text-muted tabular-nums">{i + 1}</span>
+                          <span className={`mono text-xs w-14 shrink-0 mt-0.5 method-${s.method}`}>{s.method}</span>
+                          <span className="flex-1 min-w-0">
+                            <span className="mono text-xs break-all">{s.url}</span>
+                            <span className="block text-xs text-muted">
+                              {s.dependsOn.length ? `waits for ${s.dependsOn.map((d) => preview.steps.findIndex((x) => x.id === d) + 1).join(', ')}` : 'first step'}
+                              {Object.keys(s.extract).length ? ` · extracts ${Object.keys(s.extract).join(', ')}` : ''}
+                            </span>
+                          </span>
+                          {s.status !== undefined && <Badge tone={statusTone(s.status)}>{s.status}</Badge>}
+                        </>
+                      }
+                    />
+                  </div>
                 ))}
                 {leftOut.map((d) => (
-                  <label key={d.id} className="flex items-center gap-2 px-2 py-1.5 text-muted hover:bg-hover cursor-pointer" data-flow-left-out={d.id}>
-                    <input type="checkbox" aria-label={`Put back ${d.method} ${d.url}`} checked={false} onChange={() => setDrop((x) => x.filter((id) => id !== d.id))} />
-                    <span className="w-5" />
-                    <span className="mono text-xs w-14 shrink-0">{d.method}</span>
-                    <span className="mono text-xs truncate flex-1 line-through">{d.url}</span>
-                    <span className="text-xs">left out</span>
-                  </label>
+                  <div key={d.id} data-flow-left-out={d.id}>
+                    <Checkbox
+                      className="flex px-2 py-1.5 text-muted hover:bg-hover"
+                      aria-label={`Put back ${d.method} ${d.url}`}
+                      checked={false}
+                      onChange={() => setDrop((x) => x.filter((id) => id !== d.id))}
+                      label={
+                        <>
+                          <span className="w-5" />
+                          <span className="mono text-xs w-14 shrink-0">{d.method}</span>
+                          <span className="mono text-xs truncate flex-1 line-through">{d.url}</span>
+                          <span className="text-xs">left out</span>
+                        </>
+                      }
+                    />
+                  </div>
                 ))}
               </div>
             </div>
@@ -240,9 +258,7 @@ export function CreateFlowDialog({ ids, since, onClose }: { ids?: string[]; sinc
                 </Field>
               </div>
             )}
-            <label className="flex items-center gap-2 text-xs text-muted">
-              <input type="checkbox" checked={keepNoise} onChange={(e) => setKeepNoise(e.target.checked)} /> Keep static assets, preflights and analytics requests
-            </label>
+            <Toggle className="text-xs text-muted" checked={keepNoise} onChange={setKeepNoise} label="Keep static assets, preflights and analytics requests" />
           </>
         )}
       </div>

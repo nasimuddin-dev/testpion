@@ -85,6 +85,7 @@ export function setNetworkPolicy(p: Partial<NetworkPolicy>): NetworkPolicy {
  * answers too: the address that is connected to is the one that was checked, whatever resolved first.
  */
 let originalLookup: typeof dnsModule.lookup | undefined;
+let originalPromiseLookup: ((hostname: string, options?: unknown) => Promise<LookupAddress | LookupAddress[]>) | undefined;
 function syncDnsGuard(): void {
   if (current.blockPrivateNetworks && !originalLookup) {
     const orig = (originalLookup = dnsModule.lookup);
@@ -100,9 +101,21 @@ function syncDnsGuard(): void {
       });
     };
     (dnsModule as unknown as { lookup: unknown }).lookup = guarded;
+    // the promise form is another function (grpc-js resolves its targets with it): the same refusal
+    const promises = dnsModule.promises as unknown as { lookup: (hostname: string, options?: unknown) => Promise<LookupAddress | LookupAddress[]> };
+    const origPromise = (originalPromiseLookup = promises.lookup);
+    promises.lookup = async function (this: unknown, hostname: string, options?: unknown) {
+      const answer = await origPromise.call(promises, hostname, options);
+      if (!current.blockPrivateNetworks || allowed(hostname)) return answer;
+      const bad = (Array.isArray(answer) ? answer : [answer]).find((a) => isPrivateAddress(a.address));
+      if (bad) throw Object.assign(blockedError(hostname, bad.address), { code: 'EACCES' });
+      return answer;
+    };
   } else if (!current.blockPrivateNetworks && originalLookup) {
     (dnsModule as unknown as { lookup: unknown }).lookup = originalLookup;
     originalLookup = undefined;
+    if (originalPromiseLookup) (dnsModule.promises as unknown as { lookup: unknown }).lookup = originalPromiseLookup;
+    originalPromiseLookup = undefined;
   }
 }
 
@@ -263,6 +276,19 @@ export async function assertUrlAllowed(url: string | URL): Promise<void> {
   const addrs = await new Promise<LookupAddress[]>((ok, fail) => cachedLookup(host, { all: true }, (e, a) => (e ? fail(e) : ok(a as LookupAddress[]))));
   const bad = addrs.find((a) => isPrivateAddress(a.address));
   if (bad) throw blockedError(host, bad.address);
+}
+
+/**
+ * The part of `assertUrlAllowed` that needs no name lookup, for places that cannot wait (applying settings): an address written
+ * out (`http://10.0.0.5:3128`, `http://[::1]/`) or localhost is refused where private networks are blocked. An address is never
+ * looked up, so the connection's own `lookup` does not see it. Names are left to the connection (`policyLookup`).
+ */
+export function assertLiteralAllowed(url: string | URL): void {
+  if (!current.blockPrivateNetworks) return;
+  const u = typeof url === 'string' ? new URL(url) : url;
+  const host = u.hostname.replace(/^\[|\]$/g, '');
+  if (allowed(host)) return;
+  if (host === 'localhost' || host.endsWith('.localhost') || (isIP(host) !== 0 && isPrivateAddress(host))) throw blockedError(host);
 }
 
 /**

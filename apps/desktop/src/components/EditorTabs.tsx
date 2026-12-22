@@ -1,4 +1,7 @@
-import { Copy, PanelLeft, Pin, PinOff, Plug, Plus, Radio, Send, Waypoints } from 'lucide-react';
+import { Copy, LocateFixed, Pin, PinOff, Plus, Send } from 'lucide-react';
+import { NEW_REQUEST, requestKindName, type NewRequestKind } from '../lib/request-names';
+import { keyLabel } from '../lib/keybindings';
+import { requestIcon } from './nav';
 import { aiButton } from '../lib/ai-menu';
 import { useEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
@@ -12,6 +15,7 @@ import { readPersisted, writePersisted } from '../lib/sticky';
 import type { PersistFormat } from '../lib/sticky';
 import { saveAsTestMenuItem } from '../lib/save-test';
 import { noteClosedTabs } from '../lib/closed-tabs';
+import { closingTabs, confirmCloseUnsaved } from '../lib/unsaved-work';
 import { refOfEditorItem, revealInSidebar } from '../lib/open-ref';
 import { LABEL } from '../lib/vocabulary';
 import { useAiEnabled } from '../lib/use-ai-enabled';
@@ -37,9 +41,10 @@ export interface EditorTab {
   /** The saved request (or gRPC call, connection) the tab shows, highlighted in the sidebar. */
   item?: string;
   onSelect?(): void;
-  onClose(): void;
+  /** Close the tab. `confirmed`: the strip already asked about its unsaved changes (closeEditorTabs). */
+  onClose(confirmed?: boolean): void;
   /** Close several of this editor's tabs at once (one question about unsaved changes); by keys. */
-  closeMany?(keys: string[]): void;
+  closeMany?(keys: string[], confirmed?: boolean): void;
   onRename?(): void;
   /** Rename to this name (the strip edits the title in place); without it, onRename opens the editor's own dialog. */
   onRenameTo?(name: string): unknown;
@@ -253,16 +258,7 @@ export function NoOpenTabs({ onDescribe }: { onDescribe?(): void }) {
 }
 
 /** The title of a tab that isn't saved yet (nor renamed): the same wording in every editor, as in the New request menu. */
-export const NEW_TAB_TITLE = {
-  rest: 'New HTTP request',
-  graphql: 'New GraphQL request',
-  grpc: 'New gRPC request',
-  websocket: 'New WebSocket request',
-  socketio: 'New Socket.IO request',
-  mqtt: 'New MQTT request',
-  kafka: 'New Kafka connection',
-  mcp: 'New MCP server',
-} as const;
+export const NEW_TAB_TITLE = NEW_REQUEST;
 /** Names earlier versions gave new tabs: shown as today's name. */
 const OLD_DEFAULTS = new Set(['Untitled request', 'GraphQL query', 'gRPC request', 'WebSocket', 'MCP server']);
 export const tabTitle = (name: string | undefined, fallback: string) => (name && !OLD_DEFAULTS.has(name) ? name : fallback);
@@ -270,12 +266,17 @@ export const tabTitle = (name: string | undefined, fallback: string) => (name &&
 /** "New request" everywhere (tab strip +, empty editor, explorer): every kind of request, the same list. */
 export function newRequestItems(): MenuItem[] {
   const s = useApp.getState();
+  const item = (kind: NewRequestKind, onSelect: () => void, shortcut?: string): MenuItem => ({ label: requestKindName(kind), icon: requestIcon(kind), ...(shortcut ? { shortcut } : {}), onSelect });
+  const connection = (mode: 'websocket' | 'socketio' | 'mqtt' | 'kafka') => item(mode, () => s.openIntent('websocket', { newDoc: true, mode }));
   return [
-    { label: 'HTTP request', icon: <Plus size={14} />, shortcut: 'Ctrl+T', onSelect: () => s.openIntent('rest', { newTab: true }) },
-    { label: 'GraphQL request', icon: <Plus size={14} />, onSelect: () => s.openIntent('graphql', { newDoc: true, reset: true }) },
-    { label: 'gRPC request', icon: <Waypoints size={14} />, onSelect: () => s.openIntent('grpc', { newDoc: true }) },
-    { label: 'WebSocket, Socket.IO, MQTT or Kafka', icon: <Radio size={14} />, onSelect: () => s.openIntent('websocket', { newDoc: true }) },
-    { label: 'MCP server', icon: <Plug size={14} />, onSelect: () => s.openIntent('mcp', { addServer: true }) },
+    item('rest', () => s.openIntent('rest', { newTab: true }), keyLabel('new-request-tab')),
+    item('graphql', () => s.openIntent('graphql', { newDoc: true, reset: true })),
+    item('grpc', () => s.openIntent('grpc', { newDoc: true })),
+    connection('websocket'),
+    connection('socketio'),
+    connection('mqtt'),
+    connection('kafka'),
+    item('mcp', () => s.openIntent('mcp', { addServer: true })),
   ];
 }
 
@@ -297,14 +298,59 @@ const toDocTab = (t: EditorTab): DocTab<EditorTab> => ({
   data: t,
 });
 
+/** Every tab of the strip, in its order: the editors in ORDER, pinned tabs first. */
+export function editorTabsInOrder(byView: Record<string, EditorTab[]>, docs: Partial<Record<ViewId, string[]>>): EditorTab[] {
+  const inOrder = ORDER.flatMap((v) => (isDocView(v) ? (docs[v] ?? []).flatMap((d) => byView[`${v}:${d}`] ?? []) : (byView[v] ?? byView[`${v}:main`] ?? [])));
+  return [...inOrder.filter((t) => t.pinned), ...inOrder.filter((t) => !t.pinned)];
+}
+
+/** The strip's tab that is on screen in `view`, if it has one. */
+export function activeEditorTab(view: ViewId): EditorTab | undefined {
+  const s = useEditorTabsStore.getState();
+  const key = isDocView(view) ? `${view}:${useDocs.getState().active[view]}` : s.activeByView[view];
+  return editorTabsInOrder(s.byView, useDocs.getState().docs).find((t) => t.view === view && t.key === key);
+}
+
+/**
+ * THE close of request tabs — the ✕, the tab menu (Close, Close other / all / to the right), Ctrl+W and Ctrl+Shift+W:
+ * one question when any of them has unsaved changes (lib/unsaved-work.ts), then per editor one batch close where the
+ * editor offers it (REST), else tab by tab. Resolves false when the person kept the tabs.
+ */
+export async function closeEditorTabs(list: EditorTab[]): Promise<boolean> {
+  const { open, dirty } = closingTabs(list);
+  if (!open.length) return false;
+  if (dirty.length && !(await confirmCloseUnsaved(dirty.map((t) => t.title)))) return false;
+  // one tab: its editor leaves for another tab itself when it was the last
+  if (open.length === 1) return (open[0]!.onClose(true), true);
+  batchClosing = true;
+  try {
+    for (const v of new Set(open.map((x) => x.view))) {
+      const mine = open.filter((x) => x.view === v);
+      if (mine[0]?.closeMany) mine[0].closeMany(mine.map((x) => x.key), true);
+      else mine.forEach((x) => x.onClose(true));
+    }
+  } finally {
+    batchClosing = false;
+  }
+  // then, once: if the editor on screen lost all its tabs, show the last tab left (or the empty HTTP editor)
+  const closed = new Set(open.map((x) => x.key));
+  const left = editorTabsInOrder(useEditorTabsStore.getState().byView, useDocs.getState().docs).filter((x) => !closed.has(x.key));
+  const current = useApp.getState().view;
+  if (!left.some((x) => x.view === current)) {
+    const next = left[left.length - 1];
+    useApp.getState().setView(next?.view ?? 'rest');
+    next?.onSelect?.();
+  }
+  return true;
+}
+
 export function EditorTabStrip() {
   const view = useApp((s) => s.view);
   const byView = useEditorTabsStore((s) => s.byView);
   const activeByView = useEditorTabsStore((s) => s.activeByView);
   const docs = useDocs((s) => s.docs);
   const activeDocs = useDocs((s) => s.active);
-  const inOrder = ORDER.flatMap((v) => (isDocView(v) ? (docs[v] ?? []).flatMap((d) => byView[`${v}:${d}`] ?? []) : (byView[v] ?? byView[`${v}:main`] ?? [])));
-  const tabs = [...inOrder.filter((t) => t.pinned), ...inOrder.filter((t) => !t.pinned)];
+  const tabs = editorTabsInOrder(byView, docs);
   const activeKey = isDocView(view) ? `${view}:${activeDocs[view]}` : activeByView[view];
   const activeTab = tabs.find((t) => t.view === view && t.key === activeKey);
   const select = (t: EditorTab) => {
@@ -314,42 +360,19 @@ export function EditorTabStrip() {
     const ref = refOfEditorItem(t.view, t.item);
     if (ref && useApp.getState().explorerOpen) revealInSidebar(ref);
   };
-  /** Close several tabs at once (Close other / all / to the right): per editor one batch close where the editor offers it (REST), else tab by tab. */
-  const close = (list: EditorTab[]) => {
-    const open = list.filter((x) => !x.pinned);
-    batchClosing = true;
-    try {
-      for (const v of new Set(open.map((x) => x.view))) {
-        const mine = open.filter((x) => x.view === v);
-        if (mine[0]?.closeMany) mine[0].closeMany(mine.map((x) => x.key));
-        else mine.forEach((x) => x.onClose());
-      }
-    } finally {
-      batchClosing = false;
-    }
-    // then, once: if the editor on screen lost all its tabs, show the last tab left (or the empty HTTP editor)
-    const closed = new Set(open);
-    const left = tabs.filter((x) => !closed.has(x));
-    const current = useApp.getState().view;
-    if (!left.some((x) => x.view === current)) {
-      const next = left[left.length - 1];
-      useApp.getState().setView(next?.view ?? 'rest');
-      next?.onSelect?.();
-    }
-  };
   return (
     <DocTabStrip<EditorTab>
       label="Open requests"
       tabs={tabs.map(toDocTab)}
       activeId={activeTab?.key}
       onSelect={(t) => select(t.data!)}
-      onClose={(_ids, closing) => (closing.length === 1 ? closing[0]!.data!.onClose() : close(closing.map((t) => t.data!)))}
+      onClose={(_ids, closing) => void closeEditorTabs(closing.map((t) => t.data!))}
       onRename={(t, name) => (name !== undefined ? t.data!.onRenameTo?.(name) : t.data!.onRename?.())}
       onKeep={(t) => t.data!.onKeep?.()}
       extraItems={({ data: t }) => [
         { label: t!.pinned ? LABEL.unpinTab : LABEL.pinTab, icon: t!.pinned ? <PinOff size={13} /> : <Pin size={13} />, disabled: !t!.onTogglePin, reason: 'This tab cannot be pinned', onSelect: () => t!.onTogglePin?.() },
         { label: LABEL.duplicateTab, icon: <Copy size={13} />, disabled: !t!.onDuplicate, reason: 'This tab cannot be duplicated', onSelect: () => t!.onDuplicate?.() },
-        ((ref) => ({ label: LABEL.revealInSidebar, icon: <PanelLeft size={13} />, disabled: !ref, reason: 'Not an item of the explorer', onSelect: () => revealInSidebar(ref) }))(refOfEditorItem(t!.view, t!.item)),
+        ((ref) => ({ label: LABEL.revealInSidebar, icon: <LocateFixed size={13} />, disabled: !ref, reason: 'Not an item of the explorer', onSelect: () => revealInSidebar(ref) }))(refOfEditorItem(t!.view, t!.item)),
         saveAsTestMenuItem(t!.onSaveAsTest),
       ]}
       afterTabs={

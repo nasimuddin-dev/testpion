@@ -12,10 +12,12 @@ import type { Redactor } from '../util/redact.js';
 import { CookieJar } from '../cookies/cookie-jar.js';
 import { parseGrpcTarget, prepareGrpcCall, type GrpcRequestSpec } from '../protocols/grpc/grpc.js';
 import type { ExecServices } from '../runner/execute.js';
+import { withRedirectGuard } from '../runner/redirect-guard.js';
 import { flowLoadFile, flowLoadScenario, type FlowLoadScenario } from './flow-load.js';
 import { checkScenarios, combineScenarios, type LoadScenarioRef, type ScenarioOrder } from './scenarios.js';
 import { loadPlan, loadProfile, thinkSampler, type LoadModel, type LoadPlanInput, type LoadProfile, type LoadStage, type OnError, type ThinkTime } from './profile.js';
 import { evaluateThresholds } from './thresholds.js';
+import { fitSeries } from './series.js';
 import { mergeSamples, SampleLog, sampleOptions, type LoadSample, type LoadSampleOptions, type SampleExchange } from './samples.js';
 
 export type LoadTarget =
@@ -174,8 +176,8 @@ export interface LoadSnapshot {
   generators?: number;
   /** How many load agents on other machines sent it (load/agents.ts). */
   agents?: number;
-  /** Why it ended before its time: a lost rule, a failed iteration with onError stopTest, every iteration done, every row of the data used, or every user stopped after a failure (onError stopUser). */
-  stopped?: { reason: 'threshold' | 'error' | 'iterations' | 'data' | 'users'; rule?: string };
+  /** Why it ended before its time: a lost rule, a failed iteration with onError stopTest, every iteration done, every row of the data used, every user stopped after a failure (onError stopUser), or (`cancelled`, said by the command line) a person or the CI server stopped it. */
+  stopped?: { reason: 'threshold' | 'error' | 'iterations' | 'data' | 'users' | 'cancelled'; rule?: string };
 }
 
 class TokenBucket {
@@ -202,6 +204,7 @@ class TokenBucket {
   }
 }
 
+const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
 const PRIVATE_V4 = [/^127\./, /^10\./, /^192\.168\./, /^172\.(1[6-9]|2\d|3[01])\./, /^169\.254\./, /^0\.0\.0\.0$/];
 
 /** Hosts considered local/non-production by default. */
@@ -373,7 +376,8 @@ export function composeSnapshot(
     ...(t.requests ? { apdex: loadApdex(t, x.apdexMs) } : {}),
     ...(x.done && t.latency.count ? { distribution: loadDistribution(t.latency) } : {}),
     ...(x.done && t.samples?.length ? { samples: mergeSamples([t.samples], sampleOptions(x.sampleLog)) } : {}),
-    series: x.series.slice(-600),
+    // while it runs: the last ten minutes; at its end: the whole test, in at most 600 points
+    series: x.done ? fitSeries(x.series) : x.series.slice(-600),
     ...(t.per ? { iterations: t.iterations, perRequest: t.per.map((p) => ({ name: p.name, requests: p.requests, errors: p.errors, latency: p.latency.stats(), ...(p.transaction ? { transaction: true as const } : {}) })) } : {}),
     ...(x.scripts ? { scripts: { ms: x.scripts.latency.stats(), share: x.scripts.of ? round(x.scripts.ms / x.scripts.of, 3) : 0 } } : {}),
     ...(x.scenarios ? { scenarios: x.scenarios, scenarioOrder: x.scenarioOrder ?? 'together' } : {}),
@@ -601,11 +605,29 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
     subscribe('undici:client:connected', onConnected);
     signal.addEventListener('abort', () => (fast.forEach((f) => f?.abort(signal.reason)), rowSenders.forEach((l) => l.forEach((p) => void p?.then((f) => f?.abort(signal.reason))))), { once: true });
   }
+  /**
+   * executeHttp for a test that may only reach local hosts: a redirect is followed here, hop by hop, and one that leads to a
+   * remote host is refused (the request fails, and is counted as that) instead of loading a system nobody named.
+   * `checkFirst`: the request itself is already where a redirect led (the fast way saw the redirect).
+   */
+  const sendFull = async (request: HttpRequestSpec, o: Parameters<typeof executeHttp>[1], checkFirst = false): ReturnType<typeof executeHttp> => {
+    if (cfg.allowRemoteHosts) return executeHttp(request, o);
+    let current = request;
+    for (let hop = 0; ; hop++) {
+      const at = buildUrl(current.url, current.params, current.pathVariables);
+      if ((hop > 0 || checkFirst) && !isLocalHost(at.hostname))
+        throw new ApsError('ConfigurationError', `The answer redirects to the remote host "${at.hostname}", which this load test may not reach`, { suggestions: ['Allow remote hosts for this run (--allow-remote in the CLI) when you are authorised to load-test it, or test the address the redirect leads to on purpose.'] });
+      const x = await executeHttp({ ...current, settings: { ...current.settings, followRedirects: false } }, o);
+      const location = REDIRECT_STATUS.has(x.response.status) ? x.response.headers.find(([k]) => k.toLowerCase() === 'location')?.[1] : undefined;
+      if (!location || request.settings?.followRedirects === false || hop >= (request.settings?.maxRedirects ?? 20)) return x;
+      current = afterRedirect(current, x.response.status, new URL(location, at).toString(), at.origin);
+    }
+  };
   /** One HTTP request of the test, the fast way when it can: its status and size (latency is the caller's). */
   const sendHttp = async (i: number, request: HttpRequestSpec, jar?: CookieJar, row?: number): Promise<{ status: number; size: number; exchange?: SampleExchange }> => {
     // one the sample log reads whole (one in N, or the send after a failure) goes the full way, its body kept
     if (samples.wantFull(i)) {
-      const x = await executeHttp(request, { signal, maxPreviewBytes: samples.o.bodyBytes, redactor: deps.redactor ?? samples.redactor, cookieJar: jar, poolConnections: slots });
+      const x = await sendFull(request, { signal, maxPreviewBytes: samples.o.bodyBytes, redactor: deps.redactor ?? samples.redactor, cookieJar: jar, poolConnections: slots });
       recordHttp(x.response);
       return { status: x.response.status, size: x.response.size, exchange: x };
     }
@@ -613,6 +635,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
     // (rows with addresses: the full way, whose pools are the address's)
     const f = row === undefined ? mine?.[i] : noFast.has(i) || sources ? undefined : await rowSender(i, row, request);
     let sent = request;
+    let redirected = false;
     if (f) {
       const r = await f.send(jar);
       if (!r.redirect) {
@@ -624,9 +647,12 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
       // this one goes on from where the answer leads, so the server does not get the request a second time
       if (row === undefined) mine![i] = undefined;
       else noFast.add(i);
-      if (r.location) sent = afterRedirect(request, r.status, r.location, f.origin);
+      if (r.location) {
+        sent = afterRedirect(request, r.status, r.location, f.origin);
+        redirected = true;
+      }
     }
-    const { response } = await executeHttp(sent, { signal, discardBody: true, redactor: deps.redactor, cookieJar: jar, poolConnections: slots });
+    const { response } = await sendFull(sent, { signal, discardBody: true, redactor: deps.redactor, cookieJar: jar, poolConnections: slots }, redirected);
     recordHttp(response);
     return response;
   };
@@ -713,7 +739,14 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
       secErr++;
       mine.errors++;
       countLoadError(causes, errorCause(err), mine.name);
-      samples.record({ user, name: mine.name, request, status: err.kind, t0, ms: performance.now() - t0, failed: true, cause: errorCause(err) });
+      // no answer (a timeout, a refused connection): the time it took is a response time too, or the percentiles of a test
+      // where one request in ten times out would be those of the nine that were answered
+      const ms = performance.now() - t0;
+      latency.record(ms);
+      secLat.record(ms);
+      mine.latency.record(ms);
+      errLat.record(ms);
+      samples.record({ user, name: mine.name, request, status: err.kind, t0, ms, failed: true, cause: errorCause(err) });
       errKinds[err.kind] = (errKinds[err.kind] ?? 0) + 1;
       if (err.kind === 'NetworkError' || err.kind === 'TimeoutError') connFail++;
       status[err.kind] = (status[err.kind] ?? 0) + 1;
@@ -737,12 +770,21 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
       try {
         // the run's own variables: who runs it and which of its runs this is, and the row of the data feed
         const data = row === undefined ? undefined : cfg.feed?.rows?.[row];
-        const r = await flow.iterate(vuIndex, signal, { ...data, ...(data ? { $row: data, $index: row } : {}), $user: vuIndex + 1, $iteration: (flowRuns[vuIndex] = (flowRuns[vuIndex] ?? 0) + 1) });
+        const r = await withRedirectGuard(cfg.allowRemoteHosts ? undefined : isLocalHost, () => flow.iterate(vuIndex, signal, { ...data, ...(data ? { $row: data, $index: row } : {}), $user: vuIndex + 1, $iteration: (flowRuns[vuIndex] = (flowRuns[vuIndex] ?? 0) + 1) }));
         if (signal.aborted) return true;
         for (const s of r.steps) {
           if (s.status === 'skipped') continue;
           const row = per[stepRow.get(s.name) ?? -1];
           const bad = s.status === 'failed' || s.status === 'error';
+          // a step that sends nothing (a think time, a set, a condition …) keeps its row below; its wait is not a response time
+          // and it is not a request, so it stays out of the test's numbers (a failed one is an error like any other)
+          if (s.logic && !bad) {
+            if (row) {
+              row.requests++;
+              row.latency.record(s.ms);
+            }
+            continue;
+          }
           requests++;
           secReq++;
           latency.record(s.ms);
@@ -799,7 +841,7 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
           mine.latency.record(r.ms);
           if (!r.ok) mine.failed++;
           for (const s of r.steps) {
-            if (s.status === 'skipped') continue;
+            if (s.status === 'skipped' || (s.logic && s.status !== 'failed' && s.status !== 'error')) continue;
             mine.requests++;
             if (s.status === 'failed' || s.status === 'error') mine.errors++;
           }
@@ -894,7 +936,12 @@ export async function runLoadTest(cfg: LoadTestConfig, deps: LoadTestDeps = {}):
       errors++;
       secErr++;
       countLoadError(causes, errorCause(err));
-      samples.record({ user: vuIndex + 1, ...(cfg.target.kind === 'http' ? { request: cfg.target.request } : {}), status: err.kind, t0, ms: performance.now() - t0, failed: true, cause: errorCause(err) });
+      // (no answer: its time counts in the percentiles, as in a sequence)
+      const ms = performance.now() - t0;
+      latency.record(ms);
+      secLat.record(ms);
+      errLat.record(ms);
+      samples.record({ user: vuIndex + 1, ...(cfg.target.kind === 'http' ? { request: cfg.target.request } : {}), status: err.kind, t0, ms, failed: true, cause: errorCause(err) });
       errKinds[err.kind] = (errKinds[err.kind] ?? 0) + 1;
       if (err.kind === 'NetworkError' || err.kind === 'TimeoutError') connFail++;
       const st = (err.details?.status as number | undefined) ?? err.kind;

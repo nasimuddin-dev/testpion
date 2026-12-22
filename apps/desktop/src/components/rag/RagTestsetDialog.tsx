@@ -4,11 +4,12 @@ import type { Proposal, ProposalItem, RunEstimate, TestsetType } from '@testpion
 import { asError, call, on } from '../../api';
 import { aiSetupAction } from '../../lib/ai-errors';
 import { plural } from '../../lib/format';
-import { applyProposalItems, discardProposal, skippedNote, useAiRun } from '../ai/ai-run';
+import { AiTitle, applyProposalItems, discardProposal, skippedNote, useAiRun } from '../ai/ai-run';
 import { useApp, type AssistantRequest } from '../../store';
 import { AiPreviewDialog } from '../ai/AiPreviewDialog';
 import { ProposalReview } from '../ai/ProposalReview';
-import { Badge, Button, Callout, Field, Input, Modal, Select, Spinner, Textarea, cx, useDebounced, EmptyNote } from '../ui';
+import { Badge, Button, Callout, Checkbox, cx, EmptyNote, Field, Input, Modal, Select, Spinner, Textarea, useDebounced } from '../ui';
+import { typedAnything } from '../modal-guard';
 import { EstimateLoading, RagEstimateView } from './RagEstimate';
 
 interface Sources {
@@ -113,12 +114,10 @@ export function RagTestsetDialog({ onClose, onDone }: { onClose(): void; onDone?
   return (
     <>
       <Modal
-        title={
-          <span className="flex items-center gap-2">
-            <Sparkles size={16} /> Generate a test set from documents
-          </span>
-        }
+        title={<AiTitle>Generate a test set from documents</AiTitle>}
         onClose={() => (stop(), onClose())}
+        dirty={typedAnything(urls, name, personas)}
+        busy={!!busy}
         onSubmit={() => {
           if (busy) return;
           if (setup) setup.onClick();
@@ -148,7 +147,7 @@ export function RagTestsetDialog({ onClose, onDone }: { onClose(): void; onDone?
         }
       >
         <div className="grid gap-4 text-sm" data-rag-testset-dialog>
-          <Field label="Documents of the workspace" hint="Markdown, text and HTML files. A PDF needs its text extracted first. Pick a folder to use everything in it.">
+          <Field as="group" label="Documents of the workspace" hint="Markdown, text and HTML files. A PDF needs its text extracted first. Pick a folder to use everything in it.">
             <div className="border border-line rounded-lg max-h-44 overflow-auto" data-rag-testset-files>
               {!src && (
                 <div className="p-3">
@@ -157,19 +156,35 @@ export function RagTestsetDialog({ onClose, onDone }: { onClose(): void; onDone?
               )}
               {src && !src.files.length && <EmptyNote inset>No documents in the workspace yet. Add markdown or text files to it, or give public https pages below.</EmptyNote>}
               {src?.folders.map((f) => (
-                <label key={`d-${f.path}`} className="flex items-center gap-2 px-2 py-1 border-b border-line/60 hover:bg-hover">
-                  <input type="checkbox" checked={picked.includes(f.path)} onChange={() => toggle(f.path)} aria-label={`Folder ${f.path}`} />
-                  <span className="font-medium">{f.path}/</span>
-                  <Badge>{f.docs} documents</Badge>
-                </label>
+                <Checkbox
+                  key={`d-${f.path}`}
+                  className="flex px-2 py-1 border-b border-line/60 hover:bg-hover"
+                  checked={picked.includes(f.path)}
+                  onChange={() => toggle(f.path)}
+                  aria-label={`Folder ${f.path}`}
+                  label={
+                    <>
+                      <span className="font-medium">{f.path}/</span>
+                      <Badge>{f.docs} documents</Badge>
+                    </>
+                  }
+                />
               ))}
               {src?.files.map((f) => (
-                <label key={f.path} className={cx('flex items-center gap-2 px-2 py-1 border-b border-line/60 hover:bg-hover', picked.some((p) => f.path.startsWith(`${p}/`)) && 'opacity-50')}>
-                  <input type="checkbox" checked={picked.includes(f.path)} onChange={() => toggle(f.path)} aria-label={f.path} />
-                  <FileText size={12} className="text-muted" />
-                  <span className="truncate">{f.path}</span>
-                  <span className="ml-auto text-xs text-muted">{Math.max(1, Math.round(f.size / 1024))} KB</span>
-                </label>
+                <Checkbox
+                  key={f.path}
+                  className={cx('flex px-2 py-1 border-b border-line/60 hover:bg-hover', picked.some((p) => f.path.startsWith(`${p}/`)) && 'opacity-50')}
+                  checked={picked.includes(f.path)}
+                  onChange={() => toggle(f.path)}
+                  aria-label={f.path}
+                  label={
+                    <>
+                      <FileText size={12} className="text-muted" />
+                      <span className="truncate">{f.path}</span>
+                      <span className="ml-auto text-xs text-muted">{Math.max(1, Math.round(f.size / 1024))} KB</span>
+                    </>
+                  }
+                />
               ))}
             </div>
           </Field>
@@ -187,15 +202,23 @@ export function RagTestsetDialog({ onClose, onDone }: { onClose(): void; onDone?
               <Input value={seed} onChange={(e) => setSeed(e.target.value)} placeholder="testpion" aria-label="Seed" />
             </Field>
           </div>
-          <Field label="Kinds of question">
+          <Field as="group" label="Kinds of question">
             <div className="grid gap-1" data-rag-testset-types>
               {(src?.types ?? []).map((t) => (
-                <label key={t.id} className="flex items-start gap-2">
-                  <input type="checkbox" checked={types.includes(t.id)} onChange={() => toggleType(t.id)} aria-label={t.id} className="mt-0.5" />
-                  <span>
-                    <b>{t.id}</b> <span className="text-muted">{t.help}</span>
-                  </span>
-                </label>
+                <Checkbox
+                  key={t.id}
+                  className="flex items-start [&>input]:mt-0.5"
+                  checked={types.includes(t.id)}
+                  onChange={() => toggleType(t.id)}
+                  aria-label={t.id}
+                  label={
+                    <>
+                      <span>
+                        <b>{t.id}</b> <span className="text-muted">{t.help}</span>
+                      </span>
+                    </>
+                  }
+                />
               ))}
             </div>
           </Field>
@@ -203,15 +226,23 @@ export function RagTestsetDialog({ onClose, onDone }: { onClose(): void; onDone?
             <Field label="Who asks (optional)" hint="One person per line, at most 8: “a nurse on night shift”. Each question is written as one of them would ask it, in turn.">
               <Textarea rows={3} value={personas} onChange={(e) => setPersonas(e.target.value)} placeholder={'a new patient\na vet nurse in a hurry'} aria-label="Personas" data-rag-testset-personas />
             </Field>
-            <Field label="How they word it (optional)" hint="A style changes the wording, never the expected answer.">
+            <Field as="group" label="How they word it (optional)" hint="A style changes the wording, never the expected answer.">
               <div className="grid gap-1" data-rag-testset-styles>
                 {(src?.styles ?? []).map((t) => (
-                  <label key={t.id} className="flex items-start gap-2">
-                    <input type="checkbox" checked={styles.includes(t.id)} onChange={() => toggleStyle(t.id)} aria-label={`Style ${t.id}`} className="mt-0.5" />
-                    <span>
-                      <b>{t.id}</b> <span className="text-muted">{t.help}</span>
-                    </span>
-                  </label>
+                  <Checkbox
+                    key={t.id}
+                    className="flex items-start [&>input]:mt-0.5"
+                    checked={styles.includes(t.id)}
+                    onChange={() => toggleStyle(t.id)}
+                    aria-label={`Style ${t.id}`}
+                    label={
+                      <>
+                        <span>
+                          <b>{t.id}</b> <span className="text-muted">{t.help}</span>
+                        </span>
+                      </>
+                    }
+                  />
                 ))}
               </div>
             </Field>

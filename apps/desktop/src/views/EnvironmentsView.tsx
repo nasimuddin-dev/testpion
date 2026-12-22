@@ -1,4 +1,3 @@
-import { environmentRef } from '@testpion/shared';
 import { envColor } from '../components/EnvSelect';
 import { Plus, ArrowLeftRight, Copy, Grid3x3, Download, FileJson, FileText, FolderInput, KeyRound, Save, ScanSearch, TriangleAlert } from 'lucide-react';
 import { SharedSourcesDialog, SharedWaitingNotice } from '../components/SharedSourcesDialog';
@@ -6,30 +5,36 @@ import { SecretRefsLine } from '../components/SecretRefsLine';
 import { useGitRepo } from '../lib/git';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCollectionTree } from '../lib/collections-store';
-import { call } from '../api';
+import { call, isConflictResolved } from '../api';
 import { persisted, promptText, toastError, useApp, attempt } from '../store';
 import { useLibraryTabs } from '../lib/library-tabs';
 import { LibraryTabStrip, NoOpenItems } from '../components/LibraryTabStrip';
-import { deleteWithUndo, restoreDeleted } from '../lib/undo-delete';
+import { createEnvironment, deleteEnvironment, duplicateEnvironment, environmentMenu, moveEnvironment, nameProblem, onEnvironmentDeleted, renameEnvironment, sharedReason } from '../lib/environment-menu';
 import { useIntent } from '../hooks';
 import type { Environment, KeyValue } from '../types';
 import { CollectionVariablesPane } from '../components/CollectionVariablesPane';
-import { plural, uid } from '../lib/format';
+import { plural } from '../lib/format';
 import { KeyValueEditor } from '../components/KeyValueEditor';
 import { EnvCompare } from '../components/EnvCompare';
 import { EnvMatrix } from '../components/EnvMatrix';
 import { TrashDialog } from '../components/TrashDialog';
-import { Badge, Button, Callout, cx, Empty, Field, Input, LinkButton, Menu, MoreMenu, Split, Tabs, Toggle, EmptyNote, SharedBadge, SharedNote } from '../components/ui';
+import { Badge, Button, Callout, cx, Empty, Field, FilterInput, Input, LinkButton, Menu, Split, Tabs, Toggle, EmptyNote, SharedBadge, SharedNote } from '../components/ui';
 import { LABEL } from '../lib/vocabulary';
 import type { NodeMenuCtx } from '../lib/node-menu';
 import { CountPill, focusRow, treeKeys, withRefDefaults } from '../components/TreeParts';
 import { buildNodeMenu } from '../lib/node-menu';
 import { TreeRowShell } from '../components/TreeRowShell';
 import { GitMark } from '../components/GitMark';
+import { useAreaMenu } from '../components/AreaMenu';
+import { ItemBreadcrumb } from '../components/ItemBreadcrumb';
 import { refreshEnvironments, useEnvironments } from '../lib/environments-store';
 import { deliverSave, type SaveResult } from '../lib/files';
 import { AlsoAddDialog } from '../components/AlsoAddTo';
 import { activeRef, isActiveEnvironment } from '../lib/active-environment';
+import { closeLibraryTabs, useUnsaved } from '../lib/unsaved-work';
+import { forgetTypedSecrets, secretsKey, setTypedSecrets, useEnvSecrets } from '../lib/env-secrets';
+import { followSaved, sameData } from '../lib/same-data';
+import { VIEW_NAME } from '../lib/ui-names';
 
 /**
  * WF-19: open environments are tabs (the one tab model: a single click in the list opens a preview tab, double-click
@@ -37,6 +42,7 @@ import { activeRef, isActiveEnvironment } from '../lib/active-environment';
  * values typed in are never kept here (they go to the OS store on Save).
  */
 const envDrafts = persisted<Environment | null>('env-edit', null);
+const NO_SECRETS: Record<string, string> = {};
 
 export function EnvironmentsView() {
   const inGit = useGitRepo();
@@ -61,29 +67,27 @@ export function EnvironmentsView() {
   /** Open an environment: in its tab, or the preview tab (a single click in the list), or a new tab. */
   const setSel = (id: string | undefined, o: { preview?: boolean } = {}) => id && tabs.open(id, null, o);
   /** Its tabs close (a deleted environment). */
-  const closeTabsOf = (id: string) => tabs.close(tabs.tabs.filter((t) => t.savedId === id).map((t) => t.id), null);
+  const closeTabsOf = (id: string) => closeTabs(tabs.tabs.filter((t) => t.savedId === id).map((t) => t.id));
+  /** Close tabs: their unsaved edits go, and the secret values typed into them. */
+  const closeTabs = (ids: string[]) => (forgetTypedSecrets({ tabs: ids }), tabs.close(ids, null));
   const newEnvironment = async () => {
-    const name = await promptText('New environment', { message: 'Environment name', value: 'Staging', okLabel: 'Create' });
-    if (!name) return;
-    const env: Environment = { id: uid('env-'), name, variables: [{ key: 'baseUrl', value: '', enabled: true }] };
-    await call('env.save', { env });
-    await load();
-    setSel(env.id);
-    await useApp.getState().refreshWorkspace();
+    const env = await createEnvironment();
+    if (env) setSel(env.id);
   };
   // what the open tab shows: its unsaved edits, else the environment as saved
   const savedEnv = envs.find((e) => e.id === sel);
   const draft: Environment | undefined = tabs.d ?? savedEnv;
-  const dirty = !!tabs.d && JSON.stringify(tabs.d) !== JSON.stringify(savedEnv);
+  // secret values typed and not saved yet: per tab, in memory only (lib/env-secrets.ts); they count as unsaved changes
+  const secretsOf = secretsKey(tabs.active.id, sel);
+  const typedByTab = useEnvSecrets((s) => s.byTab);
+  const secretValues = typedByTab[secretsOf] ?? NO_SECRETS;
+  const setSecretValues = (v: Record<string, string>) => setTypedSecrets(secretsOf, v);
+  const typedTabs = Object.keys(typedByTab).length;
+  const dirty = (!!tabs.d && JSON.stringify(tabs.d) !== JSON.stringify(savedEnv)) || Object.keys(secretValues).length > 0;
+  // typed secret values are in this window's memory only: another workspace or closing the window asks first
+  useUnsaved('env-secrets', typedTabs > 0, `secret values typed in ${VIEW_NAME.environments} (${plural(typedTabs, 'environment')})`, { view: 'environments', volatile: true });
   const setDraft = (v: Environment | undefined | ((d: Environment | undefined) => Environment | undefined)) => tabs.setD((cur) => (typeof v === 'function' ? v(cur ?? savedEnv) : v) ?? null);
-  /** A copy of an environment (secret values are not copied). */
-  const duplicateEnv = async (from: Environment) => {
-    const env = { ...from, id: uid('env-'), name: `${from.name} copy`, isProduction: false, variables: from.variables.map((v) => (v.secret ? { ...v, value: '' } : v)) };
-    await call('env.save', { env });
-    await load();
-    setSel(env.id);
-    await useApp.getState().refreshWorkspace();
-  };
+  const duplicateEnv = (from: Environment) => attempt(async () => setSel((await duplicateEnvironment(from)).id));
   /** A new tenant: every environment of the group copied under a new group name (secret values are not copied). */
   const duplicateGroup = async (group: string) => {
     const name = await promptText('New tenant from ' + group, { message: `Every environment of ${group} is copied with its names and variables (secret values are not). Name the new group:`, placeholder: 'Globex', okLabel: 'Copy' });
@@ -99,47 +103,24 @@ export function EnvironmentsView() {
     await useApp.getState().refreshWorkspace();
     useApp.getState().toast(`${plural(made.length, 'environment')} copied into ${name.trim()}`);
   };
-  /** At once, with Undo in the message (the environment and its secret values come back from Recently deleted). */
-  const deleteEnv = (env: Environment) =>
-    deleteWithUndo({
-      kind: 'environment',
-      name: env.name,
-      trash: true,
-      focus: `env:${env.id}`,
-      run: async () => {
-        await call('env.delete', { id: env.id });
-        closeTabsOf(env.id);
-        await load();
-        await useApp.getState().refreshWorkspace();
-      },
-      undo: async () => {
-        await restoreDeleted('environment', env.id);
-        await load();
-        await useApp.getState().refreshWorkspace();
-      },
-    });
+  const deleteEnv = (env: Environment) => deleteEnvironment(env, `env:${env.id}`);
+  // deleted from any list of environments: its tabs here close
+  const closeDeleted = useRef(closeTabsOf);
+  closeDeleted.current = closeTabsOf;
+  useEffect(() => onEnvironmentDeleted((id) => closeDeleted.current(id)), []);
   /** The environment being renamed in place (F2, or Rename in its menu). */
   const [renamingEnv, setRenamingEnv] = useState<string>();
-  /** Rename from the list: the active environment (chosen by name) stays active, and the open one keeps its unsaved edits. */
+  /** Rename from the list, the tab or the breadcrumb: the open one keeps its unsaved edits. */
   const renameEnv = async (env: Environment, name?: string) => {
     setRenamingEnv(undefined);
     focusRow(`env:${env.id}`);
     if (!name) return;
-    try {
-      reordering.current = true;
-      await call('env.save', { env: { ...env, name } });
-      await load();
-      if (isActiveEnvironment(envs, env, activeEnv)) useApp.getState().setEnvironment(activeRef(envs.map((e) => (e.id === env.id ? { ...e, name } : e)), { ...env, name }));
-      await useApp.getState().refreshWorkspace();
-    } catch (e) {
-      reordering.current = false;
-      toastError(e);
-    }
+    reordering.current = true;
+    if (!(await renameEnvironment(envs, env, name))) reordering.current = false;
   };
   // variables of the open environment that nothing reads (refreshed when it is opened or saved)
   const [unused, setUnused] = useState<string[]>([]);
   const refreshUnused = (env?: string) => void (env ? call<string[]>('vars.unused', { environment: env }).then(setUnused, () => setUnused([])) : setUnused([]));
-  const [secretValues, setSecretValues] = useState<Record<string, string>>({});
   const [secretStatus, setSecretStatus] = useState<Record<string, boolean>>({});
   const [scope, setScope] = useState<'environment' | 'collection' | 'workspace' | 'global'>('environment');
   const [colVarsFor, setColVarsFor] = useState<string>();
@@ -148,6 +129,13 @@ export function EnvironmentsView() {
   const colVarCount = useMemo(() => allCollections.reduce((n, c) => n + (c.variableCount ?? c.variables?.length ?? 0), 0), [allCollections]);
   const [wsVars, setWsVars] = useState<KeyValue[]>(ws?.variables ?? []);
   const [globals, setGlobals] = useState<KeyValue[]>(settings?.globalVariables ?? []);
+  // edits of these two tables are kept while the workspace and the settings are read again in the background
+  const wsSaved = useRef<KeyValue[]>(ws?.variables ?? []);
+  const globalsSaved = useRef<KeyValue[]>(settings?.globalVariables ?? []);
+  const wsDirty = !sameData(wsVars, ws?.variables ?? []);
+  const globalsDirty = !sameData(globals, settings?.globalVariables ?? []);
+  useUnsaved('workspace-variables', wsDirty, 'the workspace variables', { view: 'environments', volatile: true });
+  useUnsaved('global-variables', globalsDirty, 'the global variables', { view: 'environments', volatile: true });
   const load = async () => {
     const e = await refreshEnvironments();
     // nothing open yet: the first environment, in the first tab
@@ -163,23 +151,19 @@ export function EnvironmentsView() {
   const move = async (id: string, to: number) => {
     setDragId(undefined);
     setDropAt(undefined);
-    const from = envs.findIndex((e) => e.id === id);
-    if (from < 0 || to < 0 || to >= envs.length || to === from) return;
-    const next = [...envs];
-    const [m] = next.splice(from, 1);
-    next.splice(to, 0, m!);
-    try {
-      await call('env.reorder', { ids: next.map((e) => e.id) });
-      reordering.current = true;
-      await refreshEnvironments();
-      await useApp.getState().refreshWorkspace();
-    } catch (e) {
-      toastError(e);
-      await load();
-    }
+    reordering.current = true;
+    if (!(await moveEnvironment(envs, id, to))) reordering.current = false;
   };
-  useEffect(() => setWsVars(ws?.variables ?? []), [ws]);
-  useEffect(() => setGlobals(settings?.globalVariables ?? []), [settings]);
+  useEffect(() => {
+    const was = wsSaved.current;
+    const now = (wsSaved.current = ws?.variables ?? []);
+    setWsVars((cur) => followSaved(cur, was, now));
+  }, [ws]);
+  useEffect(() => {
+    const was = globalsSaved.current;
+    const now = (globalsSaved.current = settings?.globalVariables ?? []);
+    setGlobals((cur) => followSaved(cur, was, now));
+  }, [settings]);
   // a reorder only changes positions: keep the open environment's unsaved edits
   const reordering = useRef(false);
   useEffect(() => {
@@ -198,7 +182,6 @@ export function EnvironmentsView() {
     }
     // a tab keeps its unsaved edits (switching tabs, a save elsewhere); without edits it shows the environment as saved
     refreshUnused(e?.name);
-    setSecretValues({});
     if (e && !e.problem) void call('env.secretStatus', { envId: e.id, keys: (e.variables ?? []).filter((v) => v.secret).map((v) => v.key) }).then(setSecretStatus, toastError);
   }, [sel, envs]);
   // a variable to add (from the variables overview: "{{name}} is not defined anywhere ▸ Add"): a row ready for its value
@@ -218,34 +201,38 @@ export function EnvironmentsView() {
     else if (p?.tab === 'collection') (setScope('collection'), setColVarsFor(p.collectionId));
   });
 
-  /** An environment's menu (lib/node-menu.ts builds it): open, make active, rename, duplicate, history, delete with Undo. */
-  const envMenu = (e: Environment): NodeMenuCtx => ({
-    ref: { kind: 'environment', environmentId: e.id },
-    name: e.name,
-    repo: inGit,
-    on: {
-      open: () => setSel(e.id),
-      makeActive: () => void useApp.getState().setEnvironment(environmentRef(envs, e)),
-      rename: () => setRenamingEnv(e.id),
-      duplicate: () => void duplicateEnv(e),
-      delete: () => void deleteEnv(e),
-      // the order every environment picker uses: the menu does what dragging a row does
-      moveUp: () => void move(e.id, envs.findIndex((x) => x.id === e.id) - 1),
-      moveDown: () => void move(e.id, envs.findIndex((x) => x.id === e.id) + 1),
-    },
-    disabled: {
-      ...(isActiveEnvironment(envs, e, activeEnv) ? { makeActive: 'It is the active environment' } : e.problem ? { makeActive: 'Its file cannot be read' } : {}),
-      ...(envs[0]?.id === e.id ? { moveUp: 'It is first already' } : {}),
-      ...(envs[envs.length - 1]?.id === e.id ? { moveDown: 'It is last already' } : {}),
-      // from another workspace's folder (workspace.json `shared`): changed there; Duplicate makes a copy of this workspace's own
-      ...(e.shared ? Object.fromEntries(['rename', 'delete', 'moveUp', 'moveDown'].map((k) => [k, `Shared from ${e.shared}: change it there`])) : {}),
-    },
+  /** An environment's menu: the one of every list of environments (lib/environment-menu.ts). */
+  const envMenu = (e: Environment): NodeMenuCtx =>
+    environmentMenu(e, {
+      envs,
+      active: activeEnv,
+      repo: inGit,
+      open: (x) => setSel(x.id),
+      rename: (x) => setRenamingEnv(x.id),
+      duplicate: (x) => void duplicateEnv(x),
+      delete: (x) => void deleteEnv(x),
+      move: (x, to) => void move(x.id, to),
+    });
+  /** The section's menu, on its header and on the blank part of the list. */
+  const sectionMenu = (): NodeMenuCtx => ({
+    create: [
+      { label: 'New environment', icon: <Plus size={14} />, onSelect: () => void newEnvironment() },
+      // the environments another workspace keeps (a sibling checkout or a submodule), read-only
+      { label: LABEL.sharedFromWorkspace, icon: <FolderInput size={14} />, onSelect: () => setSharing(true) },
+    ],
+    on: { recentlyDeleted: () => setTrashOpen(true) },
   });
+  const area = useAreaMenu('section:environment', sectionMenu, 'Environments');
+  const [filter, setFilter] = useState('');
+  const shown = envs.filter((e) => !filter.trim() || `${e.group ?? ''} ${e.name}`.toLowerCase().includes(filter.trim().toLowerCase()));
   // new variables of a saved environment, offered to the others (AlsoAddDialog)
   const [alsoFor, setAlsoFor] = useState<{ from: string; keys: string[] }>();
   const rows: KeyValue[] = (draft?.variables ?? []).map((v) => ({ ...v, value: v.secret ? secretValues[v.key] ?? '' : v.value }));
   const save = async () => {
     if (!draft) return;
+    // the tab being saved: by the time the save answers another tab may be on screen (its edits are not this save's)
+    const tabId = tabs.active.id;
+    const savedSecrets = secretsOf;
     await attempt(async () => {
       // secret values go to the OS credential store; only the key is written to the workspace file
       const variables = rows.map((r) => ({ key: r.key, value: r.secret ? '' : r.value, secret: r.secret, enabled: r.enabled, ...(r.valueType ? { valueType: r.valueType } : {}) }));
@@ -261,8 +248,16 @@ export function EnvironmentsView() {
       const missingElsewhere = added.filter((k) => envs.some((e) => e.id !== draft.id && !e.problem && !e.variables.some((v) => v.key === k)));
       // the active environment renamed (or moved to another group) stays the active one under its new name
       const wasActive = isActiveEnvironment(envs, draft, activeEnv);
-      const saved = await call<{ secretsOnly?: number }>('env.save', { env: { ...draft, variables }, secrets });
-      tabs.setD(null); // saved: the tab shows the environment as saved
+      const saved = await call<{ secretsOnly?: number }>('env.save', { env: { ...draft, variables }, secrets }).catch(async (e) => {
+        if (!isConflictResolved(e)) throw e;
+        // the file changed outside and the person took that version: this tab shows it (typed secret values stay)
+        tabs.setDFor(tabId, null);
+        await load();
+        return undefined;
+      });
+      if (!saved) return;
+      tabs.setDFor(tabId, null); // saved: the tab shows the environment as saved
+      forgetTypedSecrets({ keys: [savedSecrets] });
       await load();
       // a shared environment: only its secret values were kept (the file is changed where it lives)
       if (draft.shared) return useApp.getState().toast(saved.secretsOnly ? `Kept ${plural(saved.secretsOnly, 'secret value')} on this computer; the rest of "${draft.name}" is changed in ${draft.shared}` : `Nothing kept: "${draft.name}" is changed in ${draft.shared} (type a secret value to keep it here)`, saved.secretsOnly ? 'success' : 'info');
@@ -296,14 +291,7 @@ export function EnvironmentsView() {
                 label="Environments"
                 header
                 className="mx-0 pl-3 shrink-0"
-                ctx={() => ({
-                  create: [
-                    { label: 'New environment', icon: <Plus size={14} />, onSelect: () => void newEnvironment() },
-                    // the environments another workspace keeps (a sibling checkout or a submodule), read-only
-                    { label: LABEL.sharedFromWorkspace, icon: <FolderInput size={14} />, onSelect: () => setSharing(true) },
-                  ],
-                  on: { recentlyDeleted: () => setTrashOpen(true) },
-                })}
+                ctx={sectionMenu}
               >
                 <span className="text-xs font-semibold truncate">Environments</span>
                 {envs.length > 0 && <CountPill n={envs.length} />}
@@ -312,8 +300,27 @@ export function EnvironmentsView() {
               <div className="px-2 empty:hidden">
                 <SharedWaitingNotice onAllowed={() => void load()} />
               </div>
-              <div className="flex-1 overflow-auto" role="tree" aria-label="Environments">
-                {envs.map((e, i) => (
+              {envs.length > 0 && (
+                <div className="px-2 pb-2">
+                  <FilterInput className="w-full" placeholder="Filter environments" label="Filter environments" value={filter} onChange={setFilter} />
+                </div>
+              )}
+              {area.menu}
+              <div className="flex-1 overflow-auto" role="tree" aria-label="Environments" onContextMenu={area.onContextMenu}>
+                {!envs.length && (
+                  <Empty icon={<KeyRound size={22} />} title="No environments" actions={[{ label: 'New environment', icon: <Plus size={13} />, onClick: () => void newEnvironment() }]}>
+                    Environments hold variables such as <span className="mono">baseUrl</span> and tokens.
+                  </Empty>
+                )}
+                {envs.length > 0 && !shown.length && (
+                  <Empty icon={<KeyRound size={22} />} title="No matches">
+                    Try another filter.
+                  </Empty>
+                )}
+                {shown.map((e) => {
+                  // its place in the whole list (what a move changes), whatever the filter hides
+                  const i = envs.indexOf(e);
+                  return (
                   <TreeRowShell
                     key={e.id}
                     kind="environment"
@@ -332,7 +339,7 @@ export function EnvironmentsView() {
                         ? {
                             value: e.name,
                             label: 'Environment name',
-                            validate: (name) => (envs.some((x) => x.id !== e.id && x.name.toLowerCase() === name.toLowerCase()) ? 'Another environment has this name' : undefined),
+                            validate: (name) => nameProblem(envs, e, name),
                             done: (name) => void renameEnv(e, name),
                           }
                         : undefined
@@ -379,12 +386,14 @@ export function EnvironmentsView() {
                       </span>
                     )}
                   </TreeRowShell>
-                ))}
+                  );
+                })}
               </div>
             </div>
             <div className="h-full flex flex-col min-w-0">
             <LibraryTabStrip
               label="Open environments"
+              view="environments"
               library="environments"
               refOf={(t) => (t.savedId ? { kind: 'environment', environmentId: t.savedId } : undefined)}
               tabs={tabs.tabs}
@@ -392,11 +401,34 @@ export function EnvironmentsView() {
               titleOf={(t) => envs.find((x) => x.id === t.savedId)?.name ?? 'Environment'}
               dirty={dirty}
               onSelect={tabs.select}
-              onClose={(ids) => tabs.close(ids, null)}
+              onClose={(ids) => void closeLibraryTabs({ active: tabs.active, close: closeTabs }, ids, null, { dirty, title: savedEnv?.name ?? draft?.name ?? 'Environment' })}
               onKeep={tabs.keep}
+              onRename={(id, name) => {
+                const env = envs.find((e) => e.id === id);
+                if (!env) return;
+                const taken = nameProblem(envs, env, name);
+                if (taken) useApp.getState().toast(taken, 'warning');
+                else void renameEnv(env, name);
+              }}
+              renameReason={(t) => (envs.find((e) => e.id === t.savedId)?.shared ? sharedReason(envs.find((e) => e.id === t.savedId)!) : undefined)}
               onNew={() => void newEnvironment()}
               newLabel="New environment"
             />
+            {/* Environments › group › environment, like every item view: its ⋯ is the environment's menu, without Open and Make active (this page is it) */}
+            {draft && (
+              <ItemBreadcrumb
+                label="Where this environment is"
+                crumbs={[{ label: 'Environments', view: 'environments' }, ...(savedEnv?.group?.trim() ? [{ label: savedEnv.group.trim() }] : [])]}
+                name={savedEnv?.name ?? draft.name}
+                dirty={dirty}
+                actions={() =>
+                  buildNodeMenu(
+                    'environment',
+                    withRefDefaults({ ref: { kind: 'environment', environmentId: draft.id }, repo: inGit, on: { duplicate: () => void duplicateEnv(draft), delete: () => void deleteEnv(draft) }, disabled: draft.shared ? { delete: sharedReason(draft) } : {} }, 'environment'),
+                  )
+                }
+              />
+            )}
             <div className="flex-1 min-h-0">
             {draft ? (
               <div className="h-full overflow-auto p-3 flex flex-col gap-3">
@@ -459,18 +491,6 @@ export function EnvironmentsView() {
                     >
                       Save
                     </Button>
-                    <MoreMenu
-                      label="More environment actions"
-                      // the environment's own menu (lib/node-menu.ts), without Open and Make active: this page is it
-                      items={buildNodeMenu(
-                        'environment',
-                        withRefDefaults({
-                          ref: { kind: 'environment', environmentId: draft.id },
-                          repo: inGit,
-                          on: { duplicate: () => void duplicateEnv(draft), delete: () => void deleteEnv(draft) },
-                        }, 'environment'),
-                      )}
-                    />
                   </div>
                 </div>
                 {draft.shared && !draft.problem && (
@@ -499,7 +519,7 @@ export function EnvironmentsView() {
                   secretStatus={secretStatus}
                   keyPlaceholder="Variable"
                   onChange={(next) => {
-                    setSecretValues(Object.fromEntries(next.filter((r) => r.secret).map((r) => [r.key, r.value])));
+                    setSecretValues(Object.fromEntries(next.filter((r) => r.secret).map((r) => [r.key, r.value ?? ''])));
                     setDraft({ ...draft, variables: next.map((r) => ({ key: r.key, value: r.secret ? '' : r.value, secret: r.secret, enabled: r.enabled, ...(r.valueType ? { valueType: r.valueType } : {}) })) });
                   }}
                 />
@@ -554,11 +574,15 @@ export function EnvironmentsView() {
             <div>
               <Button
                 variant="primary"
-                onClick={async () => {
-                  await call('ws.update', { variables: wsVars });
-                  await useApp.getState().refreshWorkspace();
-                  useApp.getState().toast('Workspace variables saved', 'success');
-                }}
+                onClick={() =>
+                  void attempt(async () => {
+                    await call('ws.update', { variables: wsVars });
+                    await useApp.getState().refreshWorkspace();
+                    // what was saved is what the table shows (as the file has it)
+                    setWsVars((wsSaved.current = useApp.getState().workspace?.variables ?? []));
+                    useApp.getState().toast('Workspace variables saved', 'success');
+                  })
+                }
               >
                 Save
               </Button>
@@ -576,7 +600,17 @@ export function EnvironmentsView() {
             />
             <KeyValueEditor rows={globals} onChange={setGlobals} keyPlaceholder="Variable" />
             <div>
-              <Button variant="primary" onClick={() => settings && useApp.getState().saveSettings({ ...settings, globalVariables: globals }).then(() => useApp.getState().toast('Global variables saved', 'success'))}>
+              <Button
+                variant="primary"
+                onClick={() =>
+                  settings &&
+                  void attempt(async () => {
+                    await useApp.getState().saveSettings({ ...settings, globalVariables: globals });
+                    setGlobals((globalsSaved.current = useApp.getState().settings?.globalVariables ?? []));
+                    useApp.getState().toast('Global variables saved', 'success');
+                  })
+                }
+              >
                 Save
               </Button>
             </div>

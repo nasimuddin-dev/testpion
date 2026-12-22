@@ -400,6 +400,9 @@ export function NodeMenu({ kind, ctx, open, onOpenChange, header, label }: { kin
   return <RowMenu label={label ?? 'this item'} items={() => buildNodeMenu(kind, withRefDefaults(ctx(), kind))} open={open} onOpenChange={onOpenChange} header={header} />;
 }
 
+/** What an open folder without items says, the same in every list of folders. */
+export const emptyFolderText = (itemNoun: string): string => `Empty folder: drag ${/^[aeiou]/i.test(itemNoun) ? 'an' : 'a'} ${itemNoun} here or use Move to folder.`;
+
 /**
  * What every node can do without the view's help: Copy link (its testpion:// link) for a node with an ItemRef, and
  * Export… / Import… (lib/transfer.ts) for the kinds that have them; a view's own handler wins.

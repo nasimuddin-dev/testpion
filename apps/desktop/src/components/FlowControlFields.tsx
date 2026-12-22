@@ -30,7 +30,7 @@ export function ControlBlockFields({ step, raw, update }: { step: FlowStep; raw:
         <SectionTitle>Set variables</SectionTitle>
         <Field label="Variables" hint='Values are templates: {{token}}, "Bearer {{token}}"; "{{count}}" alone keeps its type'>
           <div data-inspector-set>
-            <KeyValueEditor rows={values} onChange={setValues} keyPlaceholder="Variable" valuePlaceholder="{{value}}" />
+            <KeyValueEditor rows={values} onChange={setValues} keyPlaceholder="Variable" valuePlaceholder="{{value}}" noToggle />
           </div>
         </Field>
         <Field label="Scope" hint="The environment, collection and global values are kept like a script's tp.environment.set (current values); the CLI keeps them for the run">

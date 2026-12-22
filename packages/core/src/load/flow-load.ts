@@ -20,6 +20,8 @@ export interface FlowLoadStepResult {
   status: string;
   ms: number;
   httpStatus?: number;
+  /** A step that sends nothing (a delay, set, log, condition, assert or script step): it keeps its row, and stays out of the test's request numbers unless it failed. */
+  logic?: true;
   /** A failed step: its error, else its first failing check. */
   problem?: string;
   /** A collection with its scripts: the time the request's scripts and checks took, beside `ms`. */
@@ -58,6 +60,9 @@ export function flowLoadFile(file: string, testsDir: string): string {
   if (!isInside(testsDir, abs)) throw new ApsError('ValidationError', `The load test's flow file must be inside tests/: ${file}`);
   return abs;
 }
+
+/** Step types that send nothing: a think time (`delay`) or the flow's own logic. Their time is not a response time. */
+const LOGIC_STEPS: ReadonlySet<string> = new Set(['delay', 'set', 'log', 'condition', 'assert', 'script']);
 
 /** The URL a step sends to, if it is an HTTP-like step. */
 function urlOf(t: TestCase): string | undefined {
@@ -121,7 +126,7 @@ export async function flowLoadScenario(o: { file: string; services: ExecServices
           const res = (s.metadata as { resources?: FlowLoadStepResult['resources'] } | undefined)?.resources;
           const m = s.metadata as { mode?: unknown; connectMs?: number; messageMs?: number; sent?: number; received?: number } | undefined;
           const rt = m && typeof m.mode === 'string' && typeof m.received === 'number' ? { connectMs: m.connectMs, messageMs: m.messageMs, sent: m.sent ?? 0, received: m.received } : undefined;
-          return { name: s.name, status: s.status, ms: s.latencyMs ?? s.durationMs, ...(typeof st === 'number' ? { httpStatus: st } : {}), ...(problem ? { problem } : {}), ...(res ? { resources: res } : {}), ...(rt ? { realtime: rt } : {}) };
+          return { name: s.name, status: s.status, ms: s.latencyMs ?? s.durationMs, ...(LOGIC_STEPS.has(s.type) ? { logic: true as const } : {}), ...(typeof st === 'number' ? { httpStatus: st } : {}), ...(problem ? { problem } : {}), ...(res ? { resources: res } : {}), ...(rt ? { realtime: rt } : {}) };
         }),
       };
     },

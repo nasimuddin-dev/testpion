@@ -261,6 +261,12 @@ export function comboOf(e: { key: string; code?: string; ctrlKey: boolean; metaK
 /** A combination of keys typed into a field as text (no Mod or Alt, a printable key): it only works outside text fields. */
 export const isTextCombo = (c: Combo) => !/^(Mod|Ctrl|Alt)\+/.test(c) && !/(^|\+)(F\d{1,2}|Esc|Enter|Tab|Delete|Insert|Home|End|PageUp|PageDown|[←→↑↓])$/.test(c);
 
+/**
+ * A combination the field being typed in keeps for itself: text (isTextCombo), and Alt with an arrow — the caret by
+ * words on a Mac, lines moved in the code editor — which is also Back / Forward (Alt+← / Alt+→) outside a field.
+ */
+export const keptByField = (c: Combo) => isTextCombo(c) || /^Alt\+(Shift\+)?[←→↑↓]$/.test(c);
+
 /** The command a combination runs, if any. */
 export function commandFor(combo: Combo, bindings: Record<string, Combo>): string | undefined {
   for (const [id, c] of Object.entries(bindings)) if (c && c === combo) return id;

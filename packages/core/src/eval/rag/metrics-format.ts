@@ -8,6 +8,7 @@
 import type { CheckConfig, CheckResult } from '../../model/types.js';
 import { registerCheck, validateSchema, type CheckContext } from '../checks.js';
 import { tryParseJson } from '../../util/jsonpath.js';
+import { compileUserRegex, safeTest } from '../../util/safe-regex.js';
 import { result, short } from './metric-util.js';
 import { na } from './judged-kit.js';
 
@@ -18,12 +19,16 @@ registerCheck('answer-regex', (cfg, ctx) => {
   if (!pattern) return result(cfg, false, 'answer-regex needs a pattern: set "pattern" on the check.', { explanation: 'No pattern.' });
   let re: RegExp;
   try {
-    re = new RegExp(pattern, String(cfg.flags ?? ''));
+    // (g and y keep a position between calls: a test must start at the beginning every time)
+    re = compileUserRegex(pattern, String(cfg.flags ?? '').replace(/[gy]/g, ''), 'The pattern');
   } catch (e) {
     return result(cfg, false, `invalid regex: ${(e as Error).message}`);
   }
   const negate = cfg.not === true || cfg.negate === true;
-  const found = re.test(ctx.text);
+  // under the deadline every user pattern runs with: a slow pattern fails the metric, it does not hold the run
+  const tested = safeTest(re, ctx.text);
+  if (tested.timedOut) return result(cfg, false, `answer-regex: the pattern /${pattern}/ took too long on this answer (it was stopped); make it more specific`, { source: 'heuristic', actual: short(ctx.text, 300), metadata: { metric: 'answer-regex', pattern, negate, threshold: 1 } });
+  const found = tested.matched;
   const ok = negate ? !found : found;
   return result(cfg, ok, ok ? (negate ? `answer-regex 1: the answer does not match /${pattern}/` : `answer-regex 1: the answer matches /${pattern}/`) : negate ? `answer-regex 0: the answer matches /${pattern}/ but must not` : `answer-regex 0: the answer does not match /${pattern}/`, {
     source: 'heuristic',

@@ -38,7 +38,7 @@ export function installErrorCapture(): void {
     // button that silently did nothing; a cancel is not news, and a bug (InternalError) also goes to the app log
     if (r && typeof r === 'object' && 'kind' in r && 'suggestions' in r) {
       const kind = (r as { kind?: string }).kind;
-      if (kind === 'CancelledError') return;
+      if (kind === 'CancelledError' || kind === 'ConflictResolved') return;
       void import('../store').then((m) => m.toastError(r)).catch(() => undefined);
       if (kind === 'InternalError') reportClientError(r, 'promise');
       return;

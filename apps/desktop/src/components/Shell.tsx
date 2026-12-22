@@ -485,7 +485,8 @@ export function CommandPalette({
             if (e.key === 'Escape') (e.preventDefault(), e.stopPropagation(), close());
             if (e.key === 'ArrowDown') (e.preventDefault(), setIdx((i) => Math.min(filtered.length - 1, i + 1)));
             if (e.key === 'ArrowUp') (e.preventDefault(), setIdx((i) => Math.max(0, i - 1)));
-            if (e.key === 'Enter') run(filtered[idx]);
+            // (prevented: the same key press would go on to the focused button of a question the command opens, and answer it)
+            if (e.key === 'Enter') (e.preventDefault(), run(filtered[idx]));
           }}
         />
         <div role="listbox" ref={listRef} className={cx('overflow-auto py-1', anchor ? 'max-h-[340px]' : 'max-h-[50vh]')}>
@@ -605,7 +606,7 @@ export function SearchDialog() {
               if (e.key === 'Escape') close();
               if (e.key === 'ArrowDown') (e.preventDefault(), setIdx((i) => Math.min(shown.length - 1, i + 1)));
               if (e.key === 'ArrowUp') (e.preventDefault(), setIdx((i) => Math.max(0, i - 1)));
-              if (e.key === 'Enter') open(shown[idx]);
+              if (e.key === 'Enter') (e.preventDefault(), open(shown[idx]));
             }}
           />
         </div>

@@ -153,8 +153,8 @@ describe('every row of a versioned kind says what it is for git', () => {
         drawn.add(base);
         if (base === 'test') drawn.add('flow');
       }
-    // the saved calls and connections under a collection are drawn by one row component from the group's `kind` (a computed kind)
-    if (/git=\{g\.cat === 'mcp' \? ref : savedItemRef\(g\.cat, i\.id\)\}/.test(readFileSync(join(src, 'components/CollectionTreeRows.tsx'), 'utf8'))) for (const lib of COLLECTION_CALL_LIBRARIES) drawn.add(collectionCallKind(lib));
+    // the saved calls, connections and MCP servers under a collection are drawn by one row component from the group's `kind` (a computed kind)
+    if (/git=\{g\.cat === 'mcp' \? ref : savedItemRef\(g\.cat, i\.id\)\}/.test(readFileSync(join(src, 'components/CollectionTreeRows.tsx'), 'utf8'))) for (const k of [...COLLECTION_CALL_LIBRARIES.map((lib) => collectionCallKind(lib)), 'mcp-server']) drawn.add(k);
     // kinds the window lists as no row of their own (a proto is picked in its gRPC call, a mock named by its MCP server, the Debugger
     // rules are a panel, the workspace file is Environments ▸ Workspace variables, a package is edited in a dialog) draw their mark with
     // the same <GitMark> from the place that shows them: the file and the target it names.

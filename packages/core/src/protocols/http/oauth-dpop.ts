@@ -2,6 +2,7 @@ import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, ran
 import { ApsError } from '../../errors.js';
 import type { Redactor } from '../../util/redact.js';
 import { netFetch } from '../../net/proxy.js';
+import { assertUrlAllowed } from '../../net/policy.js';
 
 /**
  * Two more parts of OAuth 2.0, beside oauth-more.ts:
@@ -303,6 +304,7 @@ export async function tokenExchange(o: TokenExchangeInput, ctx: TokenExchangeCon
   }
 
   const f = ctx.fetchImpl ?? netFetch;
+  await assertUrlAllowed(o.tokenUrl); // the network policy applies to the provider too
   const post = (nonce?: string) =>
     f(o.tokenUrl, {
       method: 'POST',

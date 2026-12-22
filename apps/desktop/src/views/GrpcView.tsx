@@ -1,25 +1,31 @@
 import { ArrivalSpark } from '../components/charts';
-import { FileCode2, FlaskConical, Plus, RefreshCw, Save, ScanSearch, Send, Sparkles, Square, Terminal, Trash2, Waypoints, FileCheck2 } from 'lucide-react';
+import { FileCode2, FlaskConical, Plus, RefreshCw, ScanSearch, Send, Sparkles, Square, Terminal, Trash2, Waypoints } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAssistantContext } from '../lib/assistant-context';
-import { asError, call, on } from '../api';
+import { asError, call, on, type NormalizedError } from '../api';
 import { persisted, toastError, useApp } from '../store';
 import { NEW_TAB_TITLE, useSingleEditorTab } from '../components/EditorTabs';
 import { RequestBreadcrumb } from '../components/RequestBreadcrumb';
 import { useLibrary } from '../lib/library';
 import { useSaveInCollection } from '../lib/save-in-collection';
-import { useIntent, useSaveShortcut } from '../hooks';
+import { useIntent, useSaveShortcut, useSendShortcut } from '../hooks';
 import type { KeyValue } from '../types';
 import { CodeEditor } from '../components/CodeEditor';
 import { KeyValueEditor } from '../components/KeyValueEditor';
 import { JsonTree } from '../components/JsonView';
 import { VarInput } from '../components/VarInput';
-import { Badge, Bar, BAR_CLASS, Button, cx, Empty, Field, IconButton, Input, Select, Split, Tabs, Textarea, VirtualList } from '../components/ui';
+import { Badge, Bar, BAR_CLASS, Button, cx, Empty, Field, IconButton, Input, Select, Split, Tabs, Textarea, Toggle, VirtualList } from '../components/ui';
 import { ResponseSplit } from '../components/ResponseSplit';
 import { pickTextFile } from '../lib/files';
 import { useSticky } from '../lib/sticky';
 import { useDoc } from '../lib/docs';
-import { plural } from '../lib/format';
+import { formatMs, plural } from '../lib/format';
+import { LABEL } from '../lib/vocabulary';
+import { openRequestMenu } from '../lib/open-request-menu';
+import { sameData } from '../lib/same-data';
+import { SaveButton } from '../components/SaveButton';
+import { ErrorPanel } from '../components/Results';
+import { KvTable } from '../components/KvTable';
 import { saveAsTestFile, saveAsTestMenuItem } from '../lib/save-test';
 import { copyQuietly, copyText } from '../lib/clipboard';
 import { useExternalChange } from '../lib/external-change';
@@ -125,7 +131,7 @@ export function GrpcView() {
   const [sending, setSending] = useState<string>();
   const [live, setLive] = useState<Array<{ data: unknown; atMs: number }>>([]);
   const [result, setResult] = useState<GrpcResult>();
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<NormalizedError>();
   const [selected, setSelected] = useState<number>();
   const [editing, setEditing] = useState<number>();
   const [reflecting, setReflecting] = useState(false);
@@ -142,7 +148,9 @@ export function GrpcView() {
   // descriptors fetched by reflection aren't an edit (a saved request without protos reflects when opened)
   const comparable = (x: Partial<typeof d>) => JSON.stringify({ ...x, descriptorSet: undefined, reflectedFrom: undefined });
   const saveDialog = useSaveInCollection('Save gRPC call');
-  const savedDirty = !!currentSaved && comparable(currentSaved.data) !== comparable(d);
+  // a saved call without a field (an older or hand-written file) has its default: opening it changes nothing
+  const asCompared = (x: Partial<typeof d>) => ({ ...drafts.defaults, ...x, descriptorSet: undefined, reflectedFrom: undefined });
+  const savedDirty = !!currentSaved && !sameData(asCompared(currentSaved.data), asCompared(d));
   // the saved call changed on disk (a pull, another editor): follow it, or ask when it has unsaved edits (WF-15)
   useExternalChange<Saved>({
     kinds: ['library'],
@@ -208,7 +216,7 @@ export function GrpcView() {
         context: {
           grpc: { target: d.target, method: d.method, message: d.message.slice(0, 4000), metadata: d.metadata, tls: d.tls, protoFiles: d.protoFiles.map((f) => f.name) },
           ...(result ? { result: { code: result.code, codeName: result.codeName, details: result.details, response: result.response, trailers: result.trailers.slice(0, 20), durationMs: result.durationMs } } : {}),
-          ...(error ? { error } : {}),
+          ...(error ? { error: error.message } : {}),
           ...(protoError ? { protoError } : {}),
         },
       };
@@ -289,7 +297,7 @@ export function GrpcView() {
       if (r.unresolved?.length) useApp.getState().toast(`Unresolved variables: ${r.unresolved.join(', ')}`, 'error');
     } catch (e) {
       setResult(undefined);
-      setError(asError(e).message);
+      setError(asError(e));
     } finally {
       setSending(undefined);
     }
@@ -361,10 +369,11 @@ export function GrpcView() {
   const title = currentSaved?.name ?? tabTitle ?? NEW_TAB_TITLE.grpc;
   // a saved call is renamed in the workspace; a new tab just gets the title
   const renameTabTo = async (name: string) => (currentSaved ? saved.put({ ...currentSaved, name }) : setTabTitle(name));
-  useSingleEditorTab('grpc', { title, badge: 'gRPC', badgeClass: 'kind-grpc', item: savedId, onRenameTo: renameTabTo, onSaveAsTest: d.method ? saveTest : undefined });
+  useSingleEditorTab('grpc', { title, badge: 'gRPC', badgeClass: 'kind-grpc', item: savedId, dirty: savedDirty, onRenameTo: renameTabTo, onSaveAsTest: d.method ? saveTest : undefined });
+  useSendShortcut('grpc', () => current && !sending && void send());
   return (
     <div className="h-full flex flex-col min-w-0">
-      <RequestBreadcrumb collectionId={currentSaved?.collectionId ?? collectionId} folderId={currentSaved ? currentSaved.folderId : folderId} folder={currentSaved?.folder} name={title} onSave={() => void saveRequest()} actions={[saveAsTestMenuItem(d.method ? saveTest : undefined)]} />
+      <RequestBreadcrumb collectionId={currentSaved?.collectionId ?? collectionId} folderId={currentSaved ? currentSaved.folderId : folderId} folder={currentSaved?.folder} name={title} dirty={savedDirty} onSave={() => void saveRequest()} actions={() => (currentSaved ? openRequestMenu('grpc-call', { kind: 'saved', library: 'grpc', itemId: currentSaved.id }, { name: currentSaved.name, rename: renameTabTo, ...(d.method ? { saveAsTest: saveTest } : {}) }) : [saveAsTestMenuItem(d.method ? saveTest : undefined)])} />
       <div className="flex items-center gap-2 p-2 border-b border-line">
         <VarInput
           ariaLabel="gRPC server"
@@ -397,32 +406,22 @@ export function GrpcView() {
             Stop
           </Button>
         ) : (
-          <Button variant="primary" icon={<Send size={13} />} disabled={!current} reason="Choose a method first" onClick={() => void send()}>
+          <Button variant="primary" icon={<Send size={13} />} disabled={!current} reason="Choose a method first" title="Invoke (Ctrl+Enter)" onClick={() => void send()}>
             Invoke
           </Button>
         )}
-        <Button
-          icon={<Terminal size={13} />}
-          disabled={!d.method} reason="Choose a method first"
-          title="Copy the call as a grpcurl command ({{variables}} resolved)"
+        <IconButton
+          label={LABEL.copyGrpcurl}
+          disabled={!d.method}
+          reason="Choose a method first"
           onClick={() =>
             void call<string>('grpc.grpcurl', { target: d.target, method: d.method, message: d.message, metadata: d.metadata, tls: d.tls, protoFiles: d.descriptorSet ? [] : d.protoFiles.map((f) => f.name), timeoutMs: d.timeoutMs, environment: env })
               .then((cmd) => copyText(cmd, 'as grpcurl'), (e) => toastError(e))
           }
         >
-          grpcurl
-        </Button>
-        <Button
-          icon={<FileCheck2 size={13} />}
-          disabled={!d.method} reason="Choose a method first"
-          title="Save as a YAML test file (tests/grpc, using server reflection) for the Tests view, testpion test and CI"
-          onClick={saveTest}
-        >
-          Test
-        </Button>
-        <Button icon={<Save size={13} />} title={currentSaved ? `Save changes to "${currentSaved.name}"` : 'Save this request'} onClick={() => void saveRequest()}>
-          {savedDirty ? 'Save*' : 'Save'}
-        </Button>
+          <Terminal />
+        </IconButton>
+        <SaveButton saved={!!currentSaved} dirty={savedDirty} onSave={saveRequest} />
       </div>
       <div className="flex-1 min-h-0">
         <ResponseSplit id="grpc-main" initialSide={45}>
@@ -433,7 +432,7 @@ export function GrpcView() {
               tabs={[
                 { id: 'message', label: current?.clientStreaming ? 'Messages' : 'Message' },
                 { id: 'metadata', label: 'Metadata', badge: d.metadata.length },
-                { id: 'protos', label: d.descriptorSet ? 'Service definition' : 'Proto files', badge: d.descriptorSet ? undefined : d.protoFiles.length },
+                { id: 'protos', label: d.descriptorSet ? 'Service Definition' : 'Proto Files', badge: d.descriptorSet ? undefined : d.protoFiles.length },
                 { id: 'settings', label: 'Settings' },
               ]}
             />
@@ -547,7 +546,7 @@ export function GrpcView() {
                           <FileCode2 size={13} className="text-muted shrink-0" />
                           <Input className="h-6 min-h-6 mono text-xs flex-1" value={f.name} aria-label="Import path" onChange={(e) => set({ protoFiles: d.protoFiles.map((p, j) => (j === i ? { ...p, name: e.target.value } : p)) })} />
                           <GitMark to={{ kind: 'git-file', path: `protos/${f.name}` }} />
-                          <IconButton label="Remove file" className="opacity-0 group-hover:opacity-100" onClick={(e) => (e.stopPropagation(), set({ protoFiles: d.protoFiles.filter((_, j) => j !== i) }), setEditing(undefined))}>
+                          <IconButton label="Remove file" className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" onClick={(e) => (e.stopPropagation(), set({ protoFiles: d.protoFiles.filter((_, j) => j !== i) }), setEditing(undefined))}>
                             <Trash2 />
                           </IconButton>
                         </div>
@@ -566,12 +565,8 @@ export function GrpcView() {
             )}
             {tab === 'settings' && (
               <div className="p-3 flex flex-col gap-3 max-w-md">
-                <label className="text-sm flex items-center gap-2">
-                  <input type="checkbox" checked={d.tls} onChange={(e) => set({ tls: e.target.checked })} /> Use TLS (also on with a grpcs:// address)
-                </label>
-                <label className="text-sm flex items-center gap-2" title="As a browser calls it: one HTTP/1.1 POST per call, through Envoy's grpc_web filter or a grpc-web proxy. Unary and server-streaming methods; the address may be an http(s):// URL with a path. Needs the .proto files (server reflection works over gRPC only).">
-                  <input type="checkbox" checked={!!d.web} onChange={(e) => set({ web: e.target.checked })} data-grpc-web /> gRPC-Web (HTTP/1.1, through Envoy or a grpc-web proxy)
-                </label>
+                <Toggle checked={d.tls} onChange={(v) => set({ tls: v })} label="Use TLS (also on with a grpcs:// address)" />
+                <Toggle checked={!!d.web} onChange={(v) => set({ web: v })} label="gRPC-Web (HTTP/1.1, through Envoy or a grpc-web proxy)" title="As a browser calls it: one HTTP/1.1 POST per call, through Envoy's grpc_web filter or a grpc-web proxy. Unary and server-streaming methods; the address may be an http(s):// URL with a path. Needs the .proto files (server reflection works over gRPC only)." data-grpc-web />
                 <Field label="Deadline (ms)">
                   <Input type="number" value={d.timeoutMs} onChange={(e) => set({ timeoutMs: Number(e.target.value) || 30000 })} />
                 </Field>
@@ -605,9 +600,8 @@ export function GrpcView() {
           </div>
           <div className="h-full flex flex-col min-h-0">
             {error ? (
-              <div className="p-4 text-sm">
-                <div className="text-bad font-medium mb-1">The call failed</div>
-                <div className="text-muted">{error}</div>
+              <div className="overflow-auto">
+                <ErrorPanel error={error} context={{ target: d.target, method: d.method }} />
               </div>
             ) : !result && !sending ? (
               <Empty icon={<Waypoints size={28} />} title="Invoke a method to see the response">
@@ -628,7 +622,7 @@ export function GrpcView() {
                           {result.code} {result.codeName}
                         </Badge>
                         <span className="text-muted">
-                          Time <span className="text-fg tabular-nums">{Math.round(result.durationMs)} ms</span>
+                          Time <span className="text-fg tabular-nums">{formatMs(result.durationMs)}</span>
                         </span>
                         {result.messages && <span className="text-muted">{plural(result.messages.length, 'message')}</span>}
                         {result.messages && <ArrivalSpark times={resultTimes} />}
@@ -673,15 +667,11 @@ export function GrpcView() {
                       <Empty title={result && result.code !== 0 ? `${result.codeName}: ${result.details || 'no details'}` : 'No response message'} />
                     ))}
                   {resTab !== 'response' && result && (
-                    <div className="overflow-auto">
-                      {(resTab === 'metadata' ? result.metadata : result.trailers).map(([k, v], i) => (
-                        <div key={i} className="grid grid-cols-[200px_1fr] gap-3 px-3 py-1.5 text-xs border-b border-line/60">
-                          <span className="mono text-muted truncate">{k}</span>
-                          <span className="mono break-all">{v}</span>
-                        </div>
-                      ))}
-                      {!(resTab === 'metadata' ? result.metadata : result.trailers).length && <Empty title={`No ${resTab}`} />}
-                    </div>
+                    (resTab === 'metadata' ? result.metadata : result.trailers).length ? (
+                      <KvTable rows={resTab === 'metadata' ? result.metadata : result.trailers} />
+                    ) : (
+                      <Empty title={`No ${resTab}`} />
+                    )
                   )}
                 </div>
               </>

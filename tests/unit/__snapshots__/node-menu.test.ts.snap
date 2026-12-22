@@ -311,24 +311,6 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
       "Delete folder…",
     ],
   ],
-  "folder:mcp-server": [
-    [
-      "New …",
-    ],
-    [
-      "Expand all",
-      "Collapse all",
-    ],
-    [
-      "Export…",
-    ],
-    [
-      "Rename folder",
-    ],
-    [
-      "Delete folder…",
-    ],
-  ],
   "folder:monitor": [
     [
       "New …",
@@ -552,13 +534,16 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
     [
       "Rename",
       "Duplicate",
-      "Move to folder ▸",
+      "Move to collection ▸",
     ],
     [
       "Delete…",
     ],
   ],
   "metric": [
+    [
+      "Edit",
+    ],
     [
       "Export…",
     ],
@@ -784,6 +769,9 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
       "Generate test data…",
     ],
     [
+      "Recently deleted…",
+    ],
+    [
       "Expand all",
       "Collapse all",
     ],
@@ -810,6 +798,9 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
       "Import…",
     ],
     [
+      "Recently deleted…",
+    ],
+    [
       "Expand all",
       "Collapse all",
     ],
@@ -827,21 +818,7 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
       "Import…",
     ],
     [
-      "Expand all",
-      "Collapse all",
-    ],
-    [
-      "Export…",
-    ],
-  ],
-  "section:mcp-server": [
-    [
-      "New …",
-      "New folder…",
-      "Import…",
-    ],
-    [
-      "Open MCP inspector",
+      "Recently deleted…",
     ],
     [
       "Expand all",
@@ -858,6 +835,9 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
       "Import…",
     ],
     [
+      "Recently deleted…",
+    ],
+    [
       "Expand all",
       "Collapse all",
     ],
@@ -870,6 +850,9 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
       "New …",
       "New folder…",
       "Import…",
+    ],
+    [
+      "Recently deleted…",
     ],
     [
       "Expand all",
@@ -885,6 +868,9 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
       "Import…",
     ],
     [
+      "Recently deleted…",
+    ],
+    [
       "Export…",
     ],
   ],
@@ -893,6 +879,9 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
       "New …",
       "New folder…",
       "Import…",
+    ],
+    [
+      "Recently deleted…",
     ],
     [
       "Expand all",
@@ -910,6 +899,7 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
     ],
     [
       "Open API definitions",
+      "Recently deleted…",
     ],
     [
       "Expand all",
@@ -923,6 +913,9 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
     [
       "New …",
       "Import…",
+    ],
+    [
+      "Recently deleted…",
     ],
     [
       "Expand all",

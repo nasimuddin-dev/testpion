@@ -34,6 +34,12 @@ function ledger(host: RagJudgeHost, task: string, provider: string, model: strin
   }
 }
 
+/** The signal of one call: the time limit, and the run's signal when it has one (whichever comes first). */
+export const callSignal = (signal: AbortSignal | undefined, timeoutMs: number | undefined): AbortSignal => {
+  const limit = AbortSignal.timeout(typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 30_000);
+  return signal ? AbortSignal.any([signal, limit]) : limit;
+};
+
 /* ------------------------------------------------------------------ a classifier over HTTP (HHEM) */
 
 interface ClassifierConfig {
@@ -76,7 +82,8 @@ export async function classify(host: RagJudgeHost, c: ClassifierConfig, premise:
       method: 'POST',
       headers: { 'content-type': 'application/json', ...(c.headers ?? {}) },
       body: JSON.stringify({ [c.premiseField ?? 'premise']: outbound(host, premise), [c.hypothesisField ?? 'hypothesis']: outbound(host, hypothesis) }),
-      signal: signal ?? AbortSignal.timeout(c.timeoutMs ?? 30_000),
+      // the classifier's own time limit holds also when the run has a signal (a run that is never cancelled must not wait for ever)
+      signal: callSignal(signal, c.timeoutMs),
       redirect: 'error',
     });
     if (!res.ok) throw new ApsError('ProtocolError', `The classifier answered HTTP ${res.status}`);

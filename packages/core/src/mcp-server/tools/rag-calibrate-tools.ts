@@ -71,7 +71,7 @@ export function ragCalibrateTools({ store, secrets, settings }: { store: Workspa
         if (a.map !== undefined) {
           const ctx = createEngineContext({ store, secrets, settings, aiSurface: 'mcp' });
           try {
-            const m = await embeddingMap(store, { run, embedder: a.map === 'judge' ? undefined : String(a.map), providers: ctx.services.providers });
+            const m = await embeddingMap(store, { run, embedder: a.map === 'judge' ? undefined : String(a.map), providers: ctx.services.providers, guard: ctx.services.ragJudge?.deps });
             return { ...m, points: m.points.length };
           } finally {
             await ctx.dispose();

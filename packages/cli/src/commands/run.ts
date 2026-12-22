@@ -60,7 +60,8 @@ import {
   LOAD_AGENT_PORT,
 } from '@testpion/core';
 import { hasTemplate, loadReportHtml, samplesJsonl, samplesJtl } from '@testpion/shared';
-import { EXIT, green, red, yellow, dim, bold, CliError, printJson, JSON_RESULT_OPTION, respond, collectVar, withWorkspace, cliContext, requireCollection, readResults, printLoad, openWorkspace, WORKSPACE_OPTION } from '../shared.js';
+import { EXIT, green, red, yellow, dim, bold, CliError, printJson, JSON_RESULT_OPTION, respond, collectVar, withWorkspace, cliContext, requireCollection, readResults, printLoad, openWorkspace, WORKSPACE_OPTION, onStopSignals } from '../shared.js';
+import { beginCommand, cli, emitEvent, finishOutput, machine, noteError } from '../output.js';
 import { addOutputOptions } from '../output-save.js';
 import { runWatching, watchTargets } from '../watch.js';
 import { executeScaleRun, isScaleRun, type ScaleCliOptions } from './flow-scale.js';
@@ -230,7 +231,7 @@ export function registerRunCommands(program: Command): void {
     .option('--ramp-up <sec>', 'ramp-up seconds', '0')
     .option('--ramp-down <sec>', 'ramp-down seconds', '0')
     .option('--allow-remote', 'allow non-local hosts (only systems you are authorised to test)')
-    .option('--json <file>', 'write final metrics as JSON')
+    .option('--json [file]', 'with a file: write the final metrics there as JSON; alone: print the result as one JSON envelope whose data is those metrics (for scripts and AI agents; --jsonl adds a line per second)')
     .option('--sample-every <n>', 'the sample log: besides the first 100 failures, keep one request in n with what was sent and what came back (secrets masked)')
     .option('--samples <file>', 'write the sample log: JSON Lines, or the columns of a JMeter results file when the name ends in .jtl or .csv')
     .option('--from <results.json>', 'read the results a test wrote with --json instead of running one: prints them, checks --threshold rules again, writes --report')
@@ -243,6 +244,12 @@ export function registerRunCommands(program: Command): void {
     .option('--jtl <file>', 'read a JMeter results file (.jtl: CSV with a header line, or XML) instead of running a test: prints its numbers, checks --threshold rules, writes --json, and with -w keeps it in the load history')
     .option('--saved <name>', 'a load test saved in the app (Load ▸ Save): its target, users, duration, ramps, rate and pass/fail rules; options given here win')
     .action(async (urlArg: string | undefined, o, cmd: Command) => {
+      // `load --json <url>`: the URL is the target, not a file name (--json took it as its value): the envelope, as on every command
+      if (typeof o.json === 'string' && !urlArg && /^(https?:\/\/|\{\{)/i.test(o.json)) {
+        urlArg = o.json;
+        o.json = true;
+        beginCommand(cli.command, { json: !cli.jsonl, jsonl: cli.jsonl, nonInteractive: cli.nonInteractive }, true);
+      }
       if (o.jtl) return void (process.exitCode = await loadFromJtl(String(o.jtl), o));
       if (o.from) return void (process.exitCode = loadFromResults(String(o.from), o));
       let url = urlArg;
@@ -310,6 +317,8 @@ export function registerRunCommands(program: Command): void {
       let target: LoadTarget = replay ? { kind: 'http', request: { ...replay.request, headers } } : { kind: 'http', request: { method: o.method, url: url ?? '', headers, body: o.data ? { type: /^\s*[{[]/.test(o.data) ? 'json' : 'text', content: o.data } : undefined } };
       let isProduction = false;
       let scriptRun: Awaited<ReturnType<typeof openCollectionScripts>> | undefined;
+      // what masks the sample log: the redactor of the context that resolved the requests (it knows the secret values they hold)
+      let redactor = new Redactor(settings.redactFields);
       if (o.grpc) {
         if (!url) throw new CliError('Give the gRPC server address, e.g. testpion load localhost:50051 --grpc pkg.Service/Method', EXIT.CONFIG_ERROR);
         const protoFiles = ((o.proto as string[] | undefined) ?? []).map((f) => ({ name: f.replace(/\\/g, '/'), text: readFileSync(f, 'utf8') }));
@@ -323,6 +332,7 @@ export function registerRunCommands(program: Command): void {
         scriptRun = await openCollectionScripts(String(o.collection), o.folder as string[] | undefined, o.workspace, o.environment, hookVars);
         target = scriptRun.target;
         isProduction = scriptRun.isProduction;
+        redactor = scriptRun.services.redactor ?? redactor;
       } else if (o.collection) {
         ({ target, isProduction } = await withWorkspace(o.workspace, async (store) => {
           const ctx = cliContext(store, o.environment);
@@ -333,6 +343,7 @@ export function registerRunCommands(program: Command): void {
             if (t.warmUp) console.log(dim(`Warm-up: ${t.warmUp.passed} passed, ${t.warmUp.failed + t.warmUp.errors} failed`));
             if (t.unresolved.length) console.log(yellow(`Unresolved variables: ${t.unresolved.join(', ')} (set them in the environment, or use --warm-up when scripts set them)`));
             console.log(dim(`${t.target.requests.length} requests per pass: ${t.target.requests.map((r) => r.name).join(' → ')}`));
+            redactor = ctx.redactor;
             return { target: t.target as LoadTarget, isProduction: !!ctx.environment?.isProduction };
           } finally {
             await ctx.dispose();
@@ -352,6 +363,7 @@ export function registerRunCommands(program: Command): void {
             const resolved: LoadTarget = variants && unresolved.kind === 'http' ? { kind: 'http', request: variants[0]!, variants } : ctx.vars.resolveDeep(unresolved);
             if (!variants) for (const u of ctx.vars.unresolved) missing.add(u);
             if (missing.size) console.log(yellow(`Unresolved variables: ${[...missing].join(', ')}${ephemeral ? ' (no workspace found: pass -w)' : ' (pick an environment with -e)'}`));
+            redactor = ctx.redactor;
             return { target: resolved, isProduction: !!ctx.environment?.isProduction };
           } finally {
             await ctx.dispose();
@@ -363,6 +375,7 @@ export function registerRunCommands(program: Command): void {
       if (flowRun) {
         target = flowRun.target;
         isProduction = flowRun.isProduction;
+        redactor = flowRun.services.redactor ?? redactor;
       }
       let last = 0;
       const startedAt = new Date().toISOString();
@@ -395,14 +408,15 @@ export function registerRunCommands(program: Command): void {
         throw new CliError((e as Error).message, EXIT.CONFIG_ERROR);
       }
       // Ctrl+C stops the test like Stop in the app: the tear-down still runs and what was measured is still written (a second Ctrl+C leaves at once)
+      // (a CI server's SIGTERM stops it the same way)
       const stopper = new AbortController();
       const onSigint = () => {
         if (stopper.signal.aborted) process.exit(130);
         console.error(dim('Stopping the load test… (Ctrl+C again to leave at once)'));
         stopper.abort();
       };
-      process.on('SIGINT', onSigint);
-      const snap = await runLoadObserved(
+      const offSignals = onStopSignals(onSigint);
+      const ran = await runLoadObserved(
         planned({
           target,
           ...(feed ? { feed: { ...feed.choices, ...(target.kind === 'flow' ? { rows: feed.rows } : {}) } } : {}),
@@ -423,16 +437,22 @@ export function registerRunCommands(program: Command): void {
         {
           ...(flowRun ? { services: flowRun.services, testsDir: flowRun.testsDir } : {}),
           ...(scriptRun ? { services: scriptRun.services, flow: scriptRun.flow } : {}),
+          redactor,
           signal: stopper.signal,
           onSnapshot: (s) => {
             if (s.done || Date.now() - last < 1000) return;
             last = Date.now();
             console.log(dim(`[${s.elapsedSec}s] vus=${s.activeVUs} rps=${s.currentRps} total=${s.requests} errors=${s.errors} p95=${s.latency.p95}ms`));
+            // --jsonl: the same second as a line
+            emitEvent('snapshot', { elapsedSec: s.elapsedSec, activeVUs: s.activeVUs, rps: s.currentRps, requests: s.requests, errors: s.errors, errorRate: s.errorRate, latency: s.latency, ...(s.dropped !== undefined ? { dropped: s.dropped } : {}) });
           },
         },
         { workers: o.workers === 'auto' ? 'auto' : Number(o.workers) || 1, agents, agentWaitSec: Number(o.agentWait) || 0 },
         observe,
-      ).finally(() => (process.off('SIGINT', onSigint), Promise.all([flowRun?.dispose(), scriptRun?.dispose()])));
+      ).finally(() => (offSignals(), Promise.all([flowRun?.dispose(), scriptRun?.dispose()])));
+      // stopped by a person or the CI server: the results say so, the exit code is 3 and the run is no baseline for the next one
+      const cancelled = stopper.signal.aborted;
+      const snap = cancelled && !ran.stopped ? { ...ran, stopped: { reason: 'cancelled' as const } } : ran;
       await tearDown();
       tornDown = true;
       printLoad(snap);
@@ -489,9 +509,12 @@ export function registerRunCommands(program: Command): void {
           }),
         );
       if (o.samples) writeFileSync(String(o.samples), /\.(jtl|csv)$/i.test(String(o.samples)) ? samplesJtl(snap.samples ?? [], startedAt) : samplesJsonl(snap.samples ?? []));
-      if (o.json) writeFileSync(o.json, JSON.stringify({ environment: o.environment ?? null, startedAt, source: targetText, ...snap, virtualUsers: shape.virtualUsers, durationSec: shape.durationSec, ...(checked ? { thresholds: checked } : {}), ...(comparison ? { baseline: comparison } : {}) }, null, 2));
+      const results = { environment: o.environment ?? null, startedAt, source: targetText, ...snap, virtualUsers: shape.virtualUsers, durationSec: shape.durationSec, ...(checked ? { thresholds: checked } : {}), ...(comparison ? { baseline: comparison } : {}) };
+      if (typeof o.json === 'string') writeFileSync(o.json, JSON.stringify(results, null, 2));
+      // --json alone, or --jsonl: the same results are the envelope's data
+      if (machine()) printJson(results);
       // in a workspace, the run joins its load test history (the app's Load view and the load_history MCP tool)
-      if ((o.workspace || o.saved || o.collection || o.testFile) && snap.requests) {
+      if ((o.workspace || o.saved || o.collection || o.testFile) && snap.requests && !cancelled) {
         try {
           await withWorkspace(o.workspace, (store, ephemeral) => {
             if (ephemeral) return;
@@ -515,7 +538,10 @@ export function registerRunCommands(program: Command): void {
         }
       }
       // with thresholds, they decide; without, more than 5% errors fails
-      process.exitCode = (checked ? checked.some((t) => !t.passed) : snap.errorRate > 0.05) || (o.failOnRegression && comparison?.regressed) ? EXIT.TEST_FAILURE : EXIT.SUCCESS;
+      if (cancelled) {
+        noteError(new CliError('The load test was stopped before its end', EXIT.EXECUTION_ERROR));
+        process.exitCode = EXIT.EXECUTION_ERROR;
+      } else process.exitCode = (checked ? checked.some((t) => !t.passed) : snap.errorRate > 0.05) || (o.failOnRegression && comparison?.regressed) ? EXIT.TEST_FAILURE : EXIT.SUCCESS;
       } finally {
         if (!tornDown) await tearDown();
       }
@@ -551,7 +577,7 @@ export function registerRunCommands(program: Command): void {
     .option('--max-duration <seconds>', 'the longest test this agent runs', '3600')
     .option('--once', 'end after one test (a CI job)')
     .option(...JSON_RESULT_OPTION)
-    .action(async (o: { port: string; host?: string; token?: string; allowHost?: string[]; maxVus: string; maxDuration: string; once?: boolean; json?: boolean; identity?: string }) => {
+    .action(async (o: { port: string; host?: string; token?: string; allowHost?: string[]; maxVus: string; maxDuration: string; once?: boolean; json?: boolean; identity?: string }, cmd: Command) => {
       let identity: string | undefined;
       if (o.identity) {
         if (!existsSync(o.identity)) writeFileSync(o.identity, newLoadAgentIdentity(), { mode: 0o600 });
@@ -577,7 +603,9 @@ export function registerRunCommands(program: Command): void {
         },
       });
       // the code is the only thing on standard output: a script can read it
-      if (o.json) printJson({ port: agent.port, code: agent.code, fingerprint: agent.fingerprint });
+      // --json: the code as a line at once (the command goes on until it is stopped; an envelope at its end would come too late)
+      // (`load` has a --json of its own and takes it, wherever it is written)
+      if (cmd.optsWithGlobals().json) emitEvent('listening', { port: agent.port, code: agent.code, fingerprint: agent.fingerprint });
       else {
         console.error(`Load agent on port ${agent.port} (TLS). It sends HTTP requests only, for whoever has this pairing code:`);
         console.log(agent.code);
@@ -588,6 +616,7 @@ export function registerRunCommands(program: Command): void {
       await over;
       await agent.close();
       // (the connections to the server under test are kept alive for a while: the agent is over now)
+      finishOutput(EXIT.SUCCESS);
       process.exit(0);
     });
   program
@@ -753,6 +782,7 @@ function loadFromResults(file: string, o: Record<string, unknown>): number {
     console.log(bold('\nThresholds'));
     for (const t of checked) console.log(`  ${t.passed ? green('✓') : red('✗')} ${t.expr} ${dim(`(actual ${t.actual ?? 'n/a'}${t.percent ? '%' : ''})`)}`);
   }
+  if (machine()) printJson({ ...saved, ...(checked ? { thresholds: checked } : {}) });
   if (o.report) writeFileSync(String(o.report), loadReportHtml({ title: `Load test ${basename(file)}`, snapshot: saved, target: saved.source, environment: saved.environment ?? undefined, startedAt: saved.startedAt, thresholds: checked, generatedAt: new Date().toISOString() }));
   return checked?.some((t) => !t.passed) ? EXIT.TEST_FAILURE : EXIT.SUCCESS;
 }
@@ -773,7 +803,9 @@ async function loadFromJtl(file: string, o: Record<string, unknown>): Promise<nu
       for (const t of checked) console.log(`  ${t.passed ? green('✓') : red('✗')} ${t.expr} ${dim(`(actual ${t.actual ?? 'n/a'}${t.percent ? '%' : ''})`)}`);
     }
     if (o.report) writeFileSync(String(o.report), loadReportHtml({ title: `JMeter results ${basename(path)}`, snapshot: r.snapshot, target: file, startedAt: r.startedAt, thresholds: checked, config: [['Samples', r.samples], ['Threads', r.threads || '']], generatedAt: new Date().toISOString() }));
-    if (o.json) writeFileSync(String(o.json), JSON.stringify({ source: file, startedAt: r.startedAt, ...r.snapshot, ...(checked ? { thresholds: checked } : {}) }, null, 2));
+    const results = { source: file, startedAt: r.startedAt, ...r.snapshot, ...(checked ? { thresholds: checked } : {}) };
+    if (typeof o.json === 'string') writeFileSync(o.json, JSON.stringify(results, null, 2));
+    if (machine()) printJson(results);
     return checked?.some((t) => !t.passed) ? EXIT.TEST_FAILURE : EXIT.SUCCESS;
   } catch (e) {
     throw new CliError((e as Error).message, EXIT.CONFIG_ERROR);

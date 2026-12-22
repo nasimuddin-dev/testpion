@@ -1,4 +1,5 @@
 import { Check, ChevronDown, Copy, Download, FolderOpen, FolderPlus, GitBranch, Layers, MoreHorizontal, Pencil, Plus, Trash2, Upload } from 'lucide-react';
+import { mayDropUnsaved } from '../lib/unsaved-work';
 import { runMenuCommand } from '../menu-commands';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { asError, call } from '../api';
@@ -7,7 +8,7 @@ import { hasNativeDialogs, pickBinaryFile } from '../lib/files';
 import { IMPORT_FILE_ACCEPT } from '@testpion/shared';
 import { exportWorkspace as exportWorkspaceFile, toastWorkspaceImported } from '../lib/workspace-export';
 import { toastSpecKeptBoth } from '../lib/spec-import';
-import { Badge, Button, cx, FilterInput, IconButton, Input, Menu, type MenuItem, Modal, Spinner } from './ui';
+import { Badge, Button, cx, ErrorNote, Field, FilterInput, IconButton, Input, Menu, Modal, Spinner, type MenuItem } from './ui';
 import { plural } from '../lib/format';
 import { convertedScriptsText, toastImportNotes, toastUnchangedScripts, type ImportScriptsSummary } from '../lib/import-scripts';
 
@@ -66,9 +67,11 @@ export function WorkspaceMenu() {
       return false;
     }
   };
+  /** An action that puts another workspace in the window: asked first when this one has edits only the window holds (lib/unsaved-work.ts). */
+  const leaving = async (fn: () => Promise<unknown>, msg?: string) => (await mayDropUnsaved('workspace')) && act(fn, msg);
   const switchTo = (w: WorkspaceInfo) => {
     setOpen(false);
-    if (!isCurrent(w)) void act(() => call('ws.open', { ref: w.path }), `Switched to "${w.name}"`);
+    if (!isCurrent(w)) void leaving(() => call('ws.open', { ref: w.path }), `Switched to "${w.name}"`);
   };
   type ImportResult = { kind: string; name?: string; files?: number; valuesNeeded?: string[]; specPath?: string; specKeptBoth?: { existing: string }; collectionId?: string; format?: string; collection?: string; environment?: string; workspace?: string; scripts?: ImportScriptsSummary; notes?: string[]; scriptWarnings?: Array<{ where: string; api: string; hint: string }> } | null;
   const imported = (r: ImportResult) => {
@@ -194,10 +197,10 @@ export function WorkspaceMenu() {
               </Button>
               <Button size="sm" variant="ghost" icon={<FolderOpen size={13} />} title="Open a workspace that lives elsewhere on disk, e.g. one kept in a git repository with your code. Choose the folder that contains workspace.json; it's added to this list and used in place (nothing is copied)." onClick={async () => {
                   setOpen(false);
-                  if (hasNativeDialogs()) return void act(() => call('ws.open', {}));
+                  if (hasNativeDialogs()) return void leaving(() => call('ws.open', {}));
                   // no folder picker in the browser: ask for the workspace folder's path
                   const path = await promptText('Open workspace folder', { message: 'Path of a folder that contains workspace.json', placeholder: 'e.g. D:/work/api-tests', okLabel: 'Open' });
-                  if (path) void act(() => call('ws.open', { ref: path }));
+                  if (path) void leaving(() => call('ws.open', { ref: path }));
                 }}>
                 Open folder
               </Button>
@@ -242,6 +245,8 @@ function NameModal({ dialog, onClose, act, onDone }: { dialog: NameDialog; onClo
   const submit = async () => {
     const n = name.trim();
     if (!n) return;
+    // a new or duplicated workspace opens in this window: asked first when edits would be lost
+    if (dialog.mode !== 'rename' && !(await mayDropUnsaved('workspace'))) return;
     const ok =
       dialog.mode === 'create'
         ? await act(() => call('ws.create', { name: n }), `Workspace "${n}" created`)
@@ -313,7 +318,7 @@ function DeleteWorkspaceDialog({ target, onClose, act }: { target: WorkspaceInfo
       }
     >
       {error ? (
-        <p className="text-sm text-bad">{error}</p>
+        <ErrorNote>{error}</ErrorNote>
       ) : !d ? (
         <Spinner />
       ) : (
@@ -331,12 +336,9 @@ function DeleteWorkspaceDialog({ target, onClose, act }: { target: WorkspaceInfo
             <p className="text-muted">You opened this folder yourself, so its files stay on disk. It is only removed from TestPion's list; open the folder again to bring it back.</p>
           )}
           {d.current && <p className="text-muted">This is the open workspace. TestPion switches to another workspace first.</p>}
-          <label className="flex flex-col gap-1.5 text-xs">
-            <span className="text-fg/80 font-medium">
-              Type <span className="mono text-fg">{d.name}</span> to confirm
-            </span>
+          <Field label={<>Type <span className="mono text-fg">{d.name}</span> to confirm</>}>
             <Input ref={input} autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void remove()} placeholder={d.name} />
-          </label>
+          </Field>
         </div>
       )}
     </Modal>

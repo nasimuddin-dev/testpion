@@ -1,5 +1,5 @@
 import { GitItemHistory } from './components/GitItemHistory';
-import { AlarmClock, BarChart3, Bot, Code2, Keyboard, Columns2, CopyX, Disc, GitCompare, ScanSearch, TerminalSquare, Variable, Download, FileDown, FlaskConical, FolderOpen, FolderPlus, FolderTree, Gauge, GitBranch, History, KeyRound, Layers, ListChecks, ListX, Network, Play, Plug, Radio, RefreshCw, RotateCcw, Rows3, ScrollText, Search, Settings, Sparkles, SquareTerminal, Upload, Waypoints, Workflow, X, type LucideIcon } from 'lucide-react';
+import { AlarmClock, BarChart3, Bot, Code2, Keyboard, Columns2, CopyX, Disc, GitCompare, ScanSearch, TerminalSquare, Variable, Download, FileDown, FlaskConical, FolderOpen, FolderPlus, FolderTree, Gauge, GitBranch, KeyRound, Layers, ListChecks, ListX, Network, Play, Plug, Radio, RefreshCw, RotateCcw, Rows3, ScrollText, Search, Settings, Sparkles, SquareTerminal, Upload, Waypoints, Workflow, X, type LucideIcon } from 'lucide-react';
 import { ImportHost, openImport } from './components/ImportHost';
 import { pickAndShareSession } from './lib/git-share';
 import { askAssistant } from './components/ai/AiAction';
@@ -11,7 +11,8 @@ import { lazyMemoView, type LazyView } from './lib/memo-view';
 import { call, modKey, on } from './api';
 import { touchesFiles, type DataChangedEvent } from './lib/data-changed';
 import { openRef } from './lib/open-ref';
-import { LABEL } from './lib/vocabulary';
+import { LABEL, MENU_TEXT } from './lib/vocabulary';
+import { NEW_REQUEST } from './lib/request-names';
 import { plural, POSTMAN_WORDS, environmentRef } from '@testpion/shared';
 import { toastError, useApp, type ViewId } from './store';
 import { watchSecretRefs } from './lib/secret-refs';
@@ -31,6 +32,8 @@ import { Explorer } from './components/Explorer';
 import { EditorTabStrip, NoOpenTabs, useEditorTabsStore } from './components/EditorTabs';
 import { RestTabsFollower } from './views/rest/tabs-store';
 import { DOC_VIEWS, DocScope, isDocView, useDocs } from './lib/docs';
+import { runTabCommand, type TabCommand } from './lib/tab-commands';
+import { installCloseGuard, useUnsavedWork } from './lib/unsaved-work';
 import { watchRunNotifications } from './lib/run-notifications';
 import { remindExpiringCertificates, watchMonitorAlerts } from './lib/monitor-alerts';
 import { runMenuCommand, type MenuCommand } from './menu-commands';
@@ -169,6 +172,11 @@ function useThemeEffect() {
 
 
 /** Icons of the command palette's commands (the same icons as the menus and navigation). */
+/** Other words for a view's "Go to" command. */
+const GO_ALIASES: Partial<Record<string, string[]>> = { history: ['open history'], git: ['git: changes, commit, pull and push', 'commit', 'pull', 'push'] };
+/** File ▸ Export ▸'s wording as one command ("Workspace as a Bundle…" → "Export workspace as a bundle…"). */
+const exportLabel = (text: string) => `Export ${text.toLowerCase()}`;
+
 const PALETTE_ICONS: Record<string, LucideIcon> = {
   'new-request': Network,
   'new-graphql': GitBranch,
@@ -177,7 +185,6 @@ const PALETTE_ICONS: Record<string, LucideIcon> = {
   'run-test': Play,
   'run-suite': ListChecks,
   'open-collection': FolderTree,
-  'search-history': History,
   'open-settings': Settings,
   'export-results': FileDown,
   search: Search,
@@ -198,6 +205,9 @@ const PALETTE_ICONS: Record<string, LucideIcon> = {
   'm-new-http': Network,
   'm-new-grpc': Waypoints,
   'm-new-ws': Radio,
+  'm-new-sio': Radio,
+  'm-new-mqtt': Radio,
+  'm-new-kafka': Radio,
   'm-new-mcp': Plug,
   'm-new-col': FolderPlus,
   'm-new-env': KeyRound,
@@ -341,7 +351,10 @@ export default function App() {
     // application menu (File ▸ New, Import, Export, Save …)
     const offMenu = on<{ command: MenuCommand }>('menu.command', ({ command }) => void runMenuCommand(command));
     // File menu: request tab commands (handled by the REST view)
-    const offTabs = on<{ command: string }>('tabs.command', ({ command }) => useApp.getState().openIntent('rest', command === 'new' ? { newTab: true } : { tabCommand: command }));
+    // File ▸ New Tab / Close Tab / Close All Tabs: on the tab on screen, whatever its editor (lib/tab-commands.ts)
+    const offTabs = on<{ command: TabCommand }>('tabs.command', ({ command }) => runTabCommand(command));
+    // the window does not close over edits that only it holds without asking (lib/unsaved-work.ts)
+    const offCloseGuard = installCloseGuard();
     return () => {
       off();
       offUpdate();
@@ -352,6 +365,7 @@ export default function App() {
       offInternal();
       offData();
       offTabs();
+      offCloseGuard();
       offMenu();
       offMonitors();
       offRuns();
@@ -371,7 +385,12 @@ export default function App() {
   const docViews = DOC_VIEWS.filter((v) => (docs[v] ?? []).length);
   const [restShown, setRestShown] = useState(false);
   if (view === 'rest' && !restShown) setRestShown(true);
-  const mounted = useMemo(() => [...new Set<ViewId>([...visited, ...(restShown ? ['rest' as const] : []), ...openEditors, ...docViews])], [visited, restShown, openEditors, docViews.join()]);
+  // a view holding edits that live only in it (unsaved test files …) stays mounted, however many views are opened after it
+  const unsavedViews = useUnsavedWork((u) => u.views);
+  const mounted = useMemo(
+    () => [...new Set<ViewId>([...visited, ...(restShown ? ['rest' as const] : []), ...openEditors, ...docViews, ...(unsavedViews ? (unsavedViews.split(',') as ViewId[]) : [])])],
+    [visited, restShown, openEditors, docViews.join(), unsavedViews],
+  );
   // the code editor (Monaco, a long task to parse) is warmed in idle time once a view that shows one opened
   const warmed = useRef(false);
   useEffect(() => {
@@ -441,9 +460,9 @@ export default function App() {
   const commands = useMemo<PaletteCommand[]>(() => {
     const s = useApp.getState();
     const cmds: PaletteCommand[] = [
-      { id: 'new-graphql', label: 'New GraphQL request', hint: 'GraphQL', run: () => s.openIntent('graphql', { reset: true }) },
+      { id: 'new-graphql', label: NEW_REQUEST.graphql, hint: 'File', run: () => void runMenuCommand('new-graphql') },
       { id: 'new-ai', label: LABEL.newAiPrompt, hint: where(VIEW_NAME.aiQuality, AI_TAB_NAME.playground), run: () => s.openIntent('ai', { reset: true }) },
-      { id: 'new-ai-test', label: 'New AI test file', hint: 'Tests: an AI test that passes or fails, for CI', run: () => s.openIntent('tests', { newFile: 'llm' }) },
+      { id: 'new-ai-test', label: 'New AI test file…', hint: 'Tests: an AI test that passes or fails, for CI', run: () => s.openIntent('tests', { newFile: 'llm' }) },
       { id: 'run-test', label: 'Run test', hint: VIEW_NAME.tests, run: () => s.openIntent('tests', { runCurrent: true }) },
       { id: 'run-suite', label: 'Run suite', hint: VIEW_NAME.tests, run: () => s.openIntent('tests', { runAll: true }) },
       { id: 'rerun-last', label: 'Rerun last run', hint: keyLabel('rerun-last', bindings), run: () => void runAgain('last') },
@@ -453,13 +472,12 @@ export default function App() {
       { id: 'open-recent', label: 'Open recent…', hint: keyLabel('quick-open', bindings), run: () => setTimeout(() => s.set({ paletteOpen: true, paletteQuery: '' }), 0) },
       { id: 'ci-last', label: 'Run last run in CI…', hint: VIEW_NAME.tests, run: () => void runInCi('last') },
       { id: 'cli-last', label: 'Copy CLI command of last run', hint: VIEW_NAME.tests, run: () => void copyRunCommand('last') },
-      { id: 'search-history', label: 'Open history', hint: VIEW_NAME.history, run: () => s.setView('history') },
       { id: 'open-settings', label: 'Open settings', hint: keyLabel('settings', bindings), run: () => s.setView('settings') },
       { id: 'export-results', label: 'Export results', hint: VIEW_NAME.tests, run: () => s.openIntent('tests', { exportLatest: true }) },
-      { id: 'search', label: 'Search workspace', hint: keyLabel('search', bindings), run: () => s.set({ searchOpen: true }) },
-      { id: 'tab-close', label: 'Close tab', hint: 'Ctrl+W', run: () => s.openIntent('rest', { tabCommand: 'close' }) },
-      { id: 'tab-close-others', label: 'Close other tabs', hint: 'Requests', run: () => s.openIntent('rest', { tabCommand: 'closeOthers' }) },
-      { id: 'tab-close-all', label: 'Close all tabs', hint: 'Ctrl+Shift+W', run: () => s.openIntent('rest', { tabCommand: 'closeAll' }) },
+      { id: 'search', label: 'Search workspace…', hint: keyLabel('search', bindings), run: () => s.set({ searchOpen: true }) },
+      { id: 'tab-close', label: 'Close tab', hint: 'Ctrl+W', run: () => runTabCommand('close') },
+      { id: 'tab-close-others', label: 'Close other tabs', hint: 'Open tabs', run: () => runTabCommand('closeOthers') },
+      { id: 'tab-close-all', label: 'Close all tabs', hint: 'Ctrl+Shift+W', run: () => runTabCommand('closeAll') },
       { id: 'toggle-console', label: 'Show console', hint: keyLabel('toggle-console', bindings), run: () => s.set({ logsOpen: true, bottomTab: 'console' }) },
       { id: 'toggle-logs', label: 'Show application logs', run: () => s.set({ logsOpen: true, bottomTab: 'logs' }) },
       ...(shellCapable
@@ -471,31 +489,33 @@ export default function App() {
       ...(aiOn ? [{ id: 'assistant', label: 'Ask AI assistant', hint: keyLabel('assistant', bindings), run: () => askAssistant() }] : []),
       { id: 'feedback', label: 'Send feedback or report a problem…', hint: 'Help', run: () => s.set({ feedback: {} }) },
       { id: 'agents', label: 'Connect an AI agent (Claude, Cursor, VS Code, Codex) over MCP…', hint: VIEW_NAME.settings, run: () => s.openIntent('settings', { tab: 'agents' }) },
-      { id: 'load', label: 'New load test', run: () => s.setView('load') },
+      { id: 'load', label: 'New load test', hint: VIEW_NAME.load, run: () => s.openIntent('load', { new: true }) },
       { id: 'compare', label: 'Compare models', hint: where(VIEW_NAME.aiQuality, AI_TAB_NAME.compare), run: () => s.openIntent('ai', { tab: 'compare' }) },
       { id: 'ai-usage', label: 'AI usage: tokens and cost per model', hint: where(VIEW_NAME.aiQuality, AI_TAB_NAME.providers), run: () => s.openIntent('ai', { tab: 'usage' }) },
       { id: 'mcp-usage', label: 'MCP tool usage: calls, failures and time per tool', hint: 'MCP', run: () => s.openIntent('mcp', { tab: 'usage' }) },
-      { id: 'eval', label: 'New evaluation', hint: where(VIEW_NAME.aiQuality, AI_TAB_NAME.checks), run: () => s.openIntent('evaluations', { host: 'ai' }) },
-      { id: 'rag-connect', label: 'Connect a RAG bot', hint: where(VIEW_NAME.rag, RAG_TAB_NAME.bots), run: () => s.openIntent('rag', { tab: 'bots', connect: true }) },
+      { id: 'eval', label: 'New evaluation', hint: where(VIEW_NAME.aiQuality, AI_TAB_NAME.checks), run: () => s.openIntent('evaluations', { host: 'ai', new: true }) },
+      { id: 'rag-connect', label: 'Connect a RAG bot…', hint: where(VIEW_NAME.rag, RAG_TAB_NAME.bots), run: () => s.openIntent('rag', { tab: 'bots', connect: true }) },
       { id: 'ai-start', label: 'Check an AI answer', hint: where(VIEW_NAME.aiQuality, AI_TAB_NAME.start), run: () => s.openIntent('ai', { tab: 'start' }) },
-      { id: 'shortcuts', label: 'Keyboard shortcuts', hint: keyLabel('shortcuts', bindings), run: () => s.set({ shortcutsOpen: true }) },
+      { id: 'shortcuts', label: 'Keyboard shortcuts…', hint: keyLabel('shortcuts', bindings), run: () => s.set({ shortcutsOpen: true }) },
       { id: 'keyboard-settings', label: 'Keyboard shortcuts: Change the keys…', hint: VIEW_NAME.settings, run: () => s.openIntent('settings', { tab: 'keyboard' }) },
       { id: 'git-ready', label: 'Make workspace ready for Git', hint: 'Workspace', run: () => void runMenuCommand('git-ready') },
       { id: 'git-fix', label: 'Fix Git setup', hint: 'Workspace', run: () => void runMenuCommand('git-fix') },
       { id: 'git-clone', label: 'Clone workspace from Git…', hint: 'Workspace', run: () => void runMenuCommand('git-clone') },
-      { id: 'git-view', label: 'Git: Changes, commit, pull and push', hint: 'Workspace', run: () => useApp.getState().setView('git') },
       { id: 'git-codeowners', label: 'Create CODEOWNERS: Who must review which changes…', hint: 'Workspace', run: () => useApp.getState().openIntent('git', { codeowners: true }) },
       { id: 'share-session', label: 'Share a debugger session with the team…', hint: VIEW_NAME.debugger, run: () => void pickAndShareSession() },
       { id: 'layout-side', label: 'Response layout: Side by side', hint: 'View', run: () => setResponseLayout('side') },
       { id: 'layout-below', label: 'Response layout: Response below', hint: 'View', run: () => setResponseLayout('below') },
       { id: 'layout-auto', label: 'Response layout: Auto', hint: 'View', run: () => setResponseLayout('auto') },
       { id: 'update', label: 'Check for updates', hint: 'Help', run: () => void checkForUpdates({ manual: true }) },
-      { id: 'm-new-http', label: 'New HTTP request', hint: 'File', run: () => void runMenuCommand('new-http') },
-      { id: 'm-new-grpc', label: 'New gRPC request', hint: 'File', run: () => void runMenuCommand('new-grpc') },
-      { id: 'm-new-ws', label: 'New WebSocket connection', hint: 'File', run: () => void runMenuCommand('new-websocket') },
-      { id: 'm-new-mcp', label: 'Add MCP server', hint: 'File', run: () => void runMenuCommand('new-mcp-server') },
-      { id: 'm-new-col', label: 'New collection', hint: 'File', run: () => void runMenuCommand('new-collection') },
-      { id: 'm-new-env', label: 'New environment', hint: 'File', run: () => void runMenuCommand('new-environment') },
+      { id: 'm-new-http', label: NEW_REQUEST.rest, hint: 'File', run: () => void runMenuCommand('new-http') },
+      { id: 'm-new-grpc', label: NEW_REQUEST.grpc, hint: 'File', run: () => void runMenuCommand('new-grpc') },
+      { id: 'm-new-ws', label: NEW_REQUEST.websocket, hint: 'File', aliases: ['connection'], run: () => void runMenuCommand('new-websocket') },
+      { id: 'm-new-sio', label: NEW_REQUEST.socketio, hint: 'File', aliases: ['connection'], run: () => void runMenuCommand('new-socketio') },
+      { id: 'm-new-mqtt', label: NEW_REQUEST.mqtt, hint: 'File', aliases: ['connection'], run: () => void runMenuCommand('new-mqtt') },
+      { id: 'm-new-kafka', label: NEW_REQUEST.kafka, hint: 'File', aliases: ['request'], run: () => void runMenuCommand('new-kafka') },
+      { id: 'm-new-mcp', label: NEW_REQUEST.mcp, hint: 'File', aliases: ['add mcp server'], run: () => void runMenuCommand('new-mcp-server') },
+      { id: 'm-new-col', label: 'New collection…', hint: 'File', run: () => void runMenuCommand('new-collection') },
+      { id: 'm-new-env', label: 'New environment…', hint: 'File', run: () => void runMenuCommand('new-environment') },
       { id: 'm-open-examples', label: 'Open examples workspace', hint: 'Help', run: () => void runMenuCommand('open-examples') },
       { id: 'm-ci', label: 'Run in CI (GitHub Actions, GitLab, Azure, Jenkins)…', hint: VIEW_NAME.tests, run: () => useApp.getState().set({ ci: {} }) },
       { id: 'm-record', label: LABEL.captureReverseProxy, hint: 'Debugger: a reverse proxy in front of one API', run: () => openReverseProxyCapture() },
@@ -503,15 +523,15 @@ export default function App() {
       { id: 'm-openapi-diff', label: 'Compare OpenAPI versions (breaking changes)…', hint: VIEW_NAME.tests, run: () => useApp.getState().set({ openapiDiff: true }) },
       { id: 'm-api-coverage', label: 'API coverage (OpenAPI operations tested)…', hint: VIEW_NAME.tests, run: () => useApp.getState().set({ apiCoverage: {} }) },
       { id: 'm-new-monitor', label: 'New monitor', hint: 'File', run: () => void runMenuCommand('new-monitor') },
-      { id: 'm-new-workspace', label: 'New workspace', hint: 'File', run: () => void runMenuCommand('new-workspace') },
-      { id: 'm-open-ws', label: 'Open workspace folder', hint: 'File', run: () => void runMenuCommand('open-workspace') },
-      { id: 'm-import', label: 'Import (Postman, Insomnia, Bruno, OpenAPI, HAR, cURL …)', hint: 'File', run: () => void runMenuCommand('import') },
-      { id: 'm-exp-col', label: 'Export collection (Postman)', hint: 'File', run: () => void runMenuCommand('export-collection') },
-      { id: 'm-exp-env', label: 'Export current environment', hint: 'File', run: () => void runMenuCommand('export-environment') },
-      { id: 'm-exp-ws', label: 'Export workspace (older format)', hint: 'File', run: () => void runMenuCommand('export-workspace') },
-      { id: 'm-exp-bundle', label: 'Export a TestPion bundle…', hint: 'File', run: () => void runMenuCommand('export-bundle') },
-      { id: 'm-import-bundle', label: 'Import a TestPion bundle…', hint: 'File', run: () => void runMenuCommand('import-bundle') },
-      { id: 'api-catalog', label: 'API catalog: every API with its definition, environments, monitors and tests', hint: VIEW_NAME.collections, run: () => s.set({ catalogOpen: true }) },
+      { id: 'm-new-workspace', label: 'New workspace…', hint: 'File', run: () => void runMenuCommand('new-workspace') },
+      { id: 'm-open-ws', label: 'Open workspace folder…', hint: 'File', run: () => void runMenuCommand('open-workspace') },
+      { id: 'm-import', label: 'Import (Postman, Insomnia, Bruno, OpenAPI, HAR, cURL and more)…', hint: 'File', run: () => void runMenuCommand('import') },
+      { id: 'm-exp-col', label: 'Export collection (Postman)…', hint: 'File', run: () => void runMenuCommand('export-collection') },
+      { id: 'm-exp-env', label: 'Export current environment…', hint: 'File', run: () => void runMenuCommand('export-environment') },
+      { id: 'm-exp-ws', label: exportLabel(MENU_TEXT.exportLegacy), hint: 'File', run: () => void runMenuCommand('export-workspace') },
+      { id: 'm-exp-bundle', label: exportLabel(MENU_TEXT.exportBundle), hint: 'File', aliases: ['export a testpion bundle'], run: () => void runMenuCommand('export-bundle') },
+      { id: 'm-import-bundle', label: MENU_TEXT.importBundle.replace('Bundle', 'bundle'), hint: 'File', aliases: ['import a testpion bundle'], run: () => void runMenuCommand('import-bundle') },
+      { id: 'api-catalog', label: 'API catalog: every API with its definition, environments, monitors and tests…', hint: VIEW_NAME.collections, run: () => s.set({ catalogOpen: true }) },
       { id: 'run-collection', label: 'Run a collection…', hint: VIEW_NAME.collections, run: () => s.openIntent('collections', { run: true }) },
       { id: 'mock-server', label: 'Start a mock server for a collection…', hint: VIEW_NAME.collections, run: () => s.openIntent('collections', { mock: true }) },
       { id: 'open-globals', label: 'Open globals', hint: VIEW_NAME.environments, run: () => void openRef({ kind: 'environment', scope: 'globals' } as never) },
@@ -520,7 +540,7 @@ export default function App() {
     // every command has an icon: its own, or a generic one for a command added without
     for (const c of cmds) c.icon = createElement(PALETTE_ICONS[c.id] ?? TerminalSquare, { size: 16 });
     // "Go to" commands use the navigation's own icons, with the rail's shortcut when the view is on the rail
-    for (const n of NAV) cmds.push({ id: `go-${n.id}`, label: `Go to ${n.label}`, icon: n.icon, hint: railShortcut(rail.visible, n.id, modKey), run: () => goToRail(n.id) });
+    for (const n of NAV) cmds.push({ id: `go-${n.id}`, label: `Go to ${n.label}`, icon: n.icon, hint: railShortcut(rail.visible, n.id, modKey), aliases: GO_ALIASES[n.id], run: () => goToRail(n.id) });
     cmds.push({ id: 'density', label: 'Density: Switch compact / comfortable', icon: createElement(Rows3, { size: 16 }), hint: 'View', run: () => void saveUiPrefs({ density: useApp.getState().settings?.density === 'compact' ? 'comfortable' : 'compact' }) });
     cmds.push({ id: 'rail-all', label: 'Rail: Show every view', icon: createElement(Rows3, { size: 16 }), hint: 'View', run: () => void resetRail(true) });
     cmds.push({ id: 'rail-reset', label: 'Rail: Reset to the default views', icon: createElement(RotateCcw, { size: 16 }), hint: 'View', run: () => void resetRail() });
@@ -529,7 +549,7 @@ export default function App() {
     // Postman's words find the row they map to (shared/postman-words.ts)
     for (const c of cmds) {
       const aliases = POSTMAN_WORDS.filter((w) => w.paletteId === c.id).flatMap((w) => [w.theirs.toLowerCase(), ...w.aliases]);
-      if (aliases.length) c.aliases = aliases;
+      if (aliases.length) c.aliases = [...(c.aliases ?? []), ...aliases];
     }
     return cmds;
   }, [workspace, shellCapable, rail, bindings, aiOn]);

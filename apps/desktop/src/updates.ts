@@ -1,6 +1,7 @@
 import { asError, bridge, call, on } from './api';
 import { ask, useApp, toastError } from './store';
 import { summariseNotes } from './lib/release-notes';
+import { mayDropUnsaved } from './lib/unsaved-work';
 
 const SKIP_KEY = 'aps.update.skip';
 const MB = 1024 * 1024;
@@ -38,6 +39,8 @@ function store(key: string, value: string): void {
  * download fails (network reset, proxy …) the user can try again or get the installer from the website.
  */
 async function install(version: string, downloadUrl: string): Promise<void> {
+  // nothing holds the window back once the installer runs: what is unsaved is asked about before it starts
+  if (!(await mayDropUnsaved('window'))) return;
   const { set } = useApp.getState();
   set({ progress: { title: `Updating to ${version}`, message: 'Downloading the update…', fraction: null } });
   const off = on<{ downloaded: number; total: number | null; installing?: boolean; retry?: number }>('update.progress', (p) => {

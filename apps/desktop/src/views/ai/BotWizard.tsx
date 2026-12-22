@@ -1,3 +1,4 @@
+import { sameInput } from '../../components/modal-guard';
 import { ArrowLeft, ArrowRight, Database, FileText, Play, Plus, Radio } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { countDatasetRecords, datasetFormatOf, previewDatasetRecords, type RagJudgeSetup, type RagTarget } from '@testpion/shared';
@@ -8,7 +9,7 @@ import { useLibrary } from '../../lib/library';
 import { useRpc } from '../../lib/use-rpc';
 import { plural } from '../../lib/format';
 import type { CheckConfig, ProviderConfig } from '../../types';
-import { Badge, Button, Callout, Field, Input, Modal, NamedOptions, Select } from '../../components/ui';
+import { Badge, Button, Callout, Checkbox, Field, Input, Modal, NamedOptions, Select } from '../../components/ui';
 import { CasesPane } from '../../components/ai/CasesPane';
 import { RagConnectDialog } from '../../components/rag/RagConnectDialog';
 import { RagTestsetDialog } from '../../components/rag/RagTestsetDialog';
@@ -163,6 +164,8 @@ export function BotWizard({
           </span>
         }
         onClose={onClose}
+        dirty={!sameInput(d, initial)}
+        busy={saving}
         onSubmit={() => (step < 2 ? !(step === 0 && why1) && setStep(step + 1) : !whyRun && !saving && void finish(true))}
         help="ai-testing/rag"
         width={900}
@@ -282,10 +285,7 @@ export function BotWizard({
                 const on = hasAll(g.checks);
                 return (
                   <div key={g.id} className="rounded-lg border border-line px-2.5 py-1.5" data-botwizard-goal={g.id} data-botwizard-on={on ? 'true' : 'false'}>
-                    <label className="flex items-center gap-2 text-sm cursor-pointer">
-                      <input type="checkbox" checked={on} onChange={(e) => toggleGoal(g.checks, e.target.checked)} aria-label={g.title} />
-                      {g.title}
-                    </label>
+                    <Checkbox className="flex text-sm" checked={on} onChange={(v) => toggleGoal(g.checks, v)} label={g.title} />
                     <div className="text-xs text-muted pl-6">{g.what}</div>
                     <div className="pl-6 mt-1 flex flex-col gap-0.5">
                       {g.checks.map((c) => {
@@ -354,7 +354,7 @@ export function BotWizard({
           width={860}
           footer={
             <Button variant="primary" onClick={() => setDialog(undefined)} data-botwizard-more-done>
-              Done
+              Close
             </Button>
           }
         >

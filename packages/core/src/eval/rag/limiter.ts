@@ -21,7 +21,10 @@ class TargetLimiter {
   private async rate(signal?: AbortSignal): Promise<void> {
     const per = this.limits.requestsPerMinute;
     if (!per) return;
+    const cancelled = () => new ApsError('CancelledError', 'Cancelled while waiting for the rate limit');
     for (;;) {
+      // a run stopped before (or between) the waits does not take a slot
+      if (signal?.aborted) throw cancelled();
       const now = Date.now();
       while (this.starts.length && now - this.starts[0]! >= 60_000) this.starts.shift();
       if (this.starts.length < per) {
@@ -30,8 +33,10 @@ class TargetLimiter {
       }
       const wait = 60_000 - (now - this.starts[0]!);
       await new Promise<void>((res, rej) => {
-        const t = setTimeout(res, Math.min(wait, 1000));
-        signal?.addEventListener('abort', () => (clearTimeout(t), rej(new ApsError('CancelledError', 'Cancelled while waiting for the rate limit'))), { once: true });
+        // the listener goes with the wait it belongs to: a minute of waiting must not leave sixty of them on the run's signal
+        const onAbort = () => (clearTimeout(t), rej(cancelled()));
+        const t = setTimeout(() => (signal?.removeEventListener('abort', onAbort), res()), Math.min(wait, 1000));
+        signal?.addEventListener('abort', onAbort, { once: true });
       });
     }
   }

@@ -195,6 +195,10 @@ Every command that takes `--json` prints **one envelope** on stdout, whatever ha
 
 **`--jsonl`** on the commands that stream (`test`, `run`, `run-collection`, `eval run`, `load`, `serve flows`, `debug`, `monitor start`, `record`): a line per event as it happens (`{ schema_version, command, type: "result" | "row" | "call" | "exchange" | "listening", data }`), then the envelope as the last line with `type: "result"`. `serve flows --json` and `debug --json` printed lines before and now mean `--jsonl`. `test <file> --data <rows> --json` streams its rows inside the envelope's `data` (`{ rows, summary }`), so a run of 100,000 rows needs no memory.
 
+`load` has both forms of `--json`: `load … --json <file>` writes the final metrics to that file (as before), and `load … --json` alone prints the envelope with the same metrics as `data` (`--json` just before the URL is read as the envelope, not as a file name). `load … --jsonl` prints a `snapshot` line every second (`elapsedSec`, `activeVUs`, `rps`, `requests`, `errors`, `errorRate`, `latency`), then the envelope. `load --from` and `load --jtl` answer the same way. `load agent --json` prints one `listening` line (`port`, `code`, `fingerprint`) as soon as it listens, and the envelope when it ends.
+
+A load test that is stopped (Ctrl+C, or the SIGTERM a CI server sends when a job is cancelled) still prints and writes the part that ran, marked `stopped: { reason: "cancelled" }`, exits with code 3 and is not kept in the load history. `test`, `run` and `run-collection` stop the same way on SIGTERM as on Ctrl+C: the reports of what ran are written.
+
 **`--dry-run`** on the commands that write files or change state (`import`, `export`, `export-environment`, `docs`, `ci`, `report`, `workspace-report`, `env set / unset / order`, `vars rename`, `replace`, `workspace create / rename / delete / export`, `trash restore / empty`, `monitor add / remove`, `datasets`, `generate-data`, `tests-from-spec`, `integration-suite`, `test from-request`, `flow export`, `history export-har`, `git setup`, `git fix`): the command runs against a copy of the workspace and of the app folder, every write outside them is diverted and every delete skipped, and the result lists each file it would add, change or delete (`dry_run: { applied: false, changes: [{ path, change, bytes }] }` in the envelope). Commands with a dry run of their own (`tidy`, `agents init`, `vars move`, `flow edit`, `flow from-har`, `scripts convert`, `git restore`, `git discard-item`, `git stage-item`, `git unstage-item`, `git stash push`) keep it.
 
 **`--non-interactive`** (the default with `CI` or `TESTPION_NON_INTERACTIVE=1`): a command never waits for input; where it would (a token read from the terminal by `jwt -`) it fails at once with a hint. When a command fails and stdout is not a terminal, stderr suggests the `--json` form.
@@ -258,9 +262,9 @@ The commands that already write files: `test`, `run-collection` and `eval run` (
 | `-w, --workspace` | Workspace name or directory (default: nearest `workspace.json`). |
 | `-e, --environment` | Environment name. |
 | `--allow-production` | Allow data-changing requests (POST, PUT, PATCH, DELETE, mutations …) to an environment marked as production; without it they fail with *needs confirmation* and reads still run. Also for `send`, `run-collection`, `load`, `eval run`, `serve flows`, `monitor add / run / start` and `ai attempt-fix`. See [Production](/api-testing/environments#production). |
-| `-c, --concurrency` | Parallel workers. |
-| `--retries`, `--timeout` | Retries per failing test; per-test timeout in ms. |
-| `-r, --reporter` | `console junit json html markdown` |
+| `-c, --concurrency` | Parallel workers (a whole number, 1 or more). |
+| `--retries`, `--timeout` | Retries per failing test; per-test timeout in ms. Text that is not a whole number (`--timeout 30s`) is refused before the run (exit code 2). |
+| `-r, --reporter` | `console junit json html markdown sarif ctrf allure`, apart or joined by commas (`-r junit,html`; `cli` is `console`). A name that is no reporter, or a `--baseline` that is not saved, is refused before the run (exit code 2). |
 | `-o, --out` | Output directory (default `runs/<runId>` in the workspace, or `./testpion-results/<runId>` outside one). |
 | `-t, --tags`, `-g, --grep` | Filter tests. |
 | `--bail` | Stop after the first failure. |

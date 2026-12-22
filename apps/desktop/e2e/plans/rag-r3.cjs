@@ -243,7 +243,7 @@ const steps = [
   step(
     'the-monitor-editor-has-the-rag-fields',
     `// the monitor and the CI dialog list only saved evaluations
-     const save = vis('button').find((b) => /^Save (this evaluation|changes to)/.test(b.getAttribute('title') ?? '')); if (save) { await __t.real.click(save); await __t.sleep(600); const ok = vis('[role=dialog] button').find((x) => x.textContent.trim() === 'Save'); if (ok) { await __t.real.click(ok); await __t.sleep(1000); } }
+     const save = vis('[data-save]').find((b) => !b.disabled); if (save) { await __t.real.click(save); await __t.sleep(600); const ok = vis('[role=dialog] button').find((x) => x.textContent.trim() === 'Save'); if (ok) { await __t.real.click(ok); await __t.sleep(1000); } }
      await __t.view('Monitors'); await __t.sleep(800);
      const more = [...document.querySelectorAll('[aria-label^="More actions for Monitors"]')].find((x) => x.offsetParent); if (!more) return 'NO HEADER MENU';
      more.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' })); await __t.sleep(600);

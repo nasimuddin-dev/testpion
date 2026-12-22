@@ -58,7 +58,7 @@ const steps = [
      const sent = await window.aps.invoke('grpc.send', { target: m.address, method: 'vet.v1.Pets/GetPet', message: '{"id":"p-1"}', metadata: [], protoFiles: [{ name: 'vet.proto', text: '${PROTO}' }] });
      // the gRPC editor shows it running beside the proto files, and stops it
      const r = await __t.newTab('gRPC'); if (r !== 'ok') return r; await __t.sleep(600);
-     await __t.tab('Proto files'); await __t.sleep(500);
+     await __t.tab('Proto Files'); await __t.sleep(500);
      const btn = await __t.waitFor(() => [...document.querySelectorAll('main [data-grpc-mock]')].find((b) => b.offsetParent), 6000); if (!btn) return 'NO MOCK BUTTON';
      const label = btn.textContent.trim().replace(/\\d+$/, 'PORT');
      btn.click();

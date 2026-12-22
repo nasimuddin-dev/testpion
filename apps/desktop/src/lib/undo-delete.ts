@@ -140,7 +140,7 @@ export function putBack<T extends { id: string }>(list: T[], item: T, index: num
  * keeps its config and position); one that was connected reconnects (a program not yet allowed opens its tab to ask).
  * `after` reloads the caller's list.
  */
-export function deleteMcpServerWithUndo(server: { id: string; name: string }, o: { after(): unknown }): Promise<boolean> {
+export function deleteMcpServerWithUndo(server: { id: string; name: string }, o: { after(): unknown; /** Its row in the sidebar, for the keyboard after Undo. */ focus?(id: string): string }): Promise<boolean> {
   let gone: { trashId: string; connected: boolean } | undefined;
   return deleteWithUndo({
     kind: 'mcp-server',
@@ -156,7 +156,7 @@ export function deleteMcpServerWithUndo(server: { id: string; name: string }, o:
       const back = await call<{ id: string }>('trash.restore', { id: gone.trashId });
       await o.after();
       // the keyboard back on its row (by the id the restore answered: a taken id gets a new one)
-      focusRow(`mcp:${back.id}`);
+      if (o.focus) focusRow(o.focus(back.id));
       if (!gone.connected) return;
       const app = useApp.getState();
       await call('mcp.connect', { serverId: back.id, environment: app.environment }).then(

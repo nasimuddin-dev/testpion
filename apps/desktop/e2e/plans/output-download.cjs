@@ -78,6 +78,7 @@ const H = `
   const send = async (url) => {
     const u = vis('main input[aria-label="Request URL"]')[0]; if (!u) return 'NO INPUT url';
     setVal(u, url); await __t.sleep(300);
+    await rtab('Body'); // the chosen response tab stays across sends: the body's controls are on Body
     const old = vis('main [data-output-actions]')[0];
     vis('main button').find((b) => b.textContent.trim() === 'Send')?.click();
     // the response pane is replaced while the request is sent: wait for the new one, not the old one still on screen

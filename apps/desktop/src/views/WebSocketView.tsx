@@ -1,5 +1,5 @@
 import { CodeBlock } from '../components/CodeBlock';
-import { ArrowDownLeft, ArrowUpRight, BookmarkPlus, FlaskConical, Info, ListTree, Plug, Plus, Save, Send, Trash2, Unplug, X, FileCheck2 } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, BookmarkPlus, FlaskConical, Info, ListTree, Plug, Plus, Send, Trash2, Unplug, X } from 'lucide-react';
 import { WsMockDialog } from '../components/WsMockDialog';
 import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { useAssistantContext } from '../lib/assistant-context';
@@ -17,13 +17,16 @@ import { CodeEditor } from '../components/CodeEditor';
 import { KeyValueEditor } from '../components/KeyValueEditor';
 import { JsonTree } from '../components/JsonView';
 import { VarInput } from '../components/VarInput';
-import { Badge, Button, cx, Empty, FilterInput, IconButton, Input, Segmented, Select, Split, Tabs, VirtualList } from '../components/ui';
+import { Badge, Button, cx, Empty, FilterInput, IconButton, Input, Segmented, Select, Split, Tabs, Toggle, VirtualList } from '../components/ui';
 import { MessageRate } from '../components/MessageRate';
 import { saveAsTestFile, saveAsTestMenuItem } from '../lib/save-test';
 import { useExternalChange } from '../lib/external-change';
 import { jsonLines, jsonPretty, outputFileName, toCsv } from '@testpion/shared';
 import { OutputHeader } from '../components/output/OutputFrame';
 import type { OutputSpec } from '../components/output/output-core';
+import { SaveButton } from '../components/SaveButton';
+import { sameData } from '../lib/same-data';
+import { openRequestMenu } from '../lib/open-request-menu';
 
 interface WsMessage {
   id: string;
@@ -90,7 +93,8 @@ const MODES = [
 ] as const;
 
 // a new connection starts empty: a {{variable}} here would be "not defined" in most workspaces (the placeholder shows the format)
-const drafts = persisted<Draft>('websocket', { url: '', protocols: '', headers: [] as KeyValue[], message: '{\n  "type": "ping"\n}' });
+const NEW_DRAFT: Draft = { url: '', protocols: '', headers: [] as KeyValue[], message: '{\n  "type": "ping"\n}' };
+const drafts = persisted<Draft>('websocket', NEW_DRAFT);
 
 export function WebSocketView() {
   // this document's draft (each tab of this editor is its own document)
@@ -135,7 +139,8 @@ export function WebSocketView() {
   // … and into the folder it was created in (any kind of request in any folder)
   const [folderId, setFolderId] = useSticky<string | undefined>(`ws:folder:${docId ?? 'main'}`, undefined);
   const saveDialog = useSaveInCollection('Save connection');
-  const dirty = !!current && JSON.stringify(current.data) !== JSON.stringify(persistable(d));
+  // a saved connection without a field (an older or hand-written file) has its default: opening it changes nothing
+  const dirty = !!current && !sameData({ ...NEW_DRAFT, ...current.data }, persistable(d));
   // the saved connection changed on disk (a pull, another editor): follow it, or ask when it has unsaved edits (WF-15)
   useExternalChange<Draft>({
     kinds: ['library'],
@@ -359,10 +364,10 @@ export function WebSocketView() {
   const title = current?.name ?? tabTitle ?? NEW_TAB_TITLE[d.mode === 'kafka' ? 'kafka' : d.mode === 'mqtt' ? 'mqtt' : d.mode === 'socketio' ? 'socketio' : 'websocket'];
   // a saved connection is renamed in the workspace; a new tab just gets the title
   const renameTabTo = async (name: string) => (current ? saved.put({ ...current, name }) : setTabTitle(name));
-  useSingleEditorTab('websocket', { title, badge: d.mode === 'kafka' ? 'KAFKA' : d.mode === 'mqtt' ? 'MQTT' : d.mode === 'socketio' ? 'SIO' : 'WS', badgeClass: 'kind-ws', item: savedId, onRenameTo: renameTabTo, onSaveAsTest: saveTest });
+  useSingleEditorTab('websocket', { title, badge: d.mode === 'kafka' ? 'KAFKA' : d.mode === 'mqtt' ? 'MQTT' : d.mode === 'socketio' ? 'SIO' : 'WS', badgeClass: 'kind-ws', item: savedId, dirty, onRenameTo: renameTabTo, onSaveAsTest: saveTest });
   return (
     <div className="h-full flex flex-col min-w-0">
-      <RequestBreadcrumb collectionId={current?.collectionId ?? collectionId} folderId={current ? current.folderId : folderId} folder={current?.folder} name={title} onSave={() => void save()} actions={[saveAsTestMenuItem(saveTest)]} />
+      <RequestBreadcrumb collectionId={current?.collectionId ?? collectionId} folderId={current ? current.folderId : folderId} folder={current?.folder} name={title} dirty={!!current && dirty} onSave={() => void save()} actions={() => (current ? openRequestMenu('ws-connection', { kind: 'saved', library: 'websocket', itemId: current.id }, { name: current.name, rename: renameTabTo, saveAsTest: saveTest }) : [saveAsTestMenuItem(saveTest)])} />
       <div className="flex items-center gap-2 p-2 border-b border-line">
         <Badge tone={status === 'open' ? 'ok' : status === 'connecting' ? 'warn' : 'default'}>{status}</Badge>
         <Segmented
@@ -403,16 +408,7 @@ export function WebSocketView() {
             Mock
           </Button>
         )}
-        <Button
-          icon={<FileCheck2 size={13} />}
-          title="Save as a YAML test file (tests/websocket): connect, send this message, check that something comes back"
-          onClick={saveTest}
-        >
-          Test
-        </Button>
-        <Button icon={<Save size={13} />} title={current ? `Save changes to "${current.name}"` : 'Save this connection'} onClick={() => void save()}>
-          {current ? (dirty ? 'Save*' : 'Save') : 'Save'}
-        </Button>
+        <SaveButton saved={!!current} dirty={dirty} onSave={save} />
       </div>
       <div className="flex-1 min-h-0">
         <Split id="ws-main" initial={40}>
@@ -434,7 +430,7 @@ export function WebSocketView() {
                       { id: 'connection' as const, label: 'Connection' },
                     ]
                   : [{ id: 'headers' as const, label: 'Handshake Headers', badge: d.headers.length }]),
-                ...(sio ? [{ id: 'auth' as const, label: 'Auth' }] : []),
+                ...(sio ? [{ id: 'auth' as const, label: 'Handshake Auth' }] : []),
               ]}
             />
             {tab === 'message' ? (
@@ -453,17 +449,13 @@ export function WebSocketView() {
                       <option value="1">QoS 1</option>
                       <option value="2">QoS 2</option>
                     </Select>
-                    <label className="text-xs text-muted flex items-center gap-1.5 shrink-0" title="The broker keeps the last retained message of a topic for new subscribers">
-                      <input type="checkbox" checked={!!d.retain} onChange={(e) => setD({ ...d, retain: e.target.checked })} /> Retain
-                    </label>
+                    <Toggle checked={!!d.retain} onChange={(v) => setD({ ...d, retain: v })} label="Retain" title="The broker keeps the last retained message of a topic for new subscribers" className="shrink-0" />
                   </div>
                 )}
                 {sio && (
                   <div className="flex items-center gap-2 px-2 py-1.5 border-b border-line">
                     <Input className="h-7 min-h-7 mono flex-1" placeholder="Event name, e.g. message" aria-label="Event name" value={d.event ?? ''} onChange={(e) => setD({ ...d, event: e.target.value })} />
-                    <label className="text-xs text-muted flex items-center gap-1.5 shrink-0" title="Wait for the server's acknowledgement (callback) and show it">
-                      <input type="checkbox" checked={!!d.ack} onChange={(e) => setD({ ...d, ack: e.target.checked })} /> Acknowledgement
-                    </label>
+                    <Toggle checked={!!d.ack} onChange={(v) => setD({ ...d, ack: v })} label="Acknowledgement" title="Wait for the server's acknowledgement (callback) and show it" className="shrink-0" />
                   </div>
                 )}
                 <div className="flex items-center gap-2 px-2 py-1.5 border-b border-line">
@@ -499,9 +491,9 @@ export function WebSocketView() {
                 <p className="px-2 py-1.5 text-xs text-muted border-b border-line">
                   Topics to read, in a consumer group of this connection (it never takes messages from your real consumers). From the beginning: what is in the topic already, then new messages. While connected, changes apply at once.
                 </p>
-                <div className="flex items-center gap-2 px-2 py-1.5 border-b border-line">
+                <div className="flex flex-wrap items-center gap-2 px-2 py-1.5 border-b border-line">
                   <Input
-                    className="h-7 min-h-7 mono flex-1"
+                    className="h-7 min-h-7 mono flex-1 min-w-32"
                     placeholder="Topic, e.g. orders"
                     aria-label="Topic to read"
                     list="kafka-topics"
@@ -514,9 +506,7 @@ export function WebSocketView() {
                       <option key={t.name} value={t.name} />
                     ))}
                   </datalist>
-                  <label className="text-xs text-muted flex items-center gap-1.5 shrink-0" title="Read what the topic holds already, then new messages">
-                    <input type="checkbox" checked={newRead.fromBeginning} onChange={(e) => setNewRead({ ...newRead, fromBeginning: e.target.checked })} /> From the beginning
-                  </label>
+                  <Toggle checked={newRead.fromBeginning} onChange={(v) => setNewRead({ ...newRead, fromBeginning: v })} label="From the beginning" title="Read what the topic holds already, then new messages" className="shrink-0" />
                   <Button size="sm" icon={<Plus size={12} />} disabled={!newRead.topic.trim()} reason="Enter a topic first" onClick={() => void addRead()}>
                     {status === 'open' ? 'Read' : 'Add'}
                   </Button>

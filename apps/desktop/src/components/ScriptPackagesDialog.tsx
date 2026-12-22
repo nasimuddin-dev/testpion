@@ -74,6 +74,7 @@ export function ScriptPackagesDialog({ onClose }: { onClose(): void }) {
       help="test-runner/script-packages"
       onClose={onClose}
       onSubmit={() => void save()}
+      dirty={code !== saved}
       width={1000}
       footer={
         <>
@@ -85,6 +86,7 @@ export function ScriptPackagesDialog({ onClose }: { onClose(): void }) {
               Delete
             </Button>
           )}
+          <Button onClick={onClose}>Close</Button>
           <Button variant="primary" icon={<Save size={13} />} disabled={!dirty} reason="Nothing changed yet" onClick={() => void save()}>
             {dirty ? 'Save*' : 'Save'}
           </Button>

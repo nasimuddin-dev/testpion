@@ -29,6 +29,13 @@ const countSpans = (batch: Record<string, unknown>): number => {
   return n;
 };
 
+/** Whether a Host header names this computer by a loopback address (127.x.x.x, [::1], localhost), with any port. */
+export function loopbackHost(host: string | undefined): boolean {
+  const h = String(host ?? '').trim().toLowerCase();
+  const name = h.startsWith('[') ? h.slice(1, h.indexOf(']')) : h.replace(/:\d+$/, '');
+  return name === 'localhost' || name === '::1' || /^127(?:\.\d{1,3}){3}$/.test(name);
+}
+
 /** Starts the receiver on 127.0.0.1. Port 0 takes a free port. */
 export function startOtlpReceiver(o: { port?: number; onBatch?: (spans: number) => void } = {}): Promise<OtlpReceiver> {
   const batches: Array<Record<string, unknown>> = [];
@@ -47,9 +54,17 @@ export function startOtlpReceiver(o: { port?: number; onBatch?: (spans: number) 
       req.resume();
       return reply(res, path === '/v1/metrics' || path === '/v1/logs' ? 200 : 404, path === '/v1/metrics' || path === '/v1/logs' ? {} : { message: 'TestPion receives traces only: POST /v1/traces' });
     }
-    const type = String(req.headers['content-type'] ?? '').toLowerCase();
-    const proto = type.includes('protobuf');
-    if (!proto && !type.includes('json')) {
+    // only a program on this computer that addresses this computer: a web page open in a browser can reach 127.0.0.1 too, and
+    // must not be able to put its own "traces" among the records (a browser always names the page in Origin on such a request)
+    if (req.headers.origin !== undefined || !loopbackHost(req.headers.host)) {
+      refused++;
+      req.resume();
+      return reply(res, 403, { message: 'TestPion takes traces from an exporter on this computer (http://127.0.0.1), not from a web page or another host name.' });
+    }
+    // the media type itself, not a word somewhere in the header ("text/plain; x=json" is what a web page may send without asking)
+    const type = String(req.headers['content-type'] ?? '').split(';')[0]!.trim().toLowerCase();
+    const proto = type === 'application/x-protobuf' || type === 'application/protobuf';
+    if (!proto && type !== 'application/json') {
       refused++;
       req.resume();
       return reply(res, 415, { message: 'TestPion reads OTLP over HTTP as protobuf or JSON. Set OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf or http/json on the application (gRPC is not read).' });

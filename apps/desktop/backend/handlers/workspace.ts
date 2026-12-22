@@ -32,6 +32,7 @@ import {
   environmentToDotenv,
   type CookieInput,
   secretKeys,
+  workspaceSecrets,
   templateVariables,
   itemInfo,
   onboardingProgress,
@@ -76,6 +77,8 @@ function sharedOf(be: Backend) {
 }
 
 export function workspaceHandlers(be: Backend): Handlers {
+  // the open workspace's own view of the secret store: its environments' secrets are not another workspace's of the same names (storage/secret-scopes.ts)
+  const wsSecrets = () => workspaceSecrets(be.secrets, be.ws);
   /** A new workspace was made from an export: open it and say what it skipped and which values are needed. */
   const openedFrom = (r: { store: { root: string; close(): void }; notes: string[]; valuesNeeded: string[]; files: number }) => {
     const root = r.store.root;
@@ -190,10 +193,10 @@ export function workspaceHandlers(be: Backend): Handlers {
         if (!e) throw new ApsError('ConfigurationError', `No environment "${ref}"`, { suggestions: [] });
         return e;
       };
-      return compareEnvironments(get(left), get(right), { values: true, secrets: be.secrets, redactor: be.logger.redactor });
+      return compareEnvironments(get(left), get(right), { values: true, secrets: wsSecrets(), redactor: be.logger.redactor });
     },
     /** Every variable across every environment: statuses only (set, empty, missing, off), never values. */
-    'env.matrix': () => environmentMatrix(be.ws, { secrets: be.secrets }),
+    'env.matrix': () => environmentMatrix(be.ws, { secrets: wsSecrets() }),
     'ws.open': async ({ ref }: { ref?: string }) => {
       let path = ref ? be.manager.resolve(ref) : undefined;
       if (!ref && be.host.openDialog) {
@@ -219,7 +222,7 @@ export function workspaceHandlers(be: Backend): Handlers {
         for (const v of vars)
           if (v.secret && v.value)
             try {
-              await be.secrets.set(secretKeys.workspaceVar(ws.id, v.key), v.value);
+              await wsSecrets().set(secretKeys.workspaceVar(ws.id, v.key), v.value);
             } catch (e) {
               throw new ApsError('ConfigurationError', `Could not keep the secret workspace variable ${v.key} in the secret store: ${(e as Error).message}. Nothing was saved.`, {
                 suggestions: ['Check the secret store (Settings > Secrets), then save again.'],
@@ -387,10 +390,10 @@ export function workspaceHandlers(be: Backend): Handlers {
         if (env.name !== shared.name || (env.group ?? '') !== (shared.group ?? '')) throw new ApsError('ValidationError', `"${shared.name}" is shared from ${shared.shared}: rename it there`);
         const own = new Set(shared.variables.filter((v) => v.secret).map((v) => v.key));
         const kept = Object.entries(secrets ?? {}).filter(([k, v]) => v && own.has(k));
-        for (const [k, v] of kept) await be.secrets.set(secretKeys.envVar(env.id, k), v);
+        for (const [k, v] of kept) await wsSecrets().set(secretKeys.envVar(env.id, k), v);
         return { ...shared, secretsOnly: kept.length };
       }
-      for (const [k, v] of Object.entries(secrets ?? {})) if (v) await be.secrets.set(secretKeys.envVar(env.id, k), v);
+      for (const [k, v] of Object.entries(secrets ?? {})) if (v) await wsSecrets().set(secretKeys.envVar(env.id, k), v);
       return be.ws.saveEnvironmentAsync(env);
     },
     /** Set one variable in an environment (from the {{variable}} popover): updates it, or adds it; secret ones stay in the secret store. */
@@ -403,14 +406,14 @@ export function workspaceHandlers(be: Backend): Handlers {
     'vars.setInEnvironment': async ({ environment, name, value, alsoIn, copy }: { environment: string; name: string; value: string; alsoIn?: string[]; copy?: boolean }) => {
       const env = findEnvironment(be.ws, environment);
       if (!env) throw new ApsError('ConfigurationError', 'Choose an environment first (top bar), then add the variable to it');
-      await setEnvironmentVariables(be.ws, env.id, { [name]: value }, { secrets: be.secrets });
-      const also = alsoIn?.length ? await addVariablesToEnvironments(be.ws, env.id, [name], alsoIn, { copy, secrets: be.secrets }) : [];
+      await setEnvironmentVariables(be.ws, env.id, { [name]: value }, { secrets: wsSecrets() });
+      const also = alsoIn?.length ? await addVariablesToEnvironments(be.ws, env.id, [name], alsoIn, { copy, secrets: wsSecrets() }) : [];
       return { environment: env.name, secret: !!env.variables.find((v) => v.key === name)?.secret, also };
     },
     /** Copy one variable from an environment to another (Compare's → and ←): value, enabled and secret as on the source; a secret's value store to store. */
-    'vars.copyToEnvironment': ({ from, to, key }: { from: string; to: string; key: string }) => copyVariableToEnvironment(be.ws, from, to, key, { secrets: be.secrets }),
+    'vars.copyToEnvironment': ({ from, to, key }: { from: string; to: string; key: string }) => copyVariableToEnvironment(be.ws, from, to, key, { secrets: wsSecrets() }),
     /** Variables of one environment added to others where they are missing (after adding new ones in the Environments view). */
-    'vars.addToEnvironments': ({ from, keys, to, copy }: { from: string; keys: string[]; to: string[]; copy?: boolean }) => addVariablesToEnvironments(be.ws, from, keys, to, { copy, secrets: be.secrets }),
+    'vars.addToEnvironments': ({ from, keys, to, copy }: { from: string; keys: string[]; to: string[]; copy?: boolean }) => addVariablesToEnvironments(be.ws, from, keys, to, { copy, secrets: wsSecrets() }),
     /** Delete an environment to Recently deleted (the kind's `ops` facet; its secret values stay in the secret store). */
     'env.delete': ({ id }: { id: string }) => removeItem(be.ws, { kind: 'environment', environmentId: id }),
     /** Recently deleted items, every kind of the trash (storage/trash.ts KINDS), 30 days. */
@@ -478,7 +481,7 @@ export function workspaceHandlers(be: Backend): Handlers {
     },
     'cookies.delete': ({ domain, name, path }: { domain: string; name: string; path?: string }) => be.jar().remove(domain, name, path),
     'cookies.clear': ({ domain }: { domain?: string }) => be.jar().clear(domain),
-    'env.secretStatus': ({ envId, keys }: { envId: string; keys: string[] }) => Object.fromEntries(keys.map((k) => [k, !!be.secrets.get(secretKeys.envVar(envId, k))])),
+    'env.secretStatus': ({ envId, keys }: { envId: string; keys: string[] }) => Object.fromEntries(keys.map((k) => [k, !!wsSecrets().get(secretKeys.envVar(envId, k))])),
     'vars.inspect': ({ environment, collectionId, template }: { environment?: string; collectionId?: string; template?: string }) => {
       const ctx = be.context({ environment, collectionId });
       try {
@@ -494,7 +497,7 @@ export function workspaceHandlers(be: Backend): Handlers {
     /** Where a variable is used or defined (requests, scripts, environments, collection/folder/workspace variables, test files). */
     'vars.usages': ({ name }: { name: string }) => variableUsages(be.ws, name),
     /** Rename a variable everywhere in the workspace; secret values move with it. */
-    'vars.rename': async ({ from, to }: { from: string; to: string }) => renameVariable(be.ws, from, to, { secrets: be.secrets }),
+    'vars.rename': async ({ from, to }: { from: string; to: string }) => renameVariable(be.ws, from, to, { secrets: wsSecrets() }),
 
     /** Export an environment in Postman's format (secret values are never included). */
     'env.export': async ({ id, format }: { id: string; format?: 'postman' | 'dotenv' }) => {

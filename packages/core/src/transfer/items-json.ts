@@ -3,6 +3,7 @@
  * AI providers (a list in one file), and the saved items of the libraries (gRPC calls, connections, prompts, load tests,
  * evaluations, monitors). Everything incoming is parsed with `parseJsonSafe` and shape-checked before it is believed.
  */
+import { withLivePlace } from '../storage/loose-servers.js';
 import type { Collection, Environment, LibraryItem, McpServerConfig, ProviderConfig } from '../model/types.js';
 import { SCHEMA_VERSION } from '../model/types.js';
 import { commandLine } from '../storage/trust.js';
@@ -237,7 +238,9 @@ function commitList<T extends { id: string; name: string }>(
 
 /** An incoming MCP server reduced to the fields this version knows, with no reference to a secret or environment variable (an allow-list copy). */
 function importedServer(o: Record<string, unknown>, was?: McpServerConfig): McpServerConfig {
-  const base = { id: String(o.id), name: String(o.name), ...(typeof o.folder === 'string' ? { folder: o.folder } : {}) };
+  // its place in a collection comes along; one it replaces keeps the place it has here when the import names none
+  const place = typeof o.collectionId === 'string' ? o : ((was ?? {}) as Record<string, unknown>);
+  const base = { id: String(o.id), name: String(o.name), ...Object.fromEntries(['folder', 'collectionId', 'folderId', 'after'].flatMap((k) => (typeof (k === 'folder' ? o : place)[k] === 'string' ? [[k, (k === 'folder' ? o : place)[k]]] : []))) };
   if (o.transport === 'stdio') {
     const env = isRecord(o.env) ? Object.fromEntries(Object.entries(o.env).filter(([, v]) => typeof v === 'string' && !REFERENCE.test(v))) : undefined;
     return {
@@ -326,8 +329,9 @@ const mcpServer: ItemAdapter = {
   fresh: (existing, x, taken) => freshTarget(existing, x, taken),
   rewrite(_item, data, remap) {
     const o = parseObject(data);
-    if (typeof o === 'string' || typeof o.mockFile !== 'string') return data;
-    return canonicalJson({ ...o, mockFile: replacePaths(o.mockFile, remap.path) });
+    if (typeof o === 'string') return data;
+    const place = typeof o.collectionId === 'string' ? { collectionId: remap.collection.get(o.collectionId) ?? o.collectionId } : {};
+    return canonicalJson({ ...o, ...place, ...(typeof o.mockFile === 'string' ? { mockFile: replacePaths(o.mockFile, remap.path) } : {}) });
   },
   commit(store, writes, journal) {
     // a program an import brought is never trusted: the trust list is the user's (storage/trust.ts), nothing here touches it
@@ -339,7 +343,8 @@ const mcpServer: ItemAdapter = {
       'mcp-server',
       'mcp-servers',
       (w) => (w.op === 'replaced' ? w.target.id : undefined),
-      (v, was) => importedServer(v as unknown as Record<string, unknown>, was),
+      // (a server exported without its collection names one that is not here: it is placed like a new one)
+      (v, was) => withLivePlace(store, importedServer(v as unknown as Record<string, unknown>, was)),
     );
   },
 };

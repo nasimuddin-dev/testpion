@@ -50,6 +50,7 @@ Bounded caches that carry a `bounded:` note on their own line are not repeated h
 | `packages/core/src/import/script-pass.ts#convertedChars` | cache | Size counter of the bounded `converted` memo next to it. |
 | `packages/core/src/net/policy.ts#current` | policy | The server-wide network safety policy (block private networks, host allow-list, process switch). Global by design: a server enforces it for every user. |
 | `packages/core/src/net/policy.ts#originalLookup` | policy | The unpatched dns.lookup the guard wraps; set once by the first policy call. |
+| `packages/core/src/net/policy.ts#originalPromiseLookup` | policy | The unpatched dns.promises.lookup the guard wraps (grpc-js resolves with it); set and restored with `originalLookup`. |
 | `packages/core/src/net/policy.ts#resolver` | seam | The DNS function the guarded lookup calls; replaced only by tests. |
 | `packages/core/src/net/process-policy.ts#allowed` | policy | May this process start programs: the operator TESTPION_ALLOW_PROCESSES switch, enforced for every user (global by design). |
 | `packages/core/src/net/production-guard.ts#processAllows` | policy | The CLI default of the production consent; a call carries its own consent in AsyncLocalStorage (the pattern to copy). |

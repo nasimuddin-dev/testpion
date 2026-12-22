@@ -14,6 +14,7 @@
  */
 import type { CheckConfig, CheckResult } from '../../model/types.js';
 import { cosine } from '../text.js';
+import { guardedEmbed } from '../ai-guard.js';
 import { checkFn, overrideCheck, registerCheck, type CheckContext } from '../checks.js';
 import { ANSWER_RELEVANCE, FAITHFULNESS, type JudgedMetric } from './judge-prompts.js';
 import { ANSWER_RELEVANCE_ON_CLAIMS, CLAIMS, CONTEXT_RELEVANCE_CHUNKS, CONTEXT_RELEVANCE_NVIDIA, CONTEXT_RELEVANCE_SENTENCES, CONTEXT_RELEVANCE_STATEMENTS, FAITHFULNESS_ON_CLAIMS, REVERSE_QUESTIONS } from './judge-prompts-more.js';
@@ -103,7 +104,8 @@ async function reverseQuestions(host: JudgeHost, cfg: CheckConfig, ctx: CheckCon
   const route = typeof emb === 'string' ? { provider: slash![0], model: slash!.slice(1).join('/') || undefined } : emb;
   const provider = host.deps.providers.get(route?.provider ?? r.judge.provider);
   if (!provider.embed) throw new Error(`the provider ${provider.config.name} cannot embed text: name another with "embedder: provider/model", or use mode: statements`);
-  const vectors = await provider.embed([asked, ...r.items.map((i) => i.text)], route?.model, ctx.services?.signal);
+  // the embedder may be another provider than the judge: it obeys Local only, the privacy level, redaction and the ledger like the judge call (ai-guard.ts)
+  const { vectors } = await guardedEmbed({ providers: host.deps.providers, provider: route?.provider ?? r.judge.provider, model: route?.model, texts: [asked, ...r.items.map((i) => i.text)], guard: host.deps, task: 'rag:embed:answer-relevance', signal: ctx.services?.signal });
   const sims = vectors.slice(1).map((v) => cosine(vectors[0]!, v));
   const score = round3(sims.reduce((a, b) => a + b, 0) / sims.length);
   return result(cfg, score >= t, `answer-relevance ${score}: mean similarity of ${sims.length} questions generated from the answer to the real question (threshold ${t})`, {

@@ -1,7 +1,7 @@
 import { securityLint } from '../eval/security.js';
 import type { Collection, CollectionNode, Environment, KeyValue } from '../model/types.js';
 import type { WorkspaceStore } from './workspace.js';
-import { secretKeys, type SecretStore } from './secrets.js';
+import { secretKeys, workspaceSecrets, type SecretStore } from './secrets.js';
 import { confidenceAtLeast, classifySecret, isSecretReference, secretKeyFields } from '../security/secrets.js';
 
 /**
@@ -167,7 +167,8 @@ function replaceInCollection(c: Collection, f: SecretFinding, ref: string): Coll
  * given environment (its value goes to the secret store, never to a file); a plain environment, workspace or
  * collection variable becomes secret the same way. MCP servers and providers are reported as skipped.
  */
-export async function fixCommittableSecrets(store: WorkspaceStore, secrets: SecretStore, findings: SecretFinding[], opts: { environmentId: string }): Promise<SecretFixResult> {
+export async function fixCommittableSecrets(store: WorkspaceStore, given: SecretStore, findings: SecretFinding[], opts: { environmentId: string }): Promise<SecretFixResult> {
+  const secrets = workspaceSecrets(given, store);
   const result: SecretFixResult = { fixed: [], skipped: [], variables: [] };
   const env = store.listEnvironments().find((e) => e.id === opts.environmentId);
   if (!env) throw new Error(`No environment ${opts.environmentId} to keep the secret variables in`);
@@ -199,10 +200,16 @@ export async function fixCommittableSecrets(store: WorkspaceStore, secrets: Secr
         result.skipped.push({ finding: f, reason: 'the value is not there any more' });
         continue;
       }
-      // the value moves to the environment as a secret; the collection keeps the name as a reference
-      envVars.set(v.key, v.value);
-      collections.set(c.id, { ...c, variables: (c.variables ?? []).map((x) => (x.key === v.key ? { ...x, value: `{{${v.key}}}` } : x)) });
-      result.fixed.push({ ...f, variable: v.key });
+      // The value moves to the environment as a secret. A collection variable is read before an environment's, so one left
+      // as `{{key}}` would refer to itself and resolve to nothing: the row goes, and `{{key}}` in the requests is then the
+      // environment's. When the environment (or an earlier finding) holds another value under that name, the secret gets
+      // a name of its own and the collection variable stays, referring to it.
+      let variable = v.key;
+      for (let i = 2; (taken.has(variable) || envVars.has(variable)) && envVars.get(variable) !== v.value; i++) variable = `${v.key}${i}`;
+      envVars.set(variable, v.value);
+      const rows = c.variables ?? [];
+      collections.set(c.id, { ...c, variables: variable === v.key ? rows.filter((x) => x.key !== v.key) : rows.map((x) => (x.key === v.key ? { ...x, value: `{{${variable}}}` } : x)) });
+      result.fixed.push({ ...f, variable });
     } else if (f.kind === 'environment-variable') {
       // read again each time: an earlier finding of the same environment has just saved it
       const e = store.listEnvironments().find((x) => x.id === f.environmentId);

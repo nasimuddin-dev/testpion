@@ -7,6 +7,7 @@ import { LABEL } from '../lib/vocabulary';
 import { deleteRuleWithUndo } from './debugger/DockRules';
 import { RulesApproval } from './debugger/RulesApproval';
 import { Badge, Busy, Button, cx, Empty, Field, IconButton, Input, Menu, type MenuItem, Modal, SectionTitle, Select, Textarea, Toggle } from './ui';
+import { sameInput } from './modal-guard';
 import { GitMark } from './GitMark';
 import { CompareView, type Compared } from './ResponseHistory';
 import { ScriptFields, SCRIPT_TEMPLATE } from './debugger/RuleScriptFields';
@@ -229,7 +230,7 @@ export function RulesPanel({ state, onChange, host }: { state?: RulesState; onCh
             {state.rules.map((r, i) => (
               <tr key={r.id} className={cx('border-t border-line', !r.enabled && 'opacity-60')} data-rule={r.id}>
                 <td className="py-1 pr-2 w-10">
-                  <Toggle checked={r.enabled} onChange={(v) => void act('debug.setRuleEnabled', { id: r.id, enabled: v })} label={`${r.enabled ? 'Disable' : 'Enable'} ${r.name}`} />
+                  <Toggle checked={r.enabled} onChange={(v) => void act('debug.setRuleEnabled', { id: r.id, enabled: v })} aria-label={`${r.enabled ? 'Turn off' : 'Turn on'} ${r.name}`} title={r.enabled ? 'Turn off' : 'Turn on'} />
                 </td>
                 <td className="py-1 pr-2 w-24">
                   <Badge tone={KIND_TONE[r.kind]}>{r.kind}</Badge>
@@ -318,6 +319,8 @@ export function RuleDialog({ rule, onClose, onSave }: { rule: Partial<Rule>; onC
   const [reqEdits, setReqEdits] = useState(editsText(rule.requestHeaders));
   const [resEdits, setResEdits] = useState(editsText(rule.responseHeaders));
   const [replyHeaders, setReplyHeaders] = useState(headersText(rule.reply?.headers));
+  const typed = { r, reqEdits, resEdits, replyHeaders };
+  const [opened] = useState(typed);
   const set = (patch: Partial<Rule>) => setR({ ...r, ...patch });
   const match = (patch: Partial<Rule['match']>) => setR({ ...r, match: { ...(r.match ?? {}), ...patch } });
   const kind = r.kind ?? 'modify';
@@ -347,6 +350,7 @@ export function RuleDialog({ rule, onClose, onSave }: { rule: Partial<Rule>; onC
       title={rule.id ? 'Edit rule' : 'New rule'}
       onClose={onClose}
       onSubmit={() => void save()}
+      dirty={!sameInput(typed, opened)}
       width={640}
       footer={
         <>
@@ -508,6 +512,8 @@ export function BreakpointDialog({ bp, onDone }: { bp: HeldBreakpoint; onDone():
   const [status, setStatus] = useState(String(e.status ?? 200));
   const [headers, setHeaders] = useState(headersText(req ? e.requestHeaders : e.responseHeaders));
   const [body, setBody] = useState((req ? e.requestBody : e.responseBody) ?? '');
+  const held = { method, url, status, headers, body };
+  const [opened] = useState(held);
   const resume = async (edits?: Record<string, unknown>, abort?: boolean) => {
     try {
       await call('debug.resumeBreakpoint', { id: bp.id, edits, abort });
@@ -522,6 +528,7 @@ export function BreakpointDialog({ bp, onDone }: { bp: HeldBreakpoint; onDone():
       title={`Breakpoint: the ${bp.phase} of ${e.method} ${e.url}`}
       onClose={() => void resume()}
       onSubmit={() => void resume(edits())}
+      dirty={!sameInput(held, opened)}
       width={720}
       footer={
         <>

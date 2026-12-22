@@ -18,11 +18,22 @@ const storageKey = (key: string): string | undefined => {
   return k && PREFIX + k;
 };
 
+/** Told when a draft could not be written (the window's storage is full or off): the edits would not survive a restart. */
+let onFailure: ((key: string) => void) | undefined;
+export function onDraftWriteFailure(fn: ((key: string) => void) | undefined): void {
+  onFailure = fn;
+}
+
 function write(full: string, value: unknown): void {
   try {
     localStorage.setItem(full, JSON.stringify(value));
   } catch {
-    /* quota or storage unavailable */
+    // quota or storage unavailable: never silent (the person would find out after a restart, with the edits gone)
+    try {
+      onFailure?.(full);
+    } catch {
+      /* the message is a courtesy */
+    }
   }
 }
 
@@ -75,6 +86,18 @@ export function dropDraft(key: string): void {
   pending.delete(full);
   try {
     localStorage.removeItem(full);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+/** Forget every draft of the open workspace whose key starts with `prefix` (the per-tab drafts of an editor). */
+export function dropDraftsUnder(prefix: string): void {
+  const full = storageKey(prefix);
+  if (!full) return;
+  for (const k of [...pending.keys()]) if (k.startsWith(full)) pending.delete(k);
+  try {
+    for (const k of Object.keys(localStorage)) if (k.startsWith(full)) localStorage.removeItem(k);
   } catch {
     /* storage unavailable */
   }

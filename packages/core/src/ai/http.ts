@@ -98,11 +98,30 @@ export async function doFetch(
       details: { status: res.status },
       ...(providerAdvice(opts.provider, res.status, msg) ?? (kind === 'ValidationError' ? { suggestions: ['Read the provider\'s message above for the field it rejected.', 'Compare the request with the provider\'s API documentation.'] } : {})),
     });
-    const ra = res.headers.get('retry-after');
-    if (ra) (err as ApsError & { retryAfterMs?: number }).retryAfterMs = Number.isFinite(Number(ra)) ? Number(ra) * 1000 : undefined;
+    const asked = retryAfterMs(res.headers.get('retry-after'));
+    if (asked !== undefined) {
+      // the wait a retry makes is bounded; what the provider asked for is kept, so a caller can decide not to retry at all
+      const e = err as ApsError & { retryAfterMs?: number; retryAfterAskedMs?: number };
+      e.retryAfterAskedMs = asked;
+      e.retryAfterMs = Math.min(asked, RETRY_AFTER_MAX_MS);
+    }
     throw err;
   }
   return res;
+}
+
+/** The longest a Retry-After header is obeyed: a provider (or a proxy in front of it) that says "an hour" must not hold a run for an hour. */
+export const RETRY_AFTER_MAX_MS = 60_000;
+
+/** A Retry-After header in milliseconds: seconds, or an HTTP date; undefined when it is neither (or in the past by more than it matters). */
+export function retryAfterMs(header: string | null | undefined, now = Date.now()): number | undefined {
+  const h = (header ?? '').trim();
+  if (!h) return undefined;
+  if (/^\d+(\.\d+)?$/.test(h)) return Number(h) * 1000;
+  // an HTTP date has a month name in it (Date.parse reads "-5" and "120" as years)
+  if (!/[a-z]/i.test(h)) return undefined;
+  const at = Date.parse(h);
+  return Number.isFinite(at) ? Math.max(0, at - now) : undefined;
 }
 
 /** The headers a provider's configuration adds to every request (the enabled ones with a name). */

@@ -9,7 +9,9 @@ import { touchesFiles, type DataChangedEvent } from '../../lib/data-changed';
 import { plural } from '../../lib/format';
 import { AiAction } from '../ai/AiAction';
 import { CodeEditor } from '../CodeEditor';
-import { Badge, Button, Callout, cx, Empty, Field, Input, Modal, SectionTitle, Select, Spinner, useDebounced } from '../ui';
+import { Badge, Button, Callout, cx, Empty, Field, FilterInput, Input, Modal, SectionTitle, Select, Spinner, useDebounced } from '../ui';
+import { CountPill, treeKeys } from '../TreeParts';
+import { TreeRowShell } from '../TreeRowShell';
 import { DagTreeEditor } from './DagTreeEditor';
 import { RagTryDialog } from './RagTryDialog';
 
@@ -57,34 +59,58 @@ const METRIC_KIND_LABEL = Object.fromEntries(CUSTOM_METRIC_KINDS.map((k) => [k.i
 /** The list of the workspace's custom metrics, with New. Opening one (or New) opens the editor. */
 export function CustomMetricsList({ selected, onSelect, onNew }: { selected?: string; onSelect(id: string): void; onNew(): void }) {
   const data = useCustomMetrics();
+  const [filter, setFilter] = useState('');
   if (!data)
     return (
       <div className="p-4 grid place-items-center">
         <Spinner />
       </div>
     );
+  const f = filter.trim().toLowerCase();
+  const shown = data.metrics.filter((m) => !f || `${m.name} custom/${m.id} ${m.kind ? METRIC_KIND_LABEL[m.kind] : ''}`.toLowerCase().includes(f));
   return (
-    <div className="flex flex-col min-h-0 h-full" data-rag-metrics-list>
+    <div className="flex flex-col min-h-0 h-full" data-rag-metrics-list onKeyDown={treeKeys}>
       <div className="flex items-center gap-2 px-2 py-1.5 border-b border-line">
         <SectionTitle size="sm" as="span">Custom metrics</SectionTitle>
+        {data.metrics.length > 0 && <CountPill n={data.metrics.length} />}
         <Button size="sm" className="ml-auto" icon={<Plus size={12} />} onClick={onNew} data-rag-metric-new>
           New metric
         </Button>
       </div>
-      <div className="flex-1 min-h-0 overflow-auto">
-        {data.metrics.map((m) => (
-          <button key={m.id} className={cx('w-full text-left px-3 py-2 border-b border-line/60 text-sm', selected === m.id ? 'bg-accent-soft' : 'hover:bg-hover')} onClick={() => onSelect(m.id)} data-rag-metric-row={m.id}>
-            <div className="flex items-center gap-1.5">
-              <span className="truncate font-medium">{m.name}</span>
-              {m.kind && <Badge tone={m.kind === 'judge' || m.kind === 'checklist' || m.kind === 'dag' ? 'judge' : 'ok'}>{METRIC_KIND_LABEL[m.kind]}</Badge>}
-              {!m.registered && <Badge tone="bad">not usable</Badge>}
-            </div>
-            <div className="text-xs text-muted truncate">
-              custom/{m.id} · v{m.version ?? '?'} · {plural(m.examples, 'example')}
-            </div>
-            {m.problems[0] && <div className={cx('text-xs truncate', m.problems[0].level === 'error' ? 'text-bad' : 'text-warn')}>{m.problems[0].message}</div>}
-          </button>
+      {data.metrics.length > 0 && (
+        <div className="p-2 shrink-0">
+          <FilterInput className="w-full" placeholder="Filter metrics" label="Filter metrics" value={filter} onChange={setFilter} />
+        </div>
+      )}
+      <div className="flex-1 min-h-0 overflow-auto" role="tree" aria-label="Custom metrics">
+        {shown.map((m) => (
+          <TreeRowShell
+            key={m.id}
+            kind="metric"
+            nodeId={`metrics:${m.id}`}
+            label={m.name}
+            tall
+            active={selected === m.id}
+            onClick={() => onSelect(m.id)}
+            onOpen={() => onSelect(m.id)}
+            attrs={{ 'data-rag-metric-row': m.id }}
+            className="pl-2"
+            ctx={() => ({ name: m.name, on: { edit: () => onSelect(m.id), delete: () => void deleteMetric(m.id) } })}
+          >
+            <span className="flex-1 min-w-0">
+              <span className="flex items-center gap-1.5">
+                <span className="truncate">{m.name}</span>
+                {m.kind && <Badge tone={m.kind === 'judge' || m.kind === 'checklist' || m.kind === 'dag' ? 'judge' : 'ok'}>{METRIC_KIND_LABEL[m.kind]}</Badge>}
+                {!m.registered && <Badge tone="bad">not usable</Badge>}
+              </span>
+              <span className="block text-xs text-muted truncate">
+                custom/{m.id} · v{m.version ?? '?'} · {plural(m.examples, 'example')}
+              </span>
+              {m.problems[0] && <span className={cx('block text-xs truncate', m.problems[0].level === 'error' ? 'text-bad' : 'text-warn')}>{m.problems[0].message}</span>}
+            </span>
+          </TreeRowShell>
         ))}
+        {data.metrics.length > 0 && !shown.length && <Empty title="No matches">Try another filter.</Empty>}
         {!data.metrics.length && (
           <Empty title="No custom metrics yet" actions={[{ label: 'New metric', icon: <Plus size={13} />, onClick: onNew }]}>
             A custom metric is a file in your workspace (metrics/&lt;id&gt;.yaml) that scores an answer by your rule: a criterion a judge decides, a checklist, deterministic rules, a formula over other metrics, closeness to good answers, or a small script. It appears in the metric picker beside the built-in ones.
@@ -93,6 +119,37 @@ export function CustomMetricsList({ selected, onSelect, onNew }: { selected?: st
       </div>
     </div>
   );
+}
+
+/** Delete a metric file from its row or its editor: it says what names the metric, asks, then its message still offers Undo. */
+async function deleteMetric(id: string, on: { deleted?(): void; restored?(): void } = {}): Promise<void> {
+  const used = await call<{ evaluations: string[]; formulas: string[] }>('rag.customMetric.usedBy', { id }).catch(() => ({ evaluations: [], formulas: [] }));
+  // only a workspace that is a repository keeps the file's history; elsewhere the Undo of the toast is the way back
+  const inRepository = await call<{ repository: boolean }>('git.status').then((s) => s.repository, () => false);
+  const where = [...used.evaluations.map((n) => `evaluation “${n}”`), ...used.formulas.map((n) => `formula metric ${n}`)];
+  // the registry's delete policy of a metric: it asks first (what names it is listed)
+  await confirmDelete({
+    kind: 'metric',
+    name: id,
+    title: `Delete ${id}?`,
+    message: `metrics/${id}.yaml is deleted.${where.length ? ` It is used by ${where.join(', ')}; they will not find it.` : ''}`,
+    detail: inRepository ? 'The file is in git: its history keeps it. Undo puts it back right away.' : 'Undo puts it back right away; after that the file is gone for good.',
+    done: false,
+    run: async () => {
+      // the file as it is on disk, for the Undo
+      const was = await call<{ text: string; exists: boolean }>('rag.customMetric.get', { id });
+      await call('rag.customMetric.delete', { id });
+      on.deleted?.();
+      if (was.exists)
+        useApp.getState().toast(`Deleted metrics/${id}.yaml`, 'info', undefined, {
+          undo: async () => {
+            await call('rag.customMetric.save', { id, text: was.text, overwrite: false });
+            on.restored?.();
+          },
+          restored: `metrics/${id}.yaml is back`,
+        });
+    },
+  });
 }
 
 /**
@@ -107,6 +164,8 @@ export function MetricEditor({ id: initial, kind: startKind, onClose, onSaved }:
   const [text, setText] = useState<string>();
   const [exists, setExists] = useState(!!initial);
   const [saved, setSaved] = useState('');
+  /** The text the editor started from: the file, or the starting file of the kind. */
+  const [opened, setOpened] = useState<string>();
   const [problems, setProblems] = useState<Problem[]>([]);
   const [results, setResults] = useState<ExampleResult[]>();
   const [running, setRunning] = useState(false);
@@ -123,6 +182,7 @@ export function MetricEditor({ id: initial, kind: startKind, onClose, onSaved }:
     if (!validId) return;
     void call<{ text: string; exists: boolean }>('rag.customMetric.get', { id, kind }).then((r) => {
       setText(r.text);
+      setOpened(r.text);
       setSaved(r.exists ? r.text : '');
       setExists(r.exists);
       setResults(undefined);
@@ -145,6 +205,7 @@ export function MetricEditor({ id: initial, kind: startKind, onClose, onSaved }:
     await attempt(async () => {
       await call('rag.customMetric.save', { id, text, overwrite: exists });
       setSaved(text);
+      setOpened(text);
       setExists(true);
       useApp.getState().toast(`Saved metrics/${id}.yaml`, 'success');
       onSaved?.(id);
@@ -177,40 +238,7 @@ export function MetricEditor({ id: initial, kind: startKind, onClose, onSaved }:
       setRunning(false);
     }
   };
-  // Discard, Esc and the X all ask when there are unsaved edits: the YAML is gone once the editor closes
-  const close = async () => {
-    if (dirty && !(await confirmAction({ title: 'Discard your changes?', message: `The edits to ${id ? `metrics/${id}.yaml` : 'this new metric'} have not been saved.`, detail: 'Close the editor and lose them, or go back and Save.', confirmLabel: 'Discard', cancelLabel: 'Keep editing', danger: true }))) return;
-    onClose();
-  };
-  const remove = async () => {
-    const used = await call<{ evaluations: string[]; formulas: string[] }>('rag.customMetric.usedBy', { id }).catch(() => ({ evaluations: [], formulas: [] }));
-    // only a workspace that is a repository keeps the file's history; elsewhere the Undo of the toast is the way back
-    const inRepository = await call<{ repository: boolean }>('git.status').then((s) => s.repository, () => false);
-    const where = [...used.evaluations.map((n) => `evaluation “${n}”`), ...used.formulas.map((n) => `formula metric ${n}`)];
-    // the registry's delete policy of a metric: it asks first (what names it is listed), then its message still offers Undo
-    await confirmDelete({
-      kind: 'metric',
-      name: id,
-      title: `Delete ${id}?`,
-      message: `metrics/${id}.yaml is deleted.${where.length ? ` It is used by ${where.join(', ')}; they will not find it.` : ''}`,
-      detail: inRepository ? 'The file is in git: its history keeps it. Undo puts it back right away.' : 'Undo puts it back right away; after that the file is gone for good.',
-      done: false,
-      run: async () => {
-        const was = saved;
-        await call('rag.customMetric.delete', { id });
-        onSaved?.(id);
-        onClose();
-        if (was)
-          useApp.getState().toast(`Deleted metrics/${id}.yaml`, 'info', undefined, {
-            undo: async () => {
-              await call('rag.customMetric.save', { id, text: was, overwrite: false });
-              onSaved?.(id);
-            },
-            restored: `metrics/${id}.yaml is back`,
-          });
-      },
-    });
-  };
+  const remove = () => deleteMetric(id, { deleted: () => (onSaved?.(id), onClose()), restored: () => onSaved?.(id) });
   // the kind of the file in the editor: a saved one says it in its text, a new one is the chosen kind
   const fileKind = (text !== undefined ? /^kind:\s*['"]?([a-z-]+)/m.exec(text)?.[1] : undefined) ?? kind;
   const judged = fileKind === 'judge' || fileKind === 'checklist' || fileKind === 'dag';
@@ -236,8 +264,9 @@ export function MetricEditor({ id: initial, kind: startKind, onClose, onSaved }:
     <>
       <Modal
         title={initial ? `Metric · ${id}` : 'New custom metric'}
-        onClose={() => void close()}
+        onClose={onClose}
         onSubmit={() => void save()}
+        dirty={text !== undefined && text !== opened}
         width={900}
         footer={
           <>
@@ -251,7 +280,7 @@ export function MetricEditor({ id: initial, kind: startKind, onClose, onSaved }:
                 Save as…
               </Button>
             )}
-            <Button onClick={() => void close()}>{dirty ? 'Discard' : 'Close'}</Button>
+            <Button onClick={onClose}>Cancel</Button>
             <Button variant="primary" disabled={!validId || text === undefined || errors.length > 0 || !dirty} reason={!validId ? 'The id needs letters, digits and dashes only' : errors.length ? 'Fix the errors first' : 'Nothing changed yet'} onClick={() => void save()} data-rag-metric-save>
               Save
             </Button>

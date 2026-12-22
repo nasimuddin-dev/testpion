@@ -14,6 +14,15 @@ Passwords and keys never go into workspace files. TestPion keeps them in your co
 - **Desktop:** secrets are encrypted with Electron `safeStorage`, which uses Windows DPAPI, the macOS Keychain or Linux Secret Service. The ciphertext is stored in `~/.testpion/secrets.json` and can only be decrypted by your OS account. If no secure backend is available, TestPion refuses to store the secret rather than write plain text.
 - **CLI/CI:** secrets come from the `TESTPION_SECRET_*` environment variables (see [CI/CD](../test-runner/ci-cd.md)), then from the **vault** (below).
 
+## Each workspace has its own secrets
+
+A secret belongs to the workspace it was saved in. Two workspaces may both have an environment called *development* with a secret `apiKey`, and a workspace you cloned or were sent may have the same id as one of yours: each one reads only what was saved for it, so a workspace from someone else never resolves `{{apiKey}}` to your key.
+
+- In the stores kept on this computer (the app's `secrets.json`, the vault below) a workspace's secrets are stored under a scope of its own. The scope belongs to the workspace id **in its folder** (`~/.testpion/secret-scopes.json` lists them; it holds no secret).
+- **Moving or renaming** the folder keeps the secrets. A **copy** of the folder, or a second clone, is another workspace and starts without them: enter them again there (**Missing secrets** lists what is needed).
+- `TESTPION_SECRET_*` variables are not scoped: whoever starts the process decides what is in them, so `TESTPION_SECRET_ENV_<ENVIRONMENT>_<KEY>` works for any workspace, as before.
+- **Upgrading from 0.60 or earlier.** Secrets saved before were stored by environment name only. The first time a newer version starts, it writes down the workspaces in the app's list; each of those keeps reading its saved secrets (and copies them into its own scope the first time it reads them; nothing is deleted). A workspace opened for the first time afterwards does not get them. A workspace that was only ever used from the command line (never in the app's list) is not known either: set its vault secrets again with `testpion secrets vault set … -w <workspace>`.
+
 ## The vault: secrets for the command line
 
 The command line cannot open the app's secret store, so it has one of its own that the app reads too: the vault, a file in the app folder (`secrets.vault.json`) in which every value is encrypted on its own (AES-256-GCM, bound to the secret's name).

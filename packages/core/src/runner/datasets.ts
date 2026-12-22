@@ -84,10 +84,7 @@ async function* rawRecords(src: DatasetSource): AsyncGenerator<DatasetRecord> {
   const fmt = formatOf(src);
   if (src.url) {
     await assertUrlAllowed(src.url);
-    const res = await netFetch(src.url);
-    if (!res.ok) throw new ApsError('NetworkError', `Dataset URL returned HTTP ${res.status}`);
-    const text = await res.text();
-    yield* parseText(text, fmt, src.recordsPath);
+    yield* parseText(await fetchDatasetText(src.url), fmt, src.recordsPath);
     return;
   }
   if (!src.path) throw new ApsError('ConfigurationError', 'Dataset needs `path`, `url` or `records`');
@@ -137,6 +134,37 @@ async function* rawRecords(src: DatasetSource): AsyncGenerator<DatasetRecord> {
   }
   const text = await readFile(src.path, 'utf8');
   yield* parseText(text, fmt, src.recordsPath);
+}
+
+/** The largest dataset read from a URL (it is held in memory whole), and the longest the download may take. */
+export const datasetUrlLimits = { maxBytes: 64 * 1024 * 1024, timeoutMs: 60_000 };
+
+/** The text of a dataset URL: an answer that is too large or too slow is refused, not read to the end. */
+async function fetchDatasetText(url: string): Promise<string> {
+  const { maxBytes, timeoutMs } = datasetUrlLimits;
+  const tooLarge = () => new ApsError('ValidationError', `The dataset at the URL is larger than ${Math.round(maxBytes / (1024 * 1024))} MB`, { suggestions: ['Download it to datasets/ and name the file (JSONL and CSV files are read line by line, whatever their size).'] });
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await netFetch(url, { signal: ctrl.signal });
+    if (!res.ok) throw new ApsError('NetworkError', `Dataset URL returned HTTP ${res.status}`);
+    if (Number(res.headers.get('content-length')) > maxBytes) throw tooLarge();
+    if (!res.body) return await res.text();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+      size += chunk.byteLength;
+      if (size > maxBytes) throw tooLarge();
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks).toString('utf8');
+  } catch (e) {
+    if (ctrl.signal.aborted && !(e instanceof ApsError)) throw new ApsError('TimeoutError', `The dataset URL did not answer within ${Math.round(timeoutMs / 1000)} s`);
+    throw e;
+  } finally {
+    clearTimeout(timer);
+    if (!ctrl.signal.aborted) ctrl.abort(); // (ends a download that was refused part-way)
+  }
 }
 
 const SQLITE_EXT = /^\.(db|db3|sqlite|sqlite3)$/;
@@ -233,7 +261,8 @@ export { csvRecords, parseCsvLine } from '@testpion/shared';
 function coerce(s: string): unknown {
   const t = s.trim();
   if (t === '') return '';
-  if (/^-?\d+(\.\d+)?$/.test(t) && t.length < 16) return Number(t);
+  // a number when the text is how the number is written: 007, 1.50 and 1.0 stay text (an id, a zip code, a price as it was typed)
+  if (/^-?\d+(\.\d+)?$/.test(t) && t.length < 16 && String(Number(t)) === t) return Number(t);
   if (t === 'true' || t === 'false') return t === 'true';
   if (/^[[{]/.test(t)) {
     try {

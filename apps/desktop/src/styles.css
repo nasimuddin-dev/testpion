@@ -594,3 +594,8 @@ input[type='range'] {
 .syn-punct {
   color: var(--syn-punct);
 }
+
+/* Messages go to the strip below an open dialog (it ends 9vh above the window's edge): at their usual height they lay on its buttons. */
+[data-dialog-open] [data-sonner-toaster][data-y-position='bottom'] {
+  bottom: 6px !important;
+}

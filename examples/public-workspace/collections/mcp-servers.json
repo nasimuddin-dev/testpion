@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "id": "mcp-servers",
+  "name": "MCP servers",
+  "variables": [],
+  "items": [
+    {
+      "kind": "folder",
+      "id": "mcp-fld-public-servers",
+      "name": "Public servers",
+      "items": []
+    },
+    {
+      "kind": "folder",
+      "id": "mcp-fld-mocks",
+      "name": "Mocks",
+      "items": []
+    },
+    {
+      "kind": "folder",
+      "id": "mcp-fld-docs-search",
+      "name": "Docs & search",
+      "items": []
+    },
+    {
+      "kind": "folder",
+      "id": "mcp-fld-reference-servers",
+      "name": "Reference servers",
+      "items": []
+    }
+  ]
+}

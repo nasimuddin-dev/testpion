@@ -20,6 +20,6 @@ module.exports = withExpect(steps, {
   // General (the folder of the loose prompt) comes first: Down reaches it, then its prompt; End is the last prompt of the last folder
   'ailab-list': /ArrowDown→General.*ArrowDown→Haiku.*End→Refuses a prompt injection.*ArrowUp→Summarise a text.*Home→Saved prompts/,
   // the header is a row of the tree too (TreeRowShell): ↓ from it reaches the first folder
-  'tests-tree': /^Tests \| ArrowDown→agent \| ArrowLeft→agent \| ArrowDown→ai \| ArrowLeft→ai \| ArrowDown→graphql/,
+  'tests-tree': /^Tests\d* \| ArrowDown→agent \| ArrowLeft→agent \| ArrowDown→ai \| ArrowLeft→ai \| ArrowDown→graphql/,
   environments: /Public APIs/,
 });

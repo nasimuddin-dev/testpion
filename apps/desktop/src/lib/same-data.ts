@@ -6,3 +6,12 @@ const canon = (v: unknown): string => JSON.stringify(v, (_k, x) => (x && typeof 
  * draft in the editor keeps the order it was made in, so comparing their text would call an untouched item changed.
  */
 export const sameData = (a: unknown, b: unknown): boolean => canon(a) === canon(b);
+
+/**
+ * An editor's own copy of something saved (the workspace's variables, the global variables), when the saved one is read
+ * again — after any save in the app, a pull, a file changed on disk. A copy without edits (it holds what was saved
+ * before) follows the saved one; a copy with edits keeps them: a refresh in the background never wipes what is typed.
+ */
+export function followSaved<T>(local: T, wasSaved: T, nowSaved: T): T {
+  return sameData(local, wasSaved) ? nowSaved : local;
+}

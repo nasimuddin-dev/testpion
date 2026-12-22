@@ -16,8 +16,9 @@ import { exchangesFromSaz } from '../../debugger/saz.js';
 import { grpcDecoder, grpcMethodIndex, workspaceProtoRoots } from '../../debugger/grpc.js';
 import type { WorkspaceStore } from '../../storage/workspace.js';
 
-import { readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { exportTarget } from './export-target.js';
 import { Redactor } from '../../util/redact.js';
 import { ApsError } from '../../errors.js';
 import { str, type Tool, limitArg } from '../tool.js';
@@ -55,6 +56,18 @@ export function debuggerTools(d: { redactor: Redactor; store?: WorkspaceStore; /
     if (was) await disengageSystemProxy(debuggerCertDir(), was);
   };
   let guarded = false;
+  /** A file an agent asks to read: inside the workspace, never elsewhere on the computer. */
+  const inFile = (path: unknown): string => {
+    if (!d.store) throw new ApsError('ConfigurationError', 'Reading a file needs a workspace');
+    return d.store.safePath(String(path ?? ''));
+  };
+  /** A file an agent asks to write: a new file under exports/ (mcp-server/tools/export-target.ts), never over one that is there. */
+  const outFile = (path: unknown): string => {
+    if (!d.store) throw new ApsError('ConfigurationError', 'Writing a file needs a workspace');
+    const file = exportTarget(d.store, String(path ?? ''), { what: 'Debugger sessions', arg: 'path' });
+    mkdirSync(dirname(file), { recursive: true });
+    return file;
+  };
   /** FG-9: the gateway of this capture, a line about it, and the root certificate's path when HTTPS is decrypted (for the launcher). */
   let gateway: Gateway | undefined;
   let gatewaySummary: string | undefined;
@@ -368,7 +381,7 @@ export function debuggerTools(d: { redactor: Redactor; store?: WorkspaceStore; /
       name: 'debugger_session',
       write: true,
       description:
-        "Save the captured session as a HAR file (redacted; every HTTP tool opens it), or open a HAR file (TestPion's or another tool's) into the session for debugger_exchanges. Paths are relative to the working directory.",
+        "Save the captured session as a HAR file (redacted; every HTTP tool opens it), or open a HAR file (TestPion's or another tool's) into the session for debugger_exchanges. Writes: exports/ only. Reads: the workspace.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -385,7 +398,9 @@ export function debuggerTools(d: { redactor: Redactor; store?: WorkspaceStore; /
         required: ['action', 'path'],
       },
       run: async (a) => {
-        const file = resolve(String(a.path));
+        // an agent names files of the workspace only: a session is read from inside it, and written as a new file under exports/
+        const writes = a.action === 'export_saz' || a.action === 'bundle' || a.action === 'save';
+        const file = writes ? outFile(a.path) : inFile(a.path);
         if (a.action === 'export_saz') {
           writeFileSync(file, await exchangesToSaz(session, strictHarRedactor(red)));
           return { saved: file, exchanges: session.length, masked: true };
@@ -405,7 +420,7 @@ export function debuggerTools(d: { redactor: Redactor; store?: WorkspaceStore; /
         }
         if (a.action === 'diff') {
           const before = exchangesFromFile(file).exchanges;
-          const after = typeof a.other === 'string' && a.other ? exchangesFromFile(resolve(a.other)).exchanges : session;
+          const after = typeof a.other === 'string' && a.other ? exchangesFromFile(inFile(a.other)).exchanges : session;
           return diffForAgent(before, after, red, { ignoreQuery: a.ignore_query === true, includeSize: a.include_size === true });
         }
         if (a.action === 'save') {
@@ -469,7 +484,7 @@ export function debuggerTools(d: { redactor: Redactor; store?: WorkspaceStore; /
           return { speed: speed ?? null, label: describeNetworkSpeed(speed), presets: NETWORK_SPEEDS.map((s) => s.preset) };
         }
         if (a.action === 'import_farx') {
-          const r = rulesFromFarx(readFileSync(resolve(String(a.path))));
+          const r = rulesFromFarx(readFileSync(inFile(a.path)));
           if (a.dry_run !== true) rules.push(...r.rules);
           return { summary: describeFarxImport(r), partial: true, applied: a.dry_run !== true && r.rules.length > 0, items: r.items, ...list() };
         }

@@ -3,7 +3,8 @@ import { useEffect, useState } from 'react';
 import { asError, call } from '../api';
 import { useApp } from '../store';
 import { copyText } from '../lib/clipboard';
-import { Button, EmptyNote, Field, Input, Modal, Textarea } from './ui';
+import { Button, EmptyNote, ErrorNote, Field, Input, Modal, Textarea } from './ui';
+import { typedAnything } from './modal-guard';
 
 /** From `runs.issue` (issueDraft in core). */
 interface IssueDraft {
@@ -54,11 +55,13 @@ export function IssueDialog() {
       title="Create issue"
       onClose={close}
       onSubmit={draft?.url ? () => void open() : undefined}
+      dirty={!!draft && typedAnything([title, draft.title], [body, draft.body])}
       width={720}
       footer={
         draft ? (
           <>
             <span className="text-xs text-muted mr-auto">Nothing is sent from here. Secrets in the text are masked.</span>
+            <Button onClick={close}>Close</Button>
             <Button variant="ghost" icon={<Copy size={13} />} onClick={() => void copyText(`# ${title}\n\n${body}`, 'the issue as Markdown')}>
               Copy as Markdown
             </Button>
@@ -68,11 +71,13 @@ export function IssueDialog() {
               </Button>
             )}
           </>
-        ) : undefined
+        ) : (
+          <Button onClick={close}>Close</Button>
+        )
       }
     >
       {error ? (
-        <p className="text-sm text-bad">{error}</p>
+        <ErrorNote>{error}</ErrorNote>
       ) : !draft ? (
         <EmptyNote>Reading the run…</EmptyNote>
       ) : (

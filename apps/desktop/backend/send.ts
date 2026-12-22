@@ -47,6 +47,7 @@ export async function httpSend(be: Backend, p: HttpSendParams) {
     }
   const ctrl = linkedController();
   be.controllers.set(id, ctrl);
+  const store = be.ws; // the workspace the send belongs to: what it keeps (history, trace) never goes to one opened meanwhile
   const ctx = be.context({ environment: p.environment, collectionId: p.collectionId });
   const tracer = new Tracer(p.name ?? `${p.request.method} ${p.request.url}`, ctx.redactor);
   const root = tracer.start(p.name ?? 'request', 'http');
@@ -91,7 +92,7 @@ export async function httpSend(be: Backend, p: HttpSendParams) {
       result = await executeHttp(spec, {
         signal: ctrl.signal,
         variableNames: () => ctx.vars.names(),
-        payloadDir: be.ws.path('payloads'),
+        payloadDir: store.path('payloads'),
         maxPreviewBytes: be.settings.maxPreviewBytes,
         redactor: ctx.redactor,
         openExternal: be.host.openExternal?.bind(be.host),
@@ -149,13 +150,14 @@ export async function httpSend(be: Backend, p: HttpSendParams) {
     const trace = tracer.finish();
     const recording: Array<{ what: string; reason: string }> = [];
     const keep = (what: string, fn: () => void) => {
+      if (be.store !== store) return; // its workspace was left while the response arrived
       const r = be.record(what, fn);
       if (!r.ok) recording.push({ what, reason: r.message });
     };
-    keep('trace', () => be.ws.saveTrace(trace, 'http'));
+    keep('trace', () => store.saveTrace(trace, 'http'));
     const historyId = shortId('h-');
     keep('history entry', () =>
-      be.ws.meta.addHistory({
+      store.meta.addHistory({
         id: historyId,
         timestamp: new Date().toISOString(),
         kind: 'http',
@@ -173,8 +175,8 @@ export async function httpSend(be: Backend, p: HttpSendParams) {
         responseMeta: { headers: ctx.redactor.redact(response.headers), contentType: response.contentType, truncated: response.truncated, timing: timingSummary(response), ...(checks.length ? { checksOk: checks.every((c) => c.passed) } : {}) },
       }),
     );
-    keep('certificate', () => recordCertificate(be.ws, prepared.url, response.connection?.certificate));
-    keep('deprecation', () => recordDeprecation(be.ws, prepared.method, prepared.url, deprecationOf(response.headers)));
+    keep('certificate', () => recordCertificate(store, prepared.url, response.connection?.certificate));
+    keep('deprecation', () => recordDeprecation(store, prepared.method, prepared.url, deprecationOf(response.headers)));
     // values typed into sensitive headers are secrets too (e.g. echoed back in a response body)
     for (const h of spec.headers ?? [])
       if (h.enabled !== false && ctx.redactor.isSensitiveKey(h.key) && h.value.length >= 6) {
@@ -208,10 +210,11 @@ export async function httpSend(be: Backend, p: HttpSendParams) {
     const err = normalizeError(ctrl.signal.reason instanceof ApsError ? ctrl.signal.reason : e);
     root.fail(e);
     const trace = tracer.finish('error');
-    be.record('trace', () => be.ws.saveTrace(trace, 'http'));
+    const mine = be.store === store; // a send stopped by a workspace switch leaves nothing in the workspace opened after it
+    if (mine) be.record('trace', () => store.saveTrace(trace, 'http'));
     const failedHistoryId = shortId('h-');
-    be.record('history entry', () =>
-      be.ws.meta.addHistory({ id: failedHistoryId, timestamp: new Date().toISOString(), kind: 'http', name: p.name ?? `${p.request.method} ${p.request.url}`, method: p.request.method, url: ctx.redactor.redactUrl(ctx.vars.resolve(p.request.url)), status: err.kind, request: ctx.redactor.redact(p.request), traceId: trace.traceId, ...(failedPayload ? { payloadPath: failedPayload } : {}) }),
+    if (mine) be.record('history entry', () =>
+      store.meta.addHistory({ id: failedHistoryId, timestamp: new Date().toISOString(), kind: 'http', name: p.name ?? `${p.request.method} ${p.request.url}`, method: p.request.method, url: ctx.redactor.redactUrl(ctx.vars.resolve(p.request.url)), status: err.kind, request: ctx.redactor.redact(p.request), traceId: trace.traceId, ...(failedPayload ? { payloadPath: failedPayload } : {}) }),
     );
     be.consoleEntry({
       id,
@@ -270,6 +273,7 @@ export async function gqlSend(be: Backend, p: GqlSendParams) {
   const id = p.id ?? shortId('gql-');
   const ctrl = linkedController();
   be.controllers.set(id, ctrl);
+  const store = be.ws; // as in httpSend: the workspace the send belongs to
   const ctx = be.context({ environment: p.environment, collectionId: p.collectionId });
   const tracer = new Tracer(p.operationName ?? 'GraphQL', ctx.redactor);
   const span = tracer.start('graphql', 'graphql', { input: { query: p.request.query, variables: p.request.variables } });
@@ -294,7 +298,7 @@ export async function gqlSend(be: Backend, p: GqlSendParams) {
     }
     const spec = ctx.vars.resolveDeep(request);
     const sentAt = Date.now();
-    const r = await executeGraphQL(spec, { signal: ctrl.signal, redactor: ctx.redactor, maxPreviewBytes: be.settings.maxPreviewBytes, payloadDir: be.ws.path('payloads'), cookieJar: ctx.services.cookieJar });
+    const r = await executeGraphQL(spec, { signal: ctrl.signal, redactor: ctx.redactor, maxPreviewBytes: be.settings.maxPreviewBytes, payloadDir: store.path('payloads'), cookieJar: ctx.services.cookieJar });
     timingSpans(span, r.response.timeline, sentAt);
     span.end({ status: r.errors?.length ? 'error' : 'ok', output: r.response.json });
     const checks = await runChecks(ctx.vars.resolveDeep(p.assertions ?? []), {
@@ -319,11 +323,12 @@ export async function gqlSend(be: Backend, p: GqlSendParams) {
       checks.push(...testChecks(out));
     }
     const trace = tracer.finish();
-    be.ws.saveTrace(trace, 'graphql');
-    recordCertificate(be.ws, r.prepared.url, r.response.connection?.certificate);
-    recordDeprecation(be.ws, 'POST', r.prepared.url, deprecationOf(r.response.headers));
+    const mine = be.store === store; // its workspace may have been left while the response arrived
+    if (mine) store.saveTrace(trace, 'graphql');
+    if (mine) recordCertificate(store, r.prepared.url, r.response.connection?.certificate);
+    if (mine) recordDeprecation(store, 'POST', r.prepared.url, deprecationOf(r.response.headers));
     const historyId = shortId('h-');
-    be.ws.meta.addHistory({ id: historyId, timestamp: new Date().toISOString(), kind: 'graphql', name: p.name ?? p.operationName ?? 'GraphQL query', method: 'POST', url: r.prepared.url, status: r.response.status, durationMs: r.response.durationMs, size: r.response.size, request: ctx.redactor.redact(p.request), responseMeta: { timing: timingSummary(r.response), ...(checks.length ? { checksOk: checks.every((c) => c.passed) } : {}) }, traceId: trace.traceId, collectionId: p.collectionId, requestId: p.requestId, payloadPath: r.response.payloadPath });
+    if (mine) store.meta.addHistory({ id: historyId, timestamp: new Date().toISOString(), kind: 'graphql', name: p.name ?? p.operationName ?? 'GraphQL query', method: 'POST', url: r.prepared.url, status: r.response.status, durationMs: r.response.durationMs, size: r.response.size, request: ctx.redactor.redact(p.request), responseMeta: { timing: timingSummary(r.response), ...(checks.length ? { checksOk: checks.every((c) => c.passed) } : {}) }, traceId: trace.traceId, collectionId: p.collectionId, requestId: p.requestId, payloadPath: r.response.payloadPath });
     const clip = (t: string) => clipConsole(t)!;
     be.consoleEntry({
       id,
@@ -345,7 +350,8 @@ export async function gqlSend(be: Backend, p: GqlSendParams) {
     return { id, ...r, checks, traceId: trace.traceId, scriptLogs };
   } catch (e) {
     span.fail(e);
-    be.ws.saveTrace(tracer.finish('error'), 'graphql');
+    const failed = tracer.finish('error');
+    if (be.store === store) store.saveTrace(failed, 'graphql');
     const err = normalizeError(e);
     be.consoleEntry({ id, time: new Date().toISOString(), source: 'request', kind: 'graphql', name: p.operationName ?? 'GraphQL query', method: 'POST', url: ctx.redactor.redactUrl(ctx.vars.resolve(p.request.endpoint)), status: err.kind, logs: scriptLogs, error: err.message });
     return { id, error: err, scriptLogs };

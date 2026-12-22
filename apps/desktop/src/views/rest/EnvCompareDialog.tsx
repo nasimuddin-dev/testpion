@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { asError, call } from '../../api';
 import { selectEnvironments, useApp } from '../../store';
 import { CompareView, type Compared } from '../../components/ResponseHistory';
-import { Badge, Button, Empty, IconButton, Modal, Select, Spinner, statusTone } from '../../components/ui';
+import { Badge, Button, Empty, ErrorNote, IconButton, Modal, Select, Spinner, statusTone } from '../../components/ui';
 import { formatMs } from '../../lib/format';
 import type { RestTab } from './types';
 import { toEngineRequest } from '../../lib/url';
@@ -94,7 +94,7 @@ export function EnvCompareDialog({ tab, onClose }: { tab: RestTab; onClose(): vo
             </Button>
           </div>
           {production.length > 0 && <p className="text-xs text-warn">This sends a real request to {production.join(' and ')} (marked as production).</p>}
-          {error && <p className="text-sm text-bad">{error}</p>}
+          {error && <ErrorNote>{error}</ErrorNote>}
           {running && (
             <div className="h-40 grid place-items-center">
               <Spinner size={20} />
@@ -107,7 +107,7 @@ export function EnvCompareDialog({ tab, onClose }: { tab: RestTab; onClose(): vo
                 <span className="text-muted">vs</span>
                 {side(result.right)}
               </div>
-              {(result.left.error || result.right.error) && <p className="text-sm text-bad">{result.left.error ?? result.right.error}</p>}
+              {(result.left.error || result.right.error) && <ErrorNote>{result.left.error ?? result.right.error}</ErrorNote>}
               <div className="h-[55vh] rounded-lg border border-line overflow-hidden">
                 <CompareView
                   labels={[result.left.environment, result.right.environment]}

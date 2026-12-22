@@ -411,8 +411,8 @@ function BundleDialog({ bundle, onClose, onRules }: { bundle: OpenedBundle & { b
       onSubmit={onClose}
       width={560}
       footer={
-        <Button variant="primary" icon={<Check size={13} />} onClick={onClose}>
-          Done
+        <Button variant="primary" onClick={onClose}>
+          Close
         </Button>
       }
     >

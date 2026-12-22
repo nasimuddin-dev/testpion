@@ -13,8 +13,6 @@ export const DOC_NODES: ReadonlyArray<[NodeKind, string]> = [
   ['grpc-call', 'Saved gRPC call'],
   ['ws-connection', 'Saved WebSocket / MQTT / Kafka connection'],
   ['favorites', 'Favorites section'],
-  ['section:mcp-server', 'MCP servers section'],
-  ['folder:mcp-server', 'Folder of MCP servers'],
   ['mcp-server', 'MCP server'],
   ['section:spec', 'API definitions section'],
   ['folder:spec', 'Folder of API definitions'],

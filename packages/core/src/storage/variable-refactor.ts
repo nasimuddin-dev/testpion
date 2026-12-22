@@ -1,6 +1,6 @@
 import type { Collection, CollectionNode, KeyValue } from '../model/types.js';
 import type { WorkspaceStore } from './workspace.js';
-import { secretKeys, type SecretStore } from './secrets.js';
+import { secretKeys, workspaceSecrets, type SecretStore } from './secrets.js';
 import { ApsError } from '../errors.js';
 import { escapeRegex } from '../util/redact.js';
 import { SCRIPT_KEYS, UNTEMPLATED_KEYS } from '@testpion/shared';
@@ -128,7 +128,8 @@ function testFiles(store: WorkspaceStore): string[] {
  * Rename a variable everywhere in the workspace. Existing definitions of `to` are a conflict (nothing
  * is changed). Secret values move to the new key in the secret store. Returns what changed.
  */
-export async function renameVariable(store: WorkspaceStore, from: string, to: string, opts: { secrets?: SecretStore } = {}): Promise<{ changed: VariableUsage[]; files: number }> {
+export async function renameVariable(store: WorkspaceStore, from: string, to: string, given: { secrets?: SecretStore } = {}): Promise<{ changed: VariableUsage[]; files: number }> {
+  const opts = { secrets: given.secrets && workspaceSecrets(given.secrets, store) };
   const next = to.trim();
   if (!/^[\w.-]+$/.test(next)) throw new ApsError('ValidationError', 'Use letters, digits, _ . or - in a variable name');
   if (next === from) return { changed: [], files: 0 };

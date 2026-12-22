@@ -291,9 +291,16 @@ function bruno(a: Any, where: string): ForeignAuth {
             notes,
           ),
           tokenUrl: t(o.accessTokenUrl),
+          ...(o.authorizationUrl ? { authUrl: t(o.authorizationUrl) } : {}),
           clientId: t(o.clientId),
           clientSecret: t(o.clientSecret),
           scope: o.scope ? t(o.scope) : undefined,
+          ...(o.username ? { username: t(o.username) } : {}),
+          ...(o.password ? { password: t(o.password) } : {}),
+          // (a .bru file writes `pkce: true` as text, the JSON export as a boolean)
+          ...(o.pkce === true || o.pkce === 'true' ? { usePkce: true } : {}),
+          ...(o.callbackUrl ? { redirectUri: t(o.callbackUrl) } : {}),
+          ...(o.credentialsPlacement === 'basic_auth_header' ? { clientAuth: 'header' as const } : {}),
         },
         notes,
       );

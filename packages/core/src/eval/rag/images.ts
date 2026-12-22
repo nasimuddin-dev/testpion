@@ -35,6 +35,34 @@ export interface ImageSource {
   readPath(path: string, maxBytes: number): Uint8Array;
 }
 
+/**
+ * A response body read up to `maxBytes`: the reading stops (and the connection is dropped) as soon as the limit is passed, so
+ * a server that sends no Content-Length, or a wrong one, cannot make the app hold a body of any size.
+ */
+export async function readBodyCapped(body: ReadableStream<Uint8Array> | null | undefined, maxBytes: number): Promise<Uint8Array> {
+  if (!body) return new Uint8Array(0);
+  const reader = body.getReader();
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw new Error(`it is over the ${maxBytes / 1024 / 1024} MB limit`);
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.byteLength;
+  }
+  return out;
+}
+
 /** The real sources: `fetch` after the network policy, and files inside the workspace folder only. */
 export function defaultImageSource(workspaceRoot?: string): ImageSource {
   return {
@@ -44,9 +72,7 @@ export function defaultImageSource(workspaceRoot?: string): ImageSource {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const len = Number(res.headers.get('content-length'));
       if (Number.isFinite(len) && len > maxBytes) throw new Error(`${Math.round(len / 1024 / 102.4) / 10} MB is over the ${maxBytes / 1024 / 1024} MB limit`);
-      const buf = new Uint8Array(await res.arrayBuffer());
-      if (buf.length > maxBytes) throw new Error(`${Math.round(buf.length / 1024 / 102.4) / 10} MB is over the ${maxBytes / 1024 / 1024} MB limit`);
-      return buf;
+      return readBodyCapped(res.body, maxBytes);
     },
     readPath(path, maxBytes) {
       if (!workspaceRoot) throw new Error('an image file can only be read inside a workspace');

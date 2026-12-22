@@ -1,6 +1,8 @@
 import { matchEnvironment } from '@testpion/shared';
+import { mayDropUnsaved } from './lib/unsaved-work';
 import { call } from './api';
 import { promptText, toastError, useApp } from './store';
+import { createEnvironment } from './lib/environment-menu';
 import { openRef } from './lib/open-ref';
 import { reopenClosedTab } from './lib/closed-tabs';
 import { downloadFocusedOutput } from './components/output/output-core';
@@ -22,6 +24,9 @@ export type MenuCommand =
   | 'new-graphql'
   | 'new-grpc'
   | 'new-websocket'
+  | 'new-socketio'
+  | 'new-mqtt'
+  | 'new-kafka'
   | 'new-mcp-server'
   | 'new-collection'
   | 'new-monitor'
@@ -61,11 +66,14 @@ export async function runMenuCommand(cmd: MenuCommand): Promise<void> {
       case 'download-output':
         return downloadFocusedOutput(true);
       case 'new-graphql':
-        return s.setView('graphql');
+        return s.openIntent('graphql', { newDoc: true, reset: true });
       case 'new-grpc':
-        return s.setView('grpc');
+        return s.openIntent('grpc', { newDoc: true });
       case 'new-websocket':
-        return s.setView('websocket');
+      case 'new-socketio':
+      case 'new-mqtt':
+      case 'new-kafka':
+        return s.openIntent('websocket', { newDoc: true, mode: cmd.slice('new-'.length) });
       case 'new-mcp-server':
         return s.openIntent('mcp', { addServer: true });
       case 'new-collection': {
@@ -78,22 +86,20 @@ export async function runMenuCommand(cmd: MenuCommand): Promise<void> {
       case 'new-monitor':
         return s.openIntent('monitors', { create: { collectionId: '' } });
       case 'new-environment': {
-        const name = await promptText('New environment', { message: 'Environment name', value: 'Staging', okLabel: 'Create' });
-        if (!name) return;
-        const env = { id: uid('env-'), name, variables: [{ key: 'baseUrl', value: '', enabled: true }] };
-        await call('env.save', { env });
-        await s.refreshWorkspace();
-        return void openRef({ kind: 'environment', environmentId: env.id });
+        const env = await createEnvironment();
+        return env ? void openRef({ kind: 'environment', environmentId: env.id }) : undefined;
       }
       case 'new-workspace': {
         const name = await promptText('New workspace', { message: 'Workspace name', placeholder: 'My API tests', okLabel: 'Create' });
-        if (!name) return;
+        if (!name || !(await mayDropUnsaved('workspace'))) return;
         await call('ws.create', { name });
         await s.refreshWorkspace();
         s.toast(`Created and opened workspace "${name}"`, 'success');
         return s.setView('home');
       }
       case 'open-workspace': {
+        // another workspace in this window: asked first when edits only the window holds would be lost
+        if (!(await mayDropUnsaved('workspace'))) return;
         if (hasNativeDialogs()) await call('ws.open', {});
         else {
           const path = await promptText('Open workspace folder', { message: 'Path of a folder that contains workspace.json', placeholder: 'e.g. D:/work/api-tests', okLabel: 'Open' });

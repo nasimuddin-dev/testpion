@@ -49,10 +49,10 @@ export function SavePromptVersionDialog({ prompt, system, onClose }: { prompt: s
       width={520}
       footer={
         <>
-          <Button variant="primary" disabled={!!why || busy} title={why || undefined} onClick={() => void save()} data-version-save>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" disabled={!!why || busy} reason={why || undefined} onClick={() => void save()} data-version-save>
             Save version
           </Button>
-          <Button onClick={onClose}>Cancel</Button>
         </>
       }
     >

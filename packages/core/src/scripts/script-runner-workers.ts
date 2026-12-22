@@ -6,7 +6,7 @@ import { Worker } from 'node:worker_threads';
 import { ApsError } from '../errors.js';
 import type { ExpressionInput, ScriptInput, ScriptOptions, ScriptOutput } from './sandbox.js';
 import type { ScriptRunner } from './script-runner.js';
-import { WatchBudget } from './script-watchdog.js';
+import { MAX_TIMER_WAIT_MS, WatchBudget } from './script-watchdog.js';
 
 /**
  * A pool of worker threads that run user scripts (script-worker.ts): scripts of different runs and users use different cores, and a
@@ -245,7 +245,7 @@ export class WorkerScriptRunner implements ScriptRunner {
       const failed = (why: string) => end(false, () => (onKilled ? resolve(onKilled(why)) : reject(new ApsError('InternalError', why))));
       const onError = (e: Error) => failed(`The script worker failed: ${e.message}`);
       const onExit = (code: number) => failed(`The script worker stopped (exit ${code})`);
-      const onMessage = (m: { type: string; id?: number; reqId?: number; seq?: number; value?: T; kind?: string; message?: string; stack?: string; request?: never; name?: string }) => {
+      const onMessage = (m: { type: string; id?: number; reqId?: number; seq?: number; value?: T; kind?: string; message?: string; stack?: string; request?: never; name?: string; ms?: number }) => {
         if (m.id !== id) return;
         switch (m.type) {
           case 'result':
@@ -274,6 +274,10 @@ export class WorkerScriptRunner implements ScriptRunner {
               });
             return;
           }
+          case 'sleep':
+            // the script awaits a timer: the engine rests that long, which is not the work the watchdog limits
+            budget.extend(Math.min(Math.max(0, Number(m.ms) || 0), MAX_TIMER_WAIT_MS));
+            return arm(budget.remainingMs);
           case 'pkg':
             return this.answerPackage(slot, m.seq ?? 0, m.name ?? '', fns.requirePackage, () => done);
         }
@@ -324,7 +328,7 @@ export class WorkerScriptRunner implements ScriptRunner {
   }
 
   runScript(code: string, input: ScriptInput, opts: ScriptOptions = {}): Promise<ScriptOutput> {
-    const { sendRequest, requirePackage, signal, ...plain } = opts;
+    const { sendRequest, requirePackage, signal, onSleep: _onSleep, ...plain } = opts;
     const limit = plain.timeoutMs ?? 2000;
     return this.job<ScriptOutput>('script', [code, input, plain], limit, signal, { sendRequest, requirePackage }, (why) => ({
       vars: {},

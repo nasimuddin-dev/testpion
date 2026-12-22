@@ -76,8 +76,10 @@ export interface ProposalFinding {
 
 export interface ProposalUndo {
   item: string;
-  /** file: the content before (null: the file did not exist). */
-  file?: { path: string; before: string | null };
+  /** The hash of what this change left behind (a collection, a request, a variable, a dataset, an evaluation), so undo can tell when it was edited since. */
+  wrote?: string;
+  /** file: the content before (null: the file did not exist). `wrote`: the hash of what apply wrote, so undo can tell a file edited since. */
+  file?: { path: string; before: string | null; wrote?: string };
   /** request: the node before (null: it did not exist) in its collection. */
   node?: { collectionId: string; nodeId: string; parentId?: string; before: unknown | null };
   /** collection: the whole collection before the change (a tidy). */
@@ -85,9 +87,9 @@ export interface ProposalUndo {
   /** variable: its value in the environment before (null: it was not there). */
   variable?: { environment: string; key: string; before: string | null };
   /** spec: an API definition of the workspace (specs/…) before the change. */
-  spec?: { path: string; before: string };
+  spec?: { path: string; before: string; wrote?: string };
   /** metric: a custom metric file (metrics/<id>.yaml) before the change (null: it did not exist). */
-  metric?: { id: string; before: string | null };
+  metric?: { id: string; before: string | null; wrote?: string };
   /** dataset-row: a dataset file (datasets/<name>.jsonl) before the rows were added (null: it did not exist). */
   dataset?: { path: string; before: string | null };
   /** evaluation: a saved evaluation (library `evaluations`) before the change (null: it did not exist). */

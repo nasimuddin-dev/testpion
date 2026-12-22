@@ -71,11 +71,50 @@ function decodeSegment(s: string): string {
 
 /** Parameters of a `WWW-Authenticate: Digest …` challenge, or undefined for other schemes. */
 export function parseDigestChallenge(header: string | null | undefined): Record<string, string> | undefined {
-  const m = /^\s*Digest\s+(.*)$/is.exec(header ?? '');
-  if (!m) return undefined;
+  // A server may offer several schemes, in one header or in several (which arrive joined by commas): `Basic realm="a", Digest
+  // realm="b", nonce="..."`. Only the parameters of the (first) Digest challenge are read: another scheme's realm is not Digest's.
+  const params: string[] = [];
+  let found = false;
+  let inDigest = false;
+  for (const item of splitChallengeItems(header ?? '')) {
+    // `name=value` goes on with the challenge before it; anything else (`Scheme`, `Scheme name=value`, `Scheme token`) starts one
+    if (/^[^\s=,"]+\s*=/.test(item)) {
+      if (inDigest) params.push(item);
+      continue;
+    }
+    if (found) break;
+    const m = /^(\S+)\s*([\s\S]*)$/.exec(item)!;
+    inDigest = m[1]!.toLowerCase() === 'digest';
+    if (inDigest) {
+      found = true;
+      if (m[2]) params.push(m[2]);
+    }
+  }
+  if (!found) return undefined;
   const out: Record<string, string> = {};
-  for (const p of m[1]!.matchAll(/([a-z0-9_-]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^,\s]*))/gi)) out[p[1]!.toLowerCase()] = p[2] !== undefined ? p[2].replace(/\\(.)/g, '$1') : p[3]!;
+  for (const p of params.join(', ').matchAll(/([a-z0-9_-]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^,\s]*))/gi)) out[p[1]!.toLowerCase()] = p[2] !== undefined ? p[2].replace(/\\(.)/g, '$1') : p[3]!;
   return out;
+}
+
+/** The comma-separated items of a WWW-Authenticate value; a comma inside a quoted text is part of the text. */
+function splitChallengeItems(header: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let quoted = false;
+  for (let i = 0; i < header.length; i++) {
+    const c = header[i]!;
+    if (quoted && c === '\\' && i + 1 < header.length) {
+      cur += c + header[++i]!;
+      continue;
+    }
+    if (c === '"') quoted = !quoted;
+    if (c === ',' && !quoted) {
+      out.push(cur.trim());
+      cur = '';
+    } else cur += c;
+  }
+  out.push(cur.trim());
+  return out.filter(Boolean);
 }
 
 /**

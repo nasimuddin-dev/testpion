@@ -98,7 +98,6 @@ export const LABEL = {
   connect: 'Connect',
   disconnect: 'Disconnect',
   copyMcpConfig: 'Copy MCP config',
-  openMcpInspector: 'Open MCP inspector',
   openApiDefinitions: 'Open API definitions',
   lint: 'Lint',
   apiCoverage: 'API coverage',

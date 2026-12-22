@@ -3,7 +3,7 @@
 const { withExpect, allUnder } = require('../lib.cjs');
 const state = `'view tabs: ' + [...document.querySelectorAll('[role=tablist][aria-label="Open requests"] [role=tab]')].map((t) => t.textContent.trim()).join(' / ') + ' || buttons: ' + [...document.querySelectorAll('main button')].filter((b) => b.offsetParent && ['Add MCP server', 'New request', 'Describe with AI', 'New GraphQL request'].includes(b.textContent.trim())).map((b) => b.textContent.trim()).join(' | ')`;
 const steps = [
-  ['open-mcp', `(async () => { await __t.requests(); await __t.sleep(500); await __t.expand('MCP servers'); const r = [...document.querySelectorAll('button[data-tree-row]')].find((b) => b.offsetParent && b.textContent.includes('Weather')); r?.click(); await __t.sleep(1500); return ${state}; })()`],
+  ['open-mcp', `(async () => { await __t.requests(); await __t.sleep(500); await __t.servers(); const r = [...document.querySelectorAll('button[data-tree-row]')].find((b) => b.offsetParent && b.textContent.includes('Weather')); r?.click(); await __t.sleep(1500); return ${state}; })()`],
   ['close-mcp-tab', `(async () => { const t = [...document.querySelectorAll('[role=tablist][aria-label="Open requests"] [role=tab]')].find((x) => x.textContent.includes('Weather')); if (!t) return 'NO TAB'; const x = t.querySelector('[aria-label^="Close"]') || t.parentElement.querySelector('[aria-label^="Close"]'); if (!x) return 'NO CLOSE BUTTON: ' + t.outerHTML.slice(0, 300); x.click(); await __t.sleep(1200); return ${state}; })()`],
 ];
 steps.push(

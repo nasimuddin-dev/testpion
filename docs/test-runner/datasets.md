@@ -45,6 +45,12 @@ testpion datasets show app.db --query "SELECT * FROM users" --limit 5 --json
 
 Agents use `list_datasets` and `read_dataset` (`name`, `limit`, and `query` for a database): the columns tell them which `{{variables}}` a test or a collection run can use.
 
+## What a cell is
+
+- A CSV cell is a number when the number writes back as the cell: `42`, `-3` and `1.5` are numbers; `00501`, `1.50` and `1.0` stay text, so a zip code, an id with leading zeros or a price keeps the form it was typed in. JSON and JSONL values keep their JSON type.
+- A row's values are data: a `{{name}}` inside a cell is sent as written, it is not resolved as a variable ([why](../api-testing/environments.md#nesting)).
+- A dataset read from a `url:` may be up to 64 MB and must arrive within 60 seconds; a larger one is refused with that reason. Download it into `datasets/` instead: JSONL and CSV files are read line by line, whatever their size.
+
 ## Data rows for a flow
 
 A dataset can also drive a whole flow: each row is one run of the flow file, with the row's columns as variables (`{{email}}`), the row as `{{$row.email}}` and its number as `{{$index}}`. In **Tests**, right-click the flow's tab ▸ **Run with data…** (or **Run flow ▾ ▸ Run with data…** in the designer), pick a dataset, a file, a SQLite database or a database URL with a query, and **Run per row**; the **Runs** tab shows a grid of rows, live. A flow can name its own rows in its header (`data: datasets/users.csv`), and one step can loop over a dataset with `forEach: { dataset: datasets/users.csv }`.

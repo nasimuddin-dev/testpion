@@ -14,7 +14,7 @@ import { JsonTree, RawView } from '../JsonView';
 import { Markdown } from '../Markdown';
 import { useSticky } from '../../lib/sticky';
 import { CheckList, ErrorPanel } from '../Results';
-import { Badge, Bar, Button, cx, Empty, FilterInput, Segmented, Split, Tabs } from '../ui';
+import { Badge, Bar, Button, cx, Empty, FilterInput, Segmented, Split, Tabs, Toggle } from '../ui';
 import { ResponseSplit } from '../ResponseSplit';
 import { type Tool } from './McpPanels';
 import { jsonPretty, outputFileName } from '@testpion/shared';
@@ -122,9 +122,7 @@ export function ToolsPanel({ serverId, tools, focus }: { serverId: string; tools
             <Bar>
               <span className="font-semibold mono">{tool.name}</span>
               {destructive && <Badge tone="bad">destructive hint</Badge>}
-              <label className="ml-auto text-xs flex items-center gap-1 text-muted">
-                <input type="checkbox" checked={raw} onChange={(e) => (setRaw(e.target.checked), e.target.checked && setRawText(JSON.stringify(value, null, 2)))} /> Raw JSON
-              </label>
+              <Toggle checked={raw} onChange={(v) => (setRaw(v), v && setRawText(JSON.stringify(value, null, 2)))} label="Raw JSON" className="ml-auto" />
               <AiAction variant="ghost" label="Generate args" request={() => ({
                 task: 'generate-args',
                 title: `Arguments for ${tool.name}`,

@@ -8,6 +8,7 @@ import { Badge, Button, Modal, Textarea } from './ui';
 import type { ClientRequest } from './McpClientRequests';
 import { useAiEnabled } from '../lib/use-ai-enabled';
 import { inSettings } from '../lib/ui-names';
+import { sameInput, typedAnything } from './modal-guard';
 
 /** One request of an MCP server (see McpClientRequests): its form or its sampling reply, and the answer sent back. */
 export function McpClientRequestDialog({ current, onDone }: { current: ClientRequest; onDone: (id: string) => void }) {
@@ -30,17 +31,18 @@ export function McpClientRequestDialog({ current, onDone }: { current: ClientReq
         title={`${current.serverName} asks for input`}
         onClose={() => void respond({ action: 'cancel' })}
         onSubmit={() => void respond({ action: 'accept', content: values })}
+        dirty={!sameInput(values, {})}
         width={560}
         footer={
           <>
-            <Button variant="ghost" onClick={() => void respond({ action: 'cancel' })}>
+            <Button onClick={() => void respond({ action: 'cancel' })}>
               Cancel
             </Button>
             <Button onClick={() => void respond({ action: 'decline' })}>Decline</Button>
             <Button
               variant="primary"
               disabled={missing.length > 0}
-              title={missing.length ? `Required: ${missing.join(', ')}` : undefined}
+              reason={missing.length ? `Required: ${missing.join(', ')}` : undefined}
               onClick={() => void respond({ action: 'accept', content: values })}
             >
               Accept
@@ -75,10 +77,11 @@ export function McpClientRequestDialog({ current, onDone }: { current: ClientReq
       title={`${current.serverName} asks for an LLM completion`}
       onClose={() => void respond({ action: 'cancel' })}
       onSubmit={() => void respond({ text: reply, model: model ?? 'user' })}
+      dirty={typedAnything(reply)}
       width={720}
       footer={
         <>
-          <Button variant="ghost" onClick={() => void respond({ action: 'decline' })}>
+          <Button onClick={() => void respond({ action: 'decline' })}>
             Decline
           </Button>
           {aiOn && (

@@ -128,6 +128,9 @@ export interface Tuning {
   warning?: string;
 }
 
+/** How far past the last score the "nothing passes" threshold sits. */
+const NONE_STEP = 0.001;
+
 const passAt = (score: number, t: number, dir: 'higher' | 'lower') => (dir === 'higher' ? score >= t : score <= t);
 const pairsAt = (xs: ReadonlyArray<ScoredPair>, t: number, dir: 'higher' | 'lower'): Pair[] => xs.map((x) => ({ judge: passAt(x.score, t, dir), human: x.human }));
 /** Kappa first, then accuracy; when the labels are all one class kappa means nothing, so accuracy decides. */
@@ -152,10 +155,14 @@ export function tuneThreshold(xs: ReadonlyArray<ScoredPair>, dir: 'higher' | 'lo
     if (!best || k1! > k2! || (k1 === k2 && c1! > c2!) || (k1 === k2 && c1 === c2 && dist < best.dist)) best = { t, a, dist };
   };
   for (const v of vals) consider(v);
+  // "nothing passes": a threshold just past the last score (the lowest score value already is "everything passes"). Tried last, so
+  // it wins only when it agrees better with the labels: a judge whose every score a person calls wrong.
+  const none = dir === 'higher' ? vals[vals.length - 1]! + NONE_STEP : vals[0]! - NONE_STEP;
+  consider(none);
   const b = best!;
   // move the chosen value to the middle of the gap towards the side that fails
   const i = vals.indexOf(b.t);
-  const other = dir === 'higher' ? vals[i - 1] : vals[i + 1];
+  const other = i < 0 ? undefined : dir === 'higher' ? vals[i - 1] : vals[i + 1];
   let t = b.t;
   if (other !== undefined) {
     const mid = (b.t + other) / 2;

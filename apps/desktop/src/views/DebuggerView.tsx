@@ -32,6 +32,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { call } from '../api';
 import { persisted, promptText, toastError, useApp, attempt, confirmAction } from '../store';
 import { createCaptureFlow } from '../components/debugger/capture-flow';
+import { detailOf, useExchangeDetail } from '../components/debugger/use-exchange-detail';
 import { sessionActions, ActionButton } from '../components/debugger/session-actions';
 import { BreakpointSplit, PauseButton, customBreakpointRule } from '../components/debugger/CaptureControls';
 import { NetworkSpeedMenu } from '../components/debugger/NetworkSpeedMenu';
@@ -40,7 +41,7 @@ import { applyPreset, chipAria, chipText, chipTitle, presetOf } from '../compone
 import { isMenuKey, openRowMenu } from '../components/debugger/row-menu-key';
 import { certificateError } from '../components/debugger/ExchangeExtras';
 import { confirmDelete, deleteWithUndo } from '../lib/undo-delete';
-import { Badge, Button, cx, Empty, FilterInput, Menu, type MenuItem, PageHeader, SectionTitle, Select, Split, Tabs } from '../components/ui';
+import { Badge, Button, Checkbox, cx, Empty, FilterInput, Menu, PageHeader, SectionTitle, Select, Split, Tabs, type MenuItem } from '../components/ui';
 import { formatBytes, formatMs, outputFileName } from '@testpion/shared';
 import { pickBinaryFile, pickTextFile } from '../lib/files';
 import { OutputActions } from '../components/output/OutputFrame';
@@ -98,7 +99,6 @@ export function DebuggerView() {
   const { status, setStatus, rules, setRules, held, openBreakpoint, setOpenBreakpoint, loadStatus } = useDebuggerSession();
   const aiOn = useAiEnabled();
   const [selected, setSelected] = useState<string>();
-  const [detail, setDetail] = useState<Exchange>();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   /** The grid's rows in the order it shows them. */
   const order = useRef<Exchange[]>([]);
@@ -160,10 +160,8 @@ export function DebuggerView() {
     await Promise.all([list.sync(), loadStatus()]);
   }, [list.sync, loadStatus]);
   const selectedRow = selected ? list.byId.get(selected) : undefined;
-  useEffect(() => {
-    if (!selected) return setDetail(undefined);
-    void call<Exchange>('debug.exchange', { id: selected }).then(setDetail, () => setDetail(undefined));
-  }, [selected, selectedRow]);
+  // only the answer for the row selected last counts (use-exchange-detail: an earlier, slower one is dropped)
+  const [detail, setDetail] = useExchangeDetail(selected, selectedRow);
   // the statistics are read at most twice a second while rows arrive (the first read is at once)
   const lastStats = useRef(0);
   useEffect(() => {
@@ -388,10 +386,11 @@ export function DebuggerView() {
     }
   };
   const picked = useMemo(() => {
-    if (selectedIds.length <= 1) return detail ? [detail] : [];
+    const one = detailOf(detail, selected); // never the exchange of the row selected before, while this one is read
+    if (selectedIds.length <= 1) return one ? [one] : [];
     const ids = new Set(selectedIds); // a Shift-click range over thousands of rows: one lookup per row, not a scan
     return rows.filter((r) => ids.has(r.id));
-  }, [rows, selectedIds, detail]);
+  }, [rows, selectedIds, detail, selected]);
   const quickRule = (kind: Rule['kind'], name: string, match: Rule['match'], extra?: Partial<Rule>) =>
     void call<RulesState>('debug.saveRule', { rule: { kind, name, enabled: true, match, ...extra } }).then(
       (r) => (
@@ -711,6 +710,7 @@ export function DebuggerView() {
       />
       <LibraryTabStrip
         label="Open sessions"
+        view="debugger"
         library="debugger"
         refOf={(t) => (t.savedId ? { kind: 'capture', name: t.savedId } : undefined)}
         tabs={sessionTabs.tabs}
@@ -828,9 +828,7 @@ export function DebuggerView() {
                     value={filter.text}
                     onChange={(text) => setFilter({ ...filter, text })}
                   />
-                  <label className="flex items-center gap-1 text-xs text-muted whitespace-nowrap" title="Search headers and bodies too">
-                    <input type="checkbox" checked={filter.deep} onChange={(e) => setFilter({ ...filter, deep: e.target.checked })} /> In bodies
-                  </label>
+                  <Checkbox className="text-xs text-muted whitespace-nowrap" title="Search headers and bodies too" checked={filter.deep} onChange={(deep) => setFilter({ ...filter, deep })} label="In bodies" />
                   <Select className="h-7 min-h-7 py-0 text-xs" aria-label="Application" value={filter.application} onChange={(e) => setFilter({ ...filter, application: e.target.value })}>
                     <option value="">All applications</option>
                     {seen.apps.map((h) => (
@@ -863,15 +861,9 @@ export function DebuggerView() {
                     <option value="server-error">5xx</option>
                     <option value="error">Errors</option>
                   </Select>
-                  <label className="flex items-center gap-1 text-xs text-muted whitespace-nowrap">
-                    <input type="checkbox" checked={filter.bookmarked} onChange={(e) => setFilter({ ...filter, bookmarked: e.target.checked })} /> Bookmarked
-                  </label>
-                  <label className="flex items-center gap-1 text-xs text-muted whitespace-nowrap" title="Leave out the HTTPS tunnels (CONNECT) that are not decrypted">
-                    <input type="checkbox" checked={filter.hideTunnels} onChange={(e) => setFilter({ ...filter, hideTunnels: e.target.checked })} /> Hide tunnels
-                  </label>
-                  <label className="flex items-center gap-1 text-xs text-muted whitespace-nowrap" title="Leave out the 304 Not Modified answers">
-                    <input type="checkbox" checked={!!filter.hide304} onChange={(e) => setFilter({ ...filter, hide304: e.target.checked })} /> Hide 304s
-                  </label>
+                  <Checkbox className="text-xs text-muted whitespace-nowrap" checked={filter.bookmarked} onChange={(bookmarked) => setFilter({ ...filter, bookmarked })} label="Bookmarked" />
+                  <Checkbox className="text-xs text-muted whitespace-nowrap" title="Leave out the HTTPS tunnels (CONNECT) that are not decrypted" checked={filter.hideTunnels} onChange={(hideTunnels) => setFilter({ ...filter, hideTunnels })} label="Hide tunnels" />
+                  <Checkbox className="text-xs text-muted whitespace-nowrap" title="Leave out the 304 Not Modified answers" checked={!!filter.hide304} onChange={(hide304) => setFilter({ ...filter, hide304 })} label="Hide 304s" />
                   {filter.quick.map((q) => (
                     <button
                       key={q.id}

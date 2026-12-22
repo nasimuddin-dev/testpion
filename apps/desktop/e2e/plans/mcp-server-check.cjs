@@ -5,7 +5,7 @@
 const { withExpect } = require('../lib.cjs');
 
 const steps = [
-  ['open-the-mock-server', `(async () => { await __t.view('Collections'); await __t.sleep(600); await __t.open('Weather (offline mock)'); return 'opened'; })()`],
+  ['open-the-mock-server', `(async () => { await __t.view('Collections'); await __t.sleep(600); await __t.servers(); await __t.open('Weather (offline mock)'); return 'opened'; })()`],
   ['connect', `(async () => { await __t.button('Connect'); await __t.sleep(3500); return 'connected'; })()`],
   [
     'not-approved-yet-and-the-protocol-checks-pass',

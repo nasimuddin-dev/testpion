@@ -1,12 +1,12 @@
-import { ArchiveRestore, BookOpen, Database, Download, FileCode2, FilePlus2, FolderInput, FolderPlus, Layers, PanelLeftClose, Plug, Plus, RefreshCw, Star, Upload } from 'lucide-react';
+import { ArchiveRestore, BookOpen, Database, Download, FileCode2, FilePlus2, FolderInput, FolderPlus, Layers, PanelLeftClose, Plus, RefreshCw, Star, Upload } from 'lucide-react';
 import { SharedSourcesDialog, SharedWaitingNotice } from './SharedSourcesDialog';
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { call, on } from '../api';
 import { sharedCall } from '../lib/shared-call';
 import { touchesFiles, type DataChangedEvent, type FileKind } from '../lib/data-changed';
 import { confirmAction, promptText, toastError, useApp, attempt } from '../store';
-import { deleteMcpServerWithUndo, deleteWithUndo, restoreDeleted } from '../lib/undo-delete';
-import type { Collection, CollectionNode, Library, McpServerConfig } from '../types';
+import { deleteWithUndo, restoreDeleted } from '../lib/undo-delete';
+import type { Collection, CollectionNode, Library } from '../types';
 import { plural, uid } from '../lib/format';
 import { addToFolder, CollectionTree, duplicateNode, mapNodes } from './CollectionTree';
 import { useCollectionCalls } from '../lib/use-collection-calls';
@@ -23,7 +23,9 @@ import { ExpandCollapseToggle } from './ExpandCollapseToggle';
 import { focusRow, KIND_COLOR, TreeBadge, treeKeys } from './TreeParts';
 import { usePersisted } from '../lib/sticky';
 import { copyText } from '../lib/clipboard';
-import { datasetBadge, datasetPath, datasetYaml } from '../lib/datasets';
+import { keyLabel, useBindings } from '../lib/keybindings';
+import { datasetActions } from '../lib/dataset-menu';
+import { datasetBadge } from '../lib/datasets';
 import { GenerateDataDialog } from './GenerateDataDialog';
 import { useStableCallbacks } from '../hooks';
 import { saveAsTest } from '../lib/save-test';
@@ -41,7 +43,7 @@ import { isCollectionCallLibrary, ownedBy } from '@testpion/shared';
 
 /**
  * The Collections explorer: the one sidebar of the request editors. The workspace lists its collections;
- * expanding one shows its folders, with requests of every kind in them (REST, SOAP, GraphQL, gRPC, WebSocket & MQTT). MCP servers,
+ * expanding one shows its folders, with requests of every kind in them (REST, SOAP, GraphQL, gRPC, WebSocket & MQTT, MCP servers).
  * API definitions and datasets belong to the whole workspace and follow the collections. Environments, monitors,
  * AI prompts, evaluations and load tests live in their own views. Every header, folder and row is a node of its kind
  * with the one menu (lib/node-menu.ts) on the one row (TreeRowShell).
@@ -51,16 +53,14 @@ import { isCollectionCallLibrary, ownedBy } from '@testpion/shared';
 const revealKeyOf = (i: { nonce: number; payload?: unknown } | undefined) => (i && !(i.payload as { noReveal?: boolean } | undefined)?.noReveal ? i.nonce : undefined);
 
 /** The explorer's lists, by what a change touches (lib/data-changed.ts kinds): each reloads only for its own changes. */
-type ListPart = 'library' | 'mcp' | 'specs' | 'datasets';
+type ListPart = 'library' | 'specs' | 'datasets';
 const PART_KINDS: Array<[ListPart, FileKind[]]> = [
   ['library', ['library']],
-  ['mcp', ['mcp']],
   ['specs', ['specs']],
   ['datasets', ['datasets']],
 ];
 const ALL_PARTS: ReadonlySet<ListPart> = new Set(PART_KINDS.map(([p]) => p));
 const LIBRARY: ReadonlySet<ListPart> = new Set(['library']);
-const MCP: ReadonlySet<ListPart> = new Set(['mcp']);
 const SPECS: ReadonlySet<ListPart> = new Set(['specs']);
 /** The folder an API definition is shared from (`../platform-shared/specs/x.yaml` → platform-shared), or undefined for the workspace's own. */
 const sharedSpecFrom = (path: string): string | undefined =>
@@ -110,18 +110,6 @@ function newNode(cat: RequestCategory): CollectionNode | undefined {
       assertions: [],
     };
   if (cat === 'graphql') return { kind: 'graphql', id: uid('gql-'), name: 'New GraphQL request', request: { endpoint: '{{baseUrl}}/graphql', query: 'query {\n  \n}', variables: '', headers: [] }, assertions: [] };
-  return undefined;
-}
-
-/** An MCP server as an agent's config file holds it (.mcp.json, claude_desktop_config.json): values as saved, {{variables}} unresolved. */
-function mcpConfigOf(s: McpServerConfig): Record<string, unknown> | undefined {
-  if (s.transport === 'stdio') return { command: s.command, ...(s.args?.length ? { args: s.args } : {}), ...(s.env && Object.keys(s.env).length ? { env: s.env } : {}) };
-  if ('url' in s && s.url)
-    return {
-      type: s.transport === 'sse' ? 'sse' : 'http',
-      url: s.url,
-      ...('headers' in s && s.headers?.length ? { headers: Object.fromEntries(s.headers.filter((h) => h.enabled !== false).map((h) => [h.key, h.value])) } : {}),
-    };
   return undefined;
 }
 
@@ -193,38 +181,31 @@ export function Explorer() {
   }, [collections]);
   // the collections' gRPC calls and connections: their rows, menus and what follows a folder (the one owner, shared with a collection's Requests tab)
   const calls = useCollectionCalls(allCollections);
-  const [servers, setServers] = useState<Array<McpServerConfig & { connected?: boolean }>>([]);
   const [specs, setSpecs] = useState<string[]>([]);
   // API definitions another workspace keeps (workspace.json `shared`): the dialog the Environments view opens too
   const [sharing, setSharing] = useState(false);
   const [datasets, setDatasets] = useState<DatasetRow[]>([]);
-  // folders of the MCP servers (a server keeps its own folder; empty folders are kept here), of the API definitions and
-  // of the datasets (virtual: path → folder, the files never move)
-  const [mcpFolders, setMcpFolders] = useState<string[]>([]);
+  // folders of the API definitions and of the datasets (virtual: path → folder, the files never move)
   const [specFolders, setSpecFolders] = useState<Library<unknown>>({ folders: [], items: [] });
   const [datasetFolders, setDatasetFolders] = useState<Library<unknown>>({ folders: [], items: [] });
 
   /**
-   * The explorer's own lists, or the part of them that changed (`what`: every folder library, the MCP servers, the API
+   * The explorer's own lists, or the part of them that changed (`what`: every folder library, the API
    * definitions, the datasets); the collections too when asked (on a change the shared list refreshes them itself).
-   * The saved gRPC calls and connections are read by their owner (useCollectionCalls).
+   * The saved gRPC calls, connections and MCP servers are read by their owner (useCollectionCalls).
    */
   const load = useCallback(async (withCollections = true, what: ReadonlySet<ListPart> = ALL_PARTS) => {
     const quiet = <T,>(p: Promise<T>, fallback: T) => p.catch(() => fallback);
     const empty: Library<unknown> = { folders: [], items: [] };
     const lib = (kind: string, when: ListPart) => (what.has(when) ? quiet(sharedCall<Library<unknown>>('lib.get', { kind }), empty) : undefined);
-    const [, s, sp, mf, sf, ds, df] = await Promise.all([
+    const [, sp, sf, ds, df] = await Promise.all([
       withCollections ? refreshCollections() : undefined,
-      what.has('mcp') ? quiet(call<Array<McpServerConfig & { connected?: boolean }>>('mcp.servers'), []) : undefined,
       what.has('specs') ? quiet(call<string[]>('openapi.specs', { includeAsync: true }), []) : undefined,
-      lib('mcp-folders', 'library'),
       lib('spec-folders', 'library'),
       what.has('datasets') ? quiet(call<DatasetRow[]>('datasets.list'), []) : undefined,
       lib('dataset-folders', 'library'),
     ]);
-    if (s) setServers(s);
     if (sp) setSpecs(sp);
-    if (mf) setMcpFolders(mf.folders);
     if (sf) setSpecFolders(sf);
     if (ds) setDatasets([...ds].sort((a, b) => a.name.localeCompare(b.name)));
     if (df) setDatasetFolders(df);
@@ -233,14 +214,13 @@ export function Explorer() {
     void load();
   }, [load, ws?.id]);
   // saving anything (in any view) refreshes the lists it touched (lib/data-changed.ts says which kinds of file a
-  // change wrote; an MCP server connecting or disconnecting is an `mcp.*` call that writes nothing), coalesced: a run
+  // change wrote), coalesced: a run
   // or an import saves many things in a row, one reload follows the last of them
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let parts = new Set<ListPart>();
     const off = on<DataChangedEvent>('data.changed', (e) => {
       for (const [part, kinds] of PART_KINDS) if (touchesFiles(e, kinds)) parts.add(part);
-      if (e?.method?.startsWith('mcp.')) parts.add('mcp');
       if (!parts.size) return;
       clearTimeout(timer);
       timer = setTimeout(() => {
@@ -274,7 +254,6 @@ export function Explorer() {
   const treeCollections = useMemo(() => (team ? allCollections.filter((c) => ownedBy(owners[c.id], team)) : allCollections), [team, allCollections, owners]);
   const f = shownFilter.trim().toLowerCase();
   const match = (...t: Array<string | undefined>) => !f || t.some((x) => x?.toLowerCase().includes(f));
-  const shownServers = servers.filter((s) => match(s.name, s.transport));
   const shownFavorites = favorites.filter(({ c, n }) => match(n.name, c.name));
   const shownSpecs = specs.filter((s) => match(s));
   const shownDatasets = datasets.filter((d) => match(d.name, d.format));
@@ -323,6 +302,7 @@ export function Explorer() {
   const [exportFor, setExportFor] = useState<string>();
   // Recently deleted: what this sidebar's deletes moved there (collections, datasets, API definitions, MCP servers)
   const [trashOpen, setTrashOpen] = useState(false);
+  const hideKeys = keyLabel('toggle-explorer', useBindings());
   const importDefinition = () => setImporting(true);
   /** The datasets: a new empty one, generated test data, and a row's rename, duplicate and delete (the file goes to Recently deleted). */
   const [generatingData, setGeneratingData] = useState(false);
@@ -349,8 +329,10 @@ export function Explorer() {
       run: () => datasetAction(() => call('datasets.delete', { name: d.name })),
       undo: () => datasetAction(() => restoreDeleted('dataset', d.name)),
     });
-  /** The server, API definition or dataset being renamed in place (a gRPC call or connection: useCollectionCalls). */
+  /** The API definition or dataset being renamed in place (a gRPC call, connection or MCP server: useCollectionCalls). */
   const [renaming, setRenaming] = useState<string>();
+  /** A favorite's Move to…: the tree of collections opens its dialog on it. */
+  const [moveFavorite, setMoveFavorite] = useState<{ c: Collection; n: CollectionNode; nonce: number }>();
   /** Rename in place: the row's field, then `apply` (an RPC), then the keyboard back on the row. */
   const renamer = (id: string, nodeId: string, apply: (name: string) => unknown): RowRename => ({
     editing: renaming === id,
@@ -361,15 +343,8 @@ export function Explorer() {
       focusRow(nodeId);
     },
   });
-  /** Change the MCP server list (rename, duplicate, move to a folder). */
-  const editServers = async (fn: (list: McpServerConfig[]) => McpServerConfig[]) => {
-    await attempt(async () => {
-      await call('mcp.saveServers', { servers: fn(servers.map(({ connected: _c, ...s }) => s as McpServerConfig)) });
-      await load(false, MCP);
-    });
-  };
   /** Change a folders library (the folder names, and which folder each item is in), read fresh so steps in a row see each other. */
-  const editFolderLib = async (kind: 'mcp-folders' | 'spec-folders' | 'dataset-folders', fn: (lib: Library<unknown>) => Pick<Library<unknown>, 'folders' | 'items'>) => {
+  const editFolderLib = async (kind: 'spec-folders' | 'dataset-folders', fn: (lib: Library<unknown>) => Pick<Library<unknown>, 'folders' | 'items'>) => {
     await attempt(async () => {
       const lib = await call<Library<unknown>>('lib.get', { kind });
       await call('lib.save', { kind, library: { etag: lib.etag, ...fn(lib) } });
@@ -378,11 +353,6 @@ export function Explorer() {
   };
   const specFolderOf = new Map(specFolders.items.map((i) => [i.id, i.folder]));
   const datasetFolderOf = new Map(datasetFolders.items.map((i) => [i.id, i.folder]));
-  const mcpOps: FolderOps = {
-    folders: mcpFolders,
-    setFolders: (fn) => editFolderLib('mcp-folders', (lib) => ({ folders: fn(lib.folders), items: [] })),
-    assign: (fn) => editServers((list) => list.map((s) => ({ ...s, folder: fn(s.id, s.folder) || undefined }))),
-  };
   /** The folders of files the user keeps (API definitions, datasets): a library naming each file by its path. */
   const pathFolderOps = (kind: 'spec-folders' | 'dataset-folders', lib: Library<unknown>, paths: string[]): FolderOps => ({
     folders: lib.folders,
@@ -406,28 +376,6 @@ export function Explorer() {
     collapseAll: () => sections.set(sectionKeys(section, ops, items), false),
   });
 
-  /** The menu of an MCP server: open, connect, copy its config, settings, rename, duplicate, move to a folder, delete (Undo). */
-  const serverMenu = (s: McpServerConfig & { connected?: boolean }): NodeMenuCtx => {
-    const ref = { kind: 'mcp-server' as const, serverId: s.id };
-    const config = mcpConfigOf(s);
-    return {
-      ref,
-      name: s.name,
-      on: {
-        open: () => void openRef(ref),
-        openNewTab: () => void openRef(ref, { newTab: true }),
-        ...(s.connected ? { disconnect: () => void call('mcp.disconnect', { serverId: s.id }).then(() => load(false, MCP), toastError) } : { connect: () => intent('mcp', { serverId: s.id, connect: true }) }),
-        copyMcpConfig: () => void copyText(JSON.stringify({ mcpServers: { [s.name]: config } }, null, 2), 'the MCP config (.mcp.json, claude_desktop_config.json)'),
-        settings: () => intent('mcp', { serverId: s.id, tab: 'settings' }),
-        rename: () => setRenaming(s.id),
-        duplicate: () => void editServers((list) => list.flatMap((x) => (x.id === s.id ? [x, { ...x, id: uid('mcp-'), name: `${x.name} copy` }] : [x]))),
-        move: moveToFolderSubmenu(mcpOps, servers, s.id, s.folder),
-        // at once, with Undo (Recently deleted keeps it: its place in the list comes back, a connected server reconnects)
-        delete: () => void deleteMcpServerWithUndo(s, { after: () => load(false, MCP) }),
-      },
-      disabled: config ? {} : { copyMcpConfig: 'A mock server runs inside TestPion: there is no config for another app' },
-    };
-  };
   /** The menu of an API definition: open, lint, coverage, compare, copy, generate tests or flows, rename, move, delete (Undo). */
   const specMenu = (path: string, folder: string | undefined): NodeMenuCtx => {
     const ref = { kind: 'spec' as const, path };
@@ -496,12 +444,7 @@ export function Explorer() {
     ref: { kind: 'dataset', name: d.name },
     name: d.name,
     on: {
-      open: () => void openRef({ kind: 'dataset', name: d.name }),
-      revealFile: () => void call('workspace.revealFile', { path: datasetPath(d.name) }).catch(toastError),
-      preview: () => intent('dataset', { dataset: d.name, tab: 'preview' }),
-      runWithDataset: () => intent('collections', { run: true, dataPath: d.path }),
-      copyPath: () => void copyText(datasetPath(d.name), 'the path'),
-      useInTest: () => void copyText(datasetYaml(d.name), 'the dataset block for a test file'),
+      ...datasetActions(d.name, d.path),
       rename: () => setRenaming(d.name),
       duplicate: () => void datasetAction(() => call('datasets.duplicate', { name: d.name })),
       move: moveToFolderSubmenu(datasetOps, datasetFolders.items, d.name, folder),
@@ -526,10 +469,9 @@ export function Explorer() {
         monitor: () => intent('monitors', { create: { collectionId: c.id, selection: [n.id] } }),
         testFile: () => void saveAsTest({ ref, name: n.name }),
         suggestChecks: () => startAi({ task: 'generate-assertions', title: `Suggested checks for ${n.name}`, context: {}, item: ref, autoReview: true, preflight: true }),
-        rename: async () => {
-          const name = (await promptText(LABEL.rename, { message: 'Request name', value: n.name, okLabel: 'Rename' }))?.trim();
-          if (name && name !== n.name) await editCollection(c, (w) => ({ ...w, items: mapNodes(w.items, (x) => (x.id === n.id ? { ...x, name } : x)) }));
-        },
+        rename: () => setRenaming(`fav-${scopedNodeId(c.id, n.id)}`),
+        // the tree asks where, and moves it as its own Move to… does
+        move: () => setMoveFavorite((m) => ({ c, n, nonce: (m?.nonce ?? 0) + 1 })),
         duplicate: () => void editCollection(c, (w) => ({ ...w, items: duplicateNode(w.items, n.id, (y) => ({ ...y, id: uid('req-'), name: `${y.name} copy` })) })),
         favorite: () => void editCollection(c, (w) => ({ ...w, items: mapNodes(w.items, (x) => (x.id === n.id && x.kind !== 'folder' ? { ...x, favorite: false } : x)) })),
         delete: () =>
@@ -574,7 +516,7 @@ export function Explorer() {
   });
 
   /** Everything in the explorer, folded or unfolded: every collection and folder, every section and its folders. */
-  const everySection = () => [...sectionKeys('mcp', mcpOps, servers), ...sectionKeys('specs', specOps, specFolders.items), ...sectionKeys('datasets', datasetOps, datasetFolders.items), 'favorites'];
+  const everySection = () => [...sectionKeys('specs', specOps, specFolders.items), ...sectionKeys('datasets', datasetOps, datasetFolders.items), 'favorites'];
   // the blank part of the sidebar: the workspace's menu (new collection or request, import, expand or collapse everything)
   const area = useAreaMenu(
     'section:collection',
@@ -619,7 +561,7 @@ export function Explorer() {
         <IconButton size="md" label="Refresh" onClick={() => (void load(), void calls.reload(), setOwnersRead((n) => n + 1))}>
           <RefreshCw />
         </IconButton>
-        <IconButton size="md" label="Hide the sidebar (Ctrl+B)" onClick={() => useApp.getState().toggleExplorer(false)}>
+        <IconButton size="md" label={`Hide the sidebar${hideKeys ? ` (${hideKeys})` : ''}`} onClick={() => useApp.getState().toggleExplorer(false)}>
           <PanelLeftClose />
         </IconButton>
       </Bar>
@@ -665,6 +607,7 @@ export function Explorer() {
                 onClick={() => void openRef({ kind: 'request', collectionId: c.id, requestId: n.id }, { noReveal: true })}
                 git={{ kind: 'request', collectionId: c.id, requestId: n.id }}
                 ctx={() => favoriteMenu(c, n)}
+                rename={renamer(`fav-${scopedNodeId(c.id, n.id)}`, `favorites:fav-${scopedNodeId(c.id, n.id)}`, (name) => editCollection(c, (w) => ({ ...w, items: mapNodes(w.items, (x) => (x.id === n.id ? { ...x, name } : x)) })))}
               />
             ))}
           </Section>
@@ -682,60 +625,15 @@ export function Explorer() {
               expandAll={expandAll}
               revealKey={revealKey}
               revealId={revealId}
+              startMove={moveFavorite}
               {...treeCallbacks}
             />
           </div>
         ) : (
           <div className="border-b border-line/60 py-2">
-            <EmptyHint text="Collections hold your requests: REST, SOAP, GraphQL, gRPC and WebSocket, organised in folders. Create one, or import OpenAPI, Postman, Insomnia, Bruno, WSDL or HAR." action="New collection" onAction={() => void newCollection()} />
+            <EmptyHint text="Collections hold your requests: REST, SOAP, GraphQL, gRPC, WebSocket and MCP servers, organised in folders. Create one, or import OpenAPI, Postman, Insomnia, Bruno, WSDL or HAR." action="New collection" onAction={() => void newCollection()} />
           </div>
         )}
-
-        <Section
-          id="mcp"
-          kind="section:mcp-server"
-          title="MCP servers"
-          icon={<Plug size={14} />}
-          count={servers.length}
-          sections={sections}
-          def={servers.length > 0}
-          forceOpen={!!f && shownServers.length > 0}
-          menu={() => ({
-            create: [{ label: 'Add an MCP server', icon: <Plus size={14} />, onSelect: () => intent('mcp', { addServer: true }) }],
-            on: { newFolder: () => void newFolderIn(mcpOps), openMcpInspector: () => intent('mcp', {}), ...sectionTree('mcp', mcpOps, servers) },
-          })}
-        >
-          <>
-            <FolderedRows
-              section="mcp"
-              kind="folder:mcp-server"
-              items={shownServers}
-              ops={mcpOps}
-              sections={sections}
-              filtering={!!f}
-              itemNoun="server"
-              create={() => [{ label: 'Add an MCP server here', icon: <Plus size={14} />, onSelect: () => intent('mcp', { addServer: true }) }]}
-              row={(s) => (
-                <ItemRow
-                  key={s.id}
-                  kind="mcp-server"
-                  nodeId={`mcp:${s.id}`}
-                  indent
-                  icon={<TreeBadge label="MCP" className={s.connected ? 'text-ok' : KIND_COLOR.mcp} />}
-                  label={s.name}
-                  sub={s.connected ? 'connected' : s.transport === 'streamable-http' ? 'http' : s.transport}
-                  activeId={s.id}
-                  onClick={() => void openRef({ kind: 'mcp-server', serverId: s.id })}
-                  ctx={() => serverMenu(s)}
-                  rename={renamer(s.id, `mcp:${s.id}`, (name) => editServers((list) => list.map((x) => (x.id === s.id ? { ...x, name } : x))))}
-                  drag={[{ kind: 'mcp-server', serverId: s.id }]}
-                  git={{ kind: 'mcp-server', serverId: s.id }}
-                />
-              )}
-            />
-            {!servers.length && !mcpFolders.length && <EmptyHint text="MCP servers to inspect and test: a local command, Streamable HTTP, SSE or a mock." action="Add server" onAction={() => intent('mcp', { addServer: true })} />}
-          </>
-        </Section>
 
         <Section
           id="specs"
@@ -752,7 +650,7 @@ export function Explorer() {
               // read-only, from a sibling checkout or a submodule: listed here, changed there
               { label: LABEL.sharedFromWorkspace, icon: <FolderInput size={14} />, onSelect: () => setSharing(true) },
             ],
-            on: { newFolder: () => void newFolderIn(specOps), openApiDefinitions: () => intent('apidef', {}), ...sectionTree('specs', specOps, specFolders.items) },
+            on: { newFolder: () => void newFolderIn(specOps), recentlyDeleted: () => setTrashOpen(true), openApiDefinitions: () => intent('apidef', {}), ...sectionTree('specs', specOps, specFolders.items) },
           })}
         >
           <>
@@ -800,7 +698,7 @@ export function Explorer() {
               { label: 'New CSV', icon: <FilePlus2 size={14} />, onSelect: () => void newDataset('csv') },
               { label: 'New JSONL', icon: <FilePlus2 size={14} />, onSelect: () => void newDataset('jsonl') },
             ],
-            on: { newFolder: () => void newFolderIn(datasetOps), generateData: () => setGeneratingData(true), ...sectionTree('datasets', datasetOps, datasetFolders.items) },
+            on: { newFolder: () => void newFolderIn(datasetOps), recentlyDeleted: () => setTrashOpen(true), generateData: () => setGeneratingData(true), ...sectionTree('datasets', datasetOps, datasetFolders.items) },
           })}
         >
           <>

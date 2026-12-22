@@ -6,6 +6,7 @@ import { finishSave, type SaveResult } from '../lib/files';
 import { useApp, attempt } from '../store';
 import { copyQuietly, copyText } from '../lib/clipboard';
 import { LinkButton, Button, cx, Field, Input, Modal, Toggle, Textarea } from './ui';
+import { typedAnything } from './modal-guard';
 
 export type FeedbackKind = 'bug' | 'idea' | 'ui' | 'question';
 
@@ -126,6 +127,7 @@ export function FeedbackDialog({ request, onClose }: { request: FeedbackRequest;
       title="Send feedback"
       onClose={onClose}
       onSubmit={() => void openGitHub()}
+      dirty={typedAnything([title, request.title], [description, request.description], steps, expected)}
       width={640}
       footer={
         <>

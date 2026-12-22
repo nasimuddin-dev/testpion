@@ -154,7 +154,7 @@ const steps = [
      await __t.real.click(menuItem(/^Resend…$/)); await __t.waitFor(() => document.querySelector('[data-replay-dialog]'), 3000);
      const set = (label, v) => { const i = document.querySelector('[data-replay-dialog] input[aria-label="' + label + '"]'); i.focus(); i.select(); return __t.real.type(String(v)); };
      await set('Times', 5);
-     const stop = document.querySelector('[data-replay-dialog] input[type=checkbox]'); await __t.real.click(stop);
+     const stop = document.querySelector('[data-replay-dialog] [role=switch]'); await __t.real.click(stop);
      await __t.real.click(vis('[role=dialog] button').find((b) => b.dataset.variant === 'primary'));
      await __t.waitFor(() => document.querySelector('[data-replay-result]'), 15000);
      const text = document.querySelector('[data-replay-result]').textContent.replace(/\\s+/g, ' ');

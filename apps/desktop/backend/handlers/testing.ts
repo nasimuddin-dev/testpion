@@ -1,5 +1,6 @@
 /** RPC handlers: Tests, suites, evaluations, runs, baselines, traces and load tests. */
 import { startDraftRun } from './eval-quality.js';
+import { moveTestPath } from './test-move.js';
 import { loadExtraHandlers, startAccessLogReplay, type AccessLogSource } from './load-extras.js';
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -103,7 +104,7 @@ export function testingHandlers(be: Backend): Handlers {
     },
     'tests.delete': ({ path }: { path: string }) => be.ws.deleteTestFile(path),
     /** Move (rename) a test file or a folder of them inside tests/ in one call; the old and new path of each file. */
-    'tests.move': ({ from, to }: { from: string; to: string }) => be.ws.moveTestPath(from, to),
+    'tests.move': ({ from, to }: { from: string; to: string }) => moveTestPath(be, from, to),
     /** The expose: block of a test file or suite (the flow as an MCP tool), if any; a proposed tool name otherwise. */
     'tests.exposure': ({ path }: { path: string }) => {
       const text = be.ws.readTestFile(path);

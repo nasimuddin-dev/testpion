@@ -34,7 +34,9 @@ import { refIcon } from '../components/RefLink';
 import { TreeBadge } from '../components/TreeParts';
 import { ITEM_KIND_LABEL, itemRefKey, outputFileName, COLLECTION_CALL_LIBRARIES, environmentRef } from '@testpion/shared';
 import { VIEW_NAME } from '../lib/ui-names';
+import { mayDropUnsaved } from '../lib/unsaved-work';
 import { environmentOf, isActiveEnvironment } from '../lib/active-environment';
+import { certTone } from '../lib/cert-tone';
 
 /** The newest history entry and the count: whether requests were sent since Home last loaded. */
 const historyMark = (r: { items: Array<{ id: string }>; total: number }) => `${r.total}|${r.items[0]?.id ?? ''}`;
@@ -294,6 +296,7 @@ export function HomeView() {
     const list = await call<Array<{ id: string; name: string; path: string }>>('ws.list');
     const own = list.find((w) => w.id !== ws?.id);
     if (!own) return void runMenuCommand('new-workspace');
+    if (!(await mayDropUnsaved('workspace'))) return;
     await call('ws.open', { ref: own.path });
     await useApp.getState().refreshWorkspace();
     useApp.getState().toast(`Switched to "${own.name}"`, 'success');
@@ -563,7 +566,7 @@ export function HomeView() {
                   ) : health[c.id]?.sent ? (
                     <StatusDot tone="ok" label={`${health[c.id]!.sent} sent requests, all passing`} />
                   ) : null}
-                  <button className="opacity-0 group-hover:opacity-100 text-muted hover:text-accent" title="Run collection" aria-label={`Run ${c.name}`} onClick={() => open('collections', { collectionId: c.id, run: true })}>
+                  <button className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-muted hover:text-accent" title="Run collection" aria-label={`Run ${c.name}`} onClick={() => open('collections', { collectionId: c.id, run: true })}>
                     <Play size={13} />
                   </button>
                 </div>
@@ -640,10 +643,10 @@ export function HomeView() {
           <Card title="Certificates" icon={<LockKeyhole size={15} />} action={<span className="text-xs text-muted">{plural(certs.length, 'host')}</span>}>
             {certs.slice(0, 6).map((c) => (
               <div key={c.host} className="flex items-center gap-2 px-2 py-1.5 text-sm" title={`${c.host}: valid until ${c.validTo ? new Date(c.validTo).toLocaleDateString() : '?'}${c.issuer ? `, issued by ${c.issuer}` : ''} · last seen ${timeAgo(c.lastSeen)}`}>
-                <StatusDot tone={c.daysLeft === undefined ? 'muted' : c.daysLeft < 14 ? 'bad' : c.daysLeft < 30 ? 'warn' : 'ok'} />
+                <StatusDot tone={certTone(c.daysLeft) ?? 'muted'} />
                 <span className="truncate mono text-xs flex-1">{c.host}</span>
                 <span className="text-xs text-muted truncate max-w-[40%] hidden sm:inline">{c.issuer}</span>
-                <Badge tone={c.daysLeft === undefined ? 'default' : c.daysLeft < 14 ? 'bad' : c.daysLeft < 30 ? 'warn' : 'ok'}>{c.daysLeft === undefined ? '?' : c.daysLeft < 0 ? 'expired' : `${c.daysLeft} days`}</Badge>
+                <Badge tone={certTone(c.daysLeft) ?? 'default'}>{c.daysLeft === undefined ? '?' : c.daysLeft < 0 ? 'expired' : `${c.daysLeft} days`}</Badge>
                 <button
                   className="text-xs text-accent hover:underline shrink-0"
                   title={`Connect to ${c.host} now and read its certificate (trust, days left)`}

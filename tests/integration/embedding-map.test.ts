@@ -42,6 +42,22 @@ describe('the embedding map of a run', () => {
       expect(all.farQuestions).toHaveLength(6);
       // a provider that cannot embed, or no embedder at all, says what to configure
       await expect(embeddingMap(store, { run: out.runId, embedder: 'nope', providers: c.services.providers })).rejects.toThrow();
+      // an embedding model that is not on this computer obeys the AI settings like a judge call (eval/ai-guard.ts)
+      const cloud = { id: 'cloud', name: 'Cloud AI', kind: 'openai-compatible', baseUrl: 'https://api.example.com/v1' };
+      const sent: string[] = [];
+      const provider = { config: cloud, chat: async () => ({ text: '' }), embed: async (texts: string[]) => (sent.push(...texts), texts.map((t, i) => [t.length, i % 7, 1])) };
+      const far = { find: () => cloud, get: () => provider } as unknown as typeof c.services.providers;
+      // without the settings: only a model on this computer
+      await expect(embeddingMap(store, { run: out.runId, embedder: 'cloud', providers: far })).rejects.toThrow(/Cloud AI is not on this computer, and the AI settings are not available here/);
+      const deps = c.services.ragJudge!.deps;
+      await expect(embeddingMap(store, { run: out.runId, embedder: 'cloud', providers: far, guard: { ...deps, settings: { ai: { localOnly: true } } } })).rejects.toThrow(/Local only is on/);
+      await expect(embeddingMap(store, { run: out.runId, embedder: 'cloud', providers: far, guard: { ...deps, settings: { ai: { privacy: 'metadata' } } } })).rejects.toThrow(/privacy level is "metadata"/);
+      expect(sent).toEqual([]);
+      // allowed by the settings: the map is drawn, and the calls are in the usage ledger
+      const allowed = await embeddingMap(store, { run: out.runId, embedder: 'cloud/embed-1', providers: far, guard: deps });
+      expect(allowed.points.filter((p) => p.kind === 'question')).toHaveLength(6);
+      expect(sent.length).toBe(allowed.points.length);
+      expect(store.meta.listAiCalls({}).some((r) => r.task === 'rag:embedding-map' && r.provider === 'Cloud AI' && r.model === 'embed-1')).toBe(true);
     } finally {
       await c.dispose();
     }

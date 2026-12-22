@@ -217,7 +217,7 @@ export function ragHandlers(be: Backend): Handlers {
     'rag.embeddingMap': async ({ runId, embedder, lookAlike, far }: { runId: string; embedder?: string; lookAlike?: number; far?: number }) => {
       const ctx = be.context({});
       try {
-        return await embeddingMap(be.ws, { run: runId, embedder, providers: ctx.services.providers, lookAlikeAt: lookAlike, farBelow: far });
+        return await embeddingMap(be.ws, { run: runId, embedder, providers: ctx.services.providers, guard: ctx.services.ragJudge?.deps, lookAlikeAt: lookAlike, farBelow: far });
       } finally {
         await ctx.dispose();
       }

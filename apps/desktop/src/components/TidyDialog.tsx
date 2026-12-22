@@ -61,9 +61,12 @@ export function TidyDialog({ collection, onClose, onDone, onReplace }: { collect
       onSubmit={() => void apply()}
       width={760}
       footer={
-        <Button variant="primary" icon={<Brush size={13} />} disabled={!any || busy} reason="Nothing is ticked" onClick={() => void apply()}>
-          Remove what is ticked
-        </Button>
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" icon={<Brush size={13} />} disabled={!any || busy} reason="Nothing is ticked" onClick={() => void apply()}>
+            Remove what is ticked
+          </Button>
+        </>
       }
     >
       <div className="grid gap-3 text-sm max-h-[60vh] overflow-auto" data-tidy-dialog>

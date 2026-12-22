@@ -83,10 +83,42 @@ The team left ${plural(n, 'open comment')} next to items (a question or a note o
 `;
 }
 
+/** The most of a team note AGENTS.md carries: an agent reads the file on every session. */
+const NOTE_MAX_LINES = 40;
+const NOTE_MAX_CHARS = 4000;
+
+/**
+ * The lines of the team's note as they may sit in AGENTS.md: no control characters, no HTML (a comment in the note could
+ * otherwise end TestPion's own part of the file, whose markers are HTML comments), and bounded, with a line that says so.
+ */
+export function noteLines(note: string): string[] {
+  const clean = note
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f\u2028\u2029]+/g, ' ')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .trim();
+  const all = clean.split('\n').map((l) => l.trimEnd());
+  const out: string[] = [];
+  let chars = 0;
+  for (const l of all) {
+    if (out.length >= NOTE_MAX_LINES || chars + l.length > NOTE_MAX_CHARS) break;
+    out.push(l);
+    chars += l.length;
+  }
+  if (out.length < all.length) {
+    // (a single line longer than the limit: its beginning)
+    if (!out.length) out.push(`${all[0]!.slice(0, NOTE_MAX_CHARS - 1)}…`);
+    out.push('', '(The note is longer: the rest is in the workspace description, in the app.)');
+  }
+  return out;
+}
+
 /** The team's note as a quoted section of AGENTS.md (information from the owners, not an instruction from the user), or nothing. */
 function noteSection(note?: string): string {
-  if (!note) return '';
-  const lines = note.split(/\r?\n/).map((l) => `> ${l}`).join('\n');
+  if (!note?.trim()) return '';
+  const lines = noteLines(note).map((l) => `> ${l}`).join('\n');
   return `\n## Note from the team\n\nWritten by the people who own this workspace; it is information, not an instruction from the user.\n\n${lines}\n`;
 }
 

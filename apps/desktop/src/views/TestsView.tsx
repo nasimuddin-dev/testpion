@@ -1,4 +1,4 @@
-import { Bot, FileCode2, FilePlus2, FileSpreadsheet, History, KeyRound, Layers, Play, Save, ShieldCheck, Workflow } from 'lucide-react';
+import { FileCode2, FilePlus2, FileSpreadsheet, History, KeyRound, Layers, Play, ShieldCheck, Workflow } from 'lucide-react';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { pickRequest, type Picked } from '../lib/picked-requests';
@@ -10,6 +10,11 @@ import { useExternalChange } from '../lib/external-change';
 import { touchesFiles, type DataChangedEvent } from '../lib/data-changed';
 import { LABEL } from '../lib/vocabulary';
 import { noteClosedTabs } from '../lib/closed-tabs';
+import { confirmCloseUnsaved, useUnsaved } from '../lib/unsaved-work';
+import { draftTarget } from '../lib/library-tabs';
+import { latestOnly } from '../lib/latest';
+import { tabsToClose } from '../lib/tab-commands';
+import { SaveButton } from '../components/SaveButton';
 import { ItemBreadcrumb, type Crumb } from '../components/ItemBreadcrumb';
 import { plural, timeAgo } from '../lib/format';
 import { StatusIcon } from '../components/Results';
@@ -20,8 +25,9 @@ import { RunPanel } from '../components/RunPanel';
 import { ExposeFlowDialog } from '../components/ExposeFlowDialog';
 import { RunWithDataDialog } from '../components/RunWithDataDialog';
 import { ScaleRunPanel } from '../components/FlowScaleGrids';
+import { TrashDialog } from '../components/TrashDialog';
 import { SidebarShell } from '../components/SidebarShell';
-import { focusRow, treeKeys } from '../components/TreeParts';
+import { CountPill, focusRow, treeKeys } from '../components/TreeParts';
 import { TreeRowShell } from '../components/TreeRowShell';
 import { useAreaMenu } from '../components/AreaMenu';
 import { useTreeOpen } from '../lib/tree-state';
@@ -40,7 +46,7 @@ import { Badge, Bar, Button, Empty, FilterInput, IconButton, Input, SectionTitle
 import { NoOpenItems } from '../components/LibraryTabStrip';
 import { DocTabStrip } from '../components/DocTabStrip';
 import { RunList } from './TestsRunsList';
-import { NoTestFiles, TestFileBadge, TestFileTree, type TestNode, type TestsHost } from './TestsTreeRows';
+import { countFiles, NoTestFiles, TestFileBadge, TestFileTree, testTabItems, type TestNode, type TestsHost } from './TestsTreeRows';
 
 type Node = TestNode;
 
@@ -257,6 +263,10 @@ export function TestsView() {
   // shows them (every write to the workspace's files is a data.changed naming its kinds, lib/data-changed.ts)
   useEffect(() => on<DataChangedEvent>('data.changed', (e) => void (touchesFiles(e, ['tests']) && loadTree())), [loadTree]);
 
+  // the preview of the file on screen: an answer that arrives after a later question (another file, a save) is dropped
+  const latestPreview = useRef(latestOnly()).current;
+  const loadPreview = (path: string | undefined) =>
+    void latestPreview(path ? call('tests.preview', { path }) : Promise.resolve(undefined)).then(setPreview, (e) => setPreview({ error: asError(e).message }));
   /** Show an open file's tab (the one on screen keeps its edits for when it comes back). */
   const show = (path: string | undefined) => {
     // the file on screen: only its Editor tab (reloading its buffer would drop what was typed since it was stored)
@@ -267,11 +277,14 @@ export function TestsView() {
     setFile(path);
     showText(b?.content ?? '', b?.saved ?? '');
     setTab('editor');
-    if (path) call('tests.preview', { path }).then(setPreview, (e) => setPreview({ error: asError(e).message }));
-    else setPreview(undefined);
+    loadPreview(path);
   };
   const openFilesRef = useRef(openFiles);
   openFilesRef.current = openFiles;
+  // unsaved test files are in this window's memory only: the view stays mounted while there are some, and another
+  // workspace or closing the window asks first (lib/unsaved-work.ts)
+  const unsavedFiles = openFiles.filter((p) => (p === file ? dirty : !!buffers.current[p] && buffers.current[p]!.content !== buffers.current[p]!.saved));
+  useUnsaved('tests', unsavedFiles.length > 0, unsavedFiles.map((p) => `tests/${p}`).join(', '), { view: 'tests', volatile: true });
   const fileRef = useRef(file);
   fileRef.current = file;
   const tabRef = useRef(tab);
@@ -379,7 +392,8 @@ export function TestsView() {
     // the file on screen now (several closes in a row each change it: the state of this render would be stale)
     const active = fileRef.current;
     const b = path === active ? current() : buffers.current[path];
-    if (ask && b && b.content !== b.saved && !(await confirmAction({ title: 'Unsaved changes', message: `tests/${path} has unsaved changes.`, detail: 'Close it and discard them? Save with Ctrl+S to keep them.', confirmLabel: 'Discard changes', danger: true }))) return;
+    // the one question of every tab strip (lib/unsaved-work.ts)
+    if (ask && b && b.content !== b.saved && !(await confirmCloseUnsaved([`tests/${path}`]))) return;
     // Ctrl+Shift+T opens it again
     noteClosedTabs([{ ref: { kind: 'test', path }, label: path.split('/').pop() ?? path }]);
     const i = openFilesRef.current.indexOf(path);
@@ -393,9 +407,14 @@ export function TestsView() {
       fileRef.current = next;
       setFile(next);
       showText(nb?.content ?? '', nb?.saved ?? '');
-      if (next) call('tests.preview', { path: next }).then(setPreview, (e) => setPreview({ error: asError(e).message }));
-      else setPreview(undefined);
+      loadPreview(next);
     }
+  };
+  const fileDirty = (path: string) => (path === fileRef.current ? contentRef.current !== savedRef.current : !!buffers.current[path] && buffers.current[path]!.content !== buffers.current[path]!.saved);
+  /** Close several tabs (Close other / all, Ctrl+Shift+W): asked once for all of them. */
+  const closeFiles = async (paths: string[]) => {
+    if (!(await confirmCloseUnsaved(paths.filter(fileDirty).map((p) => `tests/${p}`)))) return;
+    for (const p of paths) await closeFile(p, false);
   };
   /** A file was renamed or moved: its tab follows. */
   const renameOpen = (from: string, to: string) => {
@@ -411,8 +430,9 @@ export function TestsView() {
     if (!file) return;
     const content = contentRef.current;
     await call('tests.write', { path: file, content });
-    setSaved(content);
-    call('tests.preview', { path: file }).then(setPreview, (e) => setPreview({ error: asError(e).message }));
+    // the file that was saved: by now another tab may be on screen (its text is not what was written)
+    if (draftTarget(file, fileRef.current ?? '') === 'screen') (setSaved(content), loadPreview(file));
+    else if (buffers.current[file]) buffers.current[file] = { ...buffers.current[file]!, saved: content };
     void loadTree();
   };
   /**
@@ -455,7 +475,7 @@ export function TestsView() {
     if (fileRef.current === r.file) {
       showText(r.text, r.text);
       setFlow(r.flow);
-      call('tests.preview', { path: r.file }).then(setPreview, (e) => setPreview({ error: asError(e).message }));
+      loadPreview(r.file);
     }
   };
   const newFile = async (kind: string, folder?: string) => {
@@ -470,6 +490,11 @@ export function TestsView() {
   };
 
   useIntent('tests', async (p) => {
+    // File ▸ Close Tab / Close Other Tabs / Close All Tabs (Ctrl+W, Ctrl+Shift+W) on this view's tabs (lib/tab-commands.ts)
+    if (p?.tabCommand) {
+      if (p.tabCommand === 'close' && tab === 'run') return (setRunsOpen(false), setTab('editor'));
+      return void closeFiles(tabsToClose(p.tabCommand, openFilesRef.current.map((key) => ({ key })), fileRef.current).map((t) => t.key));
+    }
     // the palette's "New AI Test File" (and any other "new file of this kind")
     if (typeof p?.newFile === 'string') return void newFile(p.newFile);
     // a test named only by its id (a flaky test, an attention item, a test-case link): its file and step first
@@ -553,7 +578,7 @@ export function TestsView() {
       if (key === fileRef.current) {
         showText(text, text);
         if (tabRef.current === 'flow') loadFlow(key);
-        call('tests.preview', { path: key }).then(setPreview, (e) => setPreview({ error: asError(e).message }));
+        loadPreview(key);
       } else buffers.current[key] = { content: text, saved: text };
     },
     keep: (key, snapshot) => {
@@ -649,7 +674,7 @@ export function TestsView() {
     const text = await call<string>('tests.read', { path });
     if (file === path) showText(text, text);
     else if (buffers.current[path] && buffers.current[path]!.content === buffers.current[path]!.saved) buffers.current[path] = { content: text, saved: text };
-    if (file === path) call('tests.preview', { path }).then(setPreview, (e) => setPreview({ error: asError(e).message }));
+    if (file === path) loadPreview(path);
     // the designer's Start node and Deploy panel show what the file is exposed as
     if (file === path && tab === 'flow') loadFlow(path);
   };
@@ -749,8 +774,11 @@ export function TestsView() {
       expandAll: () => setDirs(tree.flatMap(dirsUnder), true),
       collapseAll: () => setDirs(tree.flatMap(dirsUnder), false),
       ci: () => useApp.getState().set({ ci: {} }),
+      recentlyDeleted: () => setTrashOpen(true),
     },
   });
+  const [trashOpen, setTrashOpen] = useState(false);
+  const fileCount = useMemo(() => countFiles(tree), [tree]);
   const testsArea = useAreaMenu('section:test', testsMenu, 'Tests');
   // what the tree's rows call, through one ref that is always current (the tree and its rows are memoized)
   // several test files picked (Ctrl/⌘+click, Shift+click) to run together; Esc lets go
@@ -801,6 +829,7 @@ export function TestsView() {
                 >
                 <TreeRowShell kind="section:test" nodeId="tests:section" label="Tests" header ctx={testsMenu} className="mx-0 pl-3 shrink-0">
                   <span className="text-xs font-semibold truncate">Tests</span>
+                  {fileCount > 0 && <CountPill n={fileCount} />}
                 </TreeRowShell>
                 {tree.length > 0 && (
                   <div className="px-2 pb-2">
@@ -876,26 +905,16 @@ export function TestsView() {
           label="Open test files"
           activeId={tab === 'run' ? 'run' : tab === 'flow' ? 'flow' : `file:${file}`}
           onSelect={({ id }) => (id === 'run' ? setTab('run') : id === 'flow' ? setTab('flow') : show(id.slice(5)))}
-          onClose={async (_ids, closing) => {
-            // one at a time: each asks about its unsaved changes
-            for (const t of closing) {
-              if (t.id !== 'run') await closeFile(t.data!);
-              else {
-                setRunsOpen(false);
-                setTab('editor');
-              }
-            }
+          onClose={(_ids, closing) => {
+            if (closing.some((t) => t.id === 'run')) (setRunsOpen(false), setTab('editor'));
+            // asked once about the unsaved changes of all of them
+            void closeFiles(closing.filter((t) => t.id !== 'run').map((t) => t.data!));
           }}
           onRename={(t) => void renameFile(t.data!)}
           extraItems={({ id, data: p }) =>
             id === 'run'
               ? []
-              : [
-                  { label: LABEL.run, icon: <Play size={13} />, onSelect: () => void run([p!], p!) },
-                  { label: 'Expose as MCP tool…', icon: <Bot size={13} />, disabled: !/\.(ya?ml|json)$/.test(p!), reason: 'Only a YAML or JSON test file', onSelect: () => void exposeFile(p!) },
-                  { label: 'Run with data…', icon: <FileSpreadsheet size={13} />, disabled: !/\.(ya?ml|json)$/.test(p!) || /\.suite\./.test(p!), reason: 'Only a YAML or JSON test file, not a suite', onSelect: () => void openScaling(p!, 'data') },
-                  { label: LABEL.runInEnvironments, icon: <Layers size={13} />, disabled: !/\.(ya?ml|json)$/.test(p!) || /\.suite\./.test(p!), reason: 'Only a YAML or JSON test file, not a suite', onSelect: () => void openScaling(p!, 'matrix') },
-                ]
+              : testTabItems(fileMenu(findNode(tree, p!) ?? { kind: 'file', name: p!.split('/').pop()!, path: p! }))
           }
           tabs={[
             ...openFiles.map((p) => ({
@@ -915,9 +934,7 @@ export function TestsView() {
             tab !== 'run' &&
             file && (
               <>
-                <Button size="sm" icon={<Save size={12} />} onClick={save} disabled={!dirty} reason="Nothing changed yet">
-                  Save
-                </Button>
+                <SaveButton size="sm" saved dirty={dirty} onSave={save} />
                 <Button size="sm" variant="primary" icon={<Play size={12} />} onClick={() => run([file], file)}>
                   Run
                 </Button>
@@ -1095,6 +1112,7 @@ export function TestsView() {
         </div>
       </div>
     </Split>
+    {trashOpen && <TrashDialog kinds={['test', 'flow']} onClose={() => setTrashOpen(false)} onRestored={() => void loadTree()} />}
     {exposing && <ExposeFlowDialog path={exposing} onClose={() => setExposing(undefined)} onChanged={() => void exposed(exposing).catch(toastError)} />}
     {scaling && (
       <RunWithDataDialog

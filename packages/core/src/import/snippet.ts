@@ -239,6 +239,8 @@ function jsString(lit: string): string {
  * unquoted keys, single quotes and trailing commas. Values that are not literals (variables,
  * `JSON.stringify(…)` calls) become their source text.
  */
+const unreadable = () => new ApsError('ValidationError', 'Could not read the fetch options: a bracket is not closed, or is closed by the wrong one', { suggestions: ['Copy the whole fetch call again.'] });
+
 function parseLooseJson(src: string): unknown {
   try {
     return JSON.parse(src);
@@ -263,6 +265,7 @@ function parseLooseJson(src: string): unknown {
       for (;;) {
         ws();
         if (src[i] === '}') return i++, o;
+        if (i >= src.length) throw unreadable();
         let key: string;
         if (src[i] === '"' || src[i] === "'" || src[i] === '`') {
           const e = scanString(src, i);
@@ -281,6 +284,7 @@ function parseLooseJson(src: string): unknown {
         } else o[key] = key; // shorthand property
         ws();
         if (src[i] === ',') i++;
+        else if (src[i] !== '}') throw unreadable();
       }
     }
     if (c === '[') {
@@ -289,9 +293,13 @@ function parseLooseJson(src: string): unknown {
       for (;;) {
         ws();
         if (src[i] === ']') return i++, a;
+        // (a list that is not closed, or closed by the wrong bracket, reads nothing more: without this it never ended)
+        if (i >= src.length) throw unreadable();
+        const before = i;
         a.push(value());
         ws();
         if (src[i] === ',') i++;
+        else if (src[i] !== ']' || i === before) throw unreadable();
       }
     }
     if (c === '"' || c === "'" || c === '`') {

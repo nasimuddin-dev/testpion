@@ -9,15 +9,16 @@
  */
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
 import { lastMonitorResult, listMonitorDefinitions, type Monitor } from '@testpion/core';
 import type { Backend } from './backend.js';
+import { workspaceAppFile } from './app-files.js';
 
 interface TrustFile {
   approved: Record<string, string>;
 }
 
-const fileOf = (be: Backend) => join(be.host.appDir, 'monitor-trust', `${be.ws.id}.json`);
+const fileOf = (be: Backend) => workspaceAppFile(be.host.appDir, 'monitor-trust', be.ws.id);
 /** The definition a monitor comes from (a tenant "<id>@<environment>" is its definition's). */
 const definitionId = (m: Pick<Monitor, 'id' | 'tenant'>) => m.tenant?.of ?? m.id.split('@')[0]!;
 

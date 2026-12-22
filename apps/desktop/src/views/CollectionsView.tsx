@@ -29,7 +29,7 @@ import { deliverSave, generateFlows, type SaveResult } from '../lib/files';
 import { exportWorkspace } from '../lib/workspace-export';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useCollectionCalls } from '../lib/use-collection-calls';
-import { call } from '../api';
+import { call, isConflictResolved } from '../api';
 import { confirmAction, promptText, toastError, useApp, attempt } from '../store';
 import { deleteWithUndo, restoreDeleted } from '../lib/undo-delete';
 import { useIntent, useLeaveGuard, useSaveShortcut } from '../hooks';
@@ -55,7 +55,8 @@ import { subtreeIds } from '../components/MoveDialog';
 import { ImportModal } from './rest/dialogs';
 import { SecurityReviewDialog } from '../components/SecurityReviewDialog';
 import { refreshCollections, useCollectionTree } from '../lib/collections-store';
-import { adoptSaved, changedFields, discardDraft, editDraft, markSaved, resolveConflict, useCollectionDrafts } from '../lib/collection-draft';
+import { adoptSaved, changedFields, discardDraft, dirtyCollectionIds, editDraft, markSaved, patchDraft, resolveConflict, useCollectionDrafts } from '../lib/collection-draft';
+import { useUnsaved } from '../lib/unsaved-work';
 
 export function CollectionsView() {
   const [trashOpen, setTrashOpen] = useState(false);
@@ -152,7 +153,8 @@ export function CollectionsView() {
     if (!draft || name === draft.name) return;
     await attempt(async () => {
       await call('col.save', { ...(stored?.id === draft.id ? stored : draft), name });
-      setDraft({ ...draft, name });
+      // into the draft as it is now: what was typed while the rename was saved stays
+      patchDraft(draft.id, { name });
       await load();
     });
   };
@@ -164,13 +166,23 @@ export function CollectionsView() {
   /** Save the settings being edited (the draft). Resolves false when it could not be saved. */
   const saveDraft = async (): Promise<boolean> => {
     if (!draft || !dirty) return true;
-    const ok = await attempt(() => save(draft));
-    if (ok) markSaved(draft);
-    return ok;
+    try {
+      await save(draft);
+      markSaved(draft);
+      return true;
+    } catch (e) {
+      // the file changed outside and the person took that version: the edits go, the page shows the file
+      if (isConflictResolved(e)) return (discardDraft(draft.id), await load(), true);
+      toastError(e);
+      return false;
+    }
   };
   /** Save a change to the requests (the tree): the settings being edited stay unsaved and are merged back after. */
   const saveItems = (c: Collection) => save(c.id === entry?.base.id ? { ...entry.base, items: c.items } : c);
   useSaveShortcut('collections', () => void saveDraft());
+  // kept in this window's memory only: another workspace or closing the window asks first (lib/unsaved-work.ts)
+  const unsavedIds = dirtyCollectionIds(entries);
+  useUnsaved('collection-settings', unsavedIds.length > 0, unsavedIds.map((id) => `the settings of "${entries[id]!.draft.name}"`).join(', '), { view: 'collections', volatile: true });
   useLeaveGuard('collections', dirty, draft ? `The settings of "${draft.name}"` : 'The collection settings', saveDraft);
   const exportAs = async (id: string, format: 'testpion' | 'postman' | 'openapi' | 'bruno' | 'http' | 'asyncapi') => {
     try {

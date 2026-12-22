@@ -6,6 +6,9 @@ import { cx, Menu, StatusDot, type MenuItem } from './ui';
 import { InlineRename, TreeBadge } from './TreeParts';
 import { TabOverflow } from './TabOverflow';
 import { focusTab, tabKeyTarget } from '../lib/tablist-keys';
+import { keyLabel, useBindings } from '../lib/keybindings';
+import { useTabHost } from '../lib/tab-hosts';
+import type { ViewId } from '../store';
 
 /**
  * One tab of a document strip: a request, a test file, a monitor. The strip draws it from this model alone; what
@@ -32,6 +35,8 @@ export interface DocTab<D = unknown> {
   preview?: boolean;
   /** How the tab is renamed: in place (the strip edits the title, then onRename gets the name) or by the host's own dialog (onRename gets no name). */
   rename?: 'inline' | 'dialog';
+  /** Why the tab cannot be renamed (a tab not saved yet). */
+  renameReason?: string;
   /** The tooltip; the title (plus "unsaved changes") without it. */
   tooltip?: string;
   /** Whatever the host needs back in its callbacks. */
@@ -43,6 +48,8 @@ export interface DocTabStripProps<D = unknown> {
   activeId?: string;
   /** The tablist's aria-label ("Open requests", "Open monitors", "Open test files"). */
   label: string;
+  /** The view whose only strip this is: Ctrl+W, Close other and Close all tabs act on it while the view shows. */
+  view?: ViewId;
   onSelect(tab: DocTab<D>): void;
   /** Close these tabs (one from ✕, middle-click or "Close tab"; several from "Close other / all / to the right"). */
   onClose(ids: string[], tabs: DocTab<D>[]): void;
@@ -68,7 +75,7 @@ const TAB_W = 190;
  * middle-click, double-click or F2 to rename, and the same right-click menu everywhere (Rename, Close tab, Close
  * other tabs, Close tabs to the right, Close all tabs, plus what the host adds on top).
  */
-export function DocTabStrip<D = unknown>({ tabs: given, activeId, label, onSelect, onClose, onRename, onKeep, extraItems, afterTabs, actions, countMenu = true, className }: DocTabStripProps<D>) {
+export function DocTabStrip<D = unknown>({ tabs: given, activeId, label, view, onSelect, onClose, onRename, onKeep, extraItems, afterTabs, actions, countMenu = true, className }: DocTabStripProps<D>) {
   const tabs = [...given.filter((t) => t.pinned), ...given.filter((t) => !t.pinned)];
   const [menuFor, setMenuFor] = useState<string>();
   /** The tab whose title is being edited in place (double-click, F2 or Rename in its menu). */
@@ -80,6 +87,7 @@ export function DocTabStrip<D = unknown>({ tabs: given, activeId, label, onSelec
       setEditingTab(t.id);
     } else void onRename(t);
   };
+  const bindings = useBindings();
   const closedLast = useClosedTabs((s) => s.last);
   const closable = (t: DocTab<D>) => t.closable !== false && !t.pinned;
   const close = (list: DocTab<D>[]) => {
@@ -90,6 +98,7 @@ export function DocTabStrip<D = unknown>({ tabs: given, activeId, label, onSelec
         open,
       );
   };
+  useTabHost(view, (command) => close(command === 'closeAll' ? tabs : tabs.filter((t) => (t.id === activeId) === (command === 'close'))));
   /** Every tab's menu, the same in every view; what a tab can't do is shown disabled, so every menu reads the same. */
   const menuItems = (t: DocTab<D>): MenuItem[] => {
     const i = tabs.indexOf(t);
@@ -99,7 +108,7 @@ export function DocTabStrip<D = unknown>({ tabs: given, activeId, label, onSelec
     return [
       ...(t.preview && onKeep ? [{ label: LABEL.keepOpen, icon: <Pin size={13} />, shortcut: 'Double-click', onSelect: () => onKeep(t) }] : []),
       ...(extraItems?.(t) ?? []),
-      { label: LABEL.rename, icon: <Pencil size={13} />, shortcut: 'F2', disabled: !t.rename || !onRename, reason: 'This tab cannot be renamed', onSelect: () => startRename(t) },
+      { label: LABEL.rename, icon: <Pencil size={13} />, shortcut: 'F2', disabled: !t.rename || !onRename, reason: t.renameReason ?? 'This tab cannot be renamed', onSelect: () => startRename(t) },
       { label: LABEL.closeTab, icon: <X size={13} />, separator: true, shortcut: 'Middle-click', disabled: !closable(t), reason: t.pinned ? 'Unpin the tab first' : 'This tab stays open', onSelect: () => close([t]) },
       { label: LABEL.closeOtherTabs, icon: <SquareX size={13} />, disabled: !others.length, reason: 'No other tabs', onSelect: () => close(others) },
       { label: LABEL.closeTabsToRight, icon: <ArrowRightToLine size={13} />, disabled: !right.length, reason: 'No tabs to the right', onSelect: () => close(right) },
@@ -110,7 +119,7 @@ export function DocTabStrip<D = unknown>({ tabs: given, activeId, label, onSelec
         title: closedLast ? `Reopen ${closedLast.label}` : 'No closed tab to reopen',
         separator: true,
         icon: <RotateCcw size={13} />,
-        shortcut: 'Ctrl+Shift+T',
+        shortcut: keyLabel('reopen-tab', bindings) || undefined,
         disabled: !closedLast,
         onSelect: () => void reopenClosedTab(),
       },

@@ -3,6 +3,7 @@ import { cpSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gitMarksOf, gitFolderKey, gitRefKey, gitSectionKey, type ItemRef } from '@testpion/shared';
 import { WorkspaceStore, describeGitChanges, describeItemDiff, describeRevChanges, gitStatus, runGit } from '../../packages/core/src/index.js';
+import { describeOtherFile } from '../../packages/core/src/git/item-changes.js';
 import { tempDir } from '../helpers';
 
 /**
@@ -43,6 +44,9 @@ describe('the Git view names every changed item', () => {
     expect(search).toMatchObject({ kindId: 'mcp-server', change: 'added', title: 'MCP server Search', ref: { kind: 'mcp-server', serverId: 'search' } });
     // its folder in the list and the section show the change too
     expect(search.containers).toEqual([gitFolderKey('mcp-server', 'Team'), gitSectionKey('mcp-server')]);
+    // a server in a collection marks that collection and its folder there
+    const placed = describeOtherFile('mcp-servers.json', '{"servers":[]}', JSON.stringify({ servers: [{ id: 'x', name: 'X', collectionId: 'c1', folderId: 'f1' }] }), 'changed');
+    expect(placed![0]!.containers).toEqual([gitRefKey({ kind: 'folder', collectionId: 'c1', folderId: 'f1' }), gitRefKey({ kind: 'collection', collectionId: 'c1' })]);
     const demo = got.find((c) => c.kindId === 'provider')!;
     expect(demo).toMatchObject({ change: 'changed', title: 'AI provider Demo model', ref: { kind: 'provider', providerId: 'demo' } });
     expect(demo.details).toEqual(['model', 'headers (added X-Team)']);

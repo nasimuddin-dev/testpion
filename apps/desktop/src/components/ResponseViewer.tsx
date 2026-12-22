@@ -5,20 +5,25 @@ import { ResponseDiffPanel } from './ResponseDiffPanel';
 import { rememberResponse, responseId } from '../lib/response-memory';
 import DOMPurify from 'dompurify';
 import { useEffect, useMemo, useState } from 'react';
-import { call, visualizationUrl } from '../api';
-import type { CheckResult, HttpResponseData, Trace } from '../types';
+import { visualizationUrl } from '../api';
+import type { CheckResult, HttpResponseData } from '../types';
 import { SseEvents } from './SseEvents';
 import { formatBytes, formatMs, plural } from '../lib/format';
 import { CheckList } from './Results';
 import { ResponseHistory } from './ResponseHistory';
 import { JsonTree, RawView, type TreeAssertion, type TreeVariable } from './JsonView';
-import { TraceView } from './TraceView';
+import { TraceStates } from './TracePane';
+import { useTrace } from './use-trace';
+import { HtmlPreview } from './HtmlPreview';
+import { rememberedResponseView, rememberResponseView, responseViewFor, shownResponseTab, type HeldResponseView, type ResponseViewChoice } from './response-view-state';
 import { OutputActions } from './output/OutputFrame';
 import { responseBaseName, responseSpecs } from './output/response-specs';
-import { Badge, Button, cx, Busy, Empty, OverflowActions, Segmented, statusTone, Tabs, type MenuItem } from './ui';
+import { Badge, Button, cx, Empty, OverflowActions, Segmented, statusTone, Tabs, type MenuItem } from './ui';
 import { JsonTable, tableRowsOf } from './JsonTable';
 import { JwtView } from './JwtView';
 import { deprecationOf, findDecodedJwts } from '@testpion/shared';
+import { KvTable } from './KvTable';
+import { certTone } from '../lib/cert-tone';
 
 type Tab = 'body' | 'events' | 'headers' | 'cookies' | 'timeline' | 'tests' | 'trace' | 'code' | 'stream' | 'history' | 'jwt';
 
@@ -40,9 +45,12 @@ export function ResponseViewer({
   onGenerateTests,
   onExplain,
   eventsKey,
+  tabKey,
   method,
   environment,
 }: {
+  /** The request tab this response belongs to: the chosen tab (Headers, Timeline, …) and the open diff are remembered for it, across sends and when another request tab is shown in between. Without it they last as long as this viewer. */
+  tabKey?: string;
   /** The request's method (for the download's file name: GET-patients-…-200.json). */
   method?: string;
   /** The environment it was sent with (its secret values are masked in redacted downloads). */
@@ -74,8 +82,18 @@ export function ResponseViewer({
   /** Ask the AI assistant to explain this (error) response. */
   onExplain?(): void;
 }) {
-  // an event stream opens on its events
-  const [tab, setTab] = useState<Tab>(() => (checks?.some((c) => !c.passed) ? 'tests' : response.events ? 'events' : 'body'));
+  // the person's choice of tab and diff, per request tab (response-view-state); until they choose, a failed check opens
+  // Tests and an event stream opens on its events
+  const [held, setHeld] = useState<HeldResponseView>(() => ({ key: tabKey, ...rememberedResponseView(tabKey) }));
+  const choice = responseViewFor(held, tabKey);
+  const choose = (patch: ResponseViewChoice) => {
+    const next = { ...choice, ...patch };
+    setHeld({ key: tabKey, ...next });
+    rememberResponseView(tabKey, { tab: next.tab, diffOpen: next.diffOpen });
+  };
+  const setTab = (t: Tab) => choose({ tab: t });
+  const diffOpen = !!choice.diffOpen;
+  const setDiffOpen = (open: boolean) => choose({ diffOpen: open });
   // a response with a visualization opens on it, like Postman's Visualize view
   const [mode, setMode] = useState<'pretty' | 'table' | 'raw' | 'preview' | 'visualize'>(() => (visualizer ? 'visualize' : 'pretty'));
   useEffect(() => {
@@ -83,7 +101,6 @@ export function ResponseViewer({
     else setMode((m) => (m === 'visualize' ? 'pretty' : m));
   }, [visualizer]);
   const visualHtml = useMemo(() => (visualizer?.html !== undefined ? visualPage(visualizer.html) : undefined), [visualizer]);
-  const [trace, setTrace] = useState<Trace>();
   const isJson = response.json !== undefined;
   // an array of objects (or a body holding one) can also be read as a table
   const table = useMemo(() => (isJson ? tableRowsOf(response.json) : undefined), [isJson, response.json]);
@@ -92,16 +109,29 @@ export function ResponseViewer({
   const isHtml = /html/i.test(response.contentType);
   // Pretty: JSON indented, HTML and XML laid out by nesting (the one formatter, lib/pretty)
   const prettyText = useMemo(() => (isJson ? JSON.stringify(response.json, null, 2) : prettyBody(response.bodyPreview, response.contentType)), [response, isJson]);
-  useEffect(() => {
-    if (tab === 'trace' && traceId && trace?.traceId !== traceId) void call<Trace>('traces.get', { id: traceId }).then(setTrace);
-  }, [tab, traceId, trace]);
+  const tabs: Array<{ id: Tab; label: string; badge?: number }> = [
+    ...(response.events ? [{ id: 'events' as Tab, label: 'Events', badge: response.events.length }] : []),
+    { id: 'body', label: 'Body' },
+    { id: 'headers', label: 'Headers', badge: response.headers.length },
+    { id: 'cookies', label: 'Cookies', badge: response.cookies.length },
+    ...(jwts.length ? [{ id: 'jwt' as Tab, label: 'JWT', badge: jwts.length }] : []),
+    { id: 'timeline', label: 'Timeline' },
+    { id: 'tests', label: 'Tests', badge: checks?.length },
+    ...(stream ? [{ id: 'stream' as Tab, label: 'Stream' }] : []),
+    { id: 'trace', label: 'Trace' },
+    ...(requestId ? [{ id: 'history' as Tab, label: 'History' }] : []),
+    ...(curl ? [{ id: 'code' as Tab, label: 'cURL' }] : []),
+  ];
+  const tab = shownResponseTab<Tab>(choice.tab, tabs.map((t) => t.id), checks?.some((c) => !c.passed) ? 'tests' : response.events ? 'events' : 'body');
+  // the trace of this response only (use-trace): never the one of the response shown before
+  const traceShown = useTrace(traceId, tab === 'trace');
+  const trace = traceShown.state === 'ready' ? traceShown.trace : undefined;
   // Diff vs previous: each response is noted per request (its saved id, else its tab) to compare the next one with
   const memoryKey = requestId ?? eventsKey;
   const sendId = traceId ?? historyId ?? responseId(response);
   useEffect(() => {
     if (memoryKey) rememberResponse(memoryKey, sendId, response);
   }, [memoryKey, sendId, response]);
-  const [diffOpen, setDiffOpen] = useState(false);
   const failed = checks?.filter((c) => !c.passed).length ?? 0;
   /** What can be done with this response: buttons when the panel is wide, a ⋯ menu when it is not. */
   const actions: Array<MenuItem & { title?: string }> = [
@@ -123,7 +153,7 @@ export function ResponseViewer({
     {
       label: diffOpen ? 'Hide the diff' : 'Diff vs previous',
       icon: <GitCompareArrows size={12} />,
-      onSelect: () => (setDiffOpen(!diffOpen), setTab('body')),
+      onSelect: () => choose({ diffOpen: !diffOpen, tab: 'body' }),
       title: 'Compare this response with the previous one of the same request: status, time, headers and the body field by field',
     },
     ...(onSaveExample ? [{ label: 'Save as example', icon: <BookmarkPlus size={12} />, onSelect: onSaveExample, title: 'Save this response as an example of the request' }] : []),
@@ -189,19 +219,7 @@ export function ResponseViewer({
       <Tabs label="Response"
         value={tab}
         onChange={setTab}
-        tabs={[
-          ...(response.events ? [{ id: 'events' as Tab, label: 'Events', badge: response.events.length }] : []),
-          { id: 'body', label: 'Body' },
-          { id: 'headers', label: 'Headers', badge: response.headers.length },
-          { id: 'cookies', label: 'Cookies', badge: response.cookies.length },
-          ...(jwts.length ? [{ id: 'jwt' as Tab, label: 'JWT', badge: jwts.length }] : []),
-          { id: 'timeline', label: 'Timeline' },
-          { id: 'tests', label: 'Tests', badge: checks?.length },
-          ...(stream ? [{ id: 'stream' as Tab, label: 'Stream' }] : []),
-          { id: 'trace', label: 'Trace' },
-          ...(requestId ? [{ id: 'history' as Tab, label: 'History' }] : []),
-          ...(curl ? [{ id: 'code' as Tab, label: 'cURL' }] : []),
-        ]}
+        tabs={tabs}
         right={spec ? <OutputActions spec={spec}>{bodyView}</OutputActions> : bodyView}
       />
       <div className="flex-1 min-h-0">
@@ -225,7 +243,7 @@ export function ResponseViewer({
               )}
             </div>
           ) : mode === 'preview' ? (
-            <iframe title="HTML preview" sandbox="" className="w-full h-full bg-white" srcDoc={response.bodyPreview} />
+            <HtmlPreview text={response.bodyPreview} />
           ) : (
             <RawView text={mode === 'pretty' ? prettyText : response.bodyPreview} />
           )}
@@ -311,7 +329,7 @@ export function ResponseViewer({
         {tab === 'events' && response.events && <SseEvents events={response.events} stopped={response.streamStopped} dropped={response.eventsDropped} stateKey={eventsKey} outputName={responseBaseName(response, method, 'events')} />}
         {tab === 'trace' && (
           <div className="h-full min-h-0" data-output="response.trace">
-            {trace ? <TraceView trace={trace} /> : <Busy>Loading trace…</Busy>}
+            <TraceStates shown={traceShown} none="No trace was stored for this response" />
           </div>
         )}
         {tab === 'code' && (
@@ -324,30 +342,13 @@ export function ResponseViewer({
   );
 }
 
-function KvTable({ rows }: { rows: Array<[string, string]> }) {
-  return (
-    <div className="overflow-auto h-full">
-      <table className="w-full text-sm table-fixed">
-        <tbody>
-          {rows.map(([k, v], i) => (
-            <tr key={i} className="border-b border-line">
-              <td className="px-3 py-1 mono text-muted w-1/3 align-top break-all">{k}</td>
-              <td className="px-3 py-1 mono break-all">{v}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
 /** Phases of setting up the connection (shown lighter than the request's own wait and download). */
 const CONNECT_PHASES = new Set(['DNS lookup', 'TCP connect', 'TLS handshake']);
 
-/** The server's certificate: who it is for, who issued it and how long it is still valid (amber under 30 days, red under 7). */
+/** The server's certificate: who it is for, who issued it and how long it is still valid (lib/cert-tone.ts). */
 function CertificateLine({ c }: { c: NonNullable<NonNullable<HttpResponseData['connection']>['certificate']> }) {
   const days = c.daysLeft;
-  const tone = days === undefined ? 'text-muted' : days < 7 ? 'text-bad' : days < 30 ? 'text-warn' : 'text-ok';
+  const tone = { bad: 'text-bad', warn: 'text-warn', ok: 'text-ok', none: 'text-muted' }[certTone(days) ?? 'none'];
   return (
     <div
       className="text-xs text-muted flex flex-wrap gap-x-3 gap-y-1"

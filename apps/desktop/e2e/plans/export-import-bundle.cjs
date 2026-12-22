@@ -256,8 +256,8 @@ const steps = [
     `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
      const input = await __t.waitFor(() => document.querySelector('[role=dialog] input, input[placeholder*="ommand"]'), 3000); if (!input) return 'NO INPUT';
      await __t.real.type('TestPion bundle');
-     const t = await __t.waitFor(() => document.body.textContent.includes('Import a TestPion bundle'), 3000);
-     const both = document.body.textContent.includes('Export a TestPion bundle');
+     const t = await __t.waitFor(() => document.body.textContent.includes('Import a bundle…'), 3000);
+     const both = document.body.textContent.includes('Export workspace as a bundle…');
      await __t.real.key('Escape');
      return 'import command: ' + !!t + ' | export command: ' + both;`,
   ),

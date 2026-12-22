@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { caseColumns, guessCaseColumns, mapCaseColumns, parsePastedCases, type CaseRow } from '@testpion/shared';
 import { plural } from '../../lib/format';
 import { Button, Field, Modal, Select, Textarea, Toggle, EmptyNote } from '../ui';
+import { typedAnything } from '../modal-guard';
 
 /**
  * Paste cases (AU-10): cells copied from a spreadsheet, a CSV, JSONL or a JSON list. The columns are found, the one that
@@ -36,6 +37,7 @@ export function PasteCasesDialog({ inputName, expectedField, initial, onApply, o
       title="Paste test cases"
       onClose={onClose}
       onSubmit={() => parsed && apply('add')}
+      dirty={typedAnything([text, initial])}
       width={620}
       footer={
         <>

@@ -15,7 +15,7 @@ import { recordCertificate } from './storage/certificates.js';
 import { recordDeprecation } from './storage/deprecations.js';
 import { sharedSpecFile } from './storage/shared-sources.js';
 import { deprecationOf, environmentLabel } from '@testpion/shared';
-import { secretKeys, type SecretStore } from './storage/secrets.js';
+import { secretKeys, workspaceSecrets, type SecretStore } from './storage/secrets.js';
 import { CookieJar } from './cookies/cookie-jar.js';
 import { productionAllowed } from './net/production-guard.js';
 import { syncCustomMetrics } from './eval/rag/custom/compile.js';
@@ -115,7 +115,9 @@ export function createEngineContext(opts: ContextOptions): EngineContext {
   const redactor = opts.redactor ?? new Redactor(settings.redactFields);
   // the caller's choice, else the user's list from Settings, else NO variable: an agent (MCP) or a shared collection must not read
   // the environment unless the person allowed it. The CLI run commands pass `'all'` themselves (cli/shared.ts).
-  const vars = new VariableScope(opts.secrets, redactor, { allowEnv: true, envAccess: opts.envAccess ?? settings.envVariables ?? [] });
+  // the workspace's own secrets (its environments', its variables') are read in its scope on this computer (storage/secret-scopes.ts)
+  const secrets = workspaceSecrets(opts.secrets, opts.store);
+  const vars = new VariableScope(secrets, redactor, { allowEnv: true, envAccess: opts.envAccess ?? settings.envVariables ?? [] });
   const { store } = opts;
   // the workspace's own metrics (metrics/*.yaml) are registered before any run, try or estimate can name one
   try {
@@ -128,7 +130,7 @@ export function createEngineContext(opts: ContextOptions): EngineContext {
   vars.setScope('workspace', [
     // built-in: absolute path of the workspace (useful for stdio MCP commands and dataset paths)
     { key: 'workspaceDir', value: store.root.split('\\').join('/') },
-    ...store.workspace.variables.map((v) => ((v as { secret?: boolean }).secret ? { ...v, value: opts.secrets.get(secretKeys.workspaceVar(store.id, v.key)) ?? '', secret: true } : v)),
+    ...store.workspace.variables.map((v) => ((v as { secret?: boolean }).secret ? { ...v, value: secrets.get(secretKeys.workspaceVar(store.id, v.key)) ?? '', secret: true } : v)),
   ]);
   // read-only views (parsed once per change of the file): the context only looks at the environment and the collection
   const environment = opts.environment ? store.environmentView(opts.environment) : undefined;
@@ -136,7 +138,7 @@ export function createEngineContext(opts: ContextOptions): EngineContext {
   // without one would send requests with unresolved variables and without the production guard
   if (opts.environment && !environment) throw new ApsError('ConfigurationError', `No environment "${opts.environment}"`, { why: store.listEnvironments().filter((e) => e.name.toLowerCase() === String(opts.environment).trim().toLowerCase()).length > 1 ? 'Several environments have this name: name one by its group ("Acme ▸ Staging").' : 'It was deleted or renamed, or its file cannot be read.', suggestions: ['Choose an environment that exists, or none.'] });
   // built-in: the environment's name and its group (a tenant), so one request or dataset path serves every tenant ({{$group}}/users.csv)
-  vars.setScope('environment', environment ? [{ key: '$environment', value: environment.name }, { key: '$group', value: environment.group ?? '' }, ...environmentVariables(environment, opts.secrets, store.root)] : []);
+  vars.setScope('environment', environment ? [{ key: '$environment', value: environment.name }, { key: '$group', value: environment.group ?? '' }, ...environmentVariables(environment, secrets, store.root)] : []);
   let collection: Collection | undefined;
   if (opts.collectionId) {
     try {
@@ -217,7 +219,7 @@ export function createEngineContext(opts: ContextOptions): EngineContext {
         if (!e.problem && e.id !== environment?.id)
           for (const v of e.variables) {
             if (v.enabled === false) continue;
-            const value = v.secret ? (opts.secrets.get(secretKeys.envVar(e.id, v.key)) ?? '') : String(v.value ?? '');
+            const value = v.secret ? (secrets.get(secretKeys.envVar(e.id, v.key)) ?? '') : String(v.value ?? '');
             if (value.length >= 6 && !own.has(value)) out.push({ environment: environmentLabel(e), key: v.key, value });
           }
       return out;

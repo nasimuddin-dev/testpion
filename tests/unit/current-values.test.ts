@@ -86,3 +86,23 @@ describe('deferred writes', () => {
     expect(cv.writes).toBe(2);
   });
 });
+
+describe('current values are data, not templates', () => {
+  it('a value a script saved from a response is not expanded again on the next run', async () => {
+    const secrets = new MemorySecretStore();
+    const cv = new CurrentValues(join(dir, 'cv-literal.json'), secrets, 'ws1');
+    // what a script kept from a response body: text that happens to hold {{…}}
+    await cv.set('environment', 'dev', 'lastMessage', 'Use {{apiKey}} in the header', false);
+    await cv.set('collectionVariables', 'c1', 'template', '{{apiKey}}', false);
+    const vars = new VariableScope(secrets, new Redactor());
+    vars.setScope('environment', [
+      { key: 'apiKey', value: 'sk-REAL-KEY' },
+      { key: 'greeting', value: 'key is {{apiKey}}' },
+    ]);
+    new CurrentValues(join(dir, 'cv-literal.json'), secrets, 'ws1').apply(vars, { environment: 'dev', collectionId: 'c1' });
+    expect(vars.resolve('{{lastMessage}}')).toBe('Use {{apiKey}} in the header');
+    expect(vars.resolve('{{template}}')).toBe('{{apiKey}}');
+    // a variable's own value (typed in the environment) still builds on other variables
+    expect(vars.resolve('{{greeting}}')).toBe('key is sk-REAL-KEY');
+  });
+});

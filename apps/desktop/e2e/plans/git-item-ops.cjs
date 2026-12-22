@@ -10,7 +10,7 @@ const H = `
   const row = (id) => document.querySelector('[data-node-id="' + id + '"]');
   const mark = (id) => row(id)?.querySelector('[data-change-mark]');
   const markText = (id) => { const m = mark(id); return m ? m.getAttribute('data-change-mark') : 'none'; };
-  const nameOf = () => short(row('mcp:deepwiki')?.querySelector('.truncate')?.textContent);
+  const nameOf = () => short(row('mcp-servers:mcp:deepwiki')?.querySelector('.truncate')?.textContent);
   const dialogs = () => [...document.querySelectorAll('[role=dialog], [role=alertdialog]')].filter((d) => d.offsetParent !== null || d.getClientRects().length);
   const top = () => dialogs().at(-1);
   const btn = (root, text) => [...(root ?? document).querySelectorAll('button')].find((b) => b.offsetParent !== null && b.textContent.trim() === text);
@@ -32,8 +32,8 @@ const H = `
     await __t.real.click(item); return 'ok';
   };
   const rename = async (to) => {
-    if ((await pick('mcp:deepwiki', 'Rename')) !== 'ok') return 'NO RENAME';
-    const field = await __t.waitFor(() => row('mcp:deepwiki')?.querySelector('input'), 2000); if (!field) return 'NO INPUT';
+    if ((await pick('mcp-servers:mcp:deepwiki', 'Rename')) !== 'ok') return 'NO RENAME';
+    const field = await __t.waitFor(() => row('mcp-servers:mcp:deepwiki')?.querySelector('input'), 2000); if (!field) return 'NO INPUT';
     field.focus(); await __t.real.key('a', { ctrl: true }); await __t.real.type(to); await __t.real.key('Enter');
     return 'ok';
   };
@@ -51,22 +51,22 @@ const steps = [
   s(
     'rename-the-server',
     `await window.aps.invoke('git.stage', { paths: [] }); await __t.sleep(800); // the app reads git again after a commit made outside it
-     await __t.requests();
+     await __t.requests(); await __t.servers();
      if ((await rename('DeepWiki docs')) !== 'ok') return 'NO RENAME';
-     const m = await __t.waitFor(() => markText('mcp:deepwiki') !== 'none', 10000);
+     const m = await __t.waitFor(() => markText('mcp-servers:mcp:deepwiki') !== 'none', 10000);
      return 'name: ' + nameOf() + ' | marked: ' + !!m;`,
   ),
   ['commit-the-rename', `main:\n      ${gitIn}\n      git('add', 'mcp-servers.json'); git('commit', '-m', 'Rename the server');\n      return 'committed';`, false],
-  s('row-is-clean', `await window.aps.invoke('git.stage', { paths: [] }); const gone = await __t.waitFor(() => markText('mcp:deepwiki') === 'none', 10000); return 'clean: ' + !!gone + ' | name: ' + nameOf();`),
+  s('row-is-clean', `await window.aps.invoke('git.stage', { paths: [] }); const gone = await __t.waitFor(() => markText('mcp-servers:mcp:deepwiki') === 'none', 10000); return 'clean: ' + !!gone + ' | name: ' + nameOf();`),
   s(
     'rename-again',
     `if ((await rename('DeepWiki v3')) !== 'ok') return 'NO RENAME';
-     const m = await __t.waitFor(() => markText('mcp:deepwiki') !== 'none' && markText('mcp:deepwiki'), 10000);
+     const m = await __t.waitFor(() => markText('mcp-servers:mcp:deepwiki') !== 'none' && markText('mcp-servers:mcp:deepwiki'), 10000);
      return 'name: ' + nameOf() + ' | mark: ' + m;`,
   ),
   s(
     'menu-has-the-git-group',
-    `const menu = await menuOf('mcp:deepwiki'); if (!menu) return 'NO MENU';
+    `const menu = await menuOf('mcp-servers:mcp:deepwiki'); if (!menu) return 'NO MENU';
      const g = [...menu.querySelectorAll('[role=menuitem]')].find((m) => m.textContent.trim().startsWith('Git')); if (!g) return 'NO GIT SUBMENU';
      await __t.real.click(g); await __t.sleep(300);
      const items = [...document.querySelectorAll('[role=menuitem]')].map((m) => ({ t: m.textContent.trim(), off: m.getAttribute('aria-disabled') === 'true' || m.disabled }));
@@ -76,7 +76,7 @@ const steps = [
   ),
   s(
     'history-lists-the-versions',
-    `if ((await pick('mcp:deepwiki', 'History in git')) !== 'ok') return 'NO ITEM';
+    `if ((await pick('mcp-servers:mcp:deepwiki', 'History in git')) !== 'ok') return 'NO ITEM';
      const d = await __t.waitFor(() => top()?.querySelectorAll('[aria-label=Versions] [data-version]').length >= 2 && top(), 8000); if (!d) return 'NO DIALOG: ' + short(top()?.textContent);
      const lis = [...d.querySelectorAll('[aria-label=Versions] [data-version]')];
      return 'versions: ' + lis.length + ' | newest: ' + short(lis[0].textContent, 80) + ' | oldest: ' + short(lis[1].textContent, 80);`,
@@ -117,15 +117,15 @@ const steps = [
   ],
   s(
     'discard-only-this-server',
-    `await __t.waitFor(() => markText('mcp:extra') !== 'none', 15000);
-     if ((await pick('mcp:deepwiki', 'Discard changes')) !== 'ok') return 'NO ITEM';
+    `await __t.waitFor(() => markText('mcp-servers:mcp:extra') !== 'none', 15000);
+     if ((await pick('mcp-servers:mcp:deepwiki', 'Discard changes')) !== 'ok') return 'NO ITEM';
      // the dialog opens first and says what changes a moment later (the plan is read from git): wait for the text, not just the dialog
      const ask = await __t.waitFor(() => top() && /Discard/.test(top().textContent) && /DeepWiki v3/.test(top().textContent) && top(), 8000); if (!ask) return 'NO PREVIEW: ' + short(top()?.textContent, 200);
      const preview = short(ask.textContent, 220);
      await __t.real.click(btn(ask, 'Discard'));
      const done = await __t.waitFor(() => toastText(/^Discarded/), 8000);
      const back = await __t.waitFor(() => nameOf() === 'DeepWiki docs', 8000);
-     return 'preview: ' + /DeepWiki v3/.test(preview) + ' | toast: ' + !!done + ' | back to the committed name: ' + !!back + ' | the other server keeps its change: ' + (markText('mcp:extra') !== 'none');`,
+     return 'preview: ' + /DeepWiki v3/.test(preview) + ' | toast: ' + !!done + ' | back to the committed name: ' + !!back + ' | the other server keeps its change: ' + (markText('mcp-servers:mcp:extra') !== 'none');`,
   ),
   s(
     'git-view-row-discards-the-new-server',

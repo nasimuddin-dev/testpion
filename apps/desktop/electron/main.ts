@@ -1,11 +1,14 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, safeStorage, screen, session, shell, nativeTheme } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, safeStorage, screen, session, shell, nativeTheme, type MessageBoxOptions } from 'electron';
 import { existsSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import * as nodeModule from 'node:module';
 import { createRequire } from 'node:module';
 import { Backend } from '../backend/backend.js';
 import { LOCAL_USER } from '../backend/request-context.js';
-import { openLinksIn, queueOpenLink } from '../backend/open-links.js';
+import { argsBeforeLinks, openLinksIn, queueOpenLink } from '../backend/open-links.js';
+import { guardedOpener } from '../backend/external-url.js';
+import { DISPOSE_BUDGET_MS } from '../backend/backend-health.js';
+import { liveWindow, showWindow, unloadGoesAhead } from './window-state.js';
 import { canInstallInPlace, createUpdater } from './updater.js';
 import { installAppMenu, installTextContextMenu } from './app-menu.js';
 import { defaultAppDir, normalizeError, runMergeDriver, safeStorageCipher, textconvFile, warmLazyLibraries, type SafeStorageLike } from '@testpion/core';
@@ -27,7 +30,9 @@ const mark = (name: string) => void (startupMarks[name] ??= Math.round(process.u
 mark('mainLoaded');
 
 // `TestPion --merge-driver %O %A %B %P`: git merges a collection file request by request (GIT-301); no window
-const mergeAt = process.argv.indexOf('--merge-driver');
+// (a switch counts only before the first testpion:// link: what arrives with a link never chooses the mode)
+const modeArgs = argsBeforeLinks(process.argv);
+const mergeAt = modeArgs.indexOf('--merge-driver');
 if (mergeAt >= 0) {
   const [base, ours, theirs] = process.argv.slice(mergeAt + 1);
   let code = 2;
@@ -41,7 +46,7 @@ if (mergeAt >= 0) {
 
 // `TestPion --textconv <file>`: git's readable-diff driver (diff.testpion.textconv, set up by Fix git setup) prints a collection,
 // environment, library, MCP servers or providers file item by item; no window
-const textconvAt = process.argv.indexOf('--textconv');
+const textconvAt = modeArgs.indexOf('--textconv');
 if (textconvAt >= 0) {
   let code = 2;
   try {
@@ -64,7 +69,7 @@ if (textconvAt >= 0) {
 
 // `TestPion --cli …`: the testpion command line, no window (the Terminal panel's `testpion` command runs this; see
 // backend/terminal.ts). The CLI is a bundle of its own (dist-electron/cli.cjs), loaded only in this mode.
-const cliAt = mergeAt < 0 && textconvAt < 0 ? process.argv.indexOf('--cli') : -1;
+const cliAt = mergeAt < 0 && textconvAt < 0 ? modeArgs.indexOf('--cli') : -1;
 if (cliAt >= 0) {
   app.dock?.hide();
   // exit once what was written reached the terminal
@@ -88,6 +93,8 @@ if (cliAt >= 0) {
 // scripts (charts) never share the app's origin, storage or IPC bridge
 protocol.registerSchemesAsPrivileged([{ scheme: 'tpviz', privileges: { standard: true, secure: true } }]);
 let win: BrowserWindow | null = null;
+/** The operating system opens web addresses only (external-url.ts): never a file:, a share or a program's own scheme. */
+const openWeb = guardedOpener((url) => shell.openExternal(url));
 /** Whether the window asked for an update check this session (see the native fallback prompt). */
 let rendererCheckedUpdates = false;
 let nativePromptShown = false;
@@ -171,7 +178,7 @@ app.on('child-process-gone', (_e, d) => {
 });
 
 // `TestPion --mcp-server`: serve a workspace to an AI agent over stdio, with no window (stdout is the protocol)
-const mcpMode = cliAt < 0 ? parseMcpMode(process.argv) : null;
+const mcpMode = cliAt < 0 ? parseMcpMode(modeArgs) : null;
 if (mcpMode) {
   console.log = console.error;
   console.info = console.error;
@@ -179,7 +186,7 @@ if (mcpMode) {
 }
 
 // Documentation screenshot mode (scripts/capture.cjs): isolated profile, fixed size, dark theme.
-const { script: capture, ignored: ignoredCapture } = captureScript(process.env, process.argv, app.isPackaged);
+const { script: capture, ignored: ignoredCapture } = captureScript(process.env, modeArgs, app.isPackaged);
 if (ignoredCapture) console.error(`TESTPION_CAPTURE_SCRIPT is ignored by an installed build unless the program is started with ${CAPTURE_SWITCH}`);
 if (capture) {
   app.setPath('userData', join(process.env.TESTPION_HOME!, 'electron-profile'));
@@ -256,7 +263,11 @@ function createWindow(): void {
     },
   });
   // the window's shells end with it (macOS keeps the app running without a window); a reload keeps them (the page reattaches)
-  win.on('closed', () => backend?.terminals.dispose('window'));
+  const created = win;
+  win.on('closed', () => {
+    backend?.terminals.dispose('window');
+    if (win === created) win = null; // a closed window is a destroyed object: nothing may call it again
+  });
   // say which program and icon the taskbar button belongs to (Windows otherwise reuses what it cached for the id)
   if (process.platform === 'win32') {
     const icon = windowIcon() ?? process.execPath;
@@ -272,6 +283,15 @@ function createWindow(): void {
     mark('shown');
   });
   installTextContextMenu(win);
+  // the page may stop a close to ask about unsaved work (lib/unsaved-work.ts); a reload, an update and a finished shutdown go ahead
+  let closing = false;
+  win.on('close', () => (closing = true));
+  win.webContents.on('will-prevent-unload', (e) => {
+    if (unloadGoesAhead({ closing, updating, disposed })) return e.preventDefault();
+    closing = false;
+    quitAfterClose = false;
+    quitting = false;
+  });
   win.webContents.once('dom-ready', () => mark('domReady'));
   win.webContents.on('did-finish-load', () => (mark('didFinishLoad'), console.log('[aps] renderer loaded')));
   win.webContents.on('render-process-gone', (_e, d) => void recoverRenderer(d));
@@ -283,7 +303,7 @@ function createWindow(): void {
   });
   // never let the renderer navigate away or open windows; external links go to the OS browser
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//.test(url)) void shell.openExternal(url);
+    void openWeb(url).catch(() => undefined);
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e, url) => {
@@ -389,7 +409,7 @@ function start(): void {
     menu,
     tabs: (command) => emit('tabs.command', { command }),
     checkForUpdates: () => emit('update.checkManual', {}),
-    openExternal: (url) => void shell.openExternal(url),
+    openExternal: (url) => void openWeb(url).catch(() => undefined),
   });
   protocol.handle('tpviz', (req) => {
     const page = backend?.visualizationPage(new URL(req.url).hostname);
@@ -437,7 +457,8 @@ function startBackend(): void {
     scriptWorkers: 1,
     // bundled with the installer (electron-builder extraResources); the repo's copy when running from source
     examplesDir: app.isPackaged ? join(process.resourcesPath, 'examples', 'public-workspace') : join(__dirname, '..', '..', '..', 'examples', 'public-workspace'),
-    openExternal: (url) => shell.openExternal(url),
+    // only web addresses (and the Feedback mail): an OAuth authorization URL comes from a collection file
+    openExternal: openWeb,
     openPath: (p) => shell.openPath(p),
     showItemInFolder: (p) => shell.showItemInFolder(p),
     // agents start this app with --mcp-server (from source: electron plus the app folder)
@@ -471,7 +492,8 @@ function startBackend(): void {
   };
   backend.handlers['update.install'] = async () => {
     try {
-      return await updater.install();
+      await updater.install();
+      updating = true;
     } catch (e) {
       be.appLog('error', `Update install failed: ${e instanceof Error ? e.message : String(e)}`);
       throw e;
@@ -489,7 +511,7 @@ function startBackend(): void {
       be.appLog('info', `Update check (${reason}): running ${r.current}, ${r.version ? `${r.version} available` : 'up to date'}`);
       if (!r.version) return;
       const icon = windowIcon();
-      const choice = await dialog.showMessageBox(win!, {
+      const prompt: MessageBoxOptions = {
         type: 'info',
         title: 'TestPion',
         ...(icon ? { icon } : {}),
@@ -499,10 +521,15 @@ function startBackend(): void {
         defaultId: 0,
         cancelId: 1,
         noLink: true,
-      });
+      };
+      const parent = liveWindow(win); // the window may be gone by now (macOS): the prompt then stands alone
+      const choice = await (parent ? dialog.showMessageBox(parent, prompt) : dialog.showMessageBox(prompt));
       if (choice.response !== 0) return;
-      if (r.installable) await updater.install();
-      else await shell.openExternal(r.url);
+      if (r.installable) {
+        await updater.install();
+        updating = true;
+      }
+      else await openWeb(r.url);
     } catch (e) {
       be.appLog('error', `Update check (${reason}) failed: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -528,27 +555,35 @@ function openLink(url: string): void {
 
 app.on('second-instance', (_e, argv) => {
   for (const link of openLinksIn(argv)) openLink(link);
-  if (win) {
-    if (win.isMinimized()) win.restore();
-    win.focus();
-  }
+  // the window closed while the app stayed (macOS): a second launch opens one again
+  if (app.isReady() && !mcpMode && cliAt < 0 && mergeAt < 0) showWindow(win, createWindow);
 });
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
+  if (process.platform !== 'darwin' || quitAfterClose) app.quit();
 });
 
-// Quit waits (at most a few seconds) for the backend to save what is pending: cookies, a Debugger session, the history store, the
-// sessions to close. Without the wait the process ended before the first await of dispose().
+// Quit waits for the backend to save what is pending: cookies, a Debugger session, the history store, the sessions to close (a
+// moment, normally). Without the wait the process ended before the first await of dispose(). The last resort below is longer than
+// everything dispose itself may wait (DISPOSE_BUDGET_MS): a shorter one ended the process in the middle of a save.
 let quitting = false;
 let disposed = false;
+/** Quit was chosen with the window open: the window closes first (it may ask about unsaved work), then the app quits. */
+let quitAfterClose = false;
+/** An update is being installed: nothing may hold the window back (the page asked before it started). */
+let updating = false;
 app.on('before-quit', (e) => {
   quitting = true;
   if (disposed || !backend) return;
   e.preventDefault();
+  const open = liveWindow(win);
+  if (open && !quitAfterClose && !updating && !automated) {
+    quitAfterClose = true;
+    return open.close(); // window-all-closed quits once it is gone; Cancel in the question keeps the app, with its backend, running
+  }
   disposed = true;
   const done = () => app.quit();
-  const timer = setTimeout(done, 4000);
+  const timer = setTimeout(done, DISPOSE_BUDGET_MS + 1000);
   void backend.dispose().then(
     () => (clearTimeout(timer), done()),
     () => (clearTimeout(timer), done()),

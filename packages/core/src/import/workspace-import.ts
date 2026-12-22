@@ -7,7 +7,7 @@ import { collectionFolders, folderByPath, placeCollectionCalls } from '../storag
 import type { WorkspaceStore } from '../storage/workspace.js';
 import { shortId, slugify } from '../util/ids.js';
 import { ApsError } from '../errors.js';
-import { secretKeys, type SecretStore } from '../storage/secrets.js';
+import { secretKeys, workspaceSecrets, type SecretStore } from '../storage/secrets.js';
 import { detectFormat, importDocument } from './importers.js';
 import { legacyResult } from './pipeline.js';
 import type { ImportReport } from './report.js';
@@ -315,7 +315,7 @@ export function importIntoWorkspace(
     const values = r.secretValues?.[originalId ?? e.id] ?? {};
     for (const [k, v] of Object.entries(values)) {
       if (opts.secrets) {
-        void opts.secrets.set(secretKeys.envVar(e.id, k), v);
+        void workspaceSecrets(opts.secrets, store).set(secretKeys.envVar(e.id, k), v);
         made.secrets.push({ environment: e.id, key: k });
       } else (out.secretsToSet ??= []).push(`${e.name} › ${k}`);
     }

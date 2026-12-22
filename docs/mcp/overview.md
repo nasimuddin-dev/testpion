@@ -11,7 +11,7 @@ MCP is a standard way to give an AI assistant tools. TestPion connects to an MCP
 
 ::: v-pre
 
-TestPion is a full MCP client built on the official TypeScript SDK. MCP servers are listed in the **MCP servers** section of the Collections explorer (the one sidebar of the request editors); a server opens in its own tab of the MCP view.
+TestPion is a full MCP client built on the official TypeScript SDK. An MCP server belongs to a [collection](/api-testing/collections), like any other saved request: it sits in the Collections explorer beside the REST, GraphQL and gRPC requests it goes with, and opens in its own tab.
 
 - [Connect](./connecting.md) over **stdio**, **Streamable HTTP** or legacy **SSE**, or serve a [mock](./mocking.md) from a YAML file.
 - Discover [tools](./tools.md), [resources, resource templates](./resources.md) and prompts.

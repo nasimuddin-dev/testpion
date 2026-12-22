@@ -24,6 +24,7 @@ import {
   readJson,
   ProviderRegistry,
   VariableScope,
+  workspaceSecrets,
   McpManager,
   Redactor,
   type ExecServices,
@@ -323,7 +324,8 @@ describe('workspace storage', () => {
     const ws = mgr.create('Secrets');
     const cipher = { isAvailable: () => true, encrypt: (s: string) => Buffer.from(s).reverse(), decrypt: (b: Buffer) => Buffer.from(b).reverse().toString(), backend: 'test' };
     const secrets = new EncryptedFileSecretStore(join(dir, 'app', 'secrets.json'), cipher);
-    await secrets.set('env.development.accessToken', 'tok-SECRET-123');
+    // saved as the app saves it: in this workspace's own scope of the store (another workspace's "development" does not read it)
+    await workspaceSecrets(secrets, ws).set('env.development.accessToken', 'tok-SECRET-123');
     ws.saveEnvironment({ id: 'development', name: 'Development', variables: [{ key: 'accessToken', value: 'tok-SECRET-123', secret: true }] });
     const onDisk = readFileSync(join(ws.root, 'environments', 'development.json'), 'utf8') + readFileSync(join(dir, 'app', 'secrets.json'), 'utf8');
     expect(onDisk).not.toContain('tok-SECRET-123');

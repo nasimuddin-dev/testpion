@@ -150,7 +150,11 @@ export class CurrentValues {
   apply(vars: VariableScope, owners: { environment?: string; collectionId?: string }, redactor?: Redactor): void {
     const overlay = (scope: ScriptScope, owner: string, target: 'environment' | 'global' | 'collection') => {
       for (const [k, v] of Object.entries(this.get(scope, owner))) {
-        vars.set(k, v, target);
+        // A current value is data: a script or a run wrote it (a token, an id, a field of a response), and what a response
+        // holds is not a template — "{{apiKey}}" in it stays those characters instead of being expanded on the next run.
+        // (The file does not say who wrote a value, so one typed by hand as a current value is data too: to build a
+        // value from other variables, use the variable's own value in the environment or the collection.)
+        vars.set(k, v, target, { literal: true });
         if (typeof v === 'string' && (redactor?.isSensitiveKey(k) || this.data.secretKeys.includes(`${scope}/${owner}/${k}`))) redactor?.addSecret(v);
       }
     };

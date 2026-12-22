@@ -75,6 +75,10 @@ export function parseSetCookieHeader(header: string, requestUrl: string | URL, n
     else if (k === 'samesite' && v) c.sameSite = v;
   }
   if (c.secure && !trustworthy(url)) return undefined;
+  // name prefixes (RFC 6265bis): `__Secure-` is a Secure cookie; `__Host-` is one for this host only, for every path
+  const prefixed = name.toLowerCase();
+  if (prefixed.startsWith('__secure-') && !c.secure) return undefined;
+  if (prefixed.startsWith('__host-') && (!c.secure || !c.hostOnly || c.path !== '/')) return undefined;
   // Max-Age wins over Expires
   const exp = maxAge !== undefined ? now + maxAge * 1000 : expires;
   if (exp !== undefined) c.expires = new Date(exp).toISOString();
@@ -118,6 +122,9 @@ export class CookieJar {
     for (const h of setCookieHeaders) {
       const c = parseSetCookieHeader(h, url, now);
       if (!c) continue;
+      // an answer over plain http does not replace (or delete) a Secure cookie of that name: whoever can change an http answer
+      // on the way would otherwise set the session of the https site
+      if (!trustworthy(typeof url === 'string' ? new URL(url) : url) && this.cookies.some((x) => x.secure && !expired(x, now) && x.name === c.name && (domainMatches(x.domain, c.domain) || domainMatches(c.domain, x.domain)) && pathMatches(c.path, x.path))) continue;
       this.upsert(c, now);
       n++;
     }

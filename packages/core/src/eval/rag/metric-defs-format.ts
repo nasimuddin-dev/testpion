@@ -14,7 +14,7 @@ const DEFS: MetricDef[] = [
     kind: 'deterministic',
     direction: 'higher',
     what: 'Whether the answer matches a regular expression (an ID format, a date, a required phrase), or, with `not: true`, matches none of it.',
-    how: '1 when the answer matches `pattern` (flags in `flags`), else 0; with `not: true` the other way round. No model.',
+    how: '1 when the answer matches `pattern` (flags in `flags`), else 0; with `not: true` the other way round. A pattern that is not valid, or one that could take minutes on a short text (a repeated group that ends with a repetition, like `(a+)+`), fails the metric with the reason. No model.',
     example: 'Pattern `^\\d{4}-\\d{2}-\\d{2}$` and the answer “2026-10-21”: 1.',
     requires: ['answer'],
     threshold: 1,

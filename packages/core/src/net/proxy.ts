@@ -8,7 +8,7 @@ import * as tls from 'node:tls';
 import { connect as tlsConnect, type ConnectionOptions } from 'node:tls';
 import { X509Certificate } from 'node:crypto';
 import type { Duplex } from 'node:stream';
-import { policyLookup, refusedAddress } from './policy.js';
+import { assertLiteralAllowed, policyLookup, refusedAddress } from './policy.js';
 import { mappedLookup, parseHostMap, type HostMapEntry } from './host-map.js';
 
 /**
@@ -184,6 +184,8 @@ export class NetConfig {
       // throws on a malformed URL before anything changes
       const u = new URL(p.url);
       if (!/^https?:$/.test(u.protocol) || !u.hostname) throw new Error(`The proxy URL must be http:// or https:// with a host: ${p.url}`);
+      // where private networks are blocked a proxy is a connection like any other: not to an address of this computer or its network
+      assertLiteralAllowed(u);
     }
     // throws on an entry that cannot be read, before anything changes
     const hostMap = parseHostMap(p.hosts);

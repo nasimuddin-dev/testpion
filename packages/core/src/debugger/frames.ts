@@ -52,12 +52,28 @@ export class ByteQueue {
 
 const OPCODES: Record<number, WebSocketFrame['opcode']> = { 0: 'continuation', 1: 'text', 2: 'binary', 8: 'close', 9: 'ping', 10: 'pong' };
 
+/**
+ * The largest frame the parser holds whole. A larger one (a 2 GB binary frame, or a length that bytes which are not WebSocket
+ * frames happen to spell) is listed from its start, with its size, and the rest of it is counted past, not kept.
+ */
+export const MAX_PARSED_FRAME = 1024 * 1024;
+
 /** Reads WebSocket frames from a stream of bytes in one direction; call `push` with every chunk. */
 export function webSocketFrameParser(direction: WebSocketFrame['direction'], onFrame: (f: WebSocketFrame) => void, maxText = 64 * 1024): { push(chunk: Buffer): void } {
   const queue = new ByteQueue();
   queue.need = 2;
+  /** Bytes of a frame too large to hold that are still to come: passed by, not kept. */
+  let skip = 0;
   return {
     push(chunk: Buffer) {
+      if (skip > 0) {
+        if (chunk.length <= skip) {
+          skip -= chunk.length;
+          return;
+        }
+        chunk = chunk.subarray(skip);
+        skip = 0;
+      }
       queue.add(chunk);
       if (!queue.ready()) return;
       let buf = queue.all();
@@ -82,16 +98,32 @@ export function webSocketFrameParser(direction: WebSocketFrame['direction'], onF
           off = 10;
         }
         const maskLen = masked ? 4 : 0;
-        if (buf.length < off + maskLen + len) return wait(off + maskLen + len);
+        const total = off + maskLen + len;
+        // too large to hold: its start is enough to list it
+        const large = len > Math.max(MAX_PARSED_FRAME, maxText);
+        const upTo = large ? off + maskLen + maxText : total;
+        if (buf.length < upTo) return wait(upTo);
         const mask = masked ? buf.subarray(off, off + 4) : undefined;
-        let payload = buf.subarray(off + maskLen, off + maskLen + len);
+        let payload = buf.subarray(off + maskLen, upTo);
         if (mask) {
           const un = Buffer.alloc(payload.length);
           for (let i = 0; i < payload.length; i++) un[i] = payload[i]! ^ mask[i & 3]!;
           payload = un;
         }
-        onFrame(describeFrame(direction, b0 & 0x0f, payload, maxText));
-        buf = buf.subarray(off + maskLen + len);
+        const frame = describeFrame(direction, b0 & 0x0f, payload, maxText);
+        if (large) {
+          frame.bytes = len;
+          if (frame.text !== undefined) frame.truncated = true;
+        }
+        onFrame(frame);
+        if (buf.length < total) {
+          // the rest of the large frame is still on its way
+          skip = total - buf.length;
+          queue.set(Buffer.alloc(0));
+          queue.need = 2;
+          return;
+        }
+        buf = buf.subarray(total);
       }
     },
   };

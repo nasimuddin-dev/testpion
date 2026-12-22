@@ -10,7 +10,7 @@ import { RunPanel } from './RunPanel';
 import { GenerateDataDialog } from './GenerateDataDialog';
 import { RunsOverview, type RunRow } from './RunsOverview';
 import { hasNativeDialogs, pickTextFile } from '../lib/files';
-import { Badge, Bar, Button, Empty, Field, FilterInput, Input, LinkButton, Modal, MoreMenu, Select, Split, Textarea, Toggle } from './ui';
+import { Badge, Bar, Button, Checkbox, Empty, Field, FilterInput, Input, LinkButton, Modal, MoreMenu, Select, Split, Textarea, Toggle } from './ui';
 import { RefLink } from './RefLink';
 import { KIND_COLOR, TreeBadge } from './TreeParts';
 import { EnvBadge, EnvSelect } from './EnvSelect';
@@ -445,24 +445,25 @@ export function CollectionRunner({ collection, folderId, onFolderChange, dataPat
               )}
               <div className="rounded-md border border-line divide-y divide-line/60">
                 {shownRequests.map((r) => (
-                  <label key={r.id} className="flex items-center gap-2 px-2 h-7 text-sm cursor-pointer hover:bg-hover">
-                    <input
-                      type="checkbox"
-                      checked={!unchecked.has(r.id)}
-                      onChange={(e) => {
-                        const next = new Set(unchecked);
-                        if (e.target.checked) next.delete(r.id);
-                        else next.add(r.id);
-                        setUnchecked(next);
-                      }}
-                    />
+                  <Checkbox
+                    key={r.id}
+                    className="flex px-2 h-7 text-sm hover:bg-hover"
+                    checked={!unchecked.has(r.id)}
+                    onChange={(on) => {
+                      const next = new Set(unchecked);
+                      if (on) next.delete(r.id);
+                      else next.add(r.id);
+                      setUnchecked(next);
+                    }}
+                    label={<>
                     <TreeBadge label={r.method} className={r.kind === 'http' ? `method-${r.method}` : r.kind === 'grpc' ? KIND_COLOR.grpc : r.kind === 'websocket' ? KIND_COLOR.websocket : KIND_COLOR.graphql} />
                     {/* the request itself, one click away (WF-08); a click on the name opens it, the row's box picks it */}
                     <RefLink to={isCollectionCallLibrary(r.kind) ? { kind: 'saved', library: r.kind, itemId: r.id } : { kind: 'request', collectionId: collection.id, requestId: r.id }} icon={false} className="text-fg" title={`Open ${r.name}`}>
                       {r.name}
                     </RefLink>
                     {r.path.length > 0 && <span className="ml-auto text-xs text-muted truncate max-w-[45%]">{r.path.join(' / ')}</span>}
-                  </label>
+                    </>}
+                  />
                 ))}
                 {!requests.length && <div className="p-3 text-sm text-muted">No requests in this {folderId ? 'folder' : 'collection'}.</div>}
               </div>

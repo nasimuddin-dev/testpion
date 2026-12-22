@@ -28,6 +28,12 @@ interface Bridge {
   titleBar?: boolean;
   /** Screenshot and e2e runs (electron/main.ts capture mode). */
   capture?: boolean;
+  /**
+   * The desktop shell lets the page stop the window's close to ask about unsaved work, and still quits, reloads and
+   * installs an update when it means to (it answers `will-prevent-unload` for those). Without it the page does not stop
+   * a close in the desktop app: a stopped quit would leave the window open over a backend that has already shut down.
+   */
+  closeGuard?: boolean;
   titleBarColors?(color: string, symbolColor: string, height?: number): void;
   /** Open the application menu (File, Edit, View …) at a point of the window. */
   appMenu?(x: number, y: number): void;
@@ -104,19 +110,28 @@ export function setCallRecovery(fn: Recovery | undefined): void {
 
 /**
  * A whole-document save refused with a ConflictError (the file changed outside this window since it was read): the handler asks the
- * person and answers the parameters to save again with (Keep mine), a result to hand the caller instead (Take theirs, Open both), or
- * undefined to fail (Cancel). One for the whole window (lib/save-conflict.ts).
+ * person and answers the parameters to save again with (Keep mine), what was taken instead (Take theirs, Open both: `taken` with the
+ * version on disk), or undefined to fail (Cancel). One for the whole window (lib/save-conflict.ts).
+ *
+ * A save that ended with the version on disk did NOT save the caller's version: `call` rejects with a `ConflictResolved` error (see
+ * `isConflictResolved`), so no caller goes on as if its own text were saved ("Saved", edits marked clean). The person was already told
+ * by the handler: `toastError` and the unhandled-rejection net say nothing more. A caller that shows the item reloads it in its catch.
  */
-type ConflictHandler = (info: { method: string; params: unknown; error: NormalizedError }) => Promise<{ params: unknown } | { result: unknown } | undefined>;
+type ConflictHandler = (info: { method: string; params: unknown; error: NormalizedError }) => Promise<{ params: unknown } | { taken: 'theirs' | 'both'; theirs: unknown } | undefined>;
 let conflictHandler: ConflictHandler | undefined;
 export function setConflictHandler(fn: ConflictHandler | undefined): void {
   conflictHandler = fn;
 }
 
+/** The error of a save whose conflict was settled by taking the version on disk (`details.theirs`); not a failure to report. */
+export function conflictResolved(taken: 'theirs' | 'both', theirs: unknown): Error & NormalizedError {
+  return Object.assign(new Error('The version on disk was kept'), { kind: 'ConflictResolved', what: 'The version on disk was kept', why: '', suggestions: [] as string[], details: { taken, theirs } as Record<string, unknown> });
+}
+export const isConflictResolved = (e: unknown): e is NormalizedError & { details: { taken: 'theirs' | 'both'; theirs: unknown } } => (e as { kind?: string } | undefined)?.kind === 'ConflictResolved';
+
 export function call<M extends TypedRpcMethod>(method: M, params?: RpcParamsOf<M>, opts?: CallOptions): Promise<RpcResults[M]>;
 export function call<T = any>(method: string, params?: unknown, opts?: CallOptions): Promise<T>;
 export async function call(method: string, params?: unknown, opts?: CallOptions): Promise<any> {
-  type T = any;
   try {
     const r = await bridge.invoke(method, params, opts);
     if (method === 'app.info') checkRpcVersion(r?.rpcVersion);
@@ -125,7 +140,8 @@ export async function call(method: string, params?: unknown, opts?: CallOptions)
     if ((e as { kind?: string })?.kind === 'ConflictError' && conflictHandler) {
       const answer = await conflictHandler({ method, params, error: asError(e) });
       if (!answer) throw e;
-      return 'result' in answer ? (answer.result as T) : bridge.invoke(method, answer.params);
+      if ('taken' in answer) throw conflictResolved(answer.taken, answer.theirs);
+      return bridge.invoke(method, answer.params);
     }
     const again = recovery && (await recovery(e, method, params));
     if (again === undefined) throw e;

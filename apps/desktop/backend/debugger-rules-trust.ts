@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { dirname, join, resolve } from 'node:path';
 import type { DebuggerRule, DebuggerRulesFile } from '@testpion/core';
 import type { Backend } from './backend.js';
+import { workspaceAppFile } from './app-files.js';
 
 /** Rules that only decide what is listed or how it looks: they act without asking. */
 const LOOK_ONLY = new Set<DebuggerRule['kind']>(['ignore', 'only', 'highlight']);
@@ -73,7 +74,7 @@ export function rulesFingerprint(f: DebuggerRulesFile, root?: string): string {
 /** No rule of the file changes traffic: nothing to approve. */
 const nothingToApprove = (f: DebuggerRulesFile) => !Object.values(f.profiles).some((list) => list.some(changesTraffic));
 
-const fileOf = (be: Backend) => join(be.host.appDir, 'debugger-trust', `${be.ws.id}.json`);
+const fileOf = (be: Backend) => workspaceAppFile(be.host.appDir, 'debugger-trust', be.ws.id);
 
 function stored(be: Backend): string | undefined {
   const file = fileOf(be);

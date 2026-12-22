@@ -23,7 +23,7 @@ import { asMap, asRows, asText, BlockFields, RunControlFields, useCommitted } fr
 import { ControlBlockFields, GroupFields, UntilFields } from './FlowControlFields';
 import { KeyValueEditor } from './KeyValueEditor';
 import { VarInput } from './VarInput';
-import { Badge, Button, cx, Field, FilterInput, Input, LinkButton, Modal, NamedOptions, SectionTitle, Select, statusTone, Textarea, EmptyNote } from './ui';
+import { Badge, Button, Checkbox, cx, EmptyNote, Field, FilterInput, Input, LinkButton, Modal, NamedOptions, SectionTitle, Select, statusTone, Textarea } from './ui';
 
 /* ------------------------------------------------------------------ the hover card */
 
@@ -229,7 +229,7 @@ export function StepInspector({
             <VarInput className="flex-1 min-w-0" ariaLabel="URL" value={url} onChange={setUrl} onEnter={commitUrl} placeholder="{{baseUrl}}/path" />
           </div>
           <Field label="Headers">
-            <KeyValueEditor rows={headers} onChange={setHeaders} keyPlaceholder="Header" />
+            <KeyValueEditor rows={headers} onChange={setHeaders} keyPlaceholder="Header" noToggle />
           </Field>
           <Field label="Authorization">
             <AuthEditor
@@ -323,7 +323,7 @@ export function StepInspector({
                 Extract
               </SectionTitle>
               <div data-inspector-extract>
-                <KeyValueEditor rows={extract} onChange={setExtract} keyPlaceholder="Variable" valuePlaceholder="$.json.path" />
+                <KeyValueEditor rows={extract} onChange={setExtract} keyPlaceholder="Variable" valuePlaceholder="$.json.path" noToggle />
               </div>
               {paths && (
                 <div className="flex flex-wrap gap-1" data-inspector-paths>
@@ -361,11 +361,18 @@ export function StepInspector({
           {others.length ? (
             <div className="grid gap-1" data-inspector-waits>
               {others.map((s) => (
-                <label key={s.id} className="flex items-center gap-2 text-xs">
-                  <input type="checkbox" checked={waits.has(s.id)} onChange={(e) => void update({ dependsOn: e.target.checked ? [...waits, s.id] : [...waits].filter((x) => x !== s.id) })} />
-                  <span className="truncate">{s.name}</span>
-                  <span className="mono text-muted truncate">{s.id}</span>
-                </label>
+                <Checkbox
+                  key={s.id}
+                  className="flex text-xs"
+                  checked={waits.has(s.id)}
+                  onChange={(on) => void update({ dependsOn: on ? [...waits, s.id] : [...waits].filter((x) => x !== s.id) })}
+                  label={
+                    <>
+                      <span className="truncate">{s.name}</span>
+                      <span className="mono text-muted truncate">{s.id}</span>
+                    </>
+                  }
+                />
               ))}
             </div>
           ) : (

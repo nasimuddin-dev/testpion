@@ -1,5 +1,7 @@
 import { call, setConflictHandler, type NormalizedError } from '../api';
 import { useApp } from '../store';
+import { refreshCollections } from './collections-store';
+import { refreshEnvironments } from './environments-store';
 
 /**
  * A whole-document save that the backend refused because the file changed outside this window since it was read (a git pull, another
@@ -69,7 +71,10 @@ export function installSaveConflict(): void {
     const result = await theirs(method, p);
     void useApp.getState().refreshWorkspace();
     useApp.getState().toast(choice === 'both' ? `${what}: your version is saved as a copy; the one on disk is open` : `${what}: now showing the version on disk`, 'success');
-    return { result };
+    // the lists show the version on disk too (the save wrote nothing: no data.changed follows)
+    void refreshCollections();
+    void refreshEnvironments();
+    return { taken: choice, theirs: result };
   });
 }
 

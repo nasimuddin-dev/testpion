@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url';
+
 // Shared esbuild options for the Electron main process / web bridge bundles (also used by tests).
 export const nodeBundleOptions = {
   bundle: true,
@@ -33,6 +35,9 @@ export const LAZY_MODULES = ['marked', 'yaml', 'js-yaml', 'fast-xml-parser', 'js
 // (the v2 SDK, client and server: both speak the 2026-07-28 revision and the earlier ones)
 export const MCP_SDK_ENTRIES = ['@modelcontextprotocol/client', '@modelcontextprotocol/client/stdio', '@modelcontextprotocol/server', '@modelcontextprotocol/server/stdio'];
 
+/** The engine's own modules that are loaded on first use with a dynamic import (`await import('./x.generated.js')`), kept out of the bundles the same way. */
+export const LAZY_OWN = { 'handlebars.generated.js': fileURLToPath(new URL('../../../packages/core/dist/scripts/handlebars.generated.js', import.meta.url)) };
+
 const lazyFile = (spec) => `${spec.replace(/[^\w.-]/g, '_')}.cjs`;
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, (c) => `\\${c}`);
 
@@ -42,6 +47,10 @@ export const lazyModulesPlugin = {
   setup(build) {
     const exact = new RegExp(`^(${LAZY_MODULES.map(escapeRegExp).join('|')})$`);
     build.onResolve({ filter: exact }, (args) => ({ path: `./lazy/${lazyFile(args.path)}`, external: true }));
+    build.onResolve({ filter: /^\.\/[\w.-]+\.generated\.js$/ }, (args) => {
+      const name = args.path.slice(2);
+      return args.kind === 'dynamic-import' && name in LAZY_OWN ? { path: `./lazy/${lazyFile(name)}`, external: true } : undefined;
+    });
     // each SDK entry is a one-line module that takes its part of the shared lazy file
     const sdk = new RegExp(`^(${MCP_SDK_ENTRIES.map(escapeRegExp).join('|')})$`);
     build.onResolve({ filter: sdk }, (args) => ({ path: args.path, namespace: 'mcp-sdk' }));
@@ -53,6 +62,7 @@ export const lazyModulesPlugin = {
 /** Builds every LAZY_MODULES entry and the MCP SDK (each with its own dependencies) into `<outDir>/lazy/`. */
 export async function buildLazyModules(build, outDir, resolveDir) {
   const entries = LAZY_MODULES.map((spec) => ({ contents: `module.exports = require(${JSON.stringify(spec)});`, file: lazyFile(spec) }));
+  for (const [name, path] of Object.entries(LAZY_OWN)) entries.push({ contents: `module.exports = require(${JSON.stringify(path)});`, file: lazyFile(name) });
   entries.push({ contents: `module.exports = {\n${MCP_SDK_ENTRIES.map((e) => `  ${JSON.stringify(e)}: require(${JSON.stringify(e)}),`).join('\n')}\n};`, file: 'mcp-sdk.cjs' });
   await Promise.all(entries.map((e) => build({ ...nodeBundleOptions, sourcemap: false, stdin: { contents: e.contents, resolveDir, loader: 'js' }, outfile: `${outDir}/lazy/${e.file}` })));
 }

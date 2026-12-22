@@ -1,5 +1,5 @@
 import { RefreshCw, WifiOff } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { useSticky } from '../../lib/sticky';
 import { call, type NormalizedError } from '../../api';
 import { persisted, useApp, toastError } from '../../store';
@@ -155,6 +155,7 @@ export function parseExpected(s: string): unknown {
 }
 
 export function PromptEditor({ d, set }: { d: Draft; set(p: Partial<Draft>): void }) {
+  const formatName = useId();
   const [sub, setSub] = useSticky<'prompt' | 'system' | 'format' | 'evaluators'>('ai:sub', 'prompt');
   const vars = useMemo(() => [...new Set([...templateVars(d.prompt), ...templateVars(d.system)])], [d.prompt, d.system]);
   return (
@@ -191,7 +192,7 @@ export function PromptEditor({ d, set }: { d: Draft; set(p: Partial<Draft>): voi
             <div className="flex gap-4 px-3 py-2 text-sm border-b border-line">
               {(['text', 'json', 'json_schema'] as const).map((f) => (
                 <label key={f} className="flex items-center gap-1">
-                  <input type="radio" checked={d.format === f} onChange={() => set({ format: f })} /> {f === 'text' ? 'Free text' : f === 'json' ? 'JSON mode' : 'JSON Schema'}
+                  <input type="radio" name={formatName} checked={d.format === f} onChange={() => set({ format: f })} /> {f === 'text' ? 'Free text' : f === 'json' ? 'JSON mode' : 'JSON Schema'}
                 </label>
               ))}
             </div>

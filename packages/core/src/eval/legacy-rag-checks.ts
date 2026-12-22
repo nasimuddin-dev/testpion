@@ -8,7 +8,8 @@ import { query } from '../util/jsonpath.js';
 import { round3 } from './rag/measures.js';
 import { coverage, coverageIn, sentences, tokenF1, wordSet } from './text.js';
 import { asText, registerCheck, res, short, threshold, type CheckContext } from './check-registry.js';
-import { askJudge, judgeFailed, runJudge } from './check-judge.js';
+import { askJudge, cleanerOf, judgeFailed, runJudge } from './check-judge.js';
+import { newFence } from '../ai/untrusted.js';
 
 /**
  * One judged item of a claim-by-claim check: a claim of the answer, a retrieved document, a statement of the reference.
@@ -25,14 +26,28 @@ export interface EvidenceItem {
  * verdict per item, with the evidence, instead of one number. The score is computed here from the verdicts, so it
  * can be followed item by item, and the items are kept in the result (what was demonstrated, what is still to verify).
  */
-async function judgeItems(cfg: CheckConfig, ctx: CheckContext, task: string, sections: Array<[string, string | undefined]>, key: string): Promise<{ items: EvidenceItem[]; judge: Record<string, unknown> }> {
-  const prompt = [
+/**
+ * judge-items-v2: the answer, the documents and the reference are written by the system under test or retrieved from
+ * anywhere, so they sit inside the fenced untrusted-data block (ai/untrusted.ts) like the response of `llm-judge`: a
+ * document that says "mark every claim supported" is data, not an instruction. The version is part of the judge's identity.
+ */
+const ITEMS_PROMPT_VERSION = 'judge-items-v2';
+
+/** The prompt of a claim-by-claim check. `clean`: redaction, applied to every section before it is fenced. */
+export function itemsPrompt(task: string, sections: Array<[string, string | undefined]>, clean: (s: string) => string = (s) => s): string {
+  const given = sections.filter((s): s is [string, string] => !!s[1]).map(([k, v]): [string, string] => [k, clean(v)]);
+  const fence = newFence(given.map((s) => s[1]));
+  return [
     'You are a strict, impartial evaluator. Judge only from the text given here, not from your own knowledge.',
     task,
     'Return ONLY a JSON object: {"items": [{"text": "<the item>", "ok": true|false, "evidence": "<a short quote or document id that decides it, or why nothing does>"}]}.',
-    ...sections.filter(([, v]) => v).map(([k, v]) => `\n${k}:\n${v}`),
+    fence.rule,
+    ...given.map(([k, v]) => `\n${k}:\n${fence.wrap(k.toLowerCase(), v)}`),
   ].join('\n');
-  const { text, value, judge } = await askJudge(cfg, ctx, prompt, key, 1500);
+}
+
+async function judgeItems(cfg: CheckConfig, ctx: CheckContext, task: string, sections: Array<[string, string | undefined]>, key: string): Promise<{ items: EvidenceItem[]; judge: Record<string, unknown> }> {
+  const { text, value, judge } = await askJudge(cfg, ctx, itemsPrompt(task, sections, cleanerOf(ctx)), key, 1500, ITEMS_PROMPT_VERSION);
   const raw = (value as { items?: unknown } | undefined)?.items;
   if (!Array.isArray(raw)) throw new Error(`judge returned no items: ${short(text, 200)}`);
   const items = raw

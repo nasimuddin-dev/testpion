@@ -15,9 +15,10 @@ The jar follows the browser rules in RFC 6265:
 
 - **Domain.** A cookie without a `Domain` attribute is only sent to the exact host that set it. With `Domain=example.com` it is also sent to subdomains such as `api.example.com`. A server cannot set cookies for another domain or for a bare top-level domain.
 - **Path.** A cookie is sent to its path and everything below it. `Path=/session` matches `/session/me` but not `/sessions`.
-- **Secure.** `Secure` cookies are only stored from, and sent to, HTTPS URLs. `localhost` and `127.0.0.1` count as secure, so local development servers work.
+- **Secure.** `Secure` cookies are only stored from, and sent to, HTTPS URLs. `localhost` and `127.0.0.1` count as secure, so local development servers work. A response over plain `http://` cannot replace or delete a `Secure` cookie of the same name.
+- **Name prefixes.** A cookie named `__Secure-…` is kept only with `Secure`; one named `__Host-…` only with `Secure`, `Path=/` and no `Domain`, as in browsers.
 - **Expiry.** `Max-Age` wins over `Expires`. An expired cookie is removed, which is how servers log you out (`Max-Age=0`). Cookies without either are session cookies. They are kept until you delete them.
-- **Redirects.** Cookies set by every hop of a redirect are kept. A login endpoint that answers `303 See Other` with a session cookie works the same as in a browser. The `Authorization` header is not forwarded to a different origin.
+- **Redirects.** Cookies set by every hop of a redirect are kept. A login endpoint that answers `303 See Other` with a session cookie works the same as in a browser. The `Authorization` header and the request's own `Cookie` header and Cookies tab are not forwarded to a different origin (the jar's cookies for the new address are); see *Follow Authorization header* in the [request settings](./rest.md).
 
 When a request has its own entry in the **Cookies** tab with the same name as a jar cookie, the request's value is used.
 

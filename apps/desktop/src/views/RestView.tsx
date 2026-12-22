@@ -1,10 +1,10 @@
 import { JSONPath } from 'jsonpath-plus';
 import { startAi } from '../components/ai/AiAction';
-import { ArrowLeftRight, ChevronDown, Code2, Pencil, Cookie, Sparkles, Save, Send, Square } from 'lucide-react';
+import { ArrowLeftRight, ChevronDown, Code2, Pencil, Cookie, Sparkles, Send, Square } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePublishRequest } from '../lib/request-variables';
 import { useAssistantContext } from '../lib/assistant-context';
-import { asError, call, on } from '../api';
+import { asError, call, isConflictResolved, on } from '../api';
 import { promptText, useApp, attempt, toastError } from '../store';
 import { useIntent, useSendShortcut, useSaveShortcut } from '../hooks';
 import { openRef, reportIfGone } from '../lib/open-ref';
@@ -34,8 +34,8 @@ const snippetName = (r: HttpRequestSpec) => {
   }
   return `${r.method} ${path}`.slice(0, 60);
 };
-const isEditable = (el: EventTarget | null) =>
-  el instanceof HTMLElement && (el.isContentEditable || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || !!el.closest('.cm-editor'));
+// a paste into a field or the code editor is text for it (the editor is Monaco: isTyping knows its elements)
+const isEditable = isTyping;
 import { addToFolder, findNode, mapNodes } from '../components/CollectionTree';
 import { ResponseViewer } from '../components/ResponseViewer';
 import { EnvCompareDialog } from './rest/EnvCompareDialog';
@@ -49,14 +49,17 @@ import { VarInput } from '../components/VarInput';
 import { Button, cx, Empty, IconButton, Menu } from '../components/ui';
 import { ResponseSplit } from '../components/ResponseSplit';
 import { confirmUnresolvedSend } from '../lib/confirm-unresolved';
-import { rehydrateResponse, pushLiveEvents, type LiveEvents } from '../lib/send-result';
+import { appendStreamChunk, rehydrateResponse, pushLiveEvents, type LiveEvents } from '../lib/send-result';
+import { isTyping } from '../lib/key-commands';
 import { METHODS, RestTab, SendResult, blankRequest, savedSnapshot } from './rest/types';
-import { runRestTabCommand, saveRestTabAsTest, tabFromSaved, useRestTabs } from './rest/tabs-store';
+import { hydrateExamples, reloadRestTab, runRestTabCommand, saveRestTabAsTest, setResultOf, tabAfterSave, tabFromSaved, useRestTabs } from './rest/tabs-store';
 import { RequestEditor } from './rest/RequestEditor';
 import { SaveModal, ImportModal } from './rest/dialogs';
 import { saveAsTestMenuItem } from '../lib/save-test';
 import { RequestBreadcrumb } from '../components/RequestBreadcrumb';
 import { currentCollections, refreshCollection, refreshCollections, useCollectionTree } from '../lib/collections-store';
+import { SaveButton } from '../components/SaveButton';
+import { openRequestMenu } from '../lib/open-request-menu';
 
 
 export function RestView() {
@@ -65,7 +68,7 @@ export function RestView() {
   const tabs = useRestTabs((s) => s.tabs);
   const active = useRestTabs((s) => s.active);
   const results = useRestTabs((s) => s.results);
-  const { setTabs, setActive, setResults } = useRestTabs.getState();
+  const { setTabs, setActive } = useRestTabs.getState();
   const [sending, setSending] = useState<Record<string, string>>({});
   // the outline (names, methods, folders): the sidebar and the save dialog; a request opens from its whole collection
   const collections = useCollectionTree();
@@ -90,7 +93,8 @@ export function RestView() {
   useEffect(
     () =>
       on<Array<{ id: string; chunk: string }>>('http.chunks', (items) => {
-        for (const it of items) streams.current[it.id] = (streams.current[it.id] ?? '') + it.chunk;
+        // only sends of this view that are still under way (see appendStreamChunk)
+        for (const it of items) appendStreamChunk(streams.current, it.id, it.chunk);
       }),
     [],
   );
@@ -100,6 +104,8 @@ export function RestView() {
         // kept to the engine's limits, and handed to the finished result (the final answer does not carry the events again)
         const touched = new Set<string>();
         for (const it of items) {
+          // an event of another sender, or of a send that already finished: nothing here would ever drop it
+          if (streams.current[it.id] === undefined) continue;
           sseLive.current[it.id] = pushLiveEvents(sseLive.current[it.id], [it.event]);
           touched.add(it.id);
         }
@@ -112,6 +118,8 @@ export function RestView() {
     [],
   );
 
+  // saved examples are not kept in the tabs' draft: read again once for the tabs that came back from it
+  useEffect(() => void hydrateExamples(), []);
   // an edit keeps a preview tab (WF-19)
   const update = (patch: Partial<RestTab>) => setTabs((ts) => ts.map((t) => (t.id === tab.id ? { ...t, ...patch, dirty: true, preview: false } : t)));
 
@@ -247,7 +255,8 @@ export function RestView() {
       });
       const r = rehydrateResponse(sent, sseLive.current[id]);
       const curl = await call<string>('http.code', { request: toEngineRequest(tab.request), environment: env, collectionId: tab.collectionId, requestId: tab.requestId, language: 'curl' }).catch(() => undefined);
-      setResults((rs) => ({ ...rs, [tabId]: { ...r, curl, stream: streams.current[id] || undefined } }));
+      // (a tab closed while its request was out keeps no response)
+      setResultOf(tabId, { ...r, curl, stream: streams.current[id] || undefined });
       if (r.blockedEnv?.length)
         useApp.getState().toast(`This request reads ${plural(r.blockedEnv.length, 'OS environment variable')} (${r.blockedEnv.map((n) => `$env.${n}`).join(', ')}), which the app does not allow by default. Settings ▸ Privacy lists the ones requests may read.`, 'warning', {
           label: 'Open settings',
@@ -257,7 +266,7 @@ export function RestView() {
         useApp.getState().toast(`Unresolved variables: ${r.unresolved.join(', ')}${r.cycles?.length ? `. They refer to each other in a loop: ${r.cycles.join('; ')}` : ''}`, 'error');
       return r;
     } catch (e) {
-      setResults((rs) => ({ ...rs, [tabId]: { error: asError(e) } }));
+      setResultOf(tabId, { error: asError(e) });
     } finally {
       delete streams.current[id];
       delete sseLive.current[id];
@@ -300,11 +309,19 @@ export function RestView() {
       examples,
     };
     const items = exists ? mapNodes(c.items, (n) => (n.id === node.id ? node : n)) : addToFolder(c.items, folderId, node);
-    await saveCollection({ ...c, items });
+    try {
+      await saveCollection({ ...c, items });
+    } catch (e) {
+      if (!isConflictResolved(e)) throw e;
+      // the file changed outside and the person took that version: nothing of this tab was saved, it shows the file's request
+      await refreshCollection(collectionId);
+      return void (await reloadRestTab(tab.id));
+    }
     // the snapshot of the request as the file holds it (the writer normalises), so a later disk change is compared fairly
     const stored = await call<Collection>('col.get', { id: collectionId }).then((c) => findNode(c.items, node.id), () => undefined);
     const base = savedSnapshot(stored?.kind === 'http' ? stored : node);
-    setTabs((ts) => ts.map((t) => (t.id === tab.id ? { ...t, name, collectionId, requestId: node.id, dirty: false, base, saveNear: undefined } : t)));
+    // `tab` is what was sent: what was typed since then is not in the file, so the tab keeps it and stays unsaved
+    setTabs((ts) => ts.map((t) => (t.id === tab.id ? tabAfterSave(t, tab, { name, collectionId, requestId: node.id, base }) : t)));
     useApp.getState().toast('Saved', 'success');
   };
 
@@ -449,7 +466,7 @@ export function RestView() {
         <NoOpenTabs onDescribe={() => void describeRequest()} />
       ) : (
       <>
-      <RequestBreadcrumb collectionId={tab.collectionId} requestId={tab.requestId} name={tab.name} dirty={tab.dirty} onSave={() => void quickSave()} actions={[saveAsTestMenuItem(() => saveRestTabAsTest(tab))]} />
+      <RequestBreadcrumb collectionId={tab.collectionId} requestId={tab.requestId} name={tab.name} dirty={tab.dirty} onSave={() => void quickSave()} actions={() => (tab.collectionId && tab.requestId ? openRequestMenu('request', { kind: 'request', collectionId: tab.collectionId, requestId: tab.requestId }, { name: tab.name, rename: (name) => update({ name, dirty: true }), saveAsTest: () => saveRestTabAsTest(tab) }) : [saveAsTestMenuItem(() => saveRestTabAsTest(tab))])} />
       <div className="flex items-center gap-2 p-2 border-b border-line shrink-0">
         {/* the app's own menu instead of a native <select>: the desktop app's native popup didn't let people pick a method */}
         <Menu
@@ -494,7 +511,7 @@ export function RestView() {
         />
         {sending[tab.id] ? (
           <Button variant="danger" icon={<Square size={12} />} onClick={cancel}>
-            Cancel
+            Stop
           </Button>
         ) : (
           <Button variant="primary" icon={<Send size={13} />} onClick={send} title="Send (Ctrl+Enter)" data-tour="send">
@@ -515,9 +532,7 @@ export function RestView() {
         <IconButton label="Cookies" onClick={() => setShowCookies(true)}>
           <Cookie />
         </IconButton>
-        <Button icon={<Save size={13} />} onClick={quickSave} title="Save (Ctrl+S)">
-          Save
-        </Button>
+        <SaveButton saved={!!tab.requestId} dirty={!!tab.dirty} onSave={quickSave} />
       </div>
       <ResponseSplit id="rest-req-res" initialBelow={45}>
         <RequestEditor tab={tab} update={update} setReq={setReq} setParams={setParams} setExamples={setExamples} scriptAi={scriptAi} onSend={() => void send()} onSave={() => void quickSave()} />
@@ -536,7 +551,7 @@ export function RestView() {
               <ErrorPanel error={result.error} context={{ request: { method: tab.request.method, url: tab.request.url } }} />
             </div>
           ) : result?.response ? (
-            <ResponseViewer eventsKey={tab.id} method={tab.request.method} environment={env} response={result.response} checks={result.checks} traceId={result.traceId} curl={result.curl} stream={result.stream} scriptLogs={result.scriptLogs} visualizer={result.visualizer} requestId={tab.requestId} historyId={result.historyId} onSuggestAssertions={suggest} onAddAssertion={addAssertion} onUpdateSnapshot={updateSnapshot} onSaveVariable={(v) => void saveVariable(v)} onSaveExample={() => void saveExample()} onGenerateTests={generateTests && (() => void generateTests())} onExplain={explain} />
+            <ResponseViewer tabKey={tab.id} eventsKey={tab.id} method={tab.request.method} environment={env} response={result.response} checks={result.checks} traceId={result.traceId} curl={result.curl} stream={result.stream} scriptLogs={result.scriptLogs} visualizer={result.visualizer} requestId={tab.requestId} historyId={result.historyId} onSuggestAssertions={suggest} onAddAssertion={addAssertion} onUpdateSnapshot={updateSnapshot} onSaveVariable={(v) => void saveVariable(v)} onSaveExample={() => void saveExample()} onGenerateTests={generateTests && (() => void generateTests())} onExplain={explain} />
           ) : (
             <Empty icon={<Send size={28} />} title="Send a request to see the response">
               Press <b>Ctrl+Enter</b> to send. Variables like <span className="var-token mono">{'{{baseUrl}}'}</span> resolve from the active environment.

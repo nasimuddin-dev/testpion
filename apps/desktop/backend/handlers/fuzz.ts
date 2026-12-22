@@ -10,9 +10,14 @@ import { linkedController } from '../request-context.js';
 
 const SPEC_PATH = /^specs\/[^/\\]+\.(ya?ml|json)$/i;
 
+const registry = new WeakMap<Backend, Map<string, AbortController>>(); // registry: each session's fuzz runs
+/** This session's fuzz runs in progress, by run id (the Running list, a workspace switch). */
+export const fuzzRuns = (be: Backend): Map<string, AbortController> => registry.get(be) ?? new Map();
+
 export function fuzzHandlers(be: Backend): Handlers {
   /** This session's fuzz runs by run id: a second user (session) never stops the first one's. */
   const runs = new Map<string, AbortController>();
+  registry.set(be, runs);
   return {
     'openapi.fuzz': async (p: {
       path: string;

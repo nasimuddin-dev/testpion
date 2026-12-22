@@ -9,7 +9,7 @@ import type { AppSettings, WorkspaceCurrent } from './types';
 import type { FeedbackRequest } from './components/FeedbackDialog';
 import type { SaveConflictRequest } from './lib/save-conflict';
 import { asError, call } from './api';
-import { loadDraft, saveDraft } from './lib/draft-store';
+import { loadDraft, onDraftWriteFailure, saveDraft } from './lib/draft-store';
 import { setDraftScope } from './lib/ws-scope';
 import { mayLeave } from './lib/leave-guard';
 import { offerUndo, UNDO_MS } from './lib/undo';
@@ -541,6 +541,20 @@ export const useApp = create<AppState>((set, get) => ({
   },
 }));
 
+/** How long the "could not keep your edits" message stays unsaid after it was shown (a failing write repeats every 400 ms of typing). */
+const DRAFT_WARNING_EVERY_MS = 5 * 60_000;
+let draftWarnedAt = 0;
+/** The message of a draft that could not be written; false while it was said a moment ago (exported for the tests). */
+export function draftFailureMessage(now: number): string | false {
+  if (draftWarnedAt && now - draftWarnedAt < DRAFT_WARNING_EVERY_MS) return false;
+  draftWarnedAt = now;
+  return 'Your unsaved edits could not be kept for the next start: the storage of this window is full. Save what you are working on (Ctrl+S) and close tabs you no longer need.';
+}
+onDraftWriteFailure(() => {
+  const text = draftFailureMessage(Date.now());
+  if (text) useApp.getState().toast(text, 'warning');
+});
+
 // Settings ▸ AI Assistant ▸ Hide all AI actions: the menus and the controls read it here (lib/ai-visible.ts)
 setAiHiddenSource(() => useApp.getState().settings?.ai?.hidden === true);
 
@@ -566,6 +580,8 @@ export function notifySystem(title: string, body: string, opts: { ref?: ItemRef;
  */
 export function toastError(e: unknown, what?: string): void {
   const raw = asError(e);
+  // a save conflict settled by taking the version on disk: the person chose it and was told (lib/save-conflict.ts)
+  if (raw.kind === 'ConflictResolved') return;
   // `what` says what was being done ("Could not read the data file"); the engine's message says why
   const err = what ? { ...raw, message: `${what}: ${raw.message}` } : raw;
   // an AI setup problem (a key, no model, Local only) offers its fix (lib/ai-errors.ts, the one place that decides)

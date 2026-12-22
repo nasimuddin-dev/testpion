@@ -4,6 +4,7 @@ import { ApsError } from '../../errors.js';
 import type { Redactor } from '../../util/redact.js';
 import { BoundedMap } from '../../util/collections.js';
 import { netFetch } from '../../net/proxy.js';
+import { assertUrlAllowed } from '../../net/policy.js';
 
 /**
  * The parts of OAuth 2.0 beyond the three classic grants (auth.ts calls these):
@@ -78,6 +79,7 @@ export async function discoverEndpoints(auth: OAuth2, ctx: Ctx): Promise<OAuth2>
     let doc: Record<string, unknown> | undefined;
     let last = '';
     for (const url of tries) {
+      await assertUrlAllowed(url); // the network policy applies to the provider too
       const res = await f(url, { headers: { accept: 'application/json' }, signal: ctx.signal, redirect: 'manual' });
       const text = (await res.text()).slice(0, 262_144);
       if (!res.ok) {
@@ -194,6 +196,7 @@ export async function requestDeviceCode(auth: OAuth2, ctx: Ctx, clientAuth: (for
   if (auth.audience) form.set('audience', auth.audience);
   const headers: Record<string, string> = { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' };
   clientAuth(form, headers, auth.deviceUrl);
+  await assertUrlAllowed(auth.deviceUrl); // the network policy applies to the provider too
   const res = await (ctx.fetchImpl ?? netFetch)(auth.deviceUrl, { method: 'POST', headers, body: form.toString(), signal: ctx.signal, redirect: 'manual' });
   const text = await res.text();
   if (!res.ok)

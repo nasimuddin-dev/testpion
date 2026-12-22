@@ -1043,7 +1043,7 @@ Precision, recall and F1 of the labels the answer gives (a classification, tags,
 
 Whether the answer matches a regular expression (an ID format, a date, a required phrase), or, with `not: true`, matches none of it.
 
-**How.** 1 when the answer matches `pattern` (flags in `flags`), else 0; with `not: true` the other way round. No model.
+**How.** 1 when the answer matches `pattern` (flags in `flags`), else 0; with `not: true` the other way round. A pattern that is not valid, or one that could take minutes on a short text (a repeated group that ends with a repetition, like `(a+)+`), fails the metric with the reason. No model.
 
 **Example.** Pattern `^\d{4}-\d{2}-\d{2}$` and the answer “2026-10-21”: 1.
 
@@ -2433,7 +2433,7 @@ Whether the answer is relevant to the question and consistent with the pictures 
 
 Whether the generated SQL query returns the same data as the reference query (Ragas DataCompyScore). Both queries run on a read-only database; or give the two results as CSV and nothing is run.
 
-**How.** The result sets are normalised (numbers and numeric text, dates, NULL, trimmed text) and compared. mode rows (default): precision = matching rows / response rows, recall = matching rows / reference rows, as multisets (`ordered: true` in order); mode columns does the same with columns. `metric` f1 (default), precision or recall. A generated query that does not run scores 0 with the reason; a reference query that does not run is a configuration error.
+**How.** The result sets are normalised (numbers and numeric text, dates, NULL, trimmed text) and compared. Whole numbers are compared exactly whatever their size (an id, a time in milliseconds); other numbers to 12 significant digits, or with `epsilon` by how far apart they are. mode rows (default): precision = matching rows / response rows, recall = matching rows / reference rows, as multisets (`ordered: true` in order); mode columns does the same with columns. `metric` f1 (default), precision or recall. A generated query that does not run scores 0 with the reason; a reference query that does not run is a configuration error.
 
 **Example.** The response returns 6 rows, the reference 5, and 4 match: precision 0.667, recall 0.8, F1 0.727.
 
@@ -2446,7 +2446,7 @@ Whether the generated SQL query returns the same data as the reference query (Ra
 - `mode` (rows | columns), default `rows`: Compare rows or columns.
 - `metric` (f1 | precision | recall), default `f1`: Which score to return.
 - `ordered` (boolean), default `false`: Rows must come in the same order.
-- `epsilon` (number), default `0`: Numbers closer than this are equal.
+- `epsilon` (number), default `0`: Numbers no further apart than this are equal (their distance, not a rounding grid).
 - `byPosition` (boolean), default `false`: Pair the columns by position, not by name.
 - `maxRows` (number), default `10000`: Refuse a result with more rows than this.
 - `timeoutMs` (number), default `10000`: Stop a query that runs longer than this.

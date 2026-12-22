@@ -278,12 +278,15 @@ export function requestsHandlers(be: Backend): Handlers {
       return { id: s.id };
     },
     'wsock.send': async ({ id, data: raw, environment }: { id: string; data: string; environment?: string }) => {
-      const s = be.wsSessions.get(id);
+      // a connection that closed (the server, a workspace switch) says so: the message was not sent
+      if (!be.wsSessions.has(id)) throw new ApsError('ProtocolError', 'WebSocket is not connected');
       // {{variables}} in the message resolve like in requests (dynamic ones such as {{$guid}} too)
       const data = await be.resolveText(raw, environment);
-      s?.send(data);
+      const s = be.wsSessions.get(id);
+      if (!s) throw new ApsError('ProtocolError', 'WebSocket is not connected');
+      s.send(data);
       const c = be.wsConsole.get(id);
-      if (s && c) {
+      if (c) {
         c.counts.sent++;
         be.consoleProtocol('websocket', c.redactor, { name: c.url, method: 'SEND', url: c.url, status: 'sent', request: data, logs: [`${data.length} characters`] });
       }

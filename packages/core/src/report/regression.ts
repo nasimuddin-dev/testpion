@@ -1,5 +1,6 @@
 import type { RunSummary, TestResult, TestStatus } from '../model/types.js';
 import { round } from '../util/stats.js';
+import { lowerIsBetter, qualityOf } from '../eval/score-direction.js';
 
 export interface BaselineEntry {
   status: TestStatus;
@@ -46,8 +47,14 @@ export interface RegressionReport {
   passed: boolean;
 }
 
-function meanScore(r: TestResult): number | undefined {
-  const s = r.checks.filter((c) => typeof c.score === 'number').map((c) => c.score!);
+/** Whether a lower score is the better one for this check type or evaluator name (the metric registry says: hallucination, noise …). */
+
+/**
+ * The mean of a test's scores as "how good it is": a score of a metric where lower is better (0 to 1) counts as 1 - score, so
+ * a hallucination rate that rose never reads as an improvement, and does not cancel a quality score that rose with it.
+ */
+export function meanScore(r: Pick<TestResult, 'checks'>): number | undefined {
+  const s = r.checks.filter((c) => typeof c.score === 'number' && Number.isFinite(c.score)).map((c) => qualityOf(c)!);
   return s.length ? round(s.reduce((a, b) => a + b, 0) / s.length, 4) : undefined;
 }
 
@@ -111,7 +118,10 @@ export async function compareToBaseline(baseline: Baseline, summary: RunSummary,
   ];
   for (const [k, v] of Object.entries(summary.scores)) {
     const b = bs.scores[k];
-    if (b) rows.push(metric(`score: ${k}`, b.mean, v.mean, false, undefined, t.scoreDrop));
+    if (!b) continue;
+    // an evaluator where lower is better regresses when its mean rises by more than the allowed change
+    if (lowerIsBetter(k)) rows.push({ ...metric(`score: ${k}`, b.mean, v.mean, true), regressed: round(v.mean - b.mean, 4) > t.scoreDrop });
+    else rows.push(metric(`score: ${k}`, b.mean, v.mean, false, undefined, t.scoreDrop));
   }
   return { baseline: baseline.name, runId: summary.runId, regressions, improvements, summary: rows, passed: !regressions.some((r) => r.kind === 'new-failure' || r.kind === 'score') && !rows.some((r) => r.regressed) };
 }

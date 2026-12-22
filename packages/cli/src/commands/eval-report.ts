@@ -155,6 +155,8 @@ export function registerEvalReportCommands(ev: Command): void {
         if (ephemeral) throw noWorkspace();
         const q = await evalReviewQueue(store, { run, count: o.count });
         if (o.export) {
+          // --json: the same rows as the envelope's data (the lines went to stderr and the data was null)
+          if (o.json) return printJson(q.cases.filter((x) => x.rating).map((c) => ({ case: c.key, input: c.input, answer: c.answer, rating: c.rating, ...(c.note ? { note: c.note } : {}) })));
           for (const c of q.cases.filter((x) => x.rating)) console.log(JSON.stringify({ case: c.key, input: c.input, answer: c.answer, rating: c.rating, ...(c.note ? { note: c.note } : {}) }));
           return;
         }

@@ -75,9 +75,20 @@ export function editDraft(next: Collection): void {
   if (cur) put(next.id, { ...cur, draft: next });
 }
 
-/** The draft was written to disk: it is the saved collection now. */
-export function markSaved(saved: Collection): void {
-  put(saved.id, { base: saved, draft: saved, conflict: [] });
+/**
+ * `sent` was written to disk: it is the saved collection now. What was typed while the save was under way is not in
+ * the file: the draft keeps it (and stays unsaved), it is never replaced by the older text that was sent.
+ */
+export function markSaved(sent: Collection): void {
+  const cur = useCollectionDrafts.getState().entries[sent.id];
+  if (!cur || cur.draft === sent || !changedFields(sent, cur.draft).length) return put(sent.id, { base: sent, draft: sent, conflict: [] });
+  put(sent.id, { base: sent, draft: cur.draft, conflict: [] });
+}
+
+/** Change fields of the draft as it is NOW (after an await the draft a view rendered with may be an older one). */
+export function patchDraft(id: string, patch: Partial<Collection>): void {
+  const cur = useCollectionDrafts.getState().entries[id];
+  if (cur) put(id, { ...cur, draft: { ...cur.draft, ...patch } });
 }
 
 /** Throw the edits away. */

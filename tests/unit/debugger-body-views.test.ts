@@ -235,7 +235,11 @@ describe('exchangeView (CLI and MCP share it)', () => {
 });
 
 describe('the HTML preview is inert', () => {
-  const src = readFileSync(join(__dirname, '../../apps/desktop/src/components/debugger/BodyViews.tsx'), 'utf8');
+  // the preview is the shared HtmlPreview (the request editors draw a response with it too); the Debugger uses it
+  const src = readFileSync(join(__dirname, '../../apps/desktop/src/components/HtmlPreview.tsx'), 'utf8');
+  it('the Debugger draws HTML with it', () => {
+    expect(readFileSync(join(__dirname, '../../apps/desktop/src/components/debugger/BodyViews.tsx'), 'utf8')).toMatch(/<HtmlPreview text=\{text\}/);
+  });
   it('is a frame with an empty sandbox and a policy that allows no script, no network and no form', () => {
     expect(src).toMatch(/<iframe[^>]*\bsandbox=""/);
     expect(src).not.toMatch(/allow-scripts|allow-same-origin|allow-popups|allow-forms|allow-top-navigation/);

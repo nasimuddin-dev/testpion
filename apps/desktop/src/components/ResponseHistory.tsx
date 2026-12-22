@@ -4,7 +4,7 @@ import { asError, call } from '../api';
 import { formatBytes, formatMs, plural, timeAgo } from '../lib/format';
 import { JsonTree, RawView } from './JsonView';
 import { LatencyTrend } from './LatencyTrend';
-import { Badge, Bar, Button, cx, Empty, IconButton, LinkButton, Spinner, statusTone, EmptyNote } from './ui';
+import { Badge, Bar, Button, Checkbox, cx, Empty, EmptyNote, IconButton, LinkButton, Spinner, statusTone } from './ui';
 import { jsonPretty, outputFileName, toCsv } from '@testpion/shared';
 import { OutputHeader } from './output/OutputFrame';
 import type { OutputSpec } from './output/output-core';
@@ -134,7 +134,7 @@ export function ResponseHistory({ requestId, latestId }: { requestId: string; la
         <div className="flex-1 overflow-auto">
           {entries.map((e, i) => (
             <div key={e.id} className={cx('group flex items-center gap-2 px-2 py-1.5 border-b border-line/60 text-sm', picked.includes(e.id) ? 'bg-accent-soft' : 'hover:bg-hover')}>
-              <input type="checkbox" aria-label={`Select the response from ${timeAgo(e.timestamp)}`} checked={picked.includes(e.id)} onChange={() => toggle(e.id)} />
+              <Checkbox aria-label={`Select the response from ${timeAgo(e.timestamp)}`} checked={picked.includes(e.id)} onChange={() => toggle(e.id)} />
               <button className="flex-1 min-w-0 text-left" onClick={() => void view(e.id)} title="View this response">
                 <div className="flex items-center gap-1.5">
                   <Badge tone={e.status === undefined ? 'bad' : statusTone(e.status)}>{e.status ?? '—'}</Badge>

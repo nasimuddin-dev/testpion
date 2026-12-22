@@ -47,7 +47,8 @@ On the command line: `testpion import <file|folder|zip|link> -w <workspace>` (se
 
 ## What does not come over
 
-- Auth schemes TestPion has not (WSSE, OAuth 2 implicit): No auth and a placeholder header
+- Auth schemes TestPion has not (WSSE): No auth and a placeholder header
+- The OAuth 2 implicit grant: imported as the authorization code grant, with a note to check it
 - `bru.getAuthMode`, `req.getTimeout`, `res.setBody` and other calls with no equivalent (marked `TODO(import)`)
 - The `.proto` file of a gRPC request (choose it again), `bruno.json` proxy and client certificates
 - npm modules a script `require`s beyond the ones the sandbox has

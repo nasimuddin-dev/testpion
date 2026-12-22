@@ -4,7 +4,7 @@ import { plural } from '@testpion/shared';
 import type { ReviewQueue as Queue } from '@testpion/core';
 import { call } from '../../api';
 import { toastError, useApp } from '../../store';
-import { Badge, Button, cx, Modal, Spinner } from '../ui';
+import { Badge, Button, cx, Modal, Spinner, Textarea } from '../ui';
 
 /**
  * Review answers (A-6): read each answer of a run and grade it good or bad, one at a time, from the keyboard — <kbd>G</kbd> good,
@@ -134,8 +134,8 @@ export function ReviewQueue({ runId, onClose }: { runId: string; onClose(): void
               </div>
             )}
           </div>
-          <textarea
-            className="field text-sm min-h-14"
+          <Textarea
+            className="text-sm min-h-14"
             placeholder="A note (optional): why this answer is good or bad"
             value={note}
             onChange={(e) => setNote(e.target.value)}

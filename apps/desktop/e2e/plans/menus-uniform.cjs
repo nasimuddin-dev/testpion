@@ -95,9 +95,9 @@ const steps = [
   // the explorer's sections
   step('favorites-section', `return await both(node('section:favorites'));`),
   step('favorite', `return await both(await __t.waitFor(() => node('favorites:fav-httpbin:hb-headers'), 2000));`),
-  step('mcp-section', `const s = node('section:mcp'); await unfold(s); return await both(s);`),
-  step('mcp-folder', `return await both(await __t.waitFor(() => node('mcp:folder:Public servers'), 2000));`),
-  step('mcp-server', `return await both(await __t.waitFor(() => node('mcp:petstore-mcp'), 2000));`),
+  // MCP servers are items of a collection (they had a section of their own up to 0.60)
+  step('mcp-folder', `await __t.servers(); return await both(await __t.waitFor(() => node('mcp-servers:mcp-fld-public-servers'), 2000));`),
+  step('mcp-server', `return await both(await __t.waitFor(() => node('mcp-servers:mcp:petstore-mcp'), 2000));`),
   step('spec-section', `const s = node('section:specs'); await unfold(s); return await both(s);`),
   step('spec', `return await both(await __t.waitFor(() => node('specs:specs/petstore.json'), 2000));`),
   step('dataset-section', `const s = node('section:datasets'); await unfold(s); return await both(s);`),
@@ -111,7 +111,7 @@ const steps = [
   ),
   step(
     'menu-key',
-    `await close(); const row = node('mcp:petstore-mcp'); const b = row?.querySelector('[data-tree-row]'); if (!b) return 'NO ROW'; b.focus();
+    `await close(); const row = node('mcp-servers:mcp:petstore-mcp'); const b = row?.querySelector('[data-tree-row]'); if (!b) return 'NO ROW'; b.focus();
      await __t.real.key('ContextMenu'); if (!(await __t.waitFor(menuOpen, 2000))) return 'NO MENU'; const r = groups(); await close(); return r;`,
   ),
   // the blank area of the sidebar: the workspace's menu
@@ -132,25 +132,25 @@ const steps = [
   ),
   step(
     'expand-all-section',
-    `if (!(await menuOf(node('section:mcp')))) return 'NO MENU'; if (!(await pick('Collapse all'))) return 'NO ITEM Collapse all';
-     await __t.waitFor(() => exp(node('section:mcp')) === 'false', 1500);
-     const closed = exp(node('section:mcp')) + ',' + !node('mcp:folder:Public servers');
-     if (!(await menuOf(node('section:mcp')))) return 'NO MENU'; if (!(await pick('Expand all'))) return 'NO ITEM Expand all';
-     await __t.waitFor(() => exp(node('mcp:folder:Public servers')) === 'true', 2000);
-     const folders = [...document.querySelectorAll('[data-node-id^="mcp:folder:"] [data-tree-row][aria-expanded]')].map((b) => b.getAttribute('aria-expanded'));
-     return 'collapsed: ' + closed + ' | section: ' + exp(node('section:mcp')) + ' | folders: ' + folders.join(',');`,
+    `if (!(await menuOf(node('section:datasets')))) return 'NO MENU'; if (!(await pick('Collapse all'))) return 'NO ITEM Collapse all';
+     await __t.waitFor(() => exp(node('section:datasets')) === 'false', 1500);
+     const closed = exp(node('section:datasets')) + ',' + !node('datasets:folder:Evaluations');
+     if (!(await menuOf(node('section:datasets')))) return 'NO MENU'; if (!(await pick('Expand all'))) return 'NO ITEM Expand all';
+     await __t.waitFor(() => exp(node('datasets:folder:Evaluations')) === 'true', 2000);
+     const folders = [...document.querySelectorAll('[data-node-id^="datasets:folder:"] [data-tree-row][aria-expanded]')].map((b) => b.getAttribute('aria-expanded'));
+     return 'collapsed: ' + closed + ' | section: ' + exp(node('section:datasets')) + ' | folders: ' + folders.join(',');`,
   ),
   step(
     'collapse-folder-before-reload',
-    `if (!(await menuOf(node('mcp:folder:Public servers')))) return 'NO MENU'; if (!(await pick('Collapse all'))) return 'NO ITEM Collapse all';
-     await __t.waitFor(() => exp(node('mcp:folder:Public servers')) === 'false', 1500);
-     return 'folder: ' + exp(node('mcp:folder:Public servers')) + ' | graphql folders open: ' + [...document.querySelectorAll('[data-node-id^="graphql-public:"] [data-tree-row][aria-expanded="true"]')].length;`,
+    `if (!(await menuOf(node('datasets:folder:Evaluations')))) return 'NO MENU'; if (!(await pick('Collapse all'))) return 'NO ITEM Collapse all';
+     await __t.waitFor(() => exp(node('datasets:folder:Evaluations')) === 'false', 1500);
+     return 'folder: ' + exp(node('datasets:folder:Evaluations')) + ' | graphql folders open: ' + [...document.querySelectorAll('[data-node-id^="graphql-public:"] [data-tree-row][aria-expanded="true"]')].length;`,
   ),
   ['reload', RELOAD],
   step(
     'state-after-reload',
-    `await __t.requests(); await __t.waitFor(() => node('mcp:folder:Public servers'), 4000);
-     const folder = exp(node('mcp:folder:Public servers'));
+    `await __t.requests(); await __t.waitFor(() => node('datasets:folder:Evaluations'), 4000);
+     const folder = exp(node('datasets:folder:Evaluations'));
      const gql = [...document.querySelectorAll('[data-node-id^="graphql-public:"] [data-tree-row][aria-expanded="true"]')].length;
      return 'folder: ' + folder + ' | graphql folders open: ' + gql;`,
   ),
@@ -188,8 +188,8 @@ const steps = [
   step(
     'look-compact-dark',
     `await close(); document.documentElement.dataset.density = 'compact'; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-     await unfold(node('mcp:folder:Public servers')); // folded by Collapse all before the reload (and kept so)
-     if (!(await menuOf(await __t.waitFor(() => node('mcp:petstore-mcp'), 2000)))) return 'NO MENU';
+     await unfold(node('datasets:folder:Evaluations')); // folded by Collapse all before the reload (and kept so)
+     if (!(await menuOf(await __t.waitFor(() => node('mcp-servers:mcp:petstore-mcp'), 2000)))) return 'NO MENU';
      const m = menuOpen().getBoundingClientRect(); const fits = m.bottom <= innerHeight && m.right <= innerWidth && m.left >= 0;
      return 'density ' + document.documentElement.dataset.density + ' | fits ' + fits;`,
     true,
@@ -223,17 +223,16 @@ module.exports = withExpect(
     'grpc-call': X('Open | Open in new tab ‖ Copy link | Copy as grpcurl | Export… ‖ Save as test… | Uses and used by… ‖ Rename | Duplicate | Move to collection ‖ Delete…'),
     'ws-connection': X('Open | Open in new tab ‖ Copy link | Copy URL | Export… ‖ Save as test… | Uses and used by… ‖ Rename | Duplicate | Move to collection ‖ Delete…'),
     'favorites-section': X('Expand all | Collapse all'),
-    favorite: X('Open | Open in new tab | Reveal in sidebar ‖ Copy link | Copy as | Export… ‖ Monitor on a schedule… | Save as test… | Uses and used by… | Suggest checks with AI… ‖ Rename | Duplicate | Remove from favorites ‖ Delete…'),
-    'mcp-section': X('Add an MCP server | New folder… | Import… ‖ Open MCP inspector ‖ Expand all | Collapse all ‖ Export…'),
-    'mcp-folder': X('Add an MCP server here ‖ Expand all | Collapse all ‖ Export… ‖ Rename folder ‖ Delete folder…'),
-    'mcp-server': X('Open | Open in new tab ‖ Connect ‖ Copy link | Copy MCP config | Export… ‖ Uses and used by… | Settings… ‖ Rename | Duplicate | Move to folder ‖ Delete…'),
-    'spec-section': X('Import an OpenAPI document | Shared from another workspace… | New folder… | Import… ‖ Open API definitions ‖ Expand all | Collapse all ‖ Export…'),
+    favorite: X('Open | Open in new tab | Reveal in sidebar ‖ Copy link | Copy as | Export… ‖ Monitor on a schedule… | Save as test… | Uses and used by… | Suggest checks with AI… ‖ Rename | Duplicate | Move to… | Remove from favorites ‖ Delete…'),
+    'mcp-folder': X('New HTTP request | New request | New folder… | Import here… ‖ Expand all | Collapse all ‖ Run folder ‖ Copy link | Export… ‖ Monitor on a schedule… | Run in CI… | Create test file from folder… | AI | Edit folder (scripts, variables, auth) ‖ Rename | Duplicate | Move to… ‖ Delete…'),
+    'mcp-server': X('Open | Open in new tab ‖ Connect ‖ Copy link | Copy MCP config | Export… ‖ Uses and used by… | Settings… ‖ Rename | Duplicate | Move to collection ‖ Delete…'),
+    'spec-section': X('Import an OpenAPI document | Shared from another workspace… | New folder… | Import… ‖ Open API definitions | Recently deleted… ‖ Expand all | Collapse all ‖ Export…'),
     spec: X('Open | Reveal file ‖ Lint | API coverage | Compare versions ‖ Copy link | Copy path | Export… ‖ Uses and used by… | Generate tests… | Generate integration flows… | AI ‖ Rename | Duplicate | Move to folder ‖ Delete…'),
-    'dataset-section': X('New CSV | New JSONL | New folder… | Import… | Generate test data… ‖ Expand all | Collapse all ‖ Export…'),
+    'dataset-section': X('New CSV | New JSONL | New folder… | Import… | Generate test data… ‖ Recently deleted… ‖ Expand all | Collapse all ‖ Export…'),
     'dataset-folder': X('Expand all | Collapse all ‖ Export… ‖ Rename folder ‖ Delete folder…'),
     dataset: X('Open | Reveal file | Preview ‖ Run a collection with it ‖ Copy link | Copy path | Export… ‖ Uses and used by… | Use in a test ‖ Rename | Duplicate | Move to folder ‖ Delete…'),
     'shift-f10': X('Open | Open in new tab ‖ Copy link | Copy as | Export… ‖ Monitor on a schedule… | Save as test… | Uses and used by… | Suggest checks with AI… ‖ Rename | Duplicate | Move to… | Remove from favorites ‖ Delete…'),
-    'menu-key': X('Open | Open in new tab ‖ Connect ‖ Copy link | Copy MCP config | Export… ‖ Uses and used by… | Settings… ‖ Rename | Duplicate | Move to folder ‖ Delete…'),
+    'menu-key': X('Open | Open in new tab ‖ Connect ‖ Copy link | Copy MCP config | Export… ‖ Uses and used by… | Settings… ‖ Rename | Duplicate | Move to collection ‖ Delete…'),
     'empty-area': /^New collection \| .+ \| Import… ‖ Recently deleted… ‖ Expand all \| Collapse all ‖ Export… ‖ Run in CI…$/,
     'expand-all': /^folded: 0 \| open: [1-9]\d*$/,
     'expand-all-section': /^collapsed: false,true \| section: true \| folders: true(,true)*$/,
@@ -242,7 +241,7 @@ module.exports = withExpect(
     'state-after-reload': /^folder: false \| graphql folders open: [1-9]\d*$/,
     prompt: X('Open | Open in new tab ‖ Copy link | Export… ‖ Uses and used by… ‖ Rename | Duplicate | Move to folder ‖ Delete…'),
     'prompt-folder': X('Save current prompt here ‖ Expand all | Collapse all ‖ Export… ‖ Rename folder ‖ Delete folder…'),
-    'prompt-header': X('Save current prompt | New folder… | Import… ‖ Expand all | Collapse all ‖ Export…'),
+    'prompt-header': X('Save current prompt | New folder… | Import… ‖ Recently deleted… ‖ Expand all | Collapse all ‖ Export…'),
     'load-test': X('Open | Open in new tab ‖ Run ‖ Copy link | Export… ‖ Uses and used by… ‖ Rename | Duplicate | Move to folder ‖ Delete…'),
     evaluation: X('Open | Open in new tab ‖ Run ‖ Copy link | Export… ‖ Monitor on a schedule… | Run in CI… | Uses and used by… ‖ Rename | Duplicate | Move to folder ‖ Delete…'),
     monitor: X('Open | Open in new tab | Edit ‖ Run now | Resume ‖ Copy link | Export… ‖ Uses and used by… ‖ Rename | Duplicate | Move to folder ‖ Delete…'),
@@ -250,7 +249,7 @@ module.exports = withExpect(
     'test-file': X(
       'Open | Reveal file ‖ Run | Run with data… | Run in several environments… ‖ Copy link | Copy path | Copy CLI command | Export as Arazzo… | Export… ‖ Monitor on a schedule… | Run in CI… | Expose as MCP tool… ‖ Rename | Duplicate | Move to… ‖ Delete…',
     ),
-    'tests-empty-area': /^New HTTP test \| .*New suite \| Import… ‖ Expand all \| Collapse all ‖ Export… ‖ Run in CI…$/,
+    'tests-empty-area': /^New HTTP test \| .*New suite \| Import… ‖ Recently deleted… ‖ Expand all \| Collapse all ‖ Export… ‖ Run in CI…$/,
     'history-row': /^Open( \| Open request)? \| Open trace ‖ Copy link ‖ Save as test… ‖ Delete…$/,
     environment: X('Open ‖ Make active ‖ Copy link | Export… ‖ Uses and used by… ‖ Rename | Duplicate | Move up | Move down ‖ Delete…'),
     'look-comfortable-dark': /^density (comfortable|undefined) theme dark$/,

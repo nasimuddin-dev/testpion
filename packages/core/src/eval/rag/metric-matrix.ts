@@ -279,7 +279,10 @@ function statsOf(base: MatrixBase, c: MatrixColumnData): ColStats {
   const sorted = Float64Array.from(xs).sort();
   const q = (p: number) => (sorted.length ? sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor(p * (sorted.length - 1) + 1e-9)))]! : undefined);
   const mean = xs.length ? scored.reduce((a, b) => a + b, 0) / xs.length : undefined;
-  const s: ColStats = { xs, na, distribution, ...(mean !== undefined ? { mean: round(mean, 4), median: round(q(0.5)!, 4), p10: round(q(0.1)!, 4) } : {}) };
+  // the median of an even count is the mean of the two middle scores (0.2 and 0.8 have the median 0.5, not 0.2)
+  const mid = sorted.length >> 1;
+  const median = sorted.length ? (sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2) : undefined;
+  const s: ColStats = { xs, na, distribution, ...(mean !== undefined ? { mean: round(mean, 4), median: round(median!, 4), p10: round(q(0.1)!, 4) } : {}) };
   base.stats.set(c.key, s);
   return s;
 }

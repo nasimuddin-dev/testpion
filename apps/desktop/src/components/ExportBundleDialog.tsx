@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { KIND_INFO, type KindId } from '@testpion/shared';
 import { call } from '../api';
 import { toastError, useApp } from '../store';
-import { Badge, Button, Callout, Field, Modal, Select, Spinner, Toggle } from './ui';
+import { Badge, Button, Callout, Checkbox, Field, Modal, Select, Spinner, Toggle } from './ui';
 import { finishSave, type SaveResult } from '../lib/files';
 import type { ExportRequest } from '../lib/transfer';
 import { BUNDLE_HINT } from '../lib/vocabulary';
@@ -185,11 +185,21 @@ export default function ExportBundleDialog({ request, onClose }: { request: Expo
                       const key = `${i.kind}:${i.id}`;
                       const why = picked.has(key) ? undefined : becauseOf(key);
                       return (
-                        <label key={key} className="flex items-center gap-2 min-w-0" title={why ? `Included because ${why}` : 'Picked'}>
-                          <input type="checkbox" checked disabled={picked.has(key) || !uses} aria-label={`Include ${i.name}`} onChange={() => leaveOut(key, i.name)} />
-                          <span className="truncate">{i.name}</span>
-                          {why && <span className="truncate text-xs text-muted">used by {why}</span>}
-                        </label>
+                        <Checkbox
+                          key={key}
+                          className="flex min-w-0"
+                          title={why ? `Included because ${why}` : 'Picked'}
+                          checked
+                          disabled={picked.has(key) || !uses}
+                          aria-label={`Include ${i.name}`}
+                          onChange={() => leaveOut(key, i.name)}
+                          label={
+                            <>
+                              <span className="truncate">{i.name}</span>
+                              {why && <span className="truncate text-xs text-muted">used by {why}</span>}
+                            </>
+                          }
+                        />
                       );
                     })}
                     {rows.length > 40 && <span className="text-xs text-muted">… and {rows.length - 40} more</span>}
@@ -201,10 +211,7 @@ export default function ExportBundleDialog({ request, onClose }: { request: Expo
               <div className="flex flex-wrap items-center gap-2" data-testid="export-bundle-left-out">
                 <span className="text-muted">Left out:</span>
                 {Object.entries(excluded).map(([key, name]) => (
-                  <label key={key} className="flex items-center gap-1">
-                    <input type="checkbox" checked={false} aria-label={`Include ${name}`} onChange={() => addBack(key)} />
-                    <span>{name}</span>
-                  </label>
+                  <Checkbox key={key} checked={false} aria-label={`Include ${name}`} onChange={() => addBack(key)} label={name} />
                 ))}
               </div>
             )}

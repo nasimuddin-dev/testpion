@@ -29,17 +29,17 @@ const steps = [
   // real input: right-click the MCP server's row, Rename, type, Enter
   s(
     'rename-an-mcp-server',
-    `await __t.requests();
-     const r = await __t.waitFor(() => row('mcp:deepwiki')?.querySelector('[data-tree-row]'), 4000); if (!r) return 'NO ROW';
+    `await __t.servers();
+     const r = await __t.waitFor(() => row('mcp-servers:mcp:deepwiki')?.querySelector('[data-tree-row]'), 4000); if (!r) return 'NO ROW';
      r.scrollIntoView({ block: 'center' }); await __t.sleep(200);
      await __t.real.rightClick(r);
      const item = await __t.waitFor(() => [...document.querySelectorAll('[role=menuitem]')].find((m) => m.textContent.trim().startsWith('Rename')), 2000); if (!item) return 'NO MENU';
      await __t.real.click(item);
-     const field = await __t.waitFor(() => row('mcp:deepwiki')?.querySelector('input'), 2000); if (!field) return 'NO INPUT';
+     const field = await __t.waitFor(() => row('mcp-servers:mcp:deepwiki')?.querySelector('input'), 2000); if (!field) return 'NO INPUT';
      field.focus(); await __t.real.key('a', { ctrl: true });
      await __t.real.type('DeepWiki docs'); await __t.real.key('Enter');
-     const got = await __t.waitFor(() => markText('mcp:deepwiki') !== 'none' && markText('mcp:deepwiki'), 10000);
-     const header = await __t.waitFor(() => markText('section:mcp') !== 'none' && markText('section:mcp'), 4000);
+     const got = await __t.waitFor(() => markText('mcp-servers:mcp:deepwiki') !== 'none' && markText('mcp-servers:mcp:deepwiki'), 10000);
+     const header = await __t.waitFor(() => markText('mcp-servers') !== 'none' && markText('mcp-servers'), 4000);
      return 'row mark: ' + got + ' | section header: ' + header;`,
   ),
   s(
@@ -76,7 +76,7 @@ const steps = [
     'marks-on-rows-and-headers',
     `await __t.requests();
      const ok = await __t.waitFor(() => markText('specs:specs/petstore.json') !== 'none' && markText('datasets:intents.jsonl') !== 'none', 15000);
-     return 'spec row: ' + markText('specs:specs/petstore.json') + ' | dataset row: ' + markText('datasets:intents.jsonl') + ' | server row: ' + markText('mcp:deepwiki') + ' | headers: specs ' + markText('section:specs') + ', datasets ' + markText('section:datasets') + ', mcp ' + markText('section:mcp') + ' | settled: ' + !!ok;`,
+     return 'spec row: ' + markText('specs:specs/petstore.json') + ' | dataset row: ' + markText('datasets:intents.jsonl') + ' | server row: ' + markText('mcp-servers:mcp:deepwiki') + ' | headers: specs ' + markText('section:specs') + ', datasets ' + markText('section:datasets') + ', mcp ' + markText('mcp-servers') + ' | settled: ' + !!ok;`,
   ),
   s(
     'git-view-rows-for-spec-and-dataset',
@@ -98,8 +98,8 @@ const steps = [
     `const st = await window.aps.invoke('git.status');
      await window.aps.invoke('git.discard', { files: st.files });
      await __t.requests();
-     const gone = await __t.waitFor(() => markText('specs:specs/petstore.json') === 'none' && markText('datasets:intents.jsonl') === 'none' && markText('mcp:deepwiki') === 'none' && markText('section:mcp') === 'none', 15000);
-     return 'marks gone: ' + !!gone + ' | server name back: ' + (/^DeepWiki$/.test(short(row('mcp:deepwiki')?.querySelector('.truncate')?.textContent)));`,
+     const gone = await __t.waitFor(() => markText('specs:specs/petstore.json') === 'none' && markText('datasets:intents.jsonl') === 'none' && markText('mcp-servers:mcp:deepwiki') === 'none' && markText('mcp-servers') === 'none', 15000);
+     return 'marks gone: ' + !!gone + ' | server name back: ' + (/^DeepWiki$/.test(short(row('mcp-servers:mcp:deepwiki')?.querySelector('.truncate')?.textContent)));`,
   ),
 ];
 

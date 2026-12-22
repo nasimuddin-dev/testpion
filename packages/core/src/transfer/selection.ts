@@ -8,6 +8,7 @@ import { kindByName } from '@testpion/shared';
 import { ApsError } from '../errors.js';
 import { itemRefOf } from '../kinds/ops.js';
 import { bundleRefOfItemRef } from '../kinds/transfer-refs.js';
+import type { CollectionNode } from '../model/types.js';
 import type { WorkspaceStore } from '../storage/workspace.js';
 import { ALL_BUNDLE_KINDS, adapter, bundleKindOf, normalizeId } from './registry.js';
 import { LIBRARY_OF, itemKey } from './format.js';
@@ -93,7 +94,11 @@ export function folderRefs(store: WorkspaceStore, kind: string, folder: string):
     const inside = new Set(lib.items.filter((i) => i.folder === name).map((i) => (k === 'dataset' ? `datasets/${i.id}` : i.id)));
     ids = all.filter((i) => inside.has(i.id)).map((i) => i.id);
   } else if (k === 'mcp-server') {
-    ids = store.getMcpServers().filter((s) => s.folder === name).map((s) => s.id);
+    // a folder of a collection that holds servers (or the folder text of an older workspace)
+    const inside = new Set<string>();
+    const walk = (nodes: CollectionNode[]): void => nodes.forEach((n) => n.kind === 'folder' && (n.name === name && inside.add(n.id), walk(n.items)));
+    for (const c of store.listCollections()) walk(c.items ?? []);
+    ids = store.getMcpServers().filter((s) => s.folder === name || (!!s.folderId && inside.has(s.folderId))).map((s) => s.id);
   } else {
     const lib = LIBRARY_OF[k];
     ids = lib ? store.getLibrary(lib).items.filter((i) => i.folder === name).map((i) => i.id) : [];

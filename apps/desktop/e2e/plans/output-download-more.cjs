@@ -126,7 +126,7 @@ const steps = [
   // ---- MCP: a resource, a prompt, the protocol trace (the offline mock server of the examples)
   step(
     'mcp-resource',
-    `await __t.requests(); if ((await __t.open('Weather (offline')) !== 'ok') return 'NO ROW Weather'; await __t.sleep(800);
+    `await __t.requests(); await __t.servers(); if ((await __t.open('Weather (offline')) !== 'ok') return 'NO ROW Weather'; await __t.sleep(800);
      if (!(await __t.button('Connect'))) return 'NO BUTTON Connect';
      if (!(await __t.waitFor(() => vis('main [role=tab]').find((t) => t.textContent.trim().startsWith('Resources')), 8000))) return 'NO TAB Resources';
      await __t.tab('Resources');

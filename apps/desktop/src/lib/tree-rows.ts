@@ -23,7 +23,7 @@ export interface ExtraGroup {
   /** The item kind of its items (grpc-call, ws-connection): `collectionCallKind(cat)`. */
   kind: KindId;
   /** `folderId` / `after`: its place among the collection's requests (core storage/collection-calls.ts); `folder`: the folder text of an older version. */
-  items: Array<{ id: string; name: string; folder?: string; folderId?: string; after?: string; badge?: string }>;
+  items: Array<{ id: string; name: string; folder?: string; folderId?: string; after?: string; badge?: string; /** An MCP server that is connected now. */ connected?: boolean }>;
   onOpen(id: string): void;
   /** What its menu can do (lib/node-menu.ts builds the menu from it, only while open). */
   menu?(id: string): NodeMenuCtx;

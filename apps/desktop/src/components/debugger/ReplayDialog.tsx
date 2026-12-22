@@ -4,7 +4,7 @@ import { formatMs, isReplayLocalHost } from '@testpion/shared';
 import { call } from '../../api';
 import { confirmAction, toastError, useApp } from '../../store';
 import { plural } from '../../lib/format';
-import { Badge, Button, Field, Input, Modal } from '../ui';
+import { Badge, Button, Field, Input, Modal, Toggle } from '../ui';
 import type { Exchange } from './model';
 
 /** What debug.replay answers (core/debugger/replay.ts). */
@@ -119,9 +119,7 @@ export function ReplayDialog({ rows, start, onClose, onOpen }: { rows: Exchange[
             <Input type="number" min={0} value={delayMs} onChange={(e) => setDelayMs(e.target.value)} aria-label="Wait between" />
           </Field>
         </div>
-        <label className="flex items-center gap-2 text-xs">
-          <input type="checkbox" checked={stop} onChange={(e) => setStop(e.target.checked)} /> Stop at the first failure (an error, or a status of 400 and up)
-        </label>
+        <Toggle className="text-xs" checked={stop} onChange={setStop} label="Stop at the first failure (an error, or a status of 400 and up)" />
         {answer && <ReplayResult answer={answer} />}
       </div>
     </Modal>

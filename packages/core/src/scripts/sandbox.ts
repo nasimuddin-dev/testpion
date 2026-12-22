@@ -4,12 +4,13 @@ import { EPILOGUE, PRELUDE } from './prelude.js';
 import { dynamicValue } from '../vars/dynamic.js';
 import { validateSchema } from '../eval/checks.js';
 import { LODASH_SOURCE } from './lodash.generated.js';
-import { HANDLEBARS_SOURCE } from './handlebars.generated.js';
 import { MOMENT_SOURCE } from './moment.js';
 import { BRUNO_SOURCE, USES_BRUNO } from './bruno.js';
 import { queryHtml } from './html.js';
 import { currentScriptRunner } from './script-runner.js';
 import { ApsError } from '../errors.js';
+import { sleep } from '../util/concurrency.js';
+import { MAX_TIMER_WAIT_MS } from './script-watchdog.js';
 
 const USES_MOMENT = /\bmoment\b/;
 const USES_LODASH = /(^|[^\w$.])_\s*[.(]|require\s*\(\s*['"]lodash['"]/;
@@ -41,6 +42,8 @@ export interface ScriptInput {
   /** Responses to `tp.sendRequest` calls from earlier passes (set by the host). */
   sent?: Array<{ key: string; response?: ScriptHttpResponse; error?: string }>;
   info?: { requestName?: string; requestId?: string; iteration?: number; iterationCount?: number; environmentName?: string };
+  /** The clock, random and uuid values of the earlier passes of a script that sends requests (set by the host: they answer the same on every pass). */
+  tape?: Record<string, unknown[]>;
   /** Arbitrary extra data exposed as `tp.data` (e.g. LLM output, MCP result). */
   data?: unknown;
 }
@@ -62,6 +65,8 @@ export interface ScriptOutput {
   jarOps?: CookieJarOp[];
   /** `tp.sendRequest` calls the host has not answered yet (internal to the replay loop). */
   pendingRequests?: Array<{ key: string; request: ScriptHttpRequest }>;
+  /** The values of this pass that the next one answers again (internal to the replay loop). */
+  tape?: Record<string, unknown[]>;
   /** `tp.visualizer.set(template, data)`: undefined = not called, null = `tp.visualizer.clear()`. */
   visualizer?: { template: string; data: unknown; options?: unknown } | null;
   /** Requests sent through `tp.sendRequest`, for logs and the console. */
@@ -98,6 +103,25 @@ export interface ScriptOptions {
   maxRequests?: number;
   /** Source of a workspace script package, for `tp.require(name)`. */
   requirePackage?: (name: string) => string | undefined;
+  /** Told before the engine waits for a timer the script awaits (a worker's watchdog does not count the wait as work). */
+  onSleep?: (ms: number) => void;
+}
+
+/** The most timer callbacks of one script. */
+const MAX_TIMERS = 1000;
+
+/**
+ * One at a time: every entry point uses the one runtime of the process (its memory limit, its interrupt handler, the pooled
+ * context), and a script that awaits a timer gives the thread back while it waits. The next call starts when this one has ended.
+ */
+let engineQueue: Promise<unknown> = Promise.resolve(); // bounded: one promise, the end of the queue of the one engine of this thread
+function withEngine<T>(fn: () => Promise<T>): Promise<T> {
+  const run = engineQueue.then(fn, fn);
+  engineQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
 }
 
 const emptyScopes = () => ({
@@ -131,8 +155,45 @@ return { ${PRELUDE_NAMES.join(', ')} };
   };
   return function (json) { ({ ${PRELUDE_NAMES.join(', ')} } = setup(json)); };
 })();`;
+/**
+ * The clock and the random numbers of a context go through the run's tape (prelude.ts `__tape`), so a script that is run again
+ * for tp.sendRequest sees the values of its first pass. Installed once per context, before the guard's snapshot.
+ */
+const TAPED_SCRIPT = String.raw`(function () {
+  const D = Date, now = D.now, random = Math.random;
+  const tapeNow = () => (typeof __tape === 'function' ? __tape(() => now()) : now());
+  function TapedDate(...a) {
+    if (!new.target) return new D(tapeNow()).toString();
+    return Reflect.construct(D, a.length ? a : [tapeNow()], new.target);
+  }
+  TapedDate.prototype = D.prototype;
+  const hide = (o, k, value) => Object.defineProperty(o, k, { value, writable: true, enumerable: false, configurable: true });
+  Object.defineProperty(TapedDate, 'prototype', { writable: false, enumerable: false, configurable: false });
+  Object.defineProperty(TapedDate, 'name', { value: 'Date', configurable: true });
+  Object.defineProperty(TapedDate, 'length', { value: 7, configurable: true });
+  hide(TapedDate, 'now', function now() { return tapeNow(); });
+  hide(TapedDate, 'parse', D.parse);
+  hide(TapedDate, 'UTC', D.UTC);
+  hide(D.prototype, 'constructor', TapedDate);
+  hide(globalThis, 'Date', TapedDate);
+  hide(Math, 'random', function random() { return typeof __tape === 'function' ? __tape(() => random0()) : random0(); });
+  function random0() { return random.call(Math); }
+})()`;
 const GUARD_SCRIPT = String.raw`(function () {
-  const baseRoots = () => [globalThis, Object, Object.prototype, Function, Function.prototype, Array, Array.prototype, String, String.prototype, Number, Number.prototype, Boolean, Boolean.prototype, Symbol, Symbol.prototype, Date, Date.prototype, RegExp, RegExp.prototype, Error, Error.prototype, EvalError.prototype, RangeError.prototype, ReferenceError.prototype, SyntaxError.prototype, TypeError.prototype, URIError.prototype, Map, Map.prototype, Set, Set.prototype, WeakMap.prototype, WeakSet.prototype, Promise, Promise.prototype, Reflect, JSON, Math, BigInt, BigInt.prototype, ArrayBuffer, ArrayBuffer.prototype, DataView.prototype, Object.getPrototypeOf(Uint8Array), Object.getPrototypeOf(Uint8Array.prototype), Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]())), Object.getPrototypeOf([][Symbol.iterator]()), Object.getPrototypeOf(new Map()[Symbol.iterator]()), Object.getPrototypeOf(new Set()[Symbol.iterator]()), Object.getPrototypeOf(''[Symbol.iterator]()), Object.getPrototypeOf(function* () {}), Object.getPrototypeOf(function* () {}).prototype, Object.getPrototypeOf(async function () {}), Object.getPrototypeOf(async function* () {}), Object.getPrototypeOf(async function* () {}).prototype];
+  const listed = () => [globalThis, Object, Object.prototype, Function, Function.prototype, Array, Array.prototype, String, String.prototype, Number, Number.prototype, Boolean, Boolean.prototype, Symbol, Symbol.prototype, Date, Date.prototype, RegExp, RegExp.prototype, Error, Error.prototype, EvalError.prototype, RangeError.prototype, ReferenceError.prototype, SyntaxError.prototype, TypeError.prototype, URIError.prototype, Map, Map.prototype, Set, Set.prototype, WeakMap.prototype, WeakSet.prototype, Promise, Promise.prototype, Reflect, JSON, Math, BigInt, BigInt.prototype, ArrayBuffer, ArrayBuffer.prototype, DataView.prototype, Object.getPrototypeOf(Uint8Array), Object.getPrototypeOf(Uint8Array.prototype), Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]())), Object.getPrototypeOf([][Symbol.iterator]()), Object.getPrototypeOf(new Map()[Symbol.iterator]()), Object.getPrototypeOf(new Set()[Symbol.iterator]()), Object.getPrototypeOf(''[Symbol.iterator]()), Object.getPrototypeOf(function* () {}), Object.getPrototypeOf(function* () {}).prototype, Object.getPrototypeOf(async function () {}), Object.getPrototypeOf(async function* () {}), Object.getPrototypeOf(async function* () {}).prototype];
+  // the listed intrinsics, then everything the global object holds (every constructor and namespace) with its prototype
+  const baseRoots = () => {
+    const out = [];
+    const add = (o) => { if (o !== null && (typeof o === 'object' || typeof o === 'function') && out.indexOf(o) < 0) out.push(o); };
+    for (const o of listed()) add(o);
+    for (const k of Reflect.ownKeys(globalThis)) {
+      const d = Object.getOwnPropertyDescriptor(globalThis, k);
+      const v = d ? d.value : undefined;
+      add(v);
+      if (typeof v === 'function') { const p = Object.getOwnPropertyDescriptor(v, 'prototype'); add(p ? p.value : undefined); }
+    }
+    return out;
+  };
   // a library's shared objects: the global, its prototype, and what scripts conventionally mutate
   const libRoots = (name) => {
     const v = globalThis[name];
@@ -143,17 +204,20 @@ const GUARD_SCRIPT = String.raw`(function () {
     if (name === 'moment') r.push(Object.getPrototypeOf(v(0)));
     return r;
   };
+  // of each object: its prototype, whether it can still be extended, and every own property (value or accessors, and its flags:
+  // a frozen or sealed intrinsic has the same values but would fail the next script)
+  const flags = (d) => (d.writable ? 1 : 0) + (d.enumerable ? 2 : 0) + (d.configurable ? 4 : 0);
   const snapOf = (roots) => {
     const snap = [];
-    for (const o of roots) { const keys = Reflect.ownKeys(o); snap.push(keys.length); for (const k of keys) { const d = Object.getOwnPropertyDescriptor(o, k); snap.push(k, d.value, d.get, d.set); } }
+    for (const o of roots) { const keys = Reflect.ownKeys(o); snap.push(o, Object.getPrototypeOf(o), Object.isExtensible(o), keys.length); for (const k of keys) { const d = Object.getOwnPropertyDescriptor(o, k); snap.push(k, d.value, d.get, d.set, flags(d)); } }
     return snap;
   };
   const same = (roots, snap) => {
     let i = 0;
     for (const o of roots) {
       const keys = Reflect.ownKeys(o);
-      if (keys.length !== snap[i++]) return false;
-      for (const k of keys) { const d = Object.getOwnPropertyDescriptor(o, k); if (k !== snap[i++] || !Object.is(d.value, snap[i++]) || d.get !== snap[i++] || d.set !== snap[i++]) return false; }
+      if (o !== snap[i++] || Object.getPrototypeOf(o) !== snap[i++] || Object.isExtensible(o) !== snap[i++] || keys.length !== snap[i++]) return false;
+      for (const k of keys) { const d = Object.getOwnPropertyDescriptor(o, k); if (k !== snap[i++] || !Object.is(d.value, snap[i++]) || d.get !== snap[i++] || d.set !== snap[i++] || flags(d) !== snap[i++]) return false; }
     }
     return i === snap.length;
   };
@@ -265,6 +329,7 @@ function newSlot(rt: QuickJSRuntime): Slot {
     fn('__host_b642hex', (s) => Buffer.from(s ?? '', 'base64').toString('hex'));
     fn('__host_hex2utf8', (h) => Buffer.from(h ?? '', 'hex').toString('utf8'));
     const reset = unwrap(vm, vm.evalCode(PRELUDE_SCRIPT, 'prelude.js'), 'script prelude');
+    unwrap(vm, vm.evalCode(TAPED_SCRIPT, 'taped.js'), 'script clock').dispose();
     const guard = unwrap(vm, vm.evalCode(GUARD_SCRIPT, 'guard.js'), 'script guard');
     const take = vm.getProp(guard, 'take');
     const takeLib = vm.getProp(guard, 'takeLib');
@@ -332,10 +397,14 @@ export async function runScriptInThread(code: string, input: ScriptInput, opts: 
   const sent: NonNullable<ScriptInput['sent']> = [];
   const log: NonNullable<ScriptOutput['sentRequests']> = [];
   const t0 = performance.now();
+  let tape: ScriptInput['tape'];
   for (let pass = 0; ; pass++) {
-    const out = await runScriptOnce(code, { ...input, sent }, opts);
+    const out = await runScriptOnce(code, { ...input, sent, ...(tape ? { tape } : {}) }, opts);
     const pending = out.pendingRequests ?? [];
     delete out.pendingRequests;
+    // the next pass answers the clock, random numbers and uuids as this one did: the requests it builds are the same ones
+    tape = out.tape ?? tape;
+    delete out.tape;
     if (!pending.length) return { ...out, ...(log.length ? { sentRequests: log } : {}), durationMs: Math.round(performance.now() - t0) };
     if (!opts.sendRequest) {
       out.logs.push('tp.sendRequest is not available here: the callback did not run.');
@@ -376,15 +445,22 @@ export function userErrorLines(error: string, offset: number, lines = Infinity):
   return [message, ...own].join('\n');
 }
 
-async function runScriptOnce(code: string, input: ScriptInput, opts: ScriptOptions = {}): Promise<ScriptOutput> {
+function runScriptOnce(code: string, input: ScriptInput, opts: ScriptOptions = {}): Promise<ScriptOutput> {
+  return withEngine(() => runScriptPass(code, input, opts));
+}
+
+async function runScriptPass(code: string, input: ScriptInput, opts: ScriptOptions = {}): Promise<ScriptOutput> {
   const t0 = performance.now();
   if (!code?.trim()) return { vars: {}, unset: [], ...emptyScopes(), tests: [], logs: [], request: input.request, durationMs: 0 };
   const mod = await getModule();
   const rt = getRuntime(mod);
   rt.setMemoryLimit((opts.memoryMb ?? 32) * 1024 * 1024);
-  const deadline = Date.now() + (opts.timeoutMs ?? 2000);
+  // (the time a script waits for a timer it awaits is not engine time: the deadline moves by it)
+  let deadline = Date.now() + (opts.timeoutMs ?? 2000);
+  let waited = 0;
+  let waitCut = false;
   rt.setInterruptHandler(() => Date.now() > deadline);
-  // A pass runs synchronously once the module is loaded, so one pooled context serves every script in turn.
+  // One script at a time has the engine (withEngine), so one pooled context serves every script in turn.
   const slot = pooled ?? newSlot(rt);
   pooled = undefined;
   slot.uses++;
@@ -408,7 +484,7 @@ async function runScriptOnce(code: string, input: ScriptInput, opts: ScriptOptio
     // The script is the body of an async function, so `await tp.sendRequest(…)` and `await tp.vault.get(…)`
     // work. A request that hasn't been sent yet leaves its promise pending: the run stops there, the host
     // sends it, and the next pass (a replay) goes on with the response.
-    const wrapped = `(async function(){\n${code}\n})().then(() => { __runTimers(); }, (e) => { __out.error = e && e.stack ? String(e) + '\\n' + e.stack : String(e); });`;
+    const wrapped = `(async function(){\n${code}\n})().then(() => { __main.done = true; }, (e) => { __main.done = true; __out.error = e && e.stack ? String(e) + '\\n' + e.stack : String(e); });`;
     if (!failure) {
       const started = vm.evalCode(wrapped, 'user-script.js');
       if (started.error) failure = started.error;
@@ -416,14 +492,44 @@ async function runScriptOnce(code: string, input: ScriptInput, opts: ScriptOptio
         started.value.dispose();
         const jobs = rt.executePendingJobs();
         if (jobs.error) failure = jobs.error;
-        else {
-          const finished = vm.evalCode(`${EPILOGUE}\nJSON.stringify(__out);`, 'epilogue.js');
-          if (finished.error) failure = finished.error;
-          else {
-            json = vm.getString(finished.value);
-            finished.value.dispose();
-          }
+      }
+    }
+    // The timers, one at a time in delay order, each followed by the promise jobs it started. A timer the script's body still
+    // waits for (await new Promise((r) => setTimeout(r, 500))) is really waited for, MAX_TIMER_WAIT_MS in all; the others run at once.
+    for (let n = 0; !failure && n < MAX_TIMERS; n++) {
+      const poll = vm.evalCode('__timerPoll()', 'timers.js');
+      if (poll.error) {
+        failure = poll.error;
+        break;
+      }
+      const [wait = -1, done = 1, replaying = 0] = vm.getString(poll.value).split('|').map(Number);
+      poll.value.dispose();
+      if (wait < 0) break;
+      if (!done && !replaying && wait > 0) {
+        const ms = Math.min(wait, MAX_TIMER_WAIT_MS - waited);
+        if (ms < wait) waitCut = true;
+        if (ms > 0) {
+          opts.onSleep?.(ms);
+          const before = Date.now();
+          await sleep(ms, opts.signal);
+          waited += ms;
+          deadline += Date.now() - before;
         }
+      }
+      const ran = vm.evalCode('__timerRun()', 'timers.js');
+      if (ran.error) failure = ran.error;
+      else {
+        ran.value.dispose();
+        const jobs = rt.executePendingJobs();
+        if (jobs.error) failure = jobs.error;
+      }
+    }
+    if (!failure) {
+      const finished = vm.evalCode(`${EPILOGUE}\nJSON.stringify(__out);`, 'epilogue.js');
+      if (finished.error) failure = finished.error;
+      else {
+        json = vm.getString(finished.value);
+        finished.value.dispose();
       }
     }
     if (failure) {
@@ -461,6 +567,7 @@ async function runScriptOnce(code: string, input: ScriptInput, opts: ScriptOptio
       }
     }
     const out = JSON.parse(json) as Omit<ScriptOutput, 'durationMs'> & { error: string | null };
+    if (waitCut) out.logs.push(`The script's timers waited ${MAX_TIMER_WAIT_MS / 1000} s in all, the most a script waits: the later ones ran without waiting.`);
     // an interrupt inside the async body is caught by its rejection handler
     if (out.error && /^InternalError: interrupted/.test(out.error)) out.error = `Script timed out after ${opts.timeoutMs ?? 2000} ms`;
     return { ...out, error: out.error ? userErrorLines(out.error, USER_LINE_OFFSET, code.split('\n').length) : undefined, request: out.request ?? undefined, durationMs: Math.round(performance.now() - t0) };
@@ -495,7 +602,11 @@ export interface ExpressionInput {
  * a few milliseconds of CPU and a small heap. `$` and `body` are the response body, `status`, `headers`, `text` and
  * `vars` the rest. Answers the value, or the error (a syntax error, a timeout).
  */
-export async function evaluateExpressionInThread(expr: string, input: ExpressionInput, opts: { timeoutMs?: number; memoryMb?: number } = {}): Promise<{ value?: unknown; error?: string }> {
+export function evaluateExpressionInThread(expr: string, input: ExpressionInput, opts: { timeoutMs?: number; memoryMb?: number } = {}): Promise<{ value?: unknown; error?: string }> {
+  return withEngine(() => evaluateExpressionNow(expr, input, opts));
+}
+
+async function evaluateExpressionNow(expr: string, input: ExpressionInput, opts: { timeoutMs?: number; memoryMb?: number } = {}): Promise<{ value?: unknown; error?: string }> {
   if (!expr?.trim()) return { error: 'The expression is empty' };
   const mod = await getModule();
   const rt = getRuntime(mod);
@@ -548,7 +659,11 @@ ${expr}
  * scripts/make-handlebars.cjs); the template and data go in as text/JSON, the page comes out as a string. A second of CPU,
  * 64 MB of heap, and the template, data and page sizes are capped. Answers the page, or the error.
  */
-export async function renderTemplateInThread(template: string, data: unknown, opts: { timeoutMs?: number; memoryMb?: number; maxTemplateBytes?: number; maxDataBytes?: number; maxOutputBytes?: number } = {}): Promise<{ html?: string; error?: string }> {
+export function renderTemplateInThread(template: string, data: unknown, opts: { timeoutMs?: number; memoryMb?: number; maxTemplateBytes?: number; maxDataBytes?: number; maxOutputBytes?: number } = {}): Promise<{ html?: string; error?: string }> {
+  return withEngine(() => renderTemplateNow(template, data, opts));
+}
+
+async function renderTemplateNow(template: string, data: unknown, opts: { timeoutMs?: number; memoryMb?: number; maxTemplateBytes?: number; maxDataBytes?: number; maxOutputBytes?: number } = {}): Promise<{ html?: string; error?: string }> {
   const maxTemplate = opts.maxTemplateBytes ?? 256 * 1024;
   const maxData = opts.maxDataBytes ?? 8 * 1024 * 1024;
   const maxOut = opts.maxOutputBytes ?? 8 * 1024 * 1024;
@@ -561,6 +676,8 @@ export async function renderTemplateInThread(template: string, data: unknown, op
     return { error: `The data cannot be read: ${(e as Error).message}` };
   }
   if (dataJson.length > maxData) return { error: `The data is larger than ${Math.round(maxData / (1024 * 1024))} MB` };
+  // 90 KB of source that only a visualizer template needs: read with the first one
+  const { HANDLEBARS_SOURCE } = await import('./handlebars.generated.js');
   const mod = await getModule();
   const rt = getRuntime(mod);
   const timeoutMs = opts.timeoutMs ?? 1000;
@@ -618,7 +735,11 @@ JSON.stringify({ html: String(__html).slice(0, ${maxOut + 1}) });`;
  * 64 KB of result by default. `tp.log(...)` keeps a few lines. Answers the value it returned, or the error (a syntax error,
  * a thrown error, a timeout, memory, a result that is too large).
  */
-export async function runMetricScriptInThread(code: string, sample: unknown, opts: { timeoutMs?: number; memoryMb?: number; maxOutputBytes?: number; options?: unknown } = {}): Promise<{ value?: unknown; error?: string; logs: string[] }> {
+export function runMetricScriptInThread(code: string, sample: unknown, opts: { timeoutMs?: number; memoryMb?: number; maxOutputBytes?: number; options?: unknown } = {}): Promise<{ value?: unknown; error?: string; logs: string[] }> {
+  return withEngine(() => runMetricScriptNow(code, sample, opts));
+}
+
+async function runMetricScriptNow(code: string, sample: unknown, opts: { timeoutMs?: number; memoryMb?: number; maxOutputBytes?: number; options?: unknown } = {}): Promise<{ value?: unknown; error?: string; logs: string[] }> {
   if (!code?.trim()) return { error: 'The script is empty', logs: [] };
   const mod = await getModule();
   const rt = getRuntime(mod);

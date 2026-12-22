@@ -153,7 +153,12 @@ function insomniaSavedItems(res: Any[]): SavedItems | undefined {
   const byId = new Map(res.map((r) => [r._id, r]));
   const folderOf = (parentId: string): string | undefined => {
     const names: string[] = [];
-    for (let p = byId.get(parentId); p && p._type === 'request_group'; p = byId.get(p.parentId)) names.unshift(String(p.name ?? 'Folder'));
+    // (a folder that is its own parent, or two that hold each other, in a damaged export: each is walked once)
+    const seen = new Set<unknown>();
+    for (let p = byId.get(parentId); p && p._type === 'request_group' && !seen.has(p._id); p = byId.get(p.parentId)) {
+      seen.add(p._id);
+      names.unshift(String(p.name ?? 'Folder'));
+    }
     return names.join(' / ') || undefined;
   };
   const protos = new Map(res.filter((r) => r._type === 'proto_file' && typeof r.protoText === 'string').map((r) => [r._id, { name: /\.proto$/.test(String(r.name ?? '')) ? String(r.name) : `${r.name || 'service'}.proto`, text: String(r.protoText) }]));

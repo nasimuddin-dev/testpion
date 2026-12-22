@@ -3,7 +3,7 @@ import { MessageSquareWarning, RefreshCw, RotateCcw, TriangleAlert, X } from 'lu
 import { useApp } from '../store';
 import { reportClientError } from '../lib/error-capture';
 import { Button, cx, TooltipProvider } from './ui';
-import { dropDraft } from '../lib/draft-store';
+import { dropDraft, dropDraftsUnder } from '../lib/draft-store';
 import type { FeedbackRequest } from './FeedbackDialog';
 
 const FeedbackDialog = lazy(() => import('./FeedbackDialog').then((m) => ({ default: m.FeedbackDialog })));
@@ -70,6 +70,7 @@ export class ViewBoundary extends Component<Props, State> {
 
   private reset = (clearDraft: boolean) => {
     if (clearDraft) for (const k of DRAFT_KEYS[this.props.view] ?? []) dropDraft(k.replace(/^aps\.draft\./, ''));
+    if (clearDraft && this.props.view === 'rest') dropDraftsUnder('rest:tab:');
     this.setState({ error: undefined });
   };
 

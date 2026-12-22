@@ -1,4 +1,4 @@
-import { CopyPlus, FileCheck2, GitBranch, KeyRound, Play, Save, Sparkles, Square, Bookmark, History } from 'lucide-react';
+import { CopyPlus, GitBranch, KeyRound, Play, Save, Sparkles, Square, Bookmark, History } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSticky } from '../../lib/sticky';
 import { useLibrary } from '../../lib/library';
@@ -8,7 +8,7 @@ import { EnvironmentsPane, HistoryPane } from '../../components/SidebarPanes';
 import { asError, call, on, type NormalizedError } from '../../api';
 import { promptText, toastError, useApp, attempt } from '../../store';
 import { SavePromptVersionDialog } from '../../components/SavePromptVersionDialog';
-import { useIntent, useSendShortcut } from '../../hooks';
+import { useIntent, useSaveShortcut, useSendShortcut } from '../../hooks';
 import type { ProviderConfig } from '../../types';
 import { formatCost, formatMs, uid, undatedModel } from '../../lib/format';
 import { JsonTree } from '../../components/JsonView';
@@ -18,6 +18,7 @@ import { CheckList, ErrorPanel } from '../../components/Results';
 import { Button, Empty, LinkButton, Metric, Split, Tabs, Toggle } from '../../components/ui';
 import { ChatResult, SavedPrompt, drafts, type Draft, ModelPicker, Params, responseFormat, parseExpected, PromptEditor, NoProviders } from './common';
 import { useLibraryTabs } from '../../lib/library-tabs';
+import { closeLibraryTabs } from '../../lib/unsaved-work';
 import { LibraryTabStrip, NoOpenItems } from '../../components/LibraryTabStrip';
 import { ItemBreadcrumb } from '../../components/ItemBreadcrumb';
 import { openItemMenu } from '../../lib/item-menu';
@@ -26,7 +27,9 @@ import { OutputActions } from '../../components/output/OutputFrame';
 import { answerOutputSpec } from '../../components/output/ai-specs';
 
 import { refOfWorkspacePath } from '@testpion/shared';
-import { saveAsTest as saveAsTestShared, saveAsTestLabel } from '../../lib/save-test';
+import { saveAsTest as saveAsTestShared, saveAsTestMenuItem } from '../../lib/save-test';
+import { sameData } from '../../lib/same-data';
+import { SaveButton } from '../../components/SaveButton';
 type PlayResult = ChatResult | { error: NormalizedError };
 
 export function Playground({ providers, onSetUp }: { providers: ProviderConfig[]; onSetUp(): void }) {
@@ -78,7 +81,7 @@ export function Playground({ providers, onSetUp }: { providers: ProviderConfig[]
   const snapshot = (): SavedPrompt => ({ provider: d.provider, model: d.model, system: d.system, prompt: d.prompt, input: d.input, temperature: d.temperature, topP: d.topP, maxTokens: d.maxTokens, seed: d.seed, format: d.format, schema: d.schema, expected: d.expected, evaluators: d.evaluators });
   // compared when the draft or the saved prompt changes, not on every streamed token
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const dirty = useMemo(() => !!current && JSON.stringify(current.data) !== JSON.stringify(snapshot()), [current, d]);
+  const dirty = useMemo(() => !!current && !sameData(current.data, snapshot()), [current, d]);
   const openSaved = async (id: string, preview = false) => {
     const it = await saved.find(id);
     if (!it) return;
@@ -156,6 +159,7 @@ export function Playground({ providers, onSetUp }: { providers: ProviderConfig[]
     }
   };
   useSendShortcut('ai', () => !running && void run());
+  useSaveShortcut('ai', () => !tabs.empty && (!current || dirty) && void savePrompt());
   // the one Save as test (lib/save-test): the prompt as it is set up here, its evaluators as the checks
   const saveAsTest = () => {
     const format = responseFormat(d);
@@ -229,32 +233,27 @@ export function Playground({ providers, onSetUp }: { providers: ProviderConfig[]
     <div className="h-full flex flex-col min-w-0">
       <LibraryTabStrip
         label="Open prompts"
+        view="ai"
         library="ai-prompts"
         tabs={tabs.tabs}
         active={tabs.active.id}
         titleOf={(t) => saved.lib.items.find((i) => i.id === t.savedId)?.name ?? 'New prompt'}
         dirty={dirty}
         onSelect={tabs.select}
-        onClose={(ids) => {
-          setResults((m) => Object.fromEntries(Object.entries(m).filter(([k]) => !ids.includes(k))));
-          tabs.close(ids, drafts.defaults);
-        }}
+        onClose={(ids) =>
+          void closeLibraryTabs(tabs, ids, drafts.defaults, { dirty, title: current?.name ?? 'New prompt' }).then((closed) => closed && setResults((m) => Object.fromEntries(Object.entries(m).filter(([k]) => !ids.includes(k)))))
+        }
         onKeep={tabs.keep}
+        onRename={saved.ops.renameItem}
         onNew={() => tabs.newTab(drafts.defaults)}
         newLabel="New prompt"
       />
       {/* WF-11: Prompts › folder › prompt, like every item view (its ⋯ is the prompt's menu) */}
-      {!tabs.empty && <ItemBreadcrumb label="Where this prompt is" crumbs={[{ label: 'Prompts' }, ...(current?.folder ? [{ label: current.folder }] : [])]} name={current ? current.name : 'Not saved yet'} dirty={dirty} actions={current ? currentMenu(current) : undefined} />}
+      {!tabs.empty && <ItemBreadcrumb label="Where this prompt is" crumbs={[{ label: 'Prompts', view: 'ai' }, ...(current?.folder ? [{ label: current.folder }] : [])]} name={current ? current.name : 'Not saved yet'} dirty={dirty} actions={[...(current ? currentMenu(current) : []), saveAsTestMenuItem(saveAsTest, { separator: !!current })]} />}
       <div className="flex items-center gap-2 p-2 border-b border-line flex-wrap">
         <ModelPicker providers={providers} provider={d.provider} model={d.model} onChange={onModel} />
-        {current && <span className="text-sm text-muted truncate">{current.name}{dirty ? ' · edited' : ''}</span>}
         <div className="ml-auto flex gap-2">
-          <Button icon={<Save size={13} />} title={current ? `Save changes to "${current.name}"` : 'Save this prompt'} onClick={() => void savePrompt()}>
-            {current && dirty ? 'Save*' : 'Save'}
-          </Button>
-          <Button icon={<FileCheck2 size={13} />} onClick={saveAsTest}>
-            {saveAsTestLabel({})}
-          </Button>
+          <SaveButton saved={!!current} dirty={dirty} onSave={() => savePrompt()} />
           {running ? (
             <Button variant="danger" icon={<Square size={12} />} onClick={() => void call('ai.cancel', { id: running.id }).catch(toastError)}>
               Stop

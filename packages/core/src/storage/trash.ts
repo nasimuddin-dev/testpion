@@ -6,6 +6,7 @@ import { shortId, slugify } from '../util/ids.js';
 import type { WorkspaceStore } from './workspace.js';
 import { readJson, removeOwned, renameOwned, writeJson } from './fsutil.js';
 import { COLLECTION_ITEM_KINDS } from '../runner/collection-realtime.js';
+import { withLivePlace } from './loose-servers.js';
 import { KIND_INFO, kindsWith, type KindId } from '@testpion/shared';
 
 /**
@@ -22,6 +23,7 @@ import { KIND_INFO, kindsWith, type KindId } from '@testpion/shared';
  * stay in the committed files: a call left there would look like one without a collection on every other computer and
  * be adopted into a new collection (loose-requests.ts). An entry made by an older version has no `trashedCalls`: its
  * calls are still in the libraries, hidden, and are handled as before (re-pointed on restore, deleted on purge).
+ * Its MCP servers (mcp-servers.json) travel the same way, as `trashedServers`.
  */
 /** The kinds whose `trash` capability is true in the item-kind registry (each needs a KindDef below). */
 type LibraryTrashKind = Extract<KindId, 'grpc-call' | 'ws-connection' | 'prompt' | 'load-test' | 'evaluation' | 'monitor' | 'rag-target'>;
@@ -83,10 +85,13 @@ type TrashedCalls = Partial<Record<CollectionItemKind, LibraryItem[]>>;
 type CollectionItemKind = (typeof COLLECTION_ITEM_KINDS)[number];
 const callsOf = (data: Record<string, unknown>): TrashedCalls | undefined => (data.trashedCalls && typeof data.trashedCalls === 'object' ? (data.trashedCalls as TrashedCalls) : undefined);
 
+/** The MCP servers a trashed collection carries. */
+const serversOf = (data: Record<string, unknown>): McpServerConfig[] => (Array.isArray(data.trashedServers) ? (data.trashedServers as McpServerConfig[]).filter((s) => s && typeof s === 'object' && typeof s.id === 'string') : []);
+
 const count = (data: Record<string, unknown>): number => {
   const walk = (nodes: unknown): number => (Array.isArray(nodes) ? nodes.reduce<number>((n, x) => n + ((x as { kind?: string }).kind === 'folder' ? walk((x as { items?: unknown }).items) : 1), 0) : 0);
   const calls = Object.values(callsOf(data) ?? {}).reduce((n, items) => n + (Array.isArray(items) ? items.length : 0), 0);
-  return walk(data.items) + calls;
+  return walk(data.items) + calls + serversOf(data).length;
 };
 
 /**
@@ -100,6 +105,7 @@ function trashCollectionWithCalls(store: WorkspaceStore, file: string, dest: str
   if (typeof store.getLibrary !== 'function') return false;
   let data: Record<string, unknown>;
   const libs: Array<{ kind: CollectionItemKind; lib: ReturnType<WorkspaceStore['getLibrary']> }> = [];
+  let servers: McpServerConfig[];
   try {
     data = readJson<Record<string, unknown>>(file);
     if (!data || typeof data !== 'object' || typeof data.id !== 'string' || !data.id) return false;
@@ -107,6 +113,7 @@ function trashCollectionWithCalls(store: WorkspaceStore, file: string, dest: str
     const named = store.path('collections', `${slugify(data.id)}.json`);
     if (resolve(named) !== resolve(file) && existsSync(named)) return false;
     for (const kind of COLLECTION_ITEM_KINDS) libs.push({ kind, lib: store.getLibrary(kind) });
+    servers = store.getMcpServers();
   } catch {
     return false;
   }
@@ -116,7 +123,8 @@ function trashCollectionWithCalls(store: WorkspaceStore, file: string, dest: str
     const mine = (lib.items as LibraryItem[]).filter((i) => i.collectionId === id);
     if (mine.length) trashedCalls[kind] = mine;
   }
-  writeJson(dest, { ...data, trashedCalls });
+  const trashedServers = servers.filter((s) => s.collectionId === id);
+  writeJson(dest, { ...data, trashedCalls, ...(trashedServers.length ? { trashedServers } : {}) });
   const saved: typeof libs = [];
   try {
     for (const l of libs) {
@@ -124,6 +132,7 @@ function trashCollectionWithCalls(store: WorkspaceStore, file: string, dest: str
       store.saveLibrary(l.kind, { folders: l.lib.folders, items: (l.lib.items as LibraryItem[]).filter((i) => i.collectionId !== id) });
       saved.push(l);
     }
+    if (trashedServers.length) store.saveMcpServers(servers.filter((s) => s.collectionId !== id));
     removeOwned(file);
   } catch (e) {
     // nothing half done: the libraries as they were, no entry
@@ -132,6 +141,12 @@ function trashCollectionWithCalls(store: WorkspaceStore, file: string, dest: str
         store.saveLibrary(l.kind, { folders: l.lib.folders, items: l.lib.items });
       } catch {
         /* the entry is removed below only when every library is back */
+      }
+    if (trashedServers.length)
+      try {
+        store.saveMcpServers(servers);
+      } catch {
+        /* as above */
       }
     rmSync(dest, { force: true });
     throw e;
@@ -166,6 +181,17 @@ function putBackCalls(store: WorkspaceStore, calls: TrashedCalls, collectionId: 
     const items = b.items.map((i) => ({ ...i, id: renamed.get(i.id) ?? i.id, collectionId, ...(i.after && renamed.has(i.after) ? { after: renamed.get(i.after)! } : {}) }));
     store.saveLibrary(b.kind, { folders: lib.folders, items: [...(lib.items as LibraryItem[]).filter((i) => !replaced.has(`${b.kind}/${i.id}`)), ...items] });
   }
+}
+
+/**
+ * A restored collection's MCP servers go back into mcp-servers.json, in that collection. One whose id is taken again
+ * gets a new id (and a name of its own: tests name servers by it).
+ */
+function putBackServers(store: WorkspaceStore, servers: McpServerConfig[], collectionId: string): void {
+  if (!servers.length) return;
+  const list = [...store.getMcpServers()];
+  for (const s of servers) list.push({ ...unclash(s, list), collectionId });
+  store.saveMcpServers(list);
 }
 
 /** A spec's path inside specs/ as one file name (`asyncapi/x.yaml` → `asyncapi%2Fx.yaml`), and back (never out of specs/). A test file's path inside tests/ the same way. */
@@ -224,13 +250,14 @@ const KINDS: Record<TrashKind, KindDef> = {
       return { itemId: String(data.id ?? name), name: String(data.name ?? name), size: count(data) };
     },
     restore: (store, path) => {
-      const { trashedCalls: _calls, ...data } = readJson<{ id: string; name: string } & Record<string, unknown>>(path);
+      const { trashedCalls: _calls, trashedServers, ...data } = readJson<{ id: string; name: string } & Record<string, unknown>>(path);
       const calls = callsOf({ trashedCalls: _calls });
       const existing = store.listCollections().map((c) => ({ id: c.id, name: c.name }));
       // (a file named after the id that holds another collection would be replaced by the save: the id counts as taken)
       const item = unclash(data, existing, (id) => existsSync(store.path('collections', `${slugify(id)}.json`)));
       store.saveCollection(item as never);
       // its gRPC calls and connections come back with it, in the collection as it is called now
+      putBackServers(store, serversOf({ trashedServers }), item.id);
       if (calls) putBackCalls(store, calls, item.id, data.id, existing.some((x) => x.id === data.id));
       // an entry of an older version: its calls stayed in the libraries. Restored under a new id (its id is taken again),
       // they follow it, unless a live collection has the old id (then they can't be told apart and stay where they are)
@@ -293,7 +320,8 @@ const KINDS: Record<TrashKind, KindDef> = {
     restore: (store, path) => {
       const { server, position } = readJson<{ server: McpServerConfig; position?: number }>(path);
       const list = store.getMcpServers();
-      const item = unclash(server, list);
+      // (its collection may be gone by now: it is placed again like a new one)
+      const item = withLivePlace(store, unclash(server, list));
       const at = Math.max(0, Math.min(Number.isInteger(position) ? position! : list.length, list.length));
       store.saveMcpServers([...list.slice(0, at), item, ...list.slice(at)]);
       rmSync(path, { force: true });

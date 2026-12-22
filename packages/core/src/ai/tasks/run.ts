@@ -99,6 +99,11 @@ export interface AiTaskRequest {
   previous?: StoredResponse;
   /** A JSON Schema generated JSON must satisfy. */
   schema?: Record<string, unknown>;
+  /**
+   * What the caller finds wrong in a JSON answer beyond its schema (a verdict per claim asked): the problems go back to the
+   * model like a failing verifier's, within the task's repairs. Engine callers only (a function does not cross RPC).
+   */
+  validate?: (value: unknown) => string[];
   /** Build everything, send nothing: the preview of what would be sent. */
   dryRun?: boolean;
   /** The proposal is returned but not kept in `.local/ai/proposals` (a caller that merges several calls into one proposal saves that itself). */
@@ -397,7 +402,7 @@ export async function runAiTask(deps: AiRunDeps, req: AiTaskRequest, o: { prepar
   let proposeNotes: string[] = [];
   const itemsOf = async (answer: { text: string; code: string; value?: unknown }): Promise<{ items: ProposalItem[]; problems: string[] }> => {
     // a task that only answers (a search query) may still have its answer checked: the problems are repaired like a verifier's
-    if (!def.propose) return { items: [], problems: def.validate && answer.value !== undefined ? def.validate(answer.value) : [] };
+    if (!def.propose) return { items: [], problems: answer.value !== undefined ? [...(def.validate?.(answer.value) ?? []), ...(req.validate?.(answer.value) ?? [])] : [] };
     let drafts;
     // what the task could not make of the answer and the model can correct (a fix naming text that is not in the file):
     // repair turns send it back like a failing verifier's problem

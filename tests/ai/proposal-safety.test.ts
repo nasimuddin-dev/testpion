@@ -3,7 +3,7 @@
  * target path that leaves the workspace is refused before anything is read, sent or written; a hand-edited proposal
  * cannot write outside tests/; settings.json with AI settings of the wrong shape falls back to the defaults.
  */
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
@@ -20,6 +20,7 @@ import {
 } from '../../packages/core/src/index.js';
 import { tempDir } from '../helpers.js';
 import { harness } from './harness.js';
+import { saveProposal } from '../../packages/core/src/ai/proposal.js';
 import { SHOP } from './fixtures.js';
 
 const FLOW = 'name: F\ntests:\n  - id: a\n    type: http\n    method: GET\n    url: "{{baseUrl}}/x"\n';
@@ -160,6 +161,114 @@ describe('AI settings of the wrong shape', () => {
       const err = e as { message: string; suggestions?: string[] };
       expect(err.message).toMatch(/over the cap of 50 per call/);
       expect(err.suggestions!.join(' ')).toMatch(/Settings ▸ AI Assistant ▸ Limits.*ai.maxTokensPerCall/);
+    }
+  });
+});
+
+describe('undo of an applied proposal', () => {
+  it('leaves a file that was edited since the proposal was applied, says so, and restores it only when forced', async () => {
+    const h = harness({ rules: [{ match: '.', response: ANSWER }] });
+    try {
+      h.store.writeTestFile('ai/f.yaml', 'name: Mine\ntests: []\n');
+      const made = async () => {
+        const r = await runAiTask(h.deps, { task: 'design-flow', question: 'a flow', path: 'ai/f.yaml' });
+        const id = r.proposal!.id;
+        expect(applyProposal(h.store, id).applied).toHaveLength(1);
+        expect(h.store.readTestFile('ai/f.yaml')).toBe(FLOW);
+        return id;
+      };
+      // untouched since apply: undo puts the old file back
+      const first = await made();
+      expect(getProposal(h.store, first).applied!.undo[0]!.file!.wrote).toMatch(/^[0-9a-f]{64}$/);
+      expect(undoProposal(h.store, first)).toEqual({ id: first, restored: 1 });
+      expect(h.store.readTestFile('ai/f.yaml')).toBe('name: Mine\ntests: []\n');
+      // edited after apply: the edit is not thrown away
+      const second = await made();
+      const edited = `${FLOW}  - id: b\n    type: http\n    method: GET\n    url: "{{baseUrl}}/y"\n`;
+      h.store.writeTestFile('ai/f.yaml', edited);
+      const r = undoProposal(h.store, second);
+      expect(r.restored).toBe(0);
+      expect(r.skipped).toEqual([{ item: expect.any(String), path: 'tests/ai/f.yaml', reason: 'changed since the proposal was applied: left as it is' }]);
+      expect(h.store.readTestFile('ai/f.yaml')).toBe(edited);
+      // asked for explicitly: the content from before the proposal comes back
+      const third = await made();
+      h.store.writeTestFile('ai/f.yaml', 'name: Another edit\ntests: []\n');
+      expect(undoProposal(h.store, third, { force: true })).toEqual({ id: third, restored: 1 });
+      expect(h.store.readTestFile('ai/f.yaml')).toBe(edited);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('a proposal applied before this check existed (no hash kept) is undone as before', async () => {
+    const h = harness({ rules: [{ match: '.', response: ANSWER }] });
+    try {
+      const r = await runAiTask(h.deps, { task: 'design-flow', question: 'a flow', path: 'ai/old.yaml' });
+      const id = r.proposal!.id;
+      applyProposal(h.store, id);
+      const file = readdirSync(join(h.store.root, '.local', 'ai', 'proposals')).find((f) => f.includes(id))!;
+      const path = join(h.store.root, '.local', 'ai', 'proposals', file);
+      const doc = JSON.parse(readFileSync(path, 'utf8'));
+      delete doc.applied.undo[0].file.wrote;
+      writeFileSync(path, JSON.stringify(doc));
+      h.store.writeTestFile('ai/old.yaml', 'name: Edited\ntests: []\n');
+      expect(undoProposal(h.store, id)).toEqual({ id, restored: 1 });
+      expect(existsSync(join(h.store.root, 'tests', 'ai', 'old.yaml'))).toBe(false);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  const inCollection = (kind: 'collection' | 'request', data: unknown, target?: unknown) => ({
+    schemaVersion: 1,
+    id: 'ai-undo-c1',
+    task: 'tidy-import',
+    status: 'open',
+    createdAt: new Date().toISOString(),
+    items: [{ id: 'i1', kind, title: 'Change', selected: true, before: '', after: '', data, target }],
+  });
+
+  it('undoing a change to a collection never drops a request added since, and can be asked for again', () => {
+    const h = harness();
+    try {
+      const c = h.store.saveCollection({ ...SHOP } as never);
+      const first = c.items[0]!;
+      saveProposal(h.store, inCollection('collection', { collectionId: c.id, ops: [{ op: 'rename', id: first.id, name: 'Renamed by the tidy' }] }) as never);
+      applyProposal(h.store, 'ai-undo-c1');
+      expect(h.store.getCollection(c.id).items[0]!.name).toBe('Renamed by the tidy');
+      const edited = h.store.getCollection(c.id);
+      edited.items.push({ kind: 'http', id: 'mine', name: 'Mine', request: { method: 'GET', url: '/mine' } } as never);
+      h.store.saveCollection(edited);
+      const r = undoProposal(h.store, 'ai-undo-c1');
+      expect(r).toMatchObject({ restored: 0, skipped: [{ path: `collections/${c.id}` }] });
+      expect(h.store.getCollection(c.id).items.some((i) => i.id === 'mine')).toBe(true);
+      // what was left is still there to undo: once the edit is gone, or when forced
+      h.store.saveCollection({ ...h.store.getCollection(c.id), items: h.store.getCollection(c.id).items.filter((i) => i.id !== 'mine') });
+      expect(undoProposal(h.store, 'ai-undo-c1')).toEqual({ id: 'ai-undo-c1', restored: 1 });
+      expect(h.store.getCollection(c.id).items[0]!.name).toBe(first.name);
+      expect(() => undoProposal(h.store, 'ai-undo-c1')).toThrow(/nothing to undo/);
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('an added request that was edited since is kept; one that was not is removed', () => {
+    const h = harness();
+    try {
+      const c = h.store.saveCollection({ ...SHOP } as never);
+      const count = c.items.length;
+      const add = () => inCollection('request', { name: 'Added', request: { method: 'GET', url: '/a' } }, { kind: 'collection', collectionId: c.id });
+      saveProposal(h.store, add() as never);
+      applyProposal(h.store, 'ai-undo-c1');
+      const now = h.store.getCollection(c.id);
+      (now.items.at(-1) as { request: { url: string } }).request.url = '/edited';
+      h.store.saveCollection(now);
+      expect(undoProposal(h.store, 'ai-undo-c1').restored).toBe(0);
+      expect(h.store.getCollection(c.id).items).toHaveLength(count + 1);
+      expect(undoProposal(h.store, 'ai-undo-c1', { force: true }).restored).toBe(1);
+      expect(h.store.getCollection(c.id).items).toHaveLength(count);
+    } finally {
+      h.cleanup();
     }
   });
 });

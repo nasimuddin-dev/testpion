@@ -16,6 +16,7 @@ import { storedSample } from '../runner/rag-rescore.js';
 import { findSavedEvaluation } from '../runner/saved-evaluations.js';
 import type { WorkspaceStore } from '../storage/workspace.js';
 import { cosine } from './text.js';
+import { assertModelMayRead, guardedEmbed, type AiGuard } from './ai-guard.js';
 
 export type MapKind = 'question' | 'right' | 'retrieved';
 
@@ -104,7 +105,20 @@ export function pca2(rows: number[][]): Array<[number, number]> {
 /** The map of a finished bot run. `embedder` is `provider/model`; by default the provider of the evaluation's AI reviewer. */
 export async function embeddingMap(
   store: WorkspaceStore,
-  o: { run: string; embedder?: string; providers: ProviderRegistry; signal?: AbortSignal; lookAlikeAt?: number; farBelow?: number },
+  o: {
+    run: string;
+    embedder?: string;
+    providers: ProviderRegistry;
+    signal?: AbortSignal;
+    lookAlikeAt?: number;
+    farBelow?: number;
+    /**
+     * The AI settings, the redactor and the surface of the host (the judge host's `deps`): the questions and the documents obey
+     * Local only, the privacy level and redaction on their way to the embedding model, and the calls are in the usage ledger.
+     * Without it only an embedding model on this computer is used (ai-guard.ts).
+     */
+    guard?: AiGuard;
+  },
 ): Promise<EmbeddingMap> {
   const ref = resolveRunRef(store, o.run);
   const summary = readRunSummary(store, ref.runId);
@@ -123,6 +137,9 @@ export async function embeddingMap(
   const model = rest.join('/') || undefined;
   const provider = o.providers.get(providerId!);
   if (!provider.embed) throw new ApsError('ConfigurationError', `The provider ${provider.config.name} cannot embed text: choose another embedding model (embedder: provider/model)`);
+  const guard: AiGuard | undefined = o.guard ? { ...o.guard, store: o.guard.store ?? store } : undefined;
+  // refused before the run is read, and before anything is sent
+  assertModelMayRead(guard, provider.config, 'The embedding model of');
 
   const questions: Array<{ id: string; case: string; text: string }> = [];
   const docs = new Map<string, { text: string; right: boolean; cases: Set<string> }>();
@@ -150,7 +167,8 @@ export async function embeddingMap(
     ...[...docs].map(([id, d]) => ({ id: `d:${id}`, kind: (d.right ? 'right' : 'retrieved') as MapKind, label: id, text: d.text })),
   ];
   const vectors: number[][] = [];
-  for (let i = 0; i < items.length; i += BATCH) vectors.push(...(await provider.embed(items.slice(i, i + BATCH).map((x) => x.text), model, o.signal)));
+  for (let i = 0; i < items.length; i += BATCH)
+    vectors.push(...(await guardedEmbed({ providers: o.providers, provider: providerId!, model, texts: items.slice(i, i + BATCH).map((x) => x.text), guard, task: 'rag:embedding-map', signal: o.signal })).vectors);
   if (vectors.length !== items.length) throw new ApsError('NetworkError', 'The embedding model returned a different number of vectors than texts');
   const xy = pca2(vectors);
   const points: MapPoint[] = items.map((it, i) => ({ id: it.id, kind: it.kind, label: it.label, text: it.text.length > 200 ? `${it.text.slice(0, 199)}…` : it.text, x: xy[i]![0], y: xy[i]![1] }));

@@ -3,6 +3,7 @@ import type { CaptureResult } from '@testpion/core';
 import { call } from '../../api';
 import { toastError, useApp } from '../../store';
 import { Badge, Button, Callout, Field, Input, Modal, Select, Spinner, Toggle } from '../ui';
+import { typedAnything } from '../modal-guard';
 
 type From = 'history' | 'debugger' | 'har' | 'run' | 'exchanges' | 'messages';
 
@@ -108,6 +109,8 @@ export function RagCaptureDialog({ onClose, onCreated, initial }: { onClose(): v
       title="Create dataset from captured calls"
       onClose={onClose}
       onSubmit={() => void run('create')}
+      dirty={typedAnything(name, questionPath)}
+      busy={!!busy}
       width={760}
       footer={
         <>
@@ -123,7 +126,7 @@ export function RagCaptureDialog({ onClose, onCreated, initial }: { onClose(): v
     >
       <div className="grid gap-3 text-sm" data-rag-capture-dialog>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Calls from" hint={fixed ? initial?.label : undefined}>
+          <Field label="Calls from">
             {fixed ? (
               <div className="h-8 flex items-center text-muted">{initial?.label ?? FROM_LABEL[from]}</div>
             ) : (

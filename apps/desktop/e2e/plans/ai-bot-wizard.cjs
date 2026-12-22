@@ -49,7 +49,7 @@ const steps = [
     `${H} await __t.real.click(vis('[data-botwizard-connect]')[0]);
      const d = await __t.waitFor(() => document.querySelector('[data-rag-connect]'), 5000); if (!d) return 'NO DIALOG';
      const presets = d.querySelectorAll('select option').length;
-     const cancel = vis('[role=dialog] button').find((x) => x.textContent.trim() === 'Cancel'); await __t.real.click(cancel); await __t.sleep(400);
+     const cancel = [...d.closest('[role=dialog]').querySelectorAll('button')].find((x) => x.textContent.trim() === 'Cancel'); await __t.real.click(cancel); await __t.waitFor(() => !document.querySelector('[data-rag-connect]'), 3000);
      return 'dialog opened: true | presets listed: ' + (presets > 3) + ' | wizard still open: ' + !!bw();`,
   ),
   step(

@@ -6,6 +6,7 @@ import { mcpServerParts, providerParts } from './item-parts.js';
 import type { Collection } from '../model/types.js';
 import { mergeModeOfPath } from '@testpion/shared';
 import { ApsError } from '../errors.js';
+import { alignMoves } from './merge-moves.js';
 
 export { mergeModeOfPath } from '@testpion/shared';
 
@@ -215,6 +216,20 @@ function mergeItems(base: Node[] = [], ours: Node[] = [], theirs: Node[] = [], p
   return out;
 }
 
+/**
+ * Variables as items for the merge by id (and back to plain variables after). A variable's id is `var:<key>`; a key that is
+ * there more than once (the same name kept twice, one of them switched off, is a common way to keep an alternative value)
+ * gets `var:<key>#2`, `#3` … in order, so each row is merged on its own instead of all of them becoming the last one.
+ */
+function variableNodes(vars: unknown): Node[] {
+  const seen = new Map<string, number>();
+  return ((vars as Array<Obj & { key: string }> | undefined) ?? []).map((v) => {
+    const n = (seen.get(v.key) ?? 0) + 1;
+    seen.set(v.key, n);
+    return { ...v, id: n === 1 ? `var:${v.key}` : `var:${v.key}#${n}`, name: `{{${v.key}}}` } as unknown as Node;
+  });
+}
+
 const parseObj = (s: string): Obj | undefined => {
   if (!s.trim()) return {};
   try {
@@ -238,7 +253,7 @@ function mergeEnvironmentTexts(baseText: string, oursText: string, theirsText: s
   const ctx: Ctx = { conflicts: [], items: [], resolutions: byItemKey };
   const name = String(ours.name ?? theirs.name ?? 'environment');
   // variables as items keyed by their name, so the by-id merge applies (and comes back to plain variables after)
-  const asNodes = (vars: unknown) => ((vars as Array<Obj & { key: string }> | undefined) ?? []).map((v) => ({ ...v, id: `var:${v.key}`, name: `{{${v.key}}}` }) as unknown as Node);
+  const asNodes = variableNodes;
   const variables = mergeItems(asNodes(base.variables), asNodes(ours.variables), asNodes(theirs.variables), `environment ${name}`, ctx).map((n) => {
     const { id: _i, name: _n, ...v } = n as Obj;
     void _i;
@@ -301,7 +316,7 @@ function mergeSettingsTexts(baseText: string, oursText: string, theirsText: stri
   const fields = mergeFields(rest(base), rest(ours), rest(theirs), where, kind, ctx);
   let variables: unknown[] | undefined;
   if (kind === 'workspace' && (Array.isArray(ours.variables) || Array.isArray(theirs.variables))) {
-    const asNodes = (v: unknown) => ((v as Array<Obj & { key: string }> | undefined) ?? []).map((x) => ({ ...x, id: `var:${x.key}`, name: `{{${x.key}}}` }) as unknown as Node);
+    const asNodes = variableNodes;
     const byItemKey = Object.fromEntries(Object.entries(resolutions).map(([k, v]) => [k.startsWith('var:') ? `item:${k}` : k, v]));
     const vctx: Ctx = { conflicts: [], items: [], resolutions: byItemKey };
     variables = mergeItems(asNodes(base.variables), asNodes(ours.variables), asNodes(theirs.variables), where, vctx).map((n) => {
@@ -358,7 +373,7 @@ export function mergeCollectionTexts(baseText: string, oursText: string, theirsT
   if (!base || !ours || !theirs || !Array.isArray(ours.items) || !Array.isArray(theirs.items)) return undefined;
   const ctx: Ctx = { conflicts: [], items: [], resolutions };
   const name = String(ours.name ?? theirs.name ?? 'collection');
-  const merged = { ...mergeFields(base, ours, theirs, `collection ${name}`, 'collection', ctx), items: mergeItems(base.items as Node[], ours.items as Node[], theirs.items as Node[], name, ctx) };
+  const merged = { ...mergeFields(base, ours, theirs, `collection ${name}`, 'collection', ctx), items: mergeItems(...alignMoves(base.items as Node[] | undefined, ours.items as Node[], theirs.items as Node[]), name, ctx) };
   return { text: stableText(collectionFileContent(merged as unknown as Collection)), conflicts: ctx.conflicts, items: ctx.items };
 }
 
