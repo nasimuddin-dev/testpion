@@ -102,12 +102,12 @@ describe('merge by meaning', () => {
     expect(places(n.text)).toEqual(['A/r2=r2', 'B/r1=renamed']);
   });
 
-  it('a request both sides moved is there once (where ours put it)', () => {
+  it('a request both sides moved is there once (where ours put it), and the two places are a conflict', () => {
     const base = col([folder('A', [req('r1')]), folder('B', []), folder('C', [])]);
     const ours = col([folder('A', []), folder('B', [req('r1')]), folder('C', [])]);
     const theirs = col([folder('A', []), folder('B', []), folder('C', [req('r1')])]);
     const m = mergeCollectionTexts(base, ours, theirs)!;
-    expect(m.conflicts).toEqual([]);
+    expect(m.conflicts).toEqual([expect.stringMatching(/moved to B here and to C on the other side/)]);
     expect(places(m.text)).toEqual(['B/r1=r1']);
   });
 

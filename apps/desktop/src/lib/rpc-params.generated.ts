@@ -377,7 +377,8 @@ export interface RpcParamTypes {
   'load.thresholds': RpcCommonParams & { rules: string[]; snapshot: Record<string, unknown> };
   'logs.recent': RpcCommonParams;
   'mcp.approve': RpcCommonParams & { serverId: string };
-  'mcp.call': RpcCommonParams & { serverId: string; tool: string; args?: Record<string, unknown>; assertions?: unknown[] };
+  'mcp.call': RpcCommonParams & { serverId: string; tool: string; args?: Record<string, unknown>; assertions?: unknown[]; id?: string };
+  'mcp.cancel': RpcCommonParams & { id?: string };
   'mcp.check': RpcCommonParams & { serverId: string };
   'mcp.clientRespond': RpcCommonParams & { id: string; result?: unknown };
   'mcp.complete': RpcCommonParams & { serverId: string; ref: Record<string, unknown>; argument: Record<string, unknown>; context?: Record<string, unknown> };
@@ -661,4 +662,4 @@ export interface RpcParamTypes {
   'wsock.send': RpcCommonParams & { id: string; data: string };
 }
 
-export const RPC_METHOD_COUNT = 644;
+export const RPC_METHOD_COUNT = 645;

@@ -109,7 +109,7 @@ export function SettingsView() {
                   <option value="dark">Dark</option>
                 </Select>
               </Field>
-              <Field label="Density" hint="Compact fits more rows and fields on screen: smaller spacing, row heights and small text everywhere. For this computer.">
+              <Field as="group" label="Density" hint="Compact fits more rows and fields on screen: smaller spacing, row heights and small text everywhere. For this computer.">
                 <Segmented
                   label="Density"
                   value={s.density ?? 'comfortable'}

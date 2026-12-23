@@ -91,7 +91,7 @@ export function SaveToCollectionDialog({ ids, since, onClose }: { ids?: string[]
         <Field label={target ? 'Folder' : 'Name'} hint={target ? 'The requests go in this folder (empty: at the top of the collection).' : undefined}>
           <Input value={name} onChange={(e) => setName(e.target.value)} aria-label={target ? 'Folder name' : 'Collection name'} />
         </Field>
-        <Field label="Folders">
+        <Field as="group" label="Folders">
           <Segmented
             label="Group requests"
             value={group}

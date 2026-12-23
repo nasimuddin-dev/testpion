@@ -40,7 +40,14 @@ const steps = [
      [...document.querySelectorAll('main button')].find((b) => b.offsetParent && b.textContent.trim() === 'Connect')?.click(); await __t.sleep(1500);
      return titles() + ' | connected: ' + [...document.querySelectorAll('main button')].some((b) => b.offsetParent && b.textContent.trim() === 'Disconnect');`,
   ),
-  step('close-all-from-connected-websocket', `return await closeAllFrom('WebSocket');`),
+  // (its typed address was never saved: closing asks once, and Discard closes them all)
+  step(
+    'close-all-from-connected-websocket',
+    `const before = await closeAllFrom('WebSocket');
+     const dlg = [...document.querySelectorAll('[role=dialog], [role=alertdialog]')].find((d) => /has unsaved changes/.test(d.textContent)); if (!dlg) return 'NOT ASKED: ' + before;
+     [...dlg.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Discard changes').click(); await __t.sleep(1500);
+     return 'asked | tabs left: ' + tabs().length;`,
+  ),
   // every kind of tab at once: HTTP, GraphQL, gRPC, WebSocket, MCP server, API definition
   step(
     'open-every-kind',
@@ -72,7 +79,7 @@ module.exports = withExpect(steps, {
   'open-mixed-again': /Custom headers.*Country by code.*Postman echo/,
   'close-all-from-http': /^tabs left: 0$/,
   'open-new-connected-websocket': /Custom headers.*WSNew WebSocket request \| connected: true$/,
-  'close-all-from-connected-websocket': /^tabs left: 0$/,
+  'close-all-from-connected-websocket': /^asked \| tabs left: 0$/,
   'open-every-kind': /Custom headers.*Country by code.*Add two numbers.*Postman echo.*Weather.*petstore/,
   'all-open-tabs-menu': (r) => {
     const m = /^count: (\d+) of (\d+) \| items: (\d+) \| ticked: (.*) \| active was: (.*) \| picked: (.*) \| active now: (.*)$/.exec(r);

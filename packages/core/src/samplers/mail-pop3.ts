@@ -4,7 +4,7 @@
  */
 import { ApsError } from '../errors.js';
 import type { MailConn } from './mail.js';
-import { MAX_MESSAGE_BYTES, parseMessage, refuseLineBreak, type ParsedMail } from './mail-message.js';
+import { clearPasswordError, MAX_MESSAGE_BYTES, parseMessage, refuseLineBreak, type ParsedMail } from './mail-message.js';
 
 export type Pop3Body = { count: number; messages: Array<{ number: number; size: number }> } | (ParsedMail & { number: number }) | { deleted: number };
 
@@ -35,7 +35,7 @@ async function lines(conn: MailConn): Promise<Buffer[]> {
   }
 }
 
-export async function pop3Run(conn: MailConn, o: { user?: string; password?: string; startTls: boolean; list?: true; fetch?: number | 'last'; delete?: number }): Promise<Pop3Body> {
+export async function pop3Run(conn: MailConn, o: { user?: string; password?: string; startTls: boolean; clearPassword: boolean; list?: true; fetch?: number | 'last'; delete?: number }): Promise<Pop3Body> {
   if (o.user !== undefined) refuseLineBreak(o.user, 'The user');
   if (o.password !== undefined) refuseLineBreak(o.password, 'The password');
   await status(conn, 'The server did not welcome the connection');
@@ -43,6 +43,10 @@ export async function pop3Run(conn: MailConn, o: { user?: string; password?: str
   try {
     if (o.startTls && !conn.secure) {
       await command(conn, 'STLS', 'The server refused STLS (startTls: true asks for TLS before the password is sent)');
+      await conn.startTls();
+    } else if (o.user && !conn.secure && !o.clearPassword) {
+      // the password would travel in the clear: TLS when the server has it, else the step stops here
+      if (!(await command(conn, 'STLS', 'STLS').then(() => true, () => false))) throw clearPasswordError(conn.name, 'pop3s://');
       await conn.startTls();
     }
     if (o.user) {

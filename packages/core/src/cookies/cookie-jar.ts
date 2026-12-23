@@ -1,4 +1,5 @@
 import { secretKeys, type SecretStore } from '../storage/secrets.js';
+import { isPublicSuffix } from './public-suffix.js';
 
 /** A cookie kept in the jar (RFC 6265 storage model, simplified). */
 export interface StoredCookie {
@@ -61,10 +62,11 @@ export function parseSetCookieHeader(header: string, requestUrl: string | URL, n
     const v = i < 0 ? '' : a.slice(i + 1).trim();
     if (k === 'domain' && v) {
       const d = v.replace(/^\./, '').toLowerCase();
-      // a server may only set cookies for its own domain or a parent domain (not a bare TLD)
-      if (!domainMatches(host, d) || (!d.includes('.') && d !== host)) return undefined;
+      // a server may only set cookies for its own domain or a parent domain, and not for one that many owners share (a TLD,
+      // co.uk, github.io); the host that is such a name itself keeps the cookie for itself
+      if (!domainMatches(host, d) || (d !== host && isPublicSuffix(d))) return undefined;
       c.domain = d;
-      c.hostOnly = false;
+      c.hostOnly = d === host && d.includes('.') && isPublicSuffix(d);
     } else if (k === 'path' && v.startsWith('/')) c.path = v;
     else if (k === 'max-age' && /^-?\d+$/.test(v)) maxAge = Number(v);
     else if (k === 'expires') {

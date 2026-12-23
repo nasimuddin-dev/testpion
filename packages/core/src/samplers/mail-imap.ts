@@ -8,7 +8,7 @@
  */
 import { ApsError } from '../errors.js';
 import type { MailConn } from './mail.js';
-import { MAX_MESSAGE_BYTES, parseMessage, type ParsedMail } from './mail-message.js';
+import { clearPasswordError, MAX_MESSAGE_BYTES, parseMessage, type ParsedMail } from './mail-message.js';
 
 export interface ImapCriteria {
   subject?: string;
@@ -246,6 +246,7 @@ export async function imapRun(
     user?: string;
     password?: string;
     startTls: boolean;
+    clearPassword: boolean;
     mailbox: string;
     write: boolean;
     signal: AbortSignal;
@@ -287,6 +288,10 @@ export async function imapRun(
   try {
     if (o.startTls && !conn.secure) {
       await imap.run(['STARTTLS'], 'The server refused STARTTLS (startTls: true asks for TLS before the password is sent)');
+      await conn.startTls();
+    } else if (o.user && greeting[1]!.toUpperCase() !== 'PREAUTH' && !conn.secure && !o.clearPassword) {
+      // the password would travel in the clear: TLS when the server has it, else the step stops here
+      if (!(await imap.run(['STARTTLS'], 'STARTTLS').then(() => true, () => false))) throw clearPasswordError(conn.name, 'imaps://');
       await conn.startTls();
     }
     if (o.user && greeting[1]!.toUpperCase() !== 'PREAUTH') await imap.run(['LOGIN', { text: o.user }, { text: o.password ?? '' }], 'The server refused the user and password');

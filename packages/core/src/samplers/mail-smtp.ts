@@ -7,7 +7,7 @@
  */
 import { ApsError } from '../errors.js';
 import type { MailConn } from './mail.js';
-import { buildMessage, envelopeAddress, refuseLineBreak, type MailToSend } from './mail-message.js';
+import { buildMessage, clearPasswordError, envelopeAddress, refuseLineBreak, type MailToSend } from './mail-message.js';
 
 export interface SmtpReply {
   code: number;
@@ -82,6 +82,8 @@ export function smtpSend(o: {
   user?: string;
   password?: string;
   requireTls: boolean;
+  /** The password may travel without TLS. */
+  clearPassword: boolean;
   clientName?: string;
 }): (conn: MailConn) => Promise<{ body: SmtpSendBody; recipients: number; auth: string; bytes: number }> {
   const from = envelopeAddress(o.message.from, 'from:');
@@ -96,7 +98,7 @@ export function smtpSend(o: {
 
 async function talk(
   conn: MailConn,
-  o: { user?: string; password?: string; requireTls: boolean; from: string; recipients: string[]; clientName: string; data: Buffer; messageId: string },
+  o: { user?: string; password?: string; requireTls: boolean; clearPassword: boolean; from: string; recipients: string[]; clientName: string; data: Buffer; messageId: string },
 ): Promise<{ body: SmtpSendBody; recipients: number; auth: string; bytes: number }> {
   const { from, recipients, clientName, data } = o;
   expect(conn, await reply(conn), 'The server did not welcome the connection');
@@ -120,6 +122,10 @@ async function talk(
 
   let auth = 'none';
   if (o.user) {
+    if (!conn.secure && !o.clearPassword) {
+      await command(conn, 'QUIT').catch(() => undefined);
+      throw clearPasswordError(conn.name, 'smtps://');
+    }
     const offered = (ext.get('AUTH') ?? '').toUpperCase().split(/\s+/).filter(Boolean);
     const password = o.password ?? '';
     if (offered.includes('PLAIN')) {

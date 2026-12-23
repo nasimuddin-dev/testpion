@@ -140,7 +140,8 @@ export function WebSocketView() {
   const [folderId, setFolderId] = useSticky<string | undefined>(`ws:folder:${docId ?? 'main'}`, undefined);
   const saveDialog = useSaveInCollection('Save connection');
   // a saved connection without a field (an older or hand-written file) has its default: opening it changes nothing
-  const dirty = !!current && !sameData({ ...NEW_DRAFT, ...current.data }, persistable(d));
+  // (one never saved is unsaved once something was typed: which protocol the tab is for does not count)
+  const dirty = current ? !sameData({ ...NEW_DRAFT, ...current.data }, persistable(d)) : !sameData(NEW_DRAFT, { ...persistable(d), mode: undefined });
   // the saved connection changed on disk (a pull, another editor): follow it, or ask when it has unsaved edits (WF-15)
   useExternalChange<Draft>({
     kinds: ['library'],
@@ -367,7 +368,7 @@ export function WebSocketView() {
   useSingleEditorTab('websocket', { title, badge: d.mode === 'kafka' ? 'KAFKA' : d.mode === 'mqtt' ? 'MQTT' : d.mode === 'socketio' ? 'SIO' : 'WS', badgeClass: 'kind-ws', item: savedId, dirty, onRenameTo: renameTabTo, onSaveAsTest: saveTest });
   return (
     <div className="h-full flex flex-col min-w-0">
-      <RequestBreadcrumb collectionId={current?.collectionId ?? collectionId} folderId={current ? current.folderId : folderId} folder={current?.folder} name={title} dirty={!!current && dirty} onSave={() => void save()} actions={() => (current ? openRequestMenu('ws-connection', { kind: 'saved', library: 'websocket', itemId: current.id }, { name: current.name, rename: renameTabTo, saveAsTest: saveTest }) : [saveAsTestMenuItem(saveTest)])} />
+      <RequestBreadcrumb collectionId={current?.collectionId ?? collectionId} folderId={current ? current.folderId : folderId} folder={current?.folder} name={title} dirty={dirty} onSave={() => void save()} actions={() => (current ? openRequestMenu('ws-connection', { kind: 'saved', library: 'websocket', itemId: current.id }, { name: current.name, rename: renameTabTo, saveAsTest: saveTest }) : [saveAsTestMenuItem(saveTest)])} />
       <div className="flex items-center gap-2 p-2 border-b border-line">
         <Badge tone={status === 'open' ? 'ok' : status === 'connecting' ? 'warn' : 'default'}>{status}</Badge>
         <Segmented

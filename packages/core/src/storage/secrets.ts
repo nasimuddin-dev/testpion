@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { ApsError } from '../errors.js';
 import { copyFileSync, statSync } from 'node:fs';
 import { atomicWrite, PRIVATE_FILE_MODE, readJson } from './fsutil.js';
+import { withFileLock } from './file-lock.js';
 import type { SecretReader } from '../vars/variables.js';
 
 /**
@@ -231,18 +232,25 @@ export class EncryptedFileSecretStore implements SecretStore {
         ],
       });
     const enc = this.cipher.encrypt(value).toString('base64');
-    this.refresh();
+    // read here at once, whatever the lock waits for
     this.raw[name] = enc;
     this.cache.set(name, value);
-    this.flush();
+    await withFileLock(this.path, () => {
+      this.refresh();
+      this.raw[name] = enc;
+      this.cache.set(name, value);
+      this.flush();
+    });
   }
 
   async delete(name: string): Promise<void> {
-    this.refresh();
-    if (!(name in this.raw)) return void this.cache.delete(name);
-    delete this.raw[name];
-    this.cache.delete(name);
-    this.flush();
+    await withFileLock(this.path, () => {
+      this.refresh();
+      this.cache.delete(name);
+      if (!(name in this.raw)) return;
+      delete this.raw[name];
+      this.flush();
+    });
   }
 
   list(): string[] {

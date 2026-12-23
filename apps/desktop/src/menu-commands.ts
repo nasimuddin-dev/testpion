@@ -1,5 +1,5 @@
 import { matchEnvironment } from '@testpion/shared';
-import { mayDropUnsaved } from './lib/unsaved-work';
+import { allowUnload, mayDropUnsaved } from './lib/unsaved-work';
 import { call } from './api';
 import { promptText, toastError, useApp } from './store';
 import { createEnvironment } from './lib/environment-menu';
@@ -46,7 +46,8 @@ export type MenuCommand =
   | 'feedback'
   | 'open-recent'
   | 'reopen-closed-tab'
-  | 'download-output';
+  | 'download-output'
+  | 'reload';
 
 
 export async function runMenuCommand(cmd: MenuCommand): Promise<void> {
@@ -65,6 +66,11 @@ export async function runMenuCommand(cmd: MenuCommand): Promise<void> {
       // File ▸ Download Output…: the format menu of the output nearest to the focus
       case 'download-output':
         return downloadFocusedOutput(true);
+      // View ▸ Reload: asked first when edits only the window holds would be lost
+      case 'reload':
+        if (!(await mayDropUnsaved('reload'))) return;
+        allowUnload();
+        return window.location.reload();
       case 'new-graphql':
         return s.openIntent('graphql', { newDoc: true, reset: true });
       case 'new-grpc':

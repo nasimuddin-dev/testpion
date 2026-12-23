@@ -545,3 +545,9 @@ export function parseMessage(raw: Buffer, headersOnly = false): ParsedMail {
     ...(truncated ? { truncated: true as const } : {}),
   };
 }
+
+/** A sign-in that would send the password in the clear to a server outside this computer's network. `tls` is the scheme with TLS from the start. */
+export const clearPasswordError = (server: string, tls: string): ApsError =>
+  new ApsError('ConfigurationError', `${server} offers no TLS, so the password would be readable on the way: it was not sent`, {
+    suggestions: [`Use ${tls} when the server speaks TLS from the start.`, 'allowClearPassword: true on the step sends it all the same (a test server only).'],
+  });

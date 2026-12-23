@@ -1,12 +1,12 @@
 import { CodeBlock } from '../CodeBlock';
 import { AiAction } from '../ai/AiAction';
-import { FileCheck2, Play, Wrench } from 'lucide-react';
+import { FileCheck2, Play, Square, Wrench } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { asError, call, type NormalizedError } from '../../api';
 import { confirmAction, toastError, useApp } from '../../store';
 import { useSendShortcut } from '../../hooks';
 import type { CheckConfig, CheckResult } from '../../types';
-import { formatMs } from '../../lib/format';
+import { formatMs, uid } from '../../lib/format';
 import { AssertionEditor } from '../AssertionEditor';
 import { CodeEditor } from '../CodeEditor';
 import { JsonSchemaForm } from '../JsonSchemaForm';
@@ -38,7 +38,8 @@ export function ToolsPanel({ serverId, tools, focus }: { serverId: string; tools
   const [results, setResults] = useSticky<Record<string, ToolRun>>(`${k}results`, {});
   const result = sel ? results[sel] : undefined;
   const setResult = (r: ToolRun | undefined) => sel && setResults((all) => ({ ...all, [sel]: r! }));
-  const [running, setRunning] = useState(false);
+  /** The id of the call that is running (Stop ends it). */
+  const [running, setRunning] = useState<string>();
   const [sub, setSub] = useSticky<'form' | 'schema' | 'tests'>(`${k}sub`, 'form');
   useEffect(() => {
     if (!focus || shownFocus.has(focus.at)) return;
@@ -73,13 +74,14 @@ export function ToolsPanel({ serverId, tools, focus }: { serverId: string; tools
       }))
     )
       return;
-    setRunning(true);
+    const id = uid('mcp-');
+    setRunning(id);
     try {
-      setResult(await call('mcp.call', { serverId, tool: tool.name, args: a, assertions }));
+      setResult(await call('mcp.call', { serverId, tool: tool.name, args: a, assertions, id }));
     } catch (e) {
       setResult({ error: asError(e) });
     } finally {
-      setRunning(false);
+      setRunning(undefined);
     }
   };
   useSendShortcut('mcp', () => !running && void exec());
@@ -145,9 +147,15 @@ export function ToolsPanel({ serverId, tools, focus }: { serverId: string; tools
               <Button size="sm" icon={<FileCheck2 size={12} />} onClick={saveTest}>
                 {saveAsTestLabel({})}
               </Button>
-              <Button size="sm" variant="primary" icon={<Play size={12} />} loading={running} onClick={async () => (destructive && !(await confirmAction({ title: 'Run a destructive tool', message: 'This tool is marked destructive by the server.', detail: 'It may change or delete data. Run it only if you mean to.', confirmLabel: 'Execute anyway', tone: 'warning' })) ? undefined : exec())}>
+              {running ? (
+                <Button size="sm" variant="danger" icon={<Square size={12} />} onClick={() => void call('mcp.cancel', { id: running })} data-mcp-stop>
+                  Stop
+                </Button>
+              ) : (
+              <Button size="sm" variant="primary" icon={<Play size={12} />} onClick={async () => (destructive && !(await confirmAction({ title: 'Run a destructive tool', message: 'This tool is marked destructive by the server.', detail: 'It may change or delete data. Run it only if you mean to.', confirmLabel: 'Execute anyway', tone: 'warning' })) ? undefined : exec())}>
                 Execute
               </Button>
+              )}
             </Bar>
             <Tabs label="Tool call"
               value={sub}

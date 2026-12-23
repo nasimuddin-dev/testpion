@@ -9,7 +9,7 @@ import { connect as tlsConnect, type ConnectionOptions } from 'node:tls';
 import { X509Certificate } from 'node:crypto';
 import type { Duplex } from 'node:stream';
 import { assertLiteralAllowed, policyLookup, refusedAddress } from './policy.js';
-import { mappedLookup, parseHostMap, type HostMapEntry } from './host-map.js';
+import { mappedHost, mappedLookup, parseHostMap, type HostMapEntry } from './host-map.js';
 
 /**
  * Outbound proxy for everything the engine sends over HTTP (requests, tp.sendRequest, OAuth token
@@ -192,6 +192,11 @@ export class NetConfig {
     this.settings = { ...p };
     this.hostMap = hostMap;
     this.rebuild();
+  }
+
+  /** Where the host addresses of the settings send a name, or undefined when none names it. */
+  mappedHost(hostname: string): string | undefined {
+    return mappedHost(this.hostMap, hostname);
   }
 
   /** The CA list to use, or undefined for Node's default (nothing extra configured). */

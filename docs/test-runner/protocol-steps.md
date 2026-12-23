@@ -237,7 +237,9 @@ Only the keys of the step's operation are there: `sent` and `receipt` for `send`
 - **`subscribe`** without `forMs` waits for its messages until the step's time limit, and fails when they do not come.
   With `forMs` it stops after that time and gives what came (assert on `$.messages.length`). `ack: auto` (default):
   the broker counts a message as taken when it has sent it. `ack: client`: the step acknowledges each message it read.
-  `selector` is a JMS selector, for the brokers that have them.
+  `selector` is a JMS selector, for the brokers that have them. The broker is asked to hand out no more messages than
+  the step takes (`prefetch-count` for RabbitMQ, `activemq.prefetchSize` for ActiveMQ); set the header yourself for
+  another number.
 - **`request`** subscribes to `replyTo`, sends the message with a `reply-to` header and waits for one message there.
   Without `replyTo` it uses a temporary queue of its own (`/temp-queue/testpion-<id>`). On RabbitMQ the step does not
   subscribe to a `/temp-queue/…` name: RabbitMQ delivers the answers of such a `reply-to` to the connection by itself.
@@ -400,6 +402,7 @@ A message is `{ from, to: [..], cc: [..], subject, date, messageId, text, html, 
 
 - `status` is 200 when it worked. When the server says no (a 5xx of SMTP, `-ERR`, `NO`, `BAD`) the step fails with the server's words; `status` is the SMTP code or 500 and the body is `{ error, code }`.
 - SMTP switches to TLS when the server offers STARTTLS; `requireTls: true` fails the step when it does not. It signs in with AUTH PLAIN or AUTH LOGIN when the URL has a user, and not at all without one. A recipient the server refuses is listed in `rejected` and the others still get the message; the step fails only when every recipient is refused.
+- **The password needs TLS.** POP3 and IMAP switch to it by themselves when the server offers it, as SMTP does. A server outside this computer and its private network that offers none does not get the password: the step fails and says so. `allowClearPassword: true` sends it all the same (a test server only).
 - A header value (subject, an address, a custom header, an attachment name) with a line break in it is refused after the variables are filled in, before anything is sent.
 - `waitFor` looks once a second (NOOP + SEARCH) and gives the newest message that matches; a message that is already there is found at once, so make the subject or `since` / `unseen` specific. The wait ends before the step's own `timeoutMs`: raise that above `waitFor.timeoutMs`.
 - Reading never marks a message as seen. `delete` and `markSeen` need `write: true`, and with `send` they count as changing data: a production environment asks first.

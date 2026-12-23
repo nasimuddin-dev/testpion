@@ -432,7 +432,8 @@ export function GraphQLView() {
     void saveAsTestFile(d.name || selectedOp?.name || 'GraphQL query', { kind: 'graphql', endpoint: d.endpoint, query: d.query, variables, operationName: operations.length > 1 ? selectedOp?.name : undefined, headers: d.headers, auth: d.auth, ...(d.persistedQueries ? { persistedQueries: true } : {}) }, d.assertions);
   };
   const renameTabTo = (name: string) => setD((x) => ({ ...x, name }));
-  const dirty = !!d.requestId && gqlSnapshot(d) !== d.base;
+  // a request never saved is unsaved once it differs from what a new tab starts with: closing its tab asks
+  const dirty = gqlSnapshot(d) !== (d.requestId ? d.base : gqlSnapshot({ ...store.defaults, variables: variablesText(store.defaults.variables) }));
   useSingleEditorTab('graphql', { title: tabTitle(d.name, NEW_TAB_TITLE.graphql), badge: 'GQL', badgeClass: 'kind-graphql', item: d.requestId, dirty, onRenameTo: renameTabTo, onSaveAsTest: saveTest });
   return (
     <div className="h-full flex flex-col" data-collection-id={d.collectionId}>

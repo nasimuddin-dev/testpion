@@ -244,6 +244,11 @@ export function registerRunCommands(program: Command): void {
     .option('--jtl <file>', 'read a JMeter results file (.jtl: CSV with a header line, or XML) instead of running a test: prints its numbers, checks --threshold rules, writes --json, and with -w keeps it in the load history')
     .option('--saved <name>', 'a load test saved in the app (Load ▸ Save): its target, users, duration, ramps, rate and pass/fail rules; options given here win')
     .action(async (urlArg: string | undefined, o, cmd: Command) => {
+      // `--json -`: standard output, like --json alone (it wrote a file named "-"); with --access-log --dry-run and --export-jmx their own code reads it
+      if (o.json === '-' && !o.dryRun && !o.exportJmx) {
+        o.json = true;
+        beginCommand(cli.command, { json: !cli.jsonl, jsonl: cli.jsonl, nonInteractive: cli.nonInteractive }, true);
+      }
       // `load --json <url>`: the URL is the target, not a file name (--json took it as its value): the envelope, as on every command
       if (typeof o.json === 'string' && !urlArg && /^(https?:\/\/|\{\{)/i.test(o.json)) {
         urlArg = o.json;

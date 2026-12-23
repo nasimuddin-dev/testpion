@@ -157,10 +157,10 @@ describe('embeddings obey the AI settings', () => {
     // the mock provider: no settings, Local only on, a low privacy level: it stays on this computer in every case
     const h = harness();
     try {
-      const bare = await runChecks([{ type: 'similarity', method: 'embedding', threshold: 0.99 }], { ...ctx({ providers: h.deps.providers }), text: 'same text', expected: 'same text' });
+      const bare = await runChecks([{ type: 'similarity', method: 'embedding', provider: 'mock', threshold: 0.99 }], { ...ctx({ providers: h.deps.providers }), text: 'same text', expected: 'same text' });
       expect(bare[0]).toMatchObject({ passed: true, score: 1 });
       const strict = createRagJudgeHost({ store: h.store, providers: h.deps.providers, redactor: h.redactor, settings: { ai: { localOnly: true, privacy: 'names' } } as AppSettings, surface: 'cli' });
-      const local = await runChecks([{ type: 'similarity', method: 'embedding', threshold: 0.99 }], {
+      const local = await runChecks([{ type: 'similarity', method: 'embedding', provider: 'mock', threshold: 0.99 }], {
         ...ctx({ providers: h.deps.providers, ragJudge: strict }),
         text: 'same text',
         expected: 'same text',

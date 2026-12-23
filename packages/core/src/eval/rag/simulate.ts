@@ -13,7 +13,7 @@
  */
 import { ApsError } from '../../errors.js';
 import { validateSchema } from '../checks.js';
-import { assertJudgeUsable, type JudgeRef, type RagJudgeHost } from './judge.js';
+import { reserveBudget, assertJudgeUsable, type JudgeRef, type RagJudgeHost } from './judge.js';
 import type { ConversationTurn, RagRecord } from './record.js';
 import { SIMULATE_USER_SCHEMA } from './simulate-prompt.js';
 
@@ -92,15 +92,19 @@ const transcriptText = (turns: ConversationTurn[]): string =>
 /** Asks the simulated user for its next move (one model call, counted in the run's judge budget). */
 export async function nextUserMove(host: RagJudgeHost, spec: SimulationSpec, turns: ConversationTurn[], o: { judge?: JudgeRef; signal?: AbortSignal } = {}): Promise<UserMove & { model: string }> {
   assertJudgeUsable(host, o.judge);
-  const { maxCalls, maxCostUsd } = o.judge ?? {};
-  if (maxCalls !== undefined && host.budget.calls >= maxCalls) throw new ApsError('ValidationError', `The judge budget is used up (${host.budget.calls} of ${maxCalls} model calls); the simulated user cannot continue`, { details: { budget: true } });
-  if (maxCostUsd !== undefined && host.budget.costUsd >= maxCostUsd) throw new ApsError('ValidationError', `The judge budget is used up ($${host.budget.costUsd.toFixed(4)} of $${maxCostUsd}); the simulated user cannot continue`, { details: { budget: true } });
+  const release = await reserveBudget(host.budget, o.judge ?? {}, undefined, 'the simulated user cannot continue');
   const deps = { ...host.deps, signal: o.signal ?? host.deps.signal };
-  const r = await host.tasks.run(deps, { task: 'simulate-user', context: { persona: spec.persona, goal: spec.goal, transcript: transcriptText(turns) }, provider: o.judge?.provider, model: o.judge?.model });
-  host.budget.calls += r.calls;
-  host.budget.inputTokens += r.usage.inputTokens;
-  host.budget.outputTokens += r.usage.outputTokens;
-  host.budget.costUsd += r.costUsd ?? 0;
+  let r: Awaited<ReturnType<typeof host.tasks.run>>;
+  try {
+    r = await host.tasks.run(deps, { task: 'simulate-user', context: { persona: spec.persona, goal: spec.goal, transcript: transcriptText(turns) }, provider: o.judge?.provider, model: o.judge?.model });
+    host.budget.calls += r.calls;
+    host.budget.inputTokens += r.usage.inputTokens;
+    host.budget.outputTokens += r.usage.outputTokens;
+    host.budget.costUsd += r.costUsd ?? 0;
+    host.budget.costUsd += r.costUsd ?? 0;
+  } finally {
+    release();
+  }
   const problems = r.problems.length ? r.problems : r.value === undefined ? ['no JSON'] : validateSchema(SIMULATE_USER_SCHEMA as unknown as Record<string, unknown>, r.value).errors;
   const move = r.value as UserMove | undefined;
   if (!move || problems.length || (move.status === 'continue' && !move.message.trim()))

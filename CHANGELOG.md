@@ -22,7 +22,7 @@
 - Settings ▸ Storage has its **Save settings** button.
 - Ctrl+Shift+S downloads an output again after the first save (it answered "No output here to download").
 - Messages no longer lie on the buttons of an open dialog, and pressing one leaves the dialog open. A collection and a folder show the git mark of a changed MCP server, gRPC call or connection inside.
-- **Stop** ends whatever is running, everywhere. A failed gRPC call is explained like a failed HTTP request. A certificate turns red at 14 days in every view.
+- **Stop** ends whatever is running, everywhere, an MCP tool call included. A failed gRPC call is explained like a failed HTTP request. A certificate turns red at 14 days in every view.
 
 ### What behaves differently
 
@@ -35,8 +35,16 @@
 - **AI agents.** File actions of the MCP tools `debugger_session`, `debugger_rules` and `flow_timeline` write only new files under `exports/` and read only inside the workspace.
 - **`llm-judge` without a judge** uses the model of the AI settings, or fails with what to set; it no longer uses the mock.
 
+- **Webhooks.** A flow without `expose.inputs` refuses a field that names a variable you already defined (`400`), so a caller cannot replace `{{baseUrl}}` or a token. Declare the input to allow it.
+- **Mail steps** do not send a password without TLS to a server outside your network. POP3 and IMAP switch to TLS by themselves when the server offers it; `allowClearPassword: true` is the way around.
+- **`similarity` by embedding** needs a provider (its own, or the evaluation's judge). It used to score with the mock.
+- **Cookies** for a domain many owners share (`co.uk`, `github.io`) are refused, as in a browser. Cookies, values set by scripts, and the approvals of monitors and Debugger rules belong to one workspace folder: a second clone starts without them.
+- **A request two people moved to different folders** is a conflict to settle; it used to stay where you put it without a word.
+- **Host addresses** in Settings count for "local hosts only": a local-looking name that points elsewhere is remote.
+
 ### Unsaved work
 
+- **View ▸ Reload** asks before it drops unsaved work, and so does closing a GraphQL, WebSocket or gRPC tab that was never saved.
 - Test files, collection settings, settings and typed secret values are no longer lost when you visit other views. Opening another workspace, closing the window, quitting and installing an update ask first.
 - Closing a tab with unsaved changes asks first, with the same dialog everywhere; a dialog with typed input asks before Escape, × or a click outside closes it.
 - Close Tab (Ctrl+W) acts on the tab you are looking at; in the terminal it goes to the shell.
@@ -55,6 +63,16 @@
 - Switching to a local branch with a slash in its name no longer creates a second branch; pull never restores an older stash of yours, and says so when your changes are still stashed.
 - Merges keep both rows of a variable listed twice, and a request moved by one person and edited by another ends up once. A conflict where one side deleted the file can be settled either way.
 - Undoing a git operation keeps a copy of what it replaces, so later edits can be brought back.
+
+### Smaller fixes
+
+- AWS signatures are right for paths with characters such as `(`, `!` or `:`, and for paths with an empty segment.
+- Near the cost limit of a judge, the next call waits for the ones in flight, so the limit is passed by one call at most.
+- The app, its MCP server and the command line take turns writing saved secrets.
+- An XML Schema check of a long repeated list no longer gives up ("too ambiguous").
+- A STOMP `subscribe` leaves the messages it does not take with the broker.
+- `testpion load --json -` prints to standard output; it wrote a file named `-`.
+- An AI agent cannot export a JMeter plan with credentials in it.
 
 ### Runs and scripts
 

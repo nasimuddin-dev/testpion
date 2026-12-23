@@ -13,6 +13,8 @@ export interface AppMenuActions {
   menu(command: string): void;
   /** Request tab commands (the REST view). */
   tabs(command: 'new' | 'close' | 'closeOthers' | 'closeAll'): void;
+  /** View ▸ Reload: the page asks about unsaved work first (main.ts reloads a page that cannot answer at once). */
+  reload(): void;
   checkForUpdates(): void;
   openExternal(url: string): void;
 }
@@ -116,7 +118,7 @@ function build(a: AppMenuActions): Menu {
     {
       label: 'View',
       submenu: [
-        item({ role: 'reload', i: 'reload' }),
+        item({ label: 'Reload', i: 'reload', accelerator: 'CmdOrCtrl+R', click: () => a.reload() }),
         // F12 on Windows and Linux: Ctrl+Shift+I belongs to the script editor (Insert snippet…)
         item({ role: 'toggleDevTools', i: 'devtools', ...(mac ? {} : { accelerator: 'F12' }) }),
         sep,

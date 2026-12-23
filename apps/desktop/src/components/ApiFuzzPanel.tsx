@@ -72,7 +72,7 @@ function Sequence({ s }: { s: SeqReport['sequences'][number] }) {
         <span className="mono text-sm">{s.resource.item}</span>
         {s.id !== undefined && <span className="text-xs text-muted truncate">created {s.id}</span>}
         <span className="ml-auto shrink-0">
-          <Badge tone={found ? 'bad' : 'ok'}>{found ? `${found} found` : `${s.steps.length} steps as expected`}</Badge>
+          <Badge tone={found ? 'bad' : 'ok'}>{found ? `${found} found` : `${plural(s.steps.length, 'step')} as expected`}</Badge>
         </span>
       </button>
       {open && (
@@ -257,9 +257,9 @@ export function ApiFuzzPanel({ spec }: { spec: string }) {
           <>
             <div className="flex items-center gap-3 px-3 py-2 text-sm border-b border-line" data-fuzz-summary>
               <span>
-                {report.cases} requests to {report.operations} operations:
+                {plural(report.cases, 'request')} to {plural(report.operations, 'operation')}:
               </span>
-              <Badge tone={report.counts['server-error'] ? 'bad' : 'ok'}>{report.counts['server-error']} server errors</Badge>
+              <Badge tone={report.counts['server-error'] ? 'bad' : 'ok'}>{plural(report.counts['server-error'], 'server error')}</Badge>
               <Badge tone={report.counts['accepted-invalid'] ? 'warn' : 'ok'}>{report.counts['accepted-invalid']} accepted</Badge>
               <Badge>{report.counts['undocumented-status']} undocumented</Badge>
               <ApiReportBar kind="fuzz" report={doc}>

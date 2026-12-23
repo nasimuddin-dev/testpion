@@ -1,3 +1,4 @@
+import { plural } from '../../lib/format';
 import { matchEnvironment } from '@testpion/shared';
 import { Play, ShieldAlert } from 'lucide-react';
 import { useState } from 'react';
@@ -101,7 +102,7 @@ export function SecurityRunDialog({ path, environment, onClose }: { path: string
         {report && s && (
           <div className="grid gap-2" data-security-report>
             <p>
-              {s.steps} steps: <b className={s.findings ? 'text-bad' : ''}>{s.findings} findings</b>, {s.pass} passed, {s.inconclusive} inconclusive.
+              {plural(s.steps, 'step')}: <b className={s.findings ? 'text-bad' : ''}>{plural(s.findings, 'finding')}</b>, {s.pass} passed, {s.inconclusive} inconclusive.
             </p>
             <ul className="grid gap-1.5 max-h-[360px] overflow-auto">
               {report.verdicts.map((v) => (

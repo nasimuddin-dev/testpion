@@ -595,6 +595,10 @@ export const stompSampler: SamplerFor<StompTest> = {
         const extra = Object.entries(subscribe.headers ?? {})
           .filter(([k, v]) => v !== undefined && v !== null && !['id', 'destination', 'ack'].includes(k))
           .map(([k, v]): [string, string] => [k, String(v)]);
+        // no more than the step takes is held for it: the rest stays with the broker for others (each broker has a header of its
+        // own for this and passes over the others); a header the step sets itself wins
+        const said = new Set(extra.map(([k]) => k.toLowerCase()));
+        if (ack !== 'auto') for (const k of ['prefetch-count', 'activemq.prefetchSize']) if (!said.has(k.toLowerCase())) extra.push([k, String(want)]);
         client.write('SUBSCRIBE', [
           ['id', 'sub-0'],
           ['destination', subscribe.destination],

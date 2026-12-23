@@ -38,9 +38,10 @@ export function signAwsV4(method: string, url: URL, headers: Headers, body: unkn
   if (cfg.sessionToken) headers.set('x-amz-security-token', cfg.sessionToken);
   if (s3) headers.set('x-amz-content-sha256', payloadHash);
 
-  // S3 signs the path as sent; other services normalise and encode each segment again
+  // S3 signs the path as sent. Every other service takes the path as sent, without empty segments, and encodes it once more
+  // (what is `%20` on the wire is signed as `%2520`, a `(` as `%28`), as the AWS SDKs do
   const path = url.pathname || '/';
-  const canonicalUri = s3 ? path : path.split('/').map((seg) => rfc3986(decodeSegment(seg))).map(rfc3986).join('/');
+  const canonicalUri = s3 ? path : path.replace(/\/{2,}/g, '/').split('/').map(rfc3986).join('/');
   const query = [...url.searchParams.entries()].map(([k, v]) => [rfc3986(k), rfc3986(v)] as const).sort(([a, x], [b, y]) => (a < b ? -1 : a > b ? 1 : x < y ? -1 : x > y ? 1 : 0));
   const canonicalQuery = query.map(([k, v]) => `${k}=${v}`).join('&');
 
@@ -59,14 +60,6 @@ export function signAwsV4(method: string, url: URL, headers: Headers, body: unkn
   const key = hmac(hmac(hmac(hmac(`AWS4${cfg.secretKey}`, date), cfg.region), cfg.service), 'aws4_request');
   const signature = createHmac('sha256', key).update(stringToSign).digest('hex');
   headers.set('authorization', `AWS4-HMAC-SHA256 Credential=${cfg.accessKey}/${scope}, SignedHeaders=${signedHeaders}, Signature=${signature}`);
-}
-
-function decodeSegment(s: string): string {
-  try {
-    return decodeURIComponent(s);
-  } catch {
-    return s;
-  }
 }
 
 /** Parameters of a `WWW-Authenticate: Digest …` challenge, or undefined for other schemes. */

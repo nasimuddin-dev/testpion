@@ -37,7 +37,7 @@ export function RagMonitorFields({ value, onChange, evaluation }: { value: RagMo
   return (
     <div className="flex flex-col gap-3" data-rag-monitor-fields>
       <div className="grid grid-cols-2 gap-3">
-        <Field label="Sample" hint="A rotating sample scores a different set of the questions each night (by the date), so a month covers the dataset. Needs the number of questions.">
+        <Field as="group" label="Sample" hint="A rotating sample scores a different set of the questions each night (by the date), so a month covers the dataset. Needs the number of questions.">
           <Toggle checked={!!value.rotate} onChange={(v) => onChange({ ...value, rotate: v || undefined })} label="Rotate the sample nightly" />
         </Field>
         <Field label="Cost limit / run" hint="USD: one run stops judging at this much; the rest is n/a, not a failed gate.">

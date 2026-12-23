@@ -66,8 +66,11 @@ export function useUnsaved(key: string, dirty: boolean, label: string, o: { view
   }, [key, dirty, label, view, volatile]);
 }
 
+/** What is about to happen to unsaved edits. */
+export type Dropping = 'close' | 'workspace' | 'window' | 'reload';
+
 /** The words of the one question, for what would be lost (`names`) and what is about to happen. */
-export function discardQuestion(names: string[], doing: 'close' | 'workspace' | 'window' = 'close'): { title: string; message: string; detail: string; confirmLabel: string } {
+export function discardQuestion(names: string[], doing: Dropping = 'close'): { title: string; message: string; detail: string; confirmLabel: string } {
   const listed = `${names.slice(0, 4).join(', ')}${names.length > 4 ? ` and ${names.length - 4} more` : ''}`;
   const message =
     doing !== 'close' ? `Unsaved changes would be lost: ${listed}.` : names.length === 1 ? `"${names[0]}" has unsaved changes.` : `${names.length} of the tabs you are closing have unsaved changes.`;
@@ -76,7 +79,7 @@ export function discardQuestion(names: string[], doing: 'close' | 'workspace' | 
       ? 'Close anyway and discard them? Save with Ctrl+S to keep them.'
       : doing === 'workspace'
         ? 'Open the other workspace and discard them? Cancel, then save with Ctrl+S to keep them.'
-        : 'Close the window and discard them? Cancel, then save with Ctrl+S to keep them.';
+        : `${doing === 'reload' ? 'Reload' : 'Close'} the window and discard them? Cancel, then save with Ctrl+S to keep them.`;
   return { title: 'Unsaved changes', message, detail, confirmLabel: 'Discard changes' };
 }
 
@@ -87,7 +90,7 @@ export function closingTabs<T extends { pinned?: boolean; dirty?: boolean }>(lis
 }
 
 /** THE question before unsaved edits are dropped (the app's dialog): true when they may go. Nothing unsaved: true at once. */
-export function confirmDiscard(names: string[], doing: 'close' | 'workspace' | 'window' = 'close'): Promise<boolean> {
+export function confirmDiscard(names: string[], doing: Dropping = 'close'): Promise<boolean> {
   if (!names.length) return Promise.resolve(true);
   return confirmAction({ ...discardQuestion(names, doing), danger: true });
 }
@@ -96,7 +99,7 @@ export function confirmDiscard(names: string[], doing: 'close' | 'workspace' | '
 export const confirmCloseUnsaved = (names: string[]): Promise<boolean> => confirmDiscard(names, 'close');
 
 /** Before another workspace opens: what this window would lose is asked about first. */
-export const mayDropUnsaved = (doing: 'workspace' | 'window'): Promise<boolean> =>
+export const mayDropUnsaved = (doing: 'workspace' | 'window' | 'reload'): Promise<boolean> =>
   confirmDiscard(
     unsavedItems({ volatile: true }).map((i) => i.label),
     doing,

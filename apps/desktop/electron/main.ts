@@ -295,8 +295,9 @@ function createWindow(): void {
   win.webContents.once('dom-ready', () => mark('domReady'));
   win.webContents.on('did-finish-load', () => (mark('didFinishLoad'), console.log('[aps] renderer loaded')));
   win.webContents.on('render-process-gone', (_e, d) => void recoverRenderer(d));
-  win.on('unresponsive', () => backend?.appLog('warn', 'The window stopped responding'));
-  win.on('responsive', () => backend?.appLog('info', 'The window responds again'));
+  responsive = true;
+  win.on('unresponsive', () => ((responsive = false), backend?.appLog('warn', 'The window stopped responding')));
+  win.on('responsive', () => ((responsive = true), backend?.appLog('info', 'The window responds again')));
   win.webContents.on('console-message', (e) => {
     const level = (e as unknown as { level?: string }).level;
     if (level === 'error' || level === 'warning') console.error(`[renderer ${level}] ${(e as unknown as { message: string }).message}`);
@@ -341,8 +342,17 @@ function emit(channel: string, payload: unknown): void {
   if (win && !win.isDestroyed()) win.webContents.send('aps:event', channel, payload);
 }
 
+/** Whether the page answers (Electron's unresponsive / responsive). */
+let responsive = true;
 /** A command of the application menu, run by the renderer (menu-commands.ts). */
 const menu = (command: string) => emit('menu.command', { command });
+/** View ▸ Reload: the page asks about unsaved work, then reloads itself; one that crashed, hangs or is still loading cannot ask. */
+function reloadWindow(): void {
+  const wc = liveWindow(win)?.webContents;
+  if (!wc) return;
+  if (wc.isCrashed() || wc.isLoading() || !responsive) return wc.reload();
+  menu('reload');
+}
 
 app.whenReady().then(() => {
   mark('electronReady');
@@ -407,6 +417,7 @@ function start(): void {
 
   installAppMenu({
     menu,
+    reload: reloadWindow,
     tabs: (command) => emit('tabs.command', { command }),
     checkForUpdates: () => emit('update.checkManual', {}),
     openExternal: (url) => void openWeb(url).catch(() => undefined),

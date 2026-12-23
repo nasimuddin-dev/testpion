@@ -14,7 +14,7 @@ export function SpendDialog({ estimate, onRun, onClose }: { estimate: EvalEstima
         <>
           <Button onClick={onClose}>Cancel</Button>
           <Button variant="primary" onClick={onRun} data-spend-run>
-            Run {estimate.cases} cases
+            Run {plural(estimate.cases, 'case')}
           </Button>
         </>
       }

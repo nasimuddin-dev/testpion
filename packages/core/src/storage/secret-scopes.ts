@@ -12,6 +12,9 @@
  *   - a store kept on this computer (the app's encrypted secrets.json, the command line's vault) under the workspace's
  *     own scope: `scope.<token>.env.<environment>.<key>`.
  *
+ * Its cookie jar (`cookies.<workspace id>`) and the sensitive values its scripts set (`current.<workspace id>.…`) are kept
+ * the same way.
+ *
  * The token belongs to a workspace id *in a folder* (`<app folder>/secret-scopes.json`). The same id in another folder
  * is another workspace (a copy, a second clone) and starts without secrets — unless the folder it was in no longer holds
  * that workspace, which is a move or a rename: the workspace keeps its token.
@@ -198,9 +201,10 @@ export class WorkspaceSecretStore implements SecretStore {
     return (this.found ??= secretScopeOf(this.workspace, this.appDir));
   }
 
-  /** Whether the name is one of the workspace's own: an environment's secret or a workspace variable's. */
+  /** Whether the name is one of the workspace's own: an environment's secret, a workspace variable's, its cookie jar or a value a script set. */
   private own(name: string): boolean {
-    return name.startsWith('env.') || name.startsWith(`ws.${this.workspace.id}.`);
+    const id = this.workspace.id;
+    return name.startsWith('env.') || name.startsWith(`ws.${id}.`) || name === `cookies.${id}` || name.startsWith(`current.${id}.`);
   }
 
   get(name: string): string | undefined {

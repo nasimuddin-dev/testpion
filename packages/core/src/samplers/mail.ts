@@ -55,6 +55,7 @@ import { currentSourceAddress } from '../net/source-address.js';
 import type { TestBase } from '../model/types.js';
 import type { Sampler, SamplerResult } from '../runner/samplers.js';
 import { tlsServerName } from './tcp.js';
+import { isLocalHost } from '../net/local-host.js';
 import { MAX_MESSAGE_BYTES, splitAddresses, type MailAttachment } from './mail-message.js';
 import { smtpSend } from './mail-smtp.js';
 import { pop3Run } from './mail-pop3.js';
@@ -96,6 +97,8 @@ export interface MailTest extends Omit<TestBase, 'type'> {
   requireTls?: boolean;
   /** POP3 and IMAP: switch to TLS (STLS / STARTTLS) before the password is sent. */
   startTls?: boolean;
+  /** Send the password without TLS to a server outside this computer's network (refused otherwise). */
+  allowClearPassword?: boolean;
   /** The step may delete or mark messages. */
   write?: boolean;
   /** SMTP: the name the step gives in EHLO (default [127.0.0.1]). */
@@ -507,7 +510,7 @@ const sampler = {
       if (typeof raw[k] === 'object') throw config(`${k}: is text ${where}`);
       out[k] = String(raw[k]);
     }
-    for (const k of ['insecure', 'requireTls', 'startTls'] as const) if (raw[k] === true || raw[k] === 'true') out[k] = true;
+    for (const k of ['insecure', 'requireTls', 'startTls', 'allowClearPassword'] as const) if (raw[k] === true || raw[k] === 'true') out[k] = true;
     if (write) out.write = true;
     if (present(raw.send)) out.send = readSend(raw.send, where);
     if (present(raw.list)) out.list = true;
@@ -539,6 +542,8 @@ const sampler = {
     const op = checkOperation(at.protocol, at.scheme, operationsOf(test as unknown as Record<string, unknown>), !!test.write, `in "${test.name}"`);
     const name = shown(at);
     const timeoutMs = test.timeoutMs ?? svc.defaultTimeoutMs;
+    // a test server on this computer or its network may have no TLS; to any other the password needs it
+    const clearPassword = !!test.allowClearPassword || isLocalHost(at.host);
 
     // everything the step sends is made ready (and refused) before a connection is opened
     let work: (conn: MailConn) => Promise<{ body: unknown; input: string; metadata?: Record<string, unknown> }>;
@@ -558,7 +563,7 @@ const sampler = {
       };
       if (!message.to.length && !message.cc.length && !message.bcc.length) throw config(`"${test.name}" has nobody to send to after its variables were filled in`);
       const clientName = test.clientName !== undefined ? resolve(test.clientName) : undefined;
-      const sendOn = smtpSend({ message, user, password, requireTls: !!test.requireTls, clientName });
+      const sendOn = smtpSend({ message, user, password, requireTls: !!test.requireTls, clearPassword, clientName });
       work = async (conn) => {
         const r = await sendOn(conn);
         return {
@@ -575,7 +580,7 @@ const sampler = {
             ? { fetch: numberAtRun(test.fetch!, 'fetch', true, test.name, resolve) }
             : { delete: numberAtRun(test.delete!, 'delete', false, test.name, resolve) as number };
       work = async (conn) => ({
-        body: await pop3Run(conn, { user, password, startTls: !!test.startTls, ...what }),
+        body: await pop3Run(conn, { user, password, startTls: !!test.startTls, clearPassword, ...what }),
         input: `${name} · ${op}${op === 'list' ? '' : ` ${'fetch' in what ? what.fetch : what.delete}`}`,
         metadata: { tls: conn.secure },
       });
@@ -601,7 +606,7 @@ const sampler = {
                 : { markSeen: numberAtRun(test.markSeen!, 'markSeen', false, test.name, resolve) as number };
       const said = op === 'search' || op === 'waitFor' ? '' : ` ${String((what as Record<string, unknown>)[op])}`;
       work = async (conn) => ({
-        body: await imapRun(conn, { user, password, startTls: !!test.startTls, mailbox, write: !!test.write, signal, ...what }),
+        body: await imapRun(conn, { user, password, startTls: !!test.startTls, clearPassword, mailbox, write: !!test.write, signal, ...what }),
         input: `${name} · ${mailbox} · ${op}${said}`,
         metadata: { tls: conn.secure, mailbox },
       });

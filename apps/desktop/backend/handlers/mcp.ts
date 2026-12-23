@@ -242,12 +242,16 @@ export function mcpHandlers(be: Backend): Handlers {
       return { trashId, id, name, connected };
     },
     'mcp.events': ({ serverId }: { serverId: string }) => be.mcpSessions.get(serverId)?.events ?? [],
-    'mcp.call': async ({ serverId, tool, args, assertions }: { serverId: string; tool: string; args: Record<string, unknown>; assertions?: CheckConfig[] }) => {
+    /** Stops a tool call that is running (`id` as given to mcp.call): the server is told it was cancelled. */
+    'mcp.cancel': ({ id }: { id?: string }) => (id ? be.controllers.get(id)?.abort() : undefined),
+    'mcp.call': async ({ serverId, tool, args, assertions, id = shortId('mcp-') }: { serverId: string; tool: string; args: Record<string, unknown>; assertions?: CheckConfig[]; id?: string }) => {
       const s = be.session(serverId);
+      const ctrl = new AbortController();
+      be.controllers.set(id, ctrl);
       const tracer = new Tracer(`tools/call ${tool}`, be.logger.redactor);
       const span = tracer.start(`tools/call ${tool}`, 'mcp', { attributes: { server: s.config.name, tool }, input: args });
       try {
-        const r = await s.callTool(tool, args);
+        const r = await s.callTool(tool, args, { signal: ctrl.signal });
         span.end({ status: r.isError ? 'error' : 'ok', output: r.raw });
         const { mcpResultBody } = await import('@testpion/core');
         const { body, text } = mcpResultBody(r);
@@ -271,12 +275,15 @@ export function mcpHandlers(be: Backend): Handlers {
         });
         be.record('history entry', () => be.ws.meta.addHistory({ id: historyId, timestamp: new Date().toISOString(), kind: 'mcp', name: `${s.config.name} · ${tool}`, status: r.isError ? 'error' : 'ok', durationMs: r.durationMs, request: { serverId, tool, args }, traceId: trace.traceId }));
         return { ...r, body, checks, traceId: trace.traceId };
-      } catch (e) {
+      } catch (err0) {
+        const e = ctrl.signal.aborted ? new ApsError('CancelledError', `The call of ${tool} was stopped`) : err0;
         span.fail(e);
         be.record('trace', () => be.ws.saveTrace(tracer.finish('error'), 'mcp'));
         const err = normalizeError(e);
         be.consoleProtocol('mcp', be.mcpRedactor(serverId), { name: `${s.config.name} · ${tool}`, method: 'CALL', url: `${s.config.name} › tools/call ${tool}`, status: err.kind, request: args, error: err.message });
         throw e;
+      } finally {
+        be.controllers.delete(id);
       }
     },
     'mcp.read': ({ serverId, uri }: { serverId: string; uri: string }) =>

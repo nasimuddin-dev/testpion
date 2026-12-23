@@ -212,6 +212,39 @@ describe('generated code: the body that is sent is the body of the request (revi
     expect(got.headers['X-Hostile']).toBe(HOSTILE);
   });
 
+  // PHP, Ruby and Go are on GitHub's Ubuntu machines (CI runs these there); a computer without them passes over them
+  const SEEN = { method: 'POST', url: json.url, body: EXACT, hostile: HOSTILE };
+  const hostile = { ...json, headers: [...json.headers, ['X-Hostile', HOSTILE]] as Array<[string, string]> };
+  const runIn = (cmd: string, args: string[], out: string) => {
+    const run = spawnSync(cmd, args, { ...RUN, timeout: 90_000, env: { ...process.env, TP_OUT: out } });
+    expect(run.status, `${run.error ?? ''}${run.stderr}`).toBe(0);
+    return JSON.parse(readFileSync(out, 'utf8')) as Record<string, string>;
+  };
+
+  it.runIf(has('php', ['--version']))('PHP: run by PHP, the request is the request', () => {
+    const file = join(dir, 'snippet.php');
+    // in a namespace of its own, curl_* are the functions written here
+    const stub = `namespace Tp;\nfunction curl_init() { return 1; }\nfunction curl_setopt_array($c, $o) { $h = array_values(array_filter($o[CURLOPT_HTTPHEADER], fn($x) => str_starts_with($x, 'X-Hostile: '))); file_put_contents(getenv('TP_OUT'), json_encode(['method' => $o[CURLOPT_CUSTOMREQUEST], 'url' => $o[CURLOPT_URL], 'body' => $o[CURLOPT_POSTFIELDS], 'hostile' => substr($h[0], 11)])); }\nfunction curl_exec($c) { return ''; }\nfunction curl_close($c) {}\n`;
+    const consts = `foreach (['CURLOPT_URL' => 1, 'CURLOPT_RETURNTRANSFER' => 2, 'CURLOPT_FOLLOWLOCATION' => 3, 'CURLOPT_CUSTOMREQUEST' => 4, 'CURLOPT_POSTFIELDS' => 5, 'CURLOPT_HTTPHEADER' => 6] as $k => $v) if (!defined($k)) define($k, $v);\n`;
+    writeFileSync(file, generateCode(hostile, 'php').replace('<?php\n', () => `<?php\n${stub}${consts}`));
+    expect(runIn('php', [file], join(dir, 'php.json'))).toEqual(SEEN);
+  });
+
+  it.runIf(has('ruby', ['--version']))('Ruby: run by Ruby, the request is the request', () => {
+    const file = join(dir, 'snippet.rb');
+    const stub = `require 'net/http'\nrequire 'json'\nclass Net::HTTP\n  def request(r)\n    File.write(ENV['TP_OUT'], JSON.generate({ method: r.method, url: r.uri.to_s, body: r.body, hostile: r['X-Hostile'] }))\n    Struct.new(:code, :read_body).new('200', '')\n  end\nend\n`;
+    writeFileSync(file, stub + generateCode(hostile, 'ruby'));
+    expect(runIn('ruby', [file], join(dir, 'ruby.json'))).toEqual(SEEN);
+  });
+
+  it.runIf(has('go', ['version']))('Go: run by Go, the request is the request', { timeout: 120_000 }, () => {
+    const goDir = mkdtempSync(join(dir, 'go-'));
+    writeFileSync(join(goDir, 'main.go'), generateCode(hostile, 'go'));
+    const stub = ['package main', 'import (', '\t"encoding/json"', '\t"io"', '\t"net/http"', '\t"os"', '\t"strings"', ')', 'type down struct{}', 'func (down) RoundTrip(r *http.Request) (*http.Response, error) {', '\tb, _ := io.ReadAll(r.Body)', '\tj, _ := json.Marshal(map[string]string{"method": r.Method, "url": r.URL.String(), "body": string(b), "hostile": r.Header.Get("X-Hostile")})', '\tos.WriteFile(os.Getenv("TP_OUT"), j, 0o600)', '\treturn &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader("")), Header: http.Header{}, Request: r}, nil', '}', 'func init() { http.DefaultClient.Transport = down{} }', ''];
+    writeFileSync(join(goDir, 'stub.go'), stub.join('\n'));
+    expect(runIn('go', ['run', join(goDir, 'main.go'), join(goDir, 'stub.go')], join(goDir, 'out.json'))).toEqual(SEEN);
+  });
+
   it('a multipart form is in the snippet of every language, not silently left out', () => {
     const form = {
       method: 'POST',

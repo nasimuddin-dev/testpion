@@ -297,7 +297,7 @@ describe('stomp steps against a broker', () => {
     await waitFor(() => b.last().length === 6, 5000, 'the DISCONNECT');
     const got = b.last();
     expect(commands(got)).toEqual(['CONNECT', 'SUBSCRIBE', 'ACK', 'ACK', 'UNSUBSCRIBE', 'DISCONNECT']);
-    expect(got[1]!.lines).toEqual(['id:sub-0', 'destination:/queue/orders', 'ack:client', "selector:type = 'order'", 'activemq.prefetchSize:2']);
+    expect(got[1]!.lines).toEqual(['id:sub-0', 'destination:/queue/orders', 'ack:client', "selector:type = 'order'", 'activemq.prefetchSize:2', 'prefetch-count:2']);
     expect(got[2]!.raw).toBe('ACK\nid:a-1\n\n\0');
     expect(got[3]!.raw).toBe('ACK\nid:a-2\n\n\0');
     expect(got[4]!.raw).toBe('UNSUBSCRIBE\nid:sub-0\n\n\0');
@@ -425,14 +425,14 @@ describe('stomp steps against a broker', () => {
     await waitFor(() => commands(b.last()).includes('DISCONNECT'), 5000, 'the DISCONNECT');
     const got = b.last();
     // (the broker's own auto would have taken all three off the queue)
-    expect(got[1]!.lines).toEqual(['id:sub-0', 'destination:/queue/many', 'ack:client-individual']);
+    expect(got[1]!.lines).toEqual(['id:sub-0', 'destination:/queue/many', 'ack:client-individual', 'prefetch-count:1', 'activemq.prefetchSize:1']);
     expect(got.filter((f) => f.command === 'ACK').map((f) => f.raw)).toEqual(['ACK\nid:a-1\n\n\0']);
     expect((r.ctx.body as { messages: Array<{ body: string }> }).messages.map((m) => m.body)).toEqual(['one']);
     // a 1.0 broker has no client-individual: client, acknowledged by message-id
     const old = await broker({ version: '1.0', queues: { '/queue/many': [{ body: 'one' }, { body: 'two' }] } });
     await run({ url: `stomp://127.0.0.1:${old.port}`, subscribe: '/queue/many' });
     await waitFor(() => commands(old.last()).includes('DISCONNECT'), 5000, 'the DISCONNECT');
-    expect(old.last()[1]!.lines).toEqual(['id:sub-0', 'destination:/queue/many', 'ack:client']);
+    expect(old.last()[1]!.lines).toEqual(['id:sub-0', 'destination:/queue/many', 'ack:client', 'prefetch-count:1', 'activemq.prefetchSize:1']);
     expect(old.last().filter((f) => f.command === 'ACK').map((f) => f.raw)).toEqual(['ACK\nsubscription:sub-0\nmessage-id:m-1\n\n\0']);
   });
 

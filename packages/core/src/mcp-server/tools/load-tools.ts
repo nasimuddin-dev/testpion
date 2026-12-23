@@ -81,7 +81,8 @@ export function loadTools(d: ModuleToolDeps): Tool[] {
             // the requests as they are written (their {{variables}} stay variables); nothing is sent
             const written: LoadTarget = c ? { kind: 'sequence', requests: [] } : g ? { kind: 'grpc', request: { target: String(g.target), method: String(g.method), message: '{}' } } : a.test_file ? flowTarget() : { kind: 'http', request: { method: 'GET', url: String(a.url) } };
             const config = applyLoadPlan({ target: written, virtualUsers: vus, durationSec: duration, ...(a.feed ? { feed: {} } : {}) }, a.plan ? { ...plan, abortOn: abortOnFail ? thresholds : undefined } : undefined);
-            return mcpExportJmx(store, exportJmx, { config, ...(c ? { collection: { collection: c, selection: folderSelection(c, a.folder), scripts: a.scripts === true, warmUp: a.warmUp === true } } : {}), environment: ctx.environment, includeSecrets: includeSecrets === true, ...(a.feed ? { dataset: String(a.feed) } : {}) });
+            if (includeSecrets === true) throw new ApsError('ValidationError', 'plan.includeSecrets is not for an agent: a JMeter plan with credentials in it is exported by a person', { suggestions: ['Leave it out: secrets become variables of the plan.', 'A person can export with them: `testpion load … --export-jmx <file> --include-secrets`, or Export in the Load view.'] });
+            return mcpExportJmx(store, exportJmx, { config, ...(c ? { collection: { collection: c, selection: folderSelection(c, a.folder), scripts: a.scripts === true, warmUp: a.warmUp === true } } : {}), environment: ctx.environment, ...(a.feed ? { dataset: String(a.feed) } : {}) });
           }
           let prep: { requests?: string[]; unresolved: string[] } | undefined;
           const feed = a.feed ? await workspaceLoadFeed(store, { dataset: String(a.feed) }, c ? (a.scripts === true ? 'flow' : 'sequence') : g ? 'grpc' : a.test_file ? 'flow' : 'http') : undefined;

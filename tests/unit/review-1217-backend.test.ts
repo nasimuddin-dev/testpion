@@ -67,14 +67,14 @@ describe('files the app keeps per workspace are named safely (finding 2)', () =>
       inner.id = real;
     }
     expect(existsSync(join(tmp.dir, 'escaped.json'))).toBe(false);
-    expect(readdirSync(join(appDir, 'monitor-trust'))).toContain(`${appFileName('../../escaped')}.json`);
+    expect(readdirSync(join(appDir, 'monitor-trust'))).toEqual([expect.stringMatching(new RegExp(`^${appFileName('../../escaped')}-[0-9a-f]+\\.json$`))]);
   });
 
   it('every per-workspace file of the app goes through the one helper', () => {
     const src = (f: string) => readFileSync(join(__dirname, '..', '..', 'apps', 'desktop', 'backend', f), 'utf8');
-    expect(src('backend.ts')).toContain("workspaceAppFile(this.host.appDir, 'current-values', this.store.id)");
-    expect(src('monitor-trust.ts')).toContain("workspaceAppFile(be.host.appDir, 'monitor-trust', be.ws.id)");
-    expect(src('debugger-rules-trust.ts')).toContain("workspaceAppFile(be.host.appDir, 'debugger-trust', be.ws.id)");
+    expect(src('backend.ts')).toContain('workspaceMemory(this.host.appDir, this.secrets, this.store)');
+    expect(src('monitor-trust.ts')).toContain("scopedAppFile(be.host.appDir, 'monitor-trust', be.ws)");
+    expect(src('debugger-rules-trust.ts')).toContain("scopedAppFile(be.host.appDir, 'debugger-trust', be.ws)");
     for (const f of ['backend.ts', 'monitor-trust.ts', 'debugger-rules-trust.ts']) expect(src(f), f).not.toMatch(/\$\{(be\.ws|this\.store)\.id\}\.json/);
   });
 });

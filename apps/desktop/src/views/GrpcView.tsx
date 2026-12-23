@@ -150,7 +150,8 @@ export function GrpcView() {
   const saveDialog = useSaveInCollection('Save gRPC call');
   // a saved call without a field (an older or hand-written file) has its default: opening it changes nothing
   const asCompared = (x: Partial<typeof d>) => ({ ...drafts.defaults, ...x, descriptorSet: undefined, reflectedFrom: undefined });
-  const savedDirty = !!currentSaved && !sameData(asCompared(currentSaved.data), asCompared(d));
+  // (a call never saved is unsaved once it differs from what a new tab starts with)
+  const savedDirty = !sameData(asCompared(currentSaved?.data ?? {}), asCompared(d));
   // the saved call changed on disk (a pull, another editor): follow it, or ask when it has unsaved edits (WF-15)
   useExternalChange<Saved>({
     kinds: ['library'],

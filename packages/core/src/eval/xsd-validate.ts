@@ -248,9 +248,12 @@ class Validator {
      * In a choice (or a sequence of one part) that repeats without limit, an element that may itself repeat without limit
      * need not: its further occurrences are further rounds of the group (`(item+)+` is `(item)+`; with minOccurs 2, rounds of
      * two or three make every number from two on). Such a round is `short`: a long list then takes a step for each child,
-     * not one for each pair of them.
+     * not one for each pair of them. The same holds for a part of a longer sequence when every other part may be left out
+     * (`(a?, b*)+`: each b is a round of its own), which `sequence` looks at part by part.
      */
-    const isShort = (p: Particle, g: Group): boolean => p.max === Infinity && (g.kind === 'choice' || (g.kind === 'sequence' && g.parts.length === 1));
+    const isShort = (p: Particle, g: Group): boolean => p.max === Infinity && (g.kind === 'choice' || g.kind === 'sequence');
+    /** Whether the parts of a sequence other than `q` may all be left out. */
+    const alone = (g: Group, q: Particle): boolean => g.parts.every((x) => x === q || x.min === 0);
     const endsIn = (q: Particle, i: number, short: boolean): number[] => {
       const t = q.term;
       if (!short || q.max !== Infinity || (t.kind !== 'element' && t.kind !== 'any')) return ends(q, i);
@@ -273,7 +276,7 @@ class Validator {
       let cur: number[] = [j];
       for (const q of g.parts) {
         const next = new Map<number, number>();
-        for (const x of cur) for (const e of endsIn(q, x, short)) if (!next.has(e)) next.set(e, x);
+        for (const x of cur) for (const e of endsIn(q, x, short && alone(g, q))) if (!next.has(e)) next.set(e, x);
         tick(cur.length);
         if (!next.size) return undefined;
         stages.push(next);

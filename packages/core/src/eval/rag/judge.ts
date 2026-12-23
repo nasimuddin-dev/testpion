@@ -43,6 +43,34 @@ interface JudgeBudget {
   costUsd: number;
   /** Model calls asked and not yet answered: they count against `maxCalls`, so calls started together cannot pass the limit together. */
   pending?: number;
+  /** The most the calls in `pending` can cost (USD): near the limit the next call waits for them, so the limit is passed by one call at most. */
+  pendingUsd?: number;
+  /** The calls that wait for one in flight to end. */
+  waiting?: Array<() => void>;
+}
+
+/**
+ * A model call on the run's budget: refused when the budget is used up, held back while the calls in flight could use up what
+ * is left of it. The answer is called when the call has ended and its cost is counted.
+ */
+export async function reserveBudget(budget: JudgeBudget, limits: { maxCalls?: number; maxCostUsd?: number }, mostUsd: number | undefined, what: string): Promise<() => void> {
+  const { maxCalls, maxCostUsd } = limits;
+  const most = mostUsd ?? 0;
+  for (;;) {
+    // the limit counts the calls already asked and not yet answered: samples judged at the same time cannot pass it together
+    if (maxCalls !== undefined && budget.calls + (budget.pending ?? 0) >= maxCalls) throw new ApsError('ValidationError', `The judge budget is used up (${budget.calls} of ${maxCalls} model calls); ${what}`, { details: { budget: true } });
+    if (maxCostUsd === undefined) break;
+    if (budget.costUsd >= maxCostUsd) throw new ApsError('ValidationError', `The judge budget is used up ($${budget.costUsd.toFixed(4)} of $${maxCostUsd}); ${what}`, { details: { budget: true } });
+    if (!budget.pending || budget.costUsd + (budget.pendingUsd ?? 0) + most <= maxCostUsd) break;
+    await new Promise<void>((go) => (budget.waiting ??= []).push(go));
+  }
+  budget.pending = (budget.pending ?? 0) + 1;
+  budget.pendingUsd = (budget.pendingUsd ?? 0) + most;
+  return () => {
+    budget.pending = Math.max(0, (budget.pending ?? 0) - 1);
+    budget.pendingUsd = budget.pending ? Math.max(0, (budget.pendingUsd ?? 0) - most) : 0;
+    for (const go of budget.waiting?.splice(0) ?? []) go();
+  };
 }
 
 /** One judge call a dry run would make (nothing is sent): the prompt, its size and whether the cache already holds the verdict. */
@@ -253,14 +281,10 @@ export async function judgeCall(host: RagJudgeHost, metric: JudgedMetric, input:
   }
   const running = o.fresh ? undefined : host.inflight.get(key);
   if (running) return running.then((a) => ({ ...a, cached: true, usage: { calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 } }));
-  const { maxCalls, maxCostUsd } = o.judge ?? {};
-  // the limit counts the calls already asked and not yet answered: samples judged at the same time cannot pass it together
-  const pending = host.budget.pending ?? 0;
-  if (maxCalls !== undefined && host.budget.calls + pending >= maxCalls) throw new ApsError('ValidationError', `The judge budget is used up (${host.budget.calls} of ${maxCalls} model calls); this score is not computed`, { details: { budget: true } });
-  if (maxCostUsd !== undefined && host.budget.costUsd >= maxCostUsd) throw new ApsError('ValidationError', `The judge budget is used up ($${host.budget.costUsd.toFixed(4)} of $${maxCostUsd}); this score is not computed`, { details: { budget: true } });
-  // reserved before the call starts (released in the finally below)
-  host.budget.pending = pending + 1;
+  let release: (() => void) | undefined;
   const ask = (async (): Promise<JudgeAnswer> => {
+    // reserved before the call starts (released in the finally below)
+    release = await reserveBudget(host.budget, o.judge ?? {}, preview.estimate.maxCostUsd, 'this score is not computed');
     // the call built above for the cache key is the one that runs
     let r;
     try {
@@ -292,7 +316,7 @@ export async function judgeCall(host: RagJudgeHost, metric: JudgedMetric, input:
   try {
     return await ask;
   } finally {
-    host.budget.pending = Math.max(0, (host.budget.pending ?? 0) - 1);
+    release?.();
     if (!o.fresh) host.inflight.delete(key);
   }
 }

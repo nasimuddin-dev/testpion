@@ -218,7 +218,7 @@ export function GenerateCasesDialog({ draft, evaluation, providers, initialHint,
                     label={
                       <>
                         <span className="font-medium">{f.path}/</span>
-                        <Badge>{f.docs} documents</Badge>
+                        <Badge>{plural(f.docs, 'document')}</Badge>
                       </>
                     }
                   />

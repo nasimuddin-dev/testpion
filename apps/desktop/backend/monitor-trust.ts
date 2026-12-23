@@ -12,13 +12,13 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { lastMonitorResult, listMonitorDefinitions, type Monitor } from '@testpion/core';
 import type { Backend } from './backend.js';
-import { workspaceAppFile } from './app-files.js';
+import { scopedAppFile } from './app-files.js';
 
 interface TrustFile {
   approved: Record<string, string>;
 }
 
-const fileOf = (be: Backend) => workspaceAppFile(be.host.appDir, 'monitor-trust', be.ws.id);
+const fileOf = (be: Backend) => scopedAppFile(be.host.appDir, 'monitor-trust', be.ws);
 /** The definition a monitor comes from (a tenant "<id>@<environment>" is its definition's). */
 const definitionId = (m: Pick<Monitor, 'id' | 'tenant'>) => m.tenant?.of ?? m.id.split('@')[0]!;
 

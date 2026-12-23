@@ -6,7 +6,9 @@
  * name such as CON, an overlong text) becomes a hash of itself: still one file per id, and always inside its folder.
  */
 import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { CookieJarStore, CurrentValues, secretScopeOf, workspaceSecrets, type SecretStore } from '@testpion/core';
 
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 /** Names Windows gives to devices whatever the extension (CON.json opens the console). */
@@ -20,3 +22,22 @@ export function appFileName(id: string): string {
 
 /** `<appDir>/<folder>/<workspace>.json`: where the app keeps something of one workspace on this computer. */
 export const workspaceAppFile = (appDir: string, folder: string, workspaceId: string): string => join(appDir, folder, `${appFileName(workspaceId)}.json`);
+
+/**
+ * The same for what belongs to the workspace in its folder, like its secrets (core storage/secret-scopes.ts): a copy or a
+ * second clone has the same id, and must not take over the values, cookies and approvals of the one it came from. A workspace
+ * this computer knew before goes on with what it had.
+ */
+export function scopedAppFile(appDir: string, folder: string, ws: { id: string; root: string }): string {
+  const scope = secretScopeOf(ws, appDir);
+  const file = workspaceAppFile(appDir, folder, `${appFileName(ws.id).slice(0, 48)}-${scope.token}`);
+  const before = workspaceAppFile(appDir, folder, ws.id);
+  if (scope.legacy && !existsSync(file) && existsSync(before)) copyFileSync(before, file);
+  return file;
+}
+
+/** What the app remembers of a workspace between two starts: the values its scripts set and its cookies. */
+export function workspaceMemory(appDir: string, secrets: SecretStore, ws: { id: string; root: string }): { values: CurrentValues; cookies: CookieJarStore } {
+  const own = workspaceSecrets(secrets, ws, { appDir });
+  return { values: new CurrentValues(scopedAppFile(appDir, 'current-values', ws), own, ws.id), cookies: new CookieJarStore(own, ws.id) };
+}

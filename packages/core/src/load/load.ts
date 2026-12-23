@@ -1,6 +1,6 @@
-import { isIP } from 'node:net';
 import type { HttpRequestSpec, LatencyStats, ModelRef, PriceEntry } from '../model/types.js';
 import { ApsError, normalizeError } from '../errors.js';
+import { isLocalHost } from '../net/local-host.js';
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { buildUrl, executeHttp, timingSummary } from '../protocols/http/client.js';
 import { afterRedirect, fastHttpSender, type FastSender } from '../protocols/http/fast-send.js';
@@ -19,6 +19,8 @@ import { loadPlan, loadProfile, thinkSampler, type LoadModel, type LoadPlanInput
 import { evaluateThresholds } from './thresholds.js';
 import { fitSeries } from './series.js';
 import { mergeSamples, SampleLog, sampleOptions, type LoadSample, type LoadSampleOptions, type SampleExchange } from './samples.js';
+
+export { isLocalHost };
 
 export type LoadTarget =
   /** `variants`: the request once per row of the data feed (see `feed`), its variables resolved with that row. */
@@ -205,16 +207,6 @@ class TokenBucket {
 }
 
 const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
-const PRIVATE_V4 = [/^127\./, /^10\./, /^192\.168\./, /^172\.(1[6-9]|2\d|3[01])\./, /^169\.254\./, /^0\.0\.0\.0$/];
-
-/** Hosts considered local/non-production by default. */
-export function isLocalHost(host: string): boolean {
-  const h = host.replace(/^\[|\]$/g, '').toLowerCase();
-  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.test') || h.endsWith('.local') || h === '::1') return true;
-  if (isIP(h) === 4) return PRIVATE_V4.some((r) => r.test(h));
-  if (isIP(h) === 6) return h.startsWith('fc') || h.startsWith('fd') || h.startsWith('fe80');
-  return false;
-}
 
 /** The most virtual users the test can have at once: the plan's peak, or for arrivals the cap on iterations in flight. */
 export function peakUsers(cfg: LoadTestConfig): number {

@@ -6,7 +6,8 @@
  * Before the merge, the three trees are made to agree on where each moved item is: where ours put it, else where theirs
  * did. The item is moved there in the other trees too (a folder that only exists on the moving side is added to them,
  * empty), so the merge sees one item in one folder on every side and merges its edits field by field. When both sides
- * moved an item to different folders, ours' place is kept.
+ * moved an item to different folders, `settle` is asked for the place (a conflict like any other: ours unless the user chose
+ * theirs).
  */
 type Obj = Record<string, unknown>;
 export type TreeNode = Obj & { id: string; kind?: string; items?: TreeNode[] };
@@ -69,7 +70,16 @@ function relocate(tree: TreeNode[], from: Map<string, Place>, id: string): void 
  * The three trees with every moved item in the same folder on each side (copies: the arguments are not changed). A tree
  * that cannot be indexed (an id used twice) is returned as it is: the merge then works as before.
  */
-export function alignMoves<T extends TreeNode>(base: T[] | undefined, ours: T[] | undefined, theirs: T[] | undefined): [T[], T[], T[]] {
+export interface MoveConflict {
+  id: string;
+  /** The item's name, and the folders it is in ('' is the top of the collection), by name. */
+  name: string;
+  base: string;
+  ours: string;
+  theirs: string;
+}
+
+export function alignMoves<T extends TreeNode>(base: T[] | undefined, ours: T[] | undefined, theirs: T[] | undefined, settle: (c: MoveConflict) => 'ours' | 'theirs' = () => 'ours'): [T[], T[], T[]] {
   const asIs: [T[], T[], T[]] = [base ?? [], ours ?? [], theirs ?? []];
   if (![base, ours, theirs].every((t) => t === undefined || Array.isArray(t))) return asIs;
   const ib = indexTree(asIs[0]);
@@ -81,7 +91,11 @@ export function alignMoves<T extends TreeNode>(base: T[] | undefined, ours: T[] 
   for (const [id, b] of ib) {
     const o = io.get(id);
     const t = it.get(id);
-    if (o && o.parent !== b.parent) byOurs.push(id);
+    if (o && t && o.parent !== b.parent && t.parent !== b.parent && o.parent !== t.parent) {
+      const nameOf = (tree: Map<string, Place>, folder: string) => (folder === '' ? '' : String(tree.get(folder)?.node.name ?? folder));
+      const keep = settle({ id, name: String(o.node.name ?? id), base: nameOf(ib, b.parent), ours: nameOf(io, o.parent), theirs: nameOf(it, t.parent) });
+      (keep === 'theirs' ? byTheirs : byOurs).push(id);
+    } else if (o && o.parent !== b.parent) byOurs.push(id);
     else if (t && t.parent !== b.parent) byTheirs.push(id);
   }
   if (!byOurs.length && !byTheirs.length) return asIs;

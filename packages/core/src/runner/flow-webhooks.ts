@@ -1,7 +1,8 @@
 /**
  * Flows behind webhooks (like Postman Flows' Deploy): a small HTTP server that runs a test file when something calls its
  * `webhook:` path. POST a JSON body (or GET with a query) and its fields become the flow's inputs (checked against
- * `expose.inputs` when the file declares them, else every field is a variable); the answer is the flow's `output:`,
+ * `expose.inputs` when the file declares them, else every field is a variable, but none that is defined already: a caller
+ * must not replace the workspace's {{baseUrl}} or a token); the answer is the flow's `output:`,
  * each step's status and the run's id (the run is recorded like any other). Host-agnostic: the CLI (`testpion serve
  * flows`) and the desktop app (flows.webhooks.start) both start it; it never throws on bad input.
  *
@@ -158,9 +159,19 @@ function parseInputs(text: string, contentType: string | undefined, query: URLSe
   return { ...out, ...(body as Record<string, unknown>) };
 }
 
-/** The variables a run starts with: the declared inputs (with their defaults; missing required ones refused), else every field. */
-function webhookInputs(hook: Pick<WebhookFlow, 'inputs'>, given: Record<string, unknown>): Record<string, unknown> {
-  if (!hook.inputs?.length) return Object.fromEntries(Object.entries(given).filter(([k]) => /^[A-Za-z_][A-Za-z0-9_.-]*$/.test(k)));
+/**
+ * The variables a run starts with: the declared inputs (with their defaults; missing required ones refused), else every
+ * field. A field that is not declared and names a variable the workspace or the environment defines is refused: whoever can
+ * call the webhook could otherwise send the flow's requests, with its credentials, somewhere else.
+ */
+export function webhookInputs(hook: Pick<WebhookFlow, 'inputs'>, given: Record<string, unknown>, defined: (name: string) => boolean = () => false): Record<string, unknown> {
+  if (!hook.inputs?.length) {
+    const fields = Object.entries(given).filter(([k]) => /^[A-Za-z_][A-Za-z0-9_.-]*$/.test(k));
+    const taken = fields.map(([k]) => k).filter(defined);
+    if (taken.length)
+      throw new HttpError(400, `${taken.join(', ')}: ${taken.length === 1 ? 'a variable of this name is' : 'variables of these names are'} already defined in the workspace, and a caller may not replace ${taken.length === 1 ? 'it' : 'them'}. Declare the inputs of the flow (expose.inputs) to allow it`, { taken });
+    return Object.fromEntries(fields);
+  }
   const vars: Record<string, unknown> = {};
   const missing: string[] = [];
   for (const i of hook.inputs) {
@@ -204,7 +215,7 @@ export async function startFlowWebhookServer(o: FlowWebhookServerOptions): Promi
   };
 
   const run = async (hook: WebhookFlow, given: Record<string, unknown>, ctx: EngineContext, signal: AbortSignal) => {
-    const vars = webhookInputs(hook, given);
+    const vars = webhookInputs(hook, given, (name) => ctx.vars.has(name));
     for (const [k, v] of Object.entries(vars)) ctx.vars.set(k, v);
     const abs = join(store.path('tests'), hook.file);
     const runId = shortId('run-');

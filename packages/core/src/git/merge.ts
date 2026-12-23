@@ -6,7 +6,7 @@ import { mcpServerParts, providerParts } from './item-parts.js';
 import type { Collection } from '../model/types.js';
 import { mergeModeOfPath } from '@testpion/shared';
 import { ApsError } from '../errors.js';
-import { alignMoves } from './merge-moves.js';
+import { alignMoves, type MoveConflict } from './merge-moves.js';
 
 export { mergeModeOfPath } from '@testpion/shared';
 
@@ -373,7 +373,17 @@ export function mergeCollectionTexts(baseText: string, oursText: string, theirsT
   if (!base || !ours || !theirs || !Array.isArray(ours.items) || !Array.isArray(theirs.items)) return undefined;
   const ctx: Ctx = { conflicts: [], items: [], resolutions };
   const name = String(ours.name ?? theirs.name ?? 'collection');
-  const merged = { ...mergeFields(base, ours, theirs, `collection ${name}`, 'collection', ctx), items: mergeItems(...alignMoves(base.items as Node[] | undefined, ours.items as Node[], theirs.items as Node[]), name, ctx) };
+  // an item both sides moved, to different folders: reported, and ours' place kept unless theirs is chosen
+  const settle = (m: MoveConflict): 'ours' | 'theirs' => {
+    const top = '(top of the collection)';
+    const key = `setting:${m.id}:folder`;
+    const where = `${name} ▸ ${m.name}: folder`;
+    ctx.conflicts.push(`${name} ▸ ${m.name}: moved to ${m.ours || top} here and to ${m.theirs || top} on the other side`);
+    ctx.items.push({ key, where, kind: 'setting', base: m.base || top, ours: m.ours || top, theirs: m.theirs || top });
+    return ctx.resolutions[key] === 'theirs' ? 'theirs' : 'ours';
+  };
+  const items = alignMoves(base.items as Node[] | undefined, ours.items as Node[], theirs.items as Node[], settle);
+  const merged = { ...mergeFields(base, ours, theirs, `collection ${name}`, 'collection', ctx), items: mergeItems(...items, name, ctx) };
   return { text: stableText(collectionFileContent(merged as unknown as Collection)), conflicts: ctx.conflicts, items: ctx.items };
 }
 

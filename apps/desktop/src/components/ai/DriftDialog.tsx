@@ -145,7 +145,7 @@ export function DriftDialog({ request, onClose }: { request: Extract<AiAnalysisR
               ))}
             </Select>
           </Field>
-          <Field label="Traffic">
+          <Field as="group" label="Traffic">
             <Segmented
               label="Where the traffic comes from"
               value={kind}

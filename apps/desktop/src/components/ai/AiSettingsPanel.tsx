@@ -57,7 +57,7 @@ export function AiSettingsPanel({ s, set, providers }: { s: AppSettings; set(p: 
       <p className="text-xs text-muted -mt-2 pl-1">
         Only Ollama, LM Studio or another server on 127.0.0.1 may be used; a cloud model is refused before anything is sent. CLI and CI: TESTPION_AI_LOCAL_ONLY=1.
       </p>
-      <Field label="What is sent by default" hint="You can change it per action in “What will be sent…”. Secrets, tokens and keys are always masked.">
+      <Field as="group" label="What is sent by default" hint="You can change it per action in “What will be sent…”. Secrets, tokens and keys are always masked.">
         <Segmented label="Default privacy level" value={ai.privacy ?? 'full'} onChange={(v) => put({ privacy: v as AiPrivacy })} options={PRIVACY_OPTIONS} />
       </Field>
       <Toggle checked={ai.maskPersonalData !== false} onChange={(v) => put({ maskPersonalData: v })} label="Mask personal data (e-mail addresses, phone numbers, card numbers, IBANs)" />

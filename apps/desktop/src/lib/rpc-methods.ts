@@ -49,6 +49,7 @@ export interface RpcResults {
   'http.cancel': void;
   'ai.cancel': void;
   'grpc.cancel': void;
+  'mcp.cancel': void;
   'load.stop': void;
   'console.recent': unknown[];
   'logs.recent': unknown[];

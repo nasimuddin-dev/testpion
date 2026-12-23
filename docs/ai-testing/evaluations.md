@@ -190,7 +190,7 @@ A comparison is not a gate: failed cases do not change the exit code. AI agents 
 |---|---|
 | Deterministic | `exact-match`, `equals`, `contains`, `not-contains`, `regex`, `json-schema`, `json-path`, `type`, `length`, `threshold`, `latency`, `tokens`, `cost`, `is-json`, `is-html`, `hash`, `same-as`, `jmespath`, `xpath`, `css`, `size`, `is-xml` |
 | Heuristic | lexical `similarity` (cosine or token F1; words of any script: accents are folded, and Chinese, Japanese and Thai, written without spaces, are compared by pairs of characters), RAG metrics, `refusal`, `no-leak` |
-| Semantic | `similarity` with `method: embedding` using a provider's embeddings |
+| Semantic | `similarity` with `method: embedding` using a provider's embeddings: `provider` and `model` on the check, else the provider of the evaluation's judge. Without either the check fails and says what to set |
 | AI reviewer | `llm-judge` (**Graded by an AI reviewer**) with a configurable `judge` model, `criteria` (the grading rule) and `threshold` |
 
 `llm-judge` asks the model you name as `judge: { provider, name }`. Without one it asks the model for large tasks of **Settings ▸ AI Assistant** (CLI and CI: `TESTPION_AI_PROVIDER`, `TESTPION_AI_MODEL`); with neither, the check fails and says what to set. The offline mock judges only when you name it (`judge: { provider: mock }`), never as a stand-in. The judge is asked for a score from 0 to 1; an answer on a clear other scale is converted (`8/10`, `85%`, a bare `85` is 0.85), and anything else fails the check instead of being counted as a perfect score.

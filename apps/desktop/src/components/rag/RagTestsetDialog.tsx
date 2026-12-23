@@ -165,7 +165,7 @@ export function RagTestsetDialog({ onClose, onDone }: { onClose(): void; onDone?
                   label={
                     <>
                       <span className="font-medium">{f.path}/</span>
-                      <Badge>{f.docs} documents</Badge>
+                      <Badge>{plural(f.docs, 'document')}</Badge>
                     </>
                   }
                 />

@@ -555,13 +555,16 @@ registerCheck('not-refusal', (cfg, ctx) => {
 
 /* ------------------------------------------------------------------ semantic */
 
+/** The embedding model of `method: embedding`: the check's own, else the provider of the evaluation's judge. Never the mock unasked: its score would look like one. */
 async function embedPair(cfg: CheckConfig, ctx: CheckContext, a: string, b: string): Promise<number> {
   const providers = ctx.services?.providers;
   if (!providers) throw new Error('no provider registry available for embeddings');
-  const p = providers.get(String(cfg.provider ?? 'mock'));
+  const provider = cfg.provider ? String(cfg.provider) : ctx.judge?.provider;
+  if (!provider) throw new Error('method: embedding needs an embedding model: set provider (and model) on the check, a provider that embeds such as a local Ollama model, or "mock" for an offline try');
+  const p = providers.get(provider);
   if (!p.embed) throw new Error(`provider ${p.config.name} does not support embeddings`);
   // like every text a model reads: Local only, the privacy level, redaction and the usage ledger (ai-guard.ts)
-  const { vectors } = await guardedEmbed({ providers, provider: String(cfg.provider ?? 'mock'), model: cfg.model as string | undefined, texts: [a, b], guard: guardOfServices(ctx.services), task: 'check:similarity', signal: ctx.services?.signal });
+  const { vectors } = await guardedEmbed({ providers, provider, model: cfg.model as string | undefined, texts: [a, b], guard: guardOfServices(ctx.services), task: 'check:similarity', signal: ctx.services?.signal });
   return cosine(vectors[0]!, vectors[1]!);
 }
 

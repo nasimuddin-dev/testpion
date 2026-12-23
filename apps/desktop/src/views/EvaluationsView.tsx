@@ -308,7 +308,7 @@ export function EvaluationsView() {
         id: i.id,
         name: i.name,
         folder: i.folder,
-        subtitle: `${i.data.model || i.data.provider || 'model'} · ${countDatasetRecords(i.data.dataset ?? '', i.data.datasetFormat ?? 'jsonl')} cases${lastResult(runs, i.name)}`,
+        subtitle: `${i.data.model || i.data.provider || 'model'} · ${plural(countDatasetRecords(i.data.dataset ?? '', i.data.datasetFormat ?? 'jsonl'), 'case')}${lastResult(runs, i.name)}`,
         icon: <FlaskConical size={12} className="text-muted" />,
       })),
     [hostItems, runs],
@@ -565,7 +565,7 @@ export function EvaluationsView() {
               </Button>
             )}
             <Button variant="primary" className="shrink-0" icon={<Play size={13} />} onClick={run} disabled={!!problem || (!ragTarget && !d.provider)} reason={!count ? 'There are no test cases yet: add example cases' : 'Choose a model first: use the offline demo model'} data-eval-run>
-              Run {count ? `${d.limit ? Math.min(d.limit, count) : count} cases` : ''}
+              Run {count ? plural(d.limit ? Math.min(d.limit, count) : count, 'case') : ''}
               {d.type !== 'rag' && count > 0 && shortCost(estimate, formatCost) ? ` · ${shortCost(estimate, formatCost)}` : ''}
             </Button>
           </div>
@@ -808,7 +808,7 @@ export function EvaluationsView() {
                 title="Run this evaluation"
                 steps={['Each test case is sent to the prompt and the model.', 'Your checks decide whether each answer is good.', 'You see how many passed, with the failures first.']}
                 actions={[
-                  ...(remedy ? [{ label: remedy.label, icon: <Play size={12} />, onClick: remedy.onClick }] : [{ label: `Run ${count ? `${d.limit ? Math.min(d.limit, count) : count} cases` : ''}`.trim(), icon: <Play size={12} />, onClick: run }]),
+                  ...(remedy ? [{ label: remedy.label, icon: <Play size={12} />, onClick: remedy.onClick }] : [{ label: `Run ${count ? plural(d.limit ? Math.min(d.limit, count) : count, 'case') : ''}`.trim(), icon: <Play size={12} />, onClick: run }]),
                   { label: 'Try the sample (offline)', icon: <FlaskConical size={12} />, onClick: () => void trySample(), title: 'Ten example messages on the offline demo model: no key, no network, a result in a few seconds' },
                 ]}
               >

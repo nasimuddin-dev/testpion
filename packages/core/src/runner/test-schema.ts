@@ -313,6 +313,7 @@ const BY_TYPE: Record<string, TestKeyDoc[]> = {
     { key: 'insecure', description: 'TLS: do not check the certificate (development only).', shape: 'boolean' },
     { key: 'requireTls', description: 'SMTP: fail when the connection cannot be made secure.', shape: 'boolean' },
     { key: 'startTls', description: 'POP3 / IMAP: switch to TLS before the password is sent.', shape: 'boolean' },
+    { key: 'allowClearPassword', description: 'true: send the password without TLS to a server outside your own network (refused otherwise).', shape: 'boolean' },
     { key: 'write', description: 'true: the step may delete or mark messages.', shape: 'boolean' },
     { key: 'clientName', description: 'SMTP: the name given in EHLO.', shape: 'text' },
     { key: 'send', description: 'SMTP: the message: { from, to, cc, bcc, subject, text, html, headers, attachments }. The checks see { accepted, rejected, messageId }.', shape: 'map' },
