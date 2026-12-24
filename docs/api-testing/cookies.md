@@ -22,6 +22,16 @@ The jar follows the browser rules in RFC 6265:
 
 When a request has its own entry in the **Cookies** tab with the same name as a jar cookie, the request's value is used.
 
+## Cookies of one environment
+
+All environments share the workspace's jar. That is enough when each one has its own host, because cookies only go to the host that set them. When two environments use the **same host** (two tenants, or two users of one API), the second sign-in would replace the first. Turn on **Own cookies** in the environment's editor and it gets a jar of its own:
+
+- What its requests, runs and connections receive is kept there, and only that is sent.
+- The Cookies dialog shows the jar of the active environment, and its title names it.
+- The switch is saved in the environment's file (`ownCookies: true`), so everyone on the team has it. The cookies stay on your computer.
+
+The jar starts empty; cookies already in the workspace's jar stay there.
+
 ## WebSocket and MCP connections
 
 The jar is shared beyond HTTP requests, so a session you log in to with a request works for sockets and MCP servers too:

@@ -656,6 +656,7 @@ export function diffTexts(file: string, itemId: string | undefined, before: stri
       e && {
         Name: e.name,
         Production: e.isProduction ? 'yes' : 'no',
+        ...(e.ownCookies ? { 'Own cookies': 'yes' } : {}),
         ...Object.fromEntries(e.variables.map((v) => [`{{${v.key}}}`, `${v.enabled === false ? '(off) ' : ''}${v.secret ? '•••• (secret, in the OS store)' : v.value}`])),
       };
     return { title: `environment ${ae?.name ?? be?.name ?? file}`, parts: rows(vars(be), vars(ae)) };

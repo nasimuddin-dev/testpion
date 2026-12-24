@@ -60,8 +60,8 @@ export interface ContextOptions {
   onMcpEvent?: (serverId: string, e: McpTraceEvent) => void;
   /** Extra runtime variables (CLI `--var k=v`). */
   runtimeVars?: Record<string, unknown>;
-  /** Cookie jar to use (desktop: the persistent workspace jar). Defaults to an empty jar for this context. */
-  cookieJar?: CookieJar | false;
+  /** Cookie jar to use (desktop: the persistent jar of the workspace or the environment). Defaults to an empty jar for this context. */
+  cookieJar?: CookieJar | false | ((environment: Environment | undefined) => CookieJar | undefined);
   /** Providers available besides the workspace's (the app's own Claude provider); a workspace provider with the same id wins. */
   extraProviders?: ProviderConfig[];
   /** Model calls go through the providers' batch APIs: half the price, answers within 24 hours (ai/batch.ts). */
@@ -198,7 +198,7 @@ export function createEngineContext(opts: ContextOptions): EngineContext {
     savedRequest: collection ? (ref) => savedRequestSpec(collection, ref) : undefined,
     openExternal: opts.openExternal,
     onDeviceCode: opts.onDeviceCode,
-    cookieJar: opts.cookieJar === false ? undefined : (opts.cookieJar ?? new CookieJar()),
+    cookieJar: opts.cookieJar === false ? undefined : ((typeof opts.cookieJar === 'function' ? opts.cookieJar(environment) : opts.cookieJar) ?? new CookieJar()),
     environmentName: environment?.name,
     production: environment?.isProduction ? { environment: environment.name, allowed: opts.allowProduction ?? productionAllowed() } : undefined,
     // an `openapi` check may name an API definition a shared folder gives (../platform-shared/specs/x.yaml): read-only, nothing else outside

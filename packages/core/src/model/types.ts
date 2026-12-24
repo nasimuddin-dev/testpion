@@ -637,7 +637,7 @@ export interface Environment {
   name: string;
   variables: EnvironmentVariable[];
   /** Marks the environment as production: anything that can change data there (load tests too) asks first, or needs --allow-production. */
-  isProduction?: boolean;
+  isProduction?: boolean; ownCookies?: boolean; // ownCookies: a cookie jar of its own, not the workspace's (cookie-jar.ts)
   color?: string;
   /** A tenant, a customer or a deployment the environment belongs to ("Acme"): lists and pickers show "Acme ▸ Staging" and keep a group together. */
   group?: string;

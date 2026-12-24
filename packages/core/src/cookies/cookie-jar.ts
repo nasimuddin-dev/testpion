@@ -278,21 +278,32 @@ export function applyCookieJarOps(jar: CookieJar, ops: CookieJarOp[] | undefined
 export class CookieJarStore {
   readonly jar: CookieJar;
   private timer?: ReturnType<typeof setTimeout>;
+  /** The jars of the environments that keep their own (`ownCookies`), opened when first used. */
+  private readonly own = new Map<string, CookieJarStore>();
 
   constructor(
     private secrets: SecretStore,
     private workspaceId: string,
     private debounceMs = 250,
+    private environmentId?: string,
   ) {
     let cookies: StoredCookie[] = [];
     try {
-      const raw = secrets.get(secretKeys.cookies(workspaceId));
+      const raw = secrets.get(secretKeys.cookies(workspaceId, environmentId));
       if (raw) cookies = JSON.parse(raw) as StoredCookie[];
     } catch {
       /* unreadable jar: start empty */
     }
     this.jar = new CookieJar(Array.isArray(cookies) ? cookies : []);
     this.jar.onChange = () => this.schedule();
+  }
+
+  /** The jar requests of this environment use: its own when it keeps one, else the workspace's. */
+  forEnvironment(env: { id: string; ownCookies?: boolean } | undefined): CookieJarStore {
+    if (!env?.ownCookies) return this;
+    let store = this.own.get(env.id);
+    if (!store) this.own.set(env.id, (store = new CookieJarStore(this.secrets, this.workspaceId, this.debounceMs, env.id)));
+    return store;
   }
 
   /** true when the jar survives a restart (a writable store that is not memory-only). */
@@ -312,7 +323,9 @@ export class CookieJarStore {
     this.timer = undefined;
     if (!this.secrets.writable) return;
     const cookies = this.jar.toJSON();
-    if (cookies.length) await this.secrets.set(secretKeys.cookies(this.workspaceId), JSON.stringify(cookies));
-    else await this.secrets.delete(secretKeys.cookies(this.workspaceId));
+    const key = secretKeys.cookies(this.workspaceId, this.environmentId);
+    if (cookies.length) await this.secrets.set(key, JSON.stringify(cookies));
+    else await this.secrets.delete(key);
+    for (const store of this.own.values()) await store.flush();
   }
 }

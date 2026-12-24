@@ -91,6 +91,22 @@ describe('two sessions in one process', () => {
     expect(seenCookie[0]!.at(-1)).toBe('sid=user-1');
   });
 
+  it('an environment with its own cookies sends and lists only those', async () => {
+    await a.invoke('env.save', { env: { id: 'acme-own', name: 'Acme own', ownCookies: true, variables: [] } });
+    const request = { method: 'GET', url: `http://127.0.0.1:${ports[1]}/x`, headers: [] };
+    const sent = () => seenCookie[1]!.at(-1);
+    await a.invoke('http.send', { id: 'c1', request });
+    await a.invoke('http.send', { id: 'c2', request, environment: 'Acme own' });
+    // the workspace's cookie of that server did not go along; the environment's own answer is kept in its jar
+    expect(sent() ?? '').toBe('');
+    const list = (environment?: string) => a.invoke('cookies.list', { environment }) as Promise<{ own: boolean; cookies: Array<{ name: string; value: string }> }>;
+    expect(await list('Acme own')).toMatchObject({ own: true, cookies: [{ value: 'user-1' }] });
+    expect((await list()).own).toBe(false);
+    await a.invoke('cookies.clear', { environment: 'Acme own' });
+    expect((await list('Acme own')).cookies).toEqual([]);
+    expect((await list()).cookies.length).toBeGreaterThan(0);
+  });
+
   it('current values (script variables) and run registries are per session', async () => {
     await a.currentValues!.set('globals', '', 'token', 'a-token', false, { defer: false });
     expect(a.currentValues!.get('globals', '')).toMatchObject({ token: 'a-token' });

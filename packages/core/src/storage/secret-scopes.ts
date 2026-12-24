@@ -211,7 +211,7 @@ export class WorkspaceSecretStore implements SecretStore {
   /** Whether the name is one of the workspace's own: an environment's secret, a workspace variable's, its cookie jar, a value a script set or the sign-in to one of its MCP servers. */
   private own(name: string): boolean {
     const id = this.workspace.id;
-    return name.startsWith('env.') || name.startsWith(`ws.${id}.`) || name === `cookies.${id}` || name.startsWith(`current.${id}.`) || name.startsWith(`mcp.${id}.`) || name === teamKeyName(id);
+    return name.startsWith('env.') || name.startsWith(`ws.${id}.`) || name === `cookies.${id}` || name.startsWith(`cookies.${id}.`) || name.startsWith(`current.${id}.`) || name.startsWith(`mcp.${id}.`) || name === teamKeyName(id);
   }
 
   get(name: string): string | undefined {

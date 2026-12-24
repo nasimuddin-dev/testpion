@@ -93,6 +93,27 @@ describe('CookieJarStore', () => {
     await store.flush();
     expect(secrets.get(secretKeys.cookies('ws1'))).toBeUndefined();
   });
+  it('keeps the cookies of an environment apart when it asks for it', async () => {
+    const secrets = new MemorySecretStore();
+    const store = new CookieJarStore(secrets, 'ws1', 0);
+    const acme = { id: 'acme', ownCookies: true };
+    expect(store.forEnvironment(undefined)).toBe(store);
+    expect(store.forEnvironment({ id: 'plain' })).toBe(store);
+    store.jar.set({ name: 'sid', value: 'shared', domain: 'x.io' });
+    store.forEnvironment(acme).jar.set({ name: 'sid', value: 'acme', domain: 'x.io' });
+    expect(store.jar.headerFor('https://x.io/')).toBe('sid=shared');
+    expect(store.forEnvironment(acme)).toBe(store.forEnvironment({ ...acme }));
+    // one flush keeps both; each is read back into its own jar
+    await store.flush();
+    const again = new CookieJarStore(secrets, 'ws1');
+    expect(again.jar.headerFor('https://x.io/')).toBe('sid=shared');
+    expect(again.forEnvironment(acme).jar.headerFor('https://x.io/')).toBe('sid=acme');
+    expect(again.forEnvironment({ id: 'acme' }).jar.headerFor('https://x.io/')).toBe('sid=shared');
+    again.forEnvironment(acme).jar.clear();
+    await again.flush();
+    expect(secrets.get(secretKeys.cookies('ws1', 'acme'))).toBeUndefined();
+    expect(secrets.get(secretKeys.cookies('ws1'))).toContain('shared');
+  });
   it('is memory-only with a read-only store (CLI)', async () => {
     const store = new CookieJarStore(new EnvSecretStore({}), 'ws1', 0);
     store.jar.set({ name: 'a', value: '1', domain: 'x.io' });

@@ -476,14 +476,19 @@ export function workspaceHandlers(be: Backend): Handlers {
       };
     },
 
-    'cookies.list': () => ({ cookies: be.cookieStore?.jar.list() ?? [], persistent: be.cookieStore?.persistent ?? false }),
-    'cookies.set': ({ cookie, replace }: { cookie: CookieInput; replace?: { name: string; domain: string; path?: string } }) => {
-      const jar = be.jar();
+    /** The cookies requests of the environment send: its own jar when it keeps one (`own`), else the workspace's. */
+    'cookies.list': ({ environment }: { environment?: string } = {}) => {
+      if (!be.cookieStore) return { cookies: [], persistent: false, own: false };
+      const store = be.cookies(environment);
+      return { cookies: store.jar.list(), persistent: store.persistent, own: store !== be.cookieStore };
+    },
+    'cookies.set': ({ cookie, replace, environment }: { cookie: CookieInput; replace?: { name: string; domain: string; path?: string }; environment?: string }) => {
+      const { jar } = be.cookies(environment);
       if (replace) jar.remove(replace.domain, replace.name, replace.path);
       return jar.set(cookie);
     },
-    'cookies.delete': ({ domain, name, path }: { domain: string; name: string; path?: string }) => be.jar().remove(domain, name, path),
-    'cookies.clear': ({ domain }: { domain?: string }) => be.jar().clear(domain),
+    'cookies.delete': ({ domain, name, path, environment }: { domain: string; name: string; path?: string; environment?: string }) => be.cookies(environment).jar.remove(domain, name, path),
+    'cookies.clear': ({ domain, environment }: { domain?: string; environment?: string }) => be.cookies(environment).jar.clear(domain),
     'env.secretStatus': ({ envId, keys }: { envId: string; keys: string[] }) => Object.fromEntries(keys.map((k) => [k, !!wsSecrets().get(secretKeys.envVar(envId, k))])),
     'vars.inspect': ({ environment, collectionId, template }: { environment?: string; collectionId?: string; template?: string }) => {
       const ctx = be.context({ environment, collectionId });

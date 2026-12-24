@@ -459,6 +459,13 @@ export function EnvironmentsView() {
                     label="Production — asks before anything that changes data"
                     title="Sending or running anything that can change data here asks first: POST, PUT, PATCH and DELETE, GraphQL mutations, gRPC calls that are not reads, messages, MCP tool calls, load tests. Reads go without asking. From the terminal: --allow-production."
                   />
+                  <Toggle
+                    checked={!!draft.ownCookies}
+                    onChange={(on) => setDraft({ ...draft, ownCookies: on || undefined })}
+                    label="Own cookies"
+                    title="Cookies from responses in this environment are kept apart: a session signed in here is not sent from another environment, also when both use the same host"
+                    data-env-own-cookies
+                  />
                   <div className="ml-auto flex gap-2">
                     {envs.length > 1 && (
                       <Button icon={<ArrowLeftRight size={13} />} onClick={() => setComparing(true)} title="Compare with another environment">

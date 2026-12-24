@@ -34,6 +34,33 @@ const steps = [
      const viaRpc = await window.aps.invoke('ref.info', { ref: { kind: 'environment', environmentId: 'e2e-acme-staging' } });
      return 'panel: ' + (t ? t.textContent.trim() : 'none') + ' | rpc: ' + viaRpc.tenant;`,
   ),
+  // Own cookies: switched on in the editor and saved with the environment; the Cookies dialog then shows that environment's jar
+  step(
+    'an-environment-keeps-its-own-cookies',
+    `const sw = document.querySelector('[data-env-own-cookies]'); if (!sw) return 'NO SWITCH';
+     await __t.real.click(sw.matches('button, input, [role=switch]') ? sw : sw.querySelector('button, input, [role=switch]')); await __t.sleep(300);
+     [...document.querySelectorAll('main button')].find((b) => b.offsetParent && b.textContent.trim() === 'Save').click(); await __t.sleep(900);
+     const saved = (await window.aps.invoke('env.list')).find((e) => e.id === 'e2e-acme-staging');
+     await window.aps.invoke('cookies.set', { cookie: { name: 'of-acme', value: '1', domain: 'x.test' }, environment: 'e2e-acme-staging' });
+     await window.aps.invoke('cookies.set', { cookie: { name: 'of-all', value: '1', domain: 'x.test' } });
+     const pill = [...document.querySelectorAll('button[aria-label="Environment"]')].find((b) => b.offsetParent); await __t.real.click(pill);
+     const item = await __t.waitFor(() => [...document.querySelectorAll('[role=menuitem]')].find((x) => /Acme ▸ Staging/.test(x.textContent)), 5000); if (!item) return 'NO ITEM';
+     await __t.real.click(item); await __t.sleep(500);
+     await __t.requests(); await __t.sleep(700);
+     const b = await __t.waitFor(() => [...document.querySelectorAll('main button')].find((x) => x.offsetParent && /cookies/i.test((x.getAttribute('aria-label') ?? '') + (x.title ?? '')) && x.getAttribute('role') !== 'tab'), 5000); if (!b) return 'NO COOKIE BUTTON';
+     await __t.real.click(b);
+     const dlg = await __t.waitFor(() => { const d = document.querySelector('[role=dialog]'); return d && [...d.querySelectorAll('[role=option]')].some((o) => /x[.]test/.test(o.textContent)) ? d : null; }, 5000); if (!dlg) return 'NO DIALOG';
+     [...dlg.querySelectorAll('[role=option]')].find((o) => /x[.]test/.test(o.textContent)).click(); await __t.sleep(400);
+     const text = dlg.textContent;
+     await __t.real.key('Escape'); await __t.sleep(400);
+     // (the next step copies and deletes environments behind the window's back: none of them is active then)
+     await __t.real.click([...document.querySelectorAll('button[aria-label="Environment"]')].find((b) => b.offsetParent));
+     const none = await __t.waitFor(() => [...document.querySelectorAll('[role=menuitem]')].find((x) => /^No environment/.test(x.textContent.trim())), 5000); if (!none) return 'NO WAY TO NONE';
+     await __t.real.click(none); await __t.sleep(400);
+     await window.aps.invoke('cookies.clear', {}); await window.aps.invoke('cookies.clear', { environment: 'e2e-acme-staging' });
+     await __t.view('Environments'); await __t.sleep(700);
+     return 'saved: ' + saved.ownCookies + ' | title: ' + /Cookies of Acme ▸ Staging/.test(text) + ' | own: ' + /of-acme/.test(text) + ' | others: ' + /of-all/.test(text);`,
+  ),
   // a new tenant: the editor of a grouped environment offers to copy the whole group; the copies keep names and variables
   step(
     'a-new-tenant-from-the-group',
@@ -52,5 +79,6 @@ module.exports = withExpect(steps, {
   'grouped-environments-in-the-picker': /^picker: Acme ▸ Production {2}\(production\) \| Acme ▸ Staging$/,
   'the-list-and-the-editor-show-the-group': /^row: Acme ▸ Staging.* \| field: Acme$/,
   'the-info-panel-names-the-tenant': /^panel: Tenant Acme \| rpc: Acme$/,
+  'an-environment-keeps-its-own-cookies': /^saved: true \| title: true \| own: true \| others: false$/,
   'a-new-tenant-from-the-group': /^button: New tenant from Acme… \| copies: 2 \| globex: Production:0,Staging:1$/,
 });

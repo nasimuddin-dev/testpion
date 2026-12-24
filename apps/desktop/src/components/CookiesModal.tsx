@@ -1,6 +1,8 @@
 import { Cookie, Lock, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { environmentLabel } from '@testpion/shared';
 import { call } from '../api';
+import { environmentOf } from '../lib/active-environment';
 import { promptText, useApp, attempt } from '../store';
 import { confirmDelete, deleteWithUndo } from '../lib/undo-delete';
 import { plural } from '../lib/format';
@@ -37,10 +39,14 @@ const fromLocalInput = (v: string) => (v ? new Date(v).toISOString() : undefined
 
 /**
  * Postman-style "Manage cookies" dialog. Cookies live in the workspace cookie jar: filled by
- * Set-Cookie responses, sent with matching requests, kept on this machine only and encrypted.
+ * Set-Cookie responses, sent with matching requests, kept on this machine only and encrypted. An environment that keeps
+ * its own cookies has a jar of its own: the dialog shows the one requests of the active environment use.
  */
 export function CookiesModal({ initialDomain, onClose }: { initialDomain?: string; onClose(): void }) {
   const toast = useApp((s) => s.toast);
+  const environment = useApp((s) => s.environment);
+  const envName = useApp((s) => { const e = environmentOf(s.workspace?.environments, s.environment); return e ? environmentLabel(e) : ''; });
+  const [own, setOwn] = useState(false);
   const [cookies, setCookies] = useState<JarCookie[]>([]);
   const [persistent, setPersistent] = useState(true);
   const [extraDomains, setExtraDomains] = useState<string[]>(initialDomain ? [initialDomain] : []);
@@ -49,7 +55,8 @@ export function CookiesModal({ initialDomain, onClose }: { initialDomain?: strin
   const [filter, setFilter] = useState('');
 
   const reload = () =>
-    call<{ cookies: JarCookie[]; persistent: boolean }>('cookies.list').then((r) => {
+    call<{ cookies: JarCookie[]; persistent: boolean; own: boolean }>('cookies.list', { environment }).then((r) => {
+      setOwn(r.own);
       setCookies(r.cookies);
       setPersistent(r.persistent);
     });
@@ -83,13 +90,14 @@ export function CookiesModal({ initialDomain, onClose }: { initialDomain?: strin
     editing &&
     act(async () => {
       const o = editing.original;
-      await call('cookies.set', { cookie: editing.draft, replace: o && { name: o.name, domain: o.domain, path: o.path } });
+      await call('cookies.set', { environment, cookie: editing.draft, replace: o && { name: o.name, domain: o.domain, path: o.path } });
       setEditing(null);
     }, 'Cookie saved');
 
+  const whose = own ? `the environment ${envName}` : 'this workspace';
   return (
     <Modal
-      title="Cookies"
+      title={own ? `Cookies of ${envName}` : 'Cookies'}
       onClose={onClose}
       onSubmit={() => {
         if (editing?.draft.name.trim()) void save();
@@ -102,7 +110,7 @@ export function CookiesModal({ initialDomain, onClose }: { initialDomain?: strin
             <Lock size={12} />
             {persistent ? 'Kept on this machine only, encrypted with the OS credential store. Never written to workspace files.' : 'No OS credential store available: cookies are kept in memory until the app closes. Never written to workspace files.'}
           </span>
-          <Button variant="ghost" disabled={!cookies.length} reason="There are no cookies" onClick={() => void confirmDelete({ what: 'every cookie saved for this workspace', title: 'Delete all cookies', message: 'Delete every cookie saved for this workspace?', detail: 'Sites will ask you to sign in again where a cookie kept you signed in.', confirmLabel: 'Delete all cookies', done: 'All cookies deleted', run: () => act(() => call('cookies.clear', {})) })}>
+          <Button variant="ghost" disabled={!cookies.length} reason="There are no cookies" onClick={() => void confirmDelete({ what: `every cookie saved for ${whose}`, title: 'Delete all cookies', message: `Delete every cookie saved for ${whose}?`, detail: 'Sites will ask you to sign in again where a cookie kept you signed in.', confirmLabel: 'Delete all cookies', done: 'All cookies deleted', run: () => act(() => call('cookies.clear', { environment })) })}>
             Clear all
           </Button>
           <Button variant="primary" onClick={onClose}>
@@ -152,7 +160,7 @@ export function CookiesModal({ initialDomain, onClose }: { initialDomain?: strin
                 <Button size="sm" icon={<Plus size={13} />} onClick={() => setEditing({ draft: blank(domain) })}>
                   Add cookie
                 </Button>
-                <Button size="sm" variant="ghost" disabled={!count(domain)} reason="This domain has no cookies" onClick={() => void confirmDelete({ what: `the ${plural(count(domain), 'cookie')} of ${domain}`, done: `Cookies of ${domain} deleted`, run: () => act(() => call('cookies.clear', { domain })) })}>
+                <Button size="sm" variant="ghost" disabled={!count(domain)} reason="This domain has no cookies" onClick={() => void confirmDelete({ what: `the ${plural(count(domain), 'cookie')} of ${domain}`, done: `Cookies of ${domain} deleted`, run: () => act(() => call('cookies.clear', { environment, domain })) })}>
                   Clear domain
                 </Button>
               </div>
@@ -189,8 +197,8 @@ export function CookiesModal({ initialDomain, onClose }: { initialDomain?: strin
                                 // at once, with Undo in the message: the cookie is set again as it was
                                 void deleteWithUndo({
                                   what: `the cookie "${c.name}"`,
-                                  run: () => act(() => call('cookies.delete', { domain: c.domain, name: c.name, path: c.path })),
-                                  undo: () => act(() => call('cookies.set', { cookie: c })),
+                                  run: () => act(() => call('cookies.delete', { environment, domain: c.domain, name: c.name, path: c.path })),
+                                  undo: () => act(() => call('cookies.set', { environment, cookie: c })),
                                 });
                               }}
                             >

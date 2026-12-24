@@ -451,9 +451,9 @@ export class Backend {
   }
   problemsSaid = new Map<string, number>(); // bounded: one entry per kind of error
 
-  jar() {
+  cookies(environment?: string): CookieJarStore {
     if (!this.cookieStore) throw new ApsError('ConfigurationError', 'No workspace is open');
-    return this.cookieStore.jar;
+    return this.cookieStore.forEnvironment(environment ? this.ws.environmentView(environment) : undefined);
   }
 
   refreshMock(collectionId: string): void {
@@ -622,7 +622,7 @@ export class Backend {
       logger: this.logger,
       openExternal: this.host.openExternal?.bind(this.host),
       onDeviceCode: this.deviceCode,
-      cookieJar: this.cookieStore?.jar,
+      cookieJar: (env) => this.cookieStore?.forEnvironment(env).jar,
       allowProduction: opts.allowProduction,
       aiSurface: 'app',
       net: this.net,

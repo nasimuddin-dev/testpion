@@ -145,7 +145,7 @@ export function normalizeText(text: string): string {
 /* ------------------------------------------------------------------ per-kind shapes */
 
 const COLLECTION_KEY_ORDER = ['schemaVersion', 'id', 'name', 'description', 'variables', 'auth', 'preRequestScript', 'testScript', 'items'];
-const ENVIRONMENT_KEY_ORDER = ['id', 'name', 'isProduction', 'color', 'order', 'variables'];
+const ENVIRONMENT_KEY_ORDER = ['id', 'name', 'isProduction', 'ownCookies', 'color', 'order', 'variables'];
 const WORKSPACE_KEY_ORDER = ['schemaVersion', 'id', 'name', 'description', 'variables', 'createdAt', 'updatedAt'];
 const LIBRARY_KEY_ORDER = ['schemaVersion', 'folders', 'items'];
 const LIBRARY_ITEM_KEY_ORDER = ['id', 'name', 'folder', 'collectionId', 'data'];

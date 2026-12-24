@@ -321,8 +321,8 @@ export const secretKeys = {
   envVar: (envId: string, key: string) => `env.${envId}.${key}`,
   workspaceVar: (wsId: string, key: string) => `ws.${wsId}.${key}`,
   provider: (providerId: string) => `provider.${providerId}.apiKey`,
-  /** The workspace cookie jar (JSON list of cookies). */
-  cookies: (wsId: string) => `cookies.${wsId}`,
+  /** The workspace cookie jar (JSON list of cookies), or the one of an environment that keeps its own. */
+  cookies: (wsId: string, envId?: string) => `cookies.${wsId}${envId ? `.${envId}` : ''}`,
 };
 
 export { workspaceSecrets, workspaceSecretReader, secretScopeOf, ensureSecretScopes, scopedSecretName, WorkspaceSecretStore, SECRET_SCOPES_FILE, type ScopedWorkspace, type SecretScope } from './secret-scopes.js';
