@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { buildLazyEngine, lazyEnginePlugin } from './lazy-engine.mjs';
 
 // Shared esbuild options for the Electron main process / web bridge bundles (also used by tests).
 export const nodeBundleOptions = {
@@ -59,10 +60,15 @@ export const lazyModulesPlugin = {
   },
 };
 
-/** Builds every LAZY_MODULES entry and the MCP SDK (each with its own dependencies) into `<outDir>/lazy/`. */
+const lazyNames = new Map(LAZY_MODULES.map((m) => [m, lazyFile(m)]));
+/** The plugins of a bundle that holds the whole engine: the lazy libraries, and the engine's own groups (lazy-engine.mjs). */
+export const engineBundlePlugins = () => [lazyEnginePlugin(nodeBundleOptions, lazyNames), lazyModulesPlugin];
+
+/** Builds the engine's groups, every LAZY_MODULES entry and the MCP SDK (each with its own dependencies) into `<outDir>/lazy/`. */
 export async function buildLazyModules(build, outDir, resolveDir) {
   const entries = LAZY_MODULES.map((spec) => ({ contents: `module.exports = require(${JSON.stringify(spec)});`, file: lazyFile(spec) }));
   for (const [name, path] of Object.entries(LAZY_OWN)) entries.push({ contents: `module.exports = require(${JSON.stringify(path)});`, file: lazyFile(name) });
   entries.push({ contents: `module.exports = {\n${MCP_SDK_ENTRIES.map((e) => `  ${JSON.stringify(e)}: require(${JSON.stringify(e)}),`).join('\n')}\n};`, file: 'mcp-sdk.cjs' });
+  await buildLazyEngine(build, outDir, nodeBundleOptions, lazyNames);
   await Promise.all(entries.map((e) => build({ ...nodeBundleOptions, sourcemap: false, stdin: { contents: e.contents, resolveDir, loader: 'js' }, outfile: `${outDir}/lazy/${e.file}` })));
 }

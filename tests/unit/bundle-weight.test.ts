@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { build } from 'esbuild';
 import { resolve } from 'node:path';
 // @ts-expect-error - plain JS build config
-import { LAZY_MODULES, lazyModulesPlugin, nodeBundleOptions } from '../../apps/desktop/scripts/esbuild-options.mjs';
+import { engineBundlePlugins, LAZY_MODULES, nodeBundleOptions } from '../../apps/desktop/scripts/esbuild-options.mjs';
 
 /**
  * What every start of the desktop app reads and compiles (main.cjs). The libraries used once in a while (the update check, a QR
@@ -20,7 +20,7 @@ describe('the eager main bundle', () => {
   it('does not contain them, and stays under its size budget', async () => {
     const r = await build({
       ...nodeBundleOptions,
-      plugins: [lazyModulesPlugin],
+      plugins: engineBundlePlugins(),
       supported: { 'dynamic-import': false },
       sourcemap: false,
       write: false,
