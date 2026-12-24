@@ -31,6 +31,7 @@ export * from './trace/tracer.js';
 export * from './trace/otlp.js';
 export * from './trace/span-checks.js';
 export * from './contracts/schema-diff.js';
+export { chanceOf, type ChanceVerdict } from './eval/chance.js';
 export { isPact, pactTests } from './contracts/pact.js';
 export { collectionToPact } from './contracts/pact-export.js';
 

@@ -46,6 +46,7 @@
 - **Bitbucket Pipelines and CircleCI** in *Run in CI…*, `testpion ci` and `ci_config`.
 - **Results in Xray and TestRail.** A tag such as `xray:SHOP-12`, `requirement:SHOP-3` or `testrail:C123` on a test goes into the JUnit report as the property their importers read.
 - **Load tests against a trend.** `testpion load … --baseline last:5` compares with the median of the last five runs of the same test, so one odd run does not decide.
+- **Could it be chance?** Comparing two versions or runs of an evaluation says whether the difference is larger than chance explains.
 
 ### What behaves differently
 

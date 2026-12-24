@@ -4,6 +4,7 @@
  * The app (`eval.runVariants`, `eval.variantsSummary`), `testpion eval run --variants` / `eval variants` and the MCP tools
  * (`run_evaluation` with `variants`, `eval_variants`) share this file, so they say the same words.
  */
+import { chanceOf } from './chance.js';
 import { ApsError } from '../errors.js';
 import type { RunSummary } from '../model/types.js';
 import { evalMatrixPage, resolveRunRef } from '../runner/eval-matrix-runs.js';
@@ -243,7 +244,7 @@ function conclusionOf(cols: EvalVariantColumn[], cases?: { gotWorse: number; got
     const d = b.passed - a.passed;
     if (d > 0) good.push(`passes ${plural(d, 'case')} more`);
     else if (d < 0) bad.push(`passes ${plural(-d, 'case')} fewer`);
-    const look = moved ? ` ${plural(cases!.gotWorse, 'case')} got worse and ${cases!.gotBetter} got better: look at them.` : '';
+    const look = moved ? ` ${plural(cases!.gotWorse, 'case')} got worse and ${cases!.gotBetter} got better: look at them. ${chanceOf(cases!.gotBetter, cases!.gotWorse)!.text}.` : '';
     if (!good.length && !bad.length) return moved ? `A and B pass the same number of cases at about the same cost and speed, but not the same cases.${look}` : 'A and B give the same results at about the same cost and speed.';
     // good news first; a loss in pass rate is said last so it is not lost
     return `B ${andJoin(good.length ? good : bad)}${good.length && bad.length ? `, but ${andJoin(bad)}` : ''}.${look}`;

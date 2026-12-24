@@ -117,6 +117,10 @@ Open **Prompt versions** above the prompt (or the instructions of an agent). **S
 
 Confirm to go ahead anyway. If the prompt in use was not saved as a version, it is kept as *Before …* first, so nothing is lost. The same rule is there for CI and scripts: `testpion eval versions <evaluation>`, `eval version-save <evaluation> <name>`, and `eval version-use <evaluation> <version> [--confirm]`; for an agent, the MCP tool `eval_variants` with `versions: true`. A bot with sources has no prompt of its own to version.
 
+### Could it be chance? {#chance}
+
+A model answers a little differently each time, so two runs of the *same* prompt differ too. The comparison of versions, `eval variants` and `eval compare` therefore say how likely the difference is to be chance. Only the cases that moved count: when neither run is better, each of them is as likely to have got better as worse (the exact sign test; for pass and fail, McNemar's test). *Unlikely to be chance* means less than 5%. Fewer than six moved cases can never show that: add cases before you decide.
+
 ### Improve the prompt from its failing cases {#improve}
 
 **Improve with AI…** beside *Save as version…* does the loop for you: it runs the evaluation, gives the failing cases to the AI model, runs the rewritten prompt on the same cases, and repeats up to three times. The best one is saved as the version *Improved by AI*, with its result; **your prompt stays as it is** until you press *Make current*. Read *Changes* first.

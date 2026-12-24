@@ -3,6 +3,7 @@
  * page, a filter or a sort reads the kept one), a cell's full result, and the comparison of a run with a baseline run
  * that `testpion eval compare`, the eval_compare MCP tool and the app share.
  */
+import { chanceOf, type ChanceVerdict } from '../eval/chance.js';
 import { existsSync, statSync } from 'node:fs';
 import { fileLines } from '../util/file-lines.js';
 import type { RunSummary, TestResult } from '../model/types.js';
@@ -162,7 +163,7 @@ interface EvalCompareReport {
   cases: number;
   counts: { regressed: number; improved: number; unchanged: number; missing: number; added: number };
   /** Per variant: pass rate and mean score here and in the baseline. */
-  columns: Array<{ label: string; passRate: number; meanScore?: number; meanDelta?: number; regressed: number; improved: number }>;
+  columns: Array<{ label: string; passRate: number; meanScore?: number; meanDelta?: number; regressed: number; improved: number; chance?: ChanceVerdict }>;
   regressions: EvalCompareItem[];
   improvements: EvalCompareItem[];
   missing: EvalCompareItem[];
@@ -238,6 +239,7 @@ export async function compareEvalRuns(
       ...(c.stats.meanDelta !== undefined ? { meanDelta: c.stats.meanDelta } : {}),
       regressed: c.stats.regressed,
       improved: c.stats.improved,
+      ...(chanceOf(c.stats.improved, c.stats.regressed) ? { chance: chanceOf(c.stats.improved, c.stats.regressed) } : {}),
     })),
     ...lists,
     truncated,

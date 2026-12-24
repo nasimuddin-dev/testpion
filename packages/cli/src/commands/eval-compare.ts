@@ -64,7 +64,7 @@ export function registerEvalCompareCommands(ev: Command): void {
           for (const c of r.columns)
             console.log(
               dim(
-                `  ${c.label}: pass rate ${(c.passRate * 100).toFixed(1)}%${c.meanScore !== undefined ? ` · mean score ${fmt(c.meanScore)}` : ''}${c.meanDelta !== undefined ? ` (${signed(c.meanDelta)})` : ''}`,
+                `  ${c.label}: pass rate ${(c.passRate * 100).toFixed(1)}%${c.meanScore !== undefined ? ` · mean score ${fmt(c.meanScore)}` : ''}${c.meanDelta !== undefined ? ` (${signed(c.meanDelta)})` : ''}${c.chance ? ` · ${c.chance.text.toLowerCase()}` : ''}`,
               ),
             );
           const section = (title: string, items: EvalCompareItem[], paint: (s: string) => string) => {
