@@ -10,6 +10,7 @@ import { turnsOf } from '../eval/rag/record.js';
 import { ApsError } from '../errors.js';
 import { parseRequires, runDurationMs } from './run-limits.js';
 import { slugify } from '../util/ids.js';
+import { docBlocks, docTests, isDocFile } from './doc-blocks.js';
 import { globToRegex } from '../util/glob.js';
 import { readDataset, type DatasetSource } from './datasets.js';
 import { dbKindOf } from './db-datasets.js';
@@ -375,7 +376,7 @@ export function normalizeTest(raw: Record<string, unknown>, file?: string, index
 
 /* ------------------------------------------------------------------ discovery */
 
-async function* walk(dir: string): AsyncGenerator<string> {
+async function* walk(dir: string, docs = false): AsyncGenerator<string> {
   let entries;
   try {
     entries = await readdir(dir, { withFileTypes: true });
@@ -384,8 +385,8 @@ async function* walk(dir: string): AsyncGenerator<string> {
   }
   for (const e of visibleEntries(entries)) {
     const p = join(dir, e.name);
-    if (e.isDirectory()) yield* walk(p);
-    else if (TEST_EXT.has(extname(e.name).toLowerCase())) yield p;
+    if (e.isDirectory()) yield* walk(p, docs);
+    else if (docs ? isDocFile(e.name) : TEST_EXT.has(extname(e.name).toLowerCase())) yield p;
   }
 }
 
@@ -407,7 +408,8 @@ export async function* discoverFiles(pattern: string, cwd = process.cwd()): Asyn
   const firstGlob = parts.findIndex((p) => /[*?]/.test(p));
   const root = parts.slice(0, firstGlob).join(sep) || sep;
   const re = globToRegex(abs.slice(root.length + 1), { segments: true });
-  for await (const f of walk(root)) if (re.test(relative(root, f)) && !isSuiteFile(f)) yield f;
+  // Markdown pages (runnable documentation) are read when the pattern asks for them, never with a folder's test files
+  for await (const f of walk(root, isDocFile(pattern))) if (re.test(relative(root, f)) && !isSuiteFile(f)) yield f;
 }
 
 /** Load all tests defined in one file (single test, `tests:` list, or dataset-expanded template). */
@@ -417,6 +419,7 @@ export async function* discoverFiles(pattern: string, cwd = process.cwd()): Asyn
  * record: the flow designer edits the file's own steps, a run needs the expanded ones.
  */
 export async function* loadTestsFromFile(path: string, text?: string, opts: { templates?: boolean } = {}): AsyncGenerator<TestCase> {
+  if (isDocFile(path)) return yield* docTests(docBlocks(text ?? (await readFile(path, 'utf8'))), path, normalizeTest);
   const data = (await parseFile(path, text)) as Record<string, unknown> | unknown[];
   if (!data) return;
   const rel = path;

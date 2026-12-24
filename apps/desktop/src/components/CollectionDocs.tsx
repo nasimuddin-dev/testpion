@@ -6,7 +6,7 @@ import { useApp } from '../store';
 import type { Collection } from '../types';
 import { OutputActions } from './output/OutputFrame';
 import type { OutputSpec } from './output/output-core';
-import { Markdown } from './Markdown';
+import { RunnableMarkdown } from './RunnableMarkdown';
 import { Bar, Segmented, Textarea, useDebounced } from './ui';
 
 /**
@@ -63,12 +63,12 @@ export function CollectionDocs({ collection, onDescription }: { collection: Coll
             aria-label="Collection description (Markdown)"
           />
           <div className="overflow-auto border border-line rounded-md p-4">
-            {collection.description?.trim() ? <Markdown source={collection.description} /> : <p className="text-sm text-muted">The preview appears here.</p>}
+            {collection.description?.trim() ? <RunnableMarkdown source={collection.description} collectionId={collection.id} /> : <p className="text-sm text-muted">The preview appears here.</p>}
           </div>
         </div>
       ) : (
         <div className="flex-1 min-h-0 overflow-auto">
-          <Markdown source={markdown} className="max-w-4xl px-8 py-6" />
+          <RunnableMarkdown source={markdown} collectionId={collection.id} className="max-w-4xl px-8 py-6" />
         </div>
       )}
     </div>

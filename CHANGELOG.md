@@ -39,6 +39,7 @@
 - **Images, PDFs, sound, video and bytes.** A response that is not text is shown as what it is: an image with its size in pixels, a PDF in a viewer, a sound or a video with controls. **Hex** shows the bytes of any body, a page at a time.
 - **Choose the file of a body.** A binary body and a file field of a multipart form have a file button. A file inside the workspace is written as `{{workspaceDir}}/…`, so the request works on every computer.
 - **Bulk edit** is in every table of names and values, not only the query parameters and headers. It leaves out secrets (they are never shown as text) and values with a line break, and keeps them as they were.
+- **Runnable documentation.** The `http` blocks of a Markdown page run: with a **Run** button under each in a collection's and a request's Docs, and with `testpion test guide.md` or `"docs/**/*.md"` in CI, so an example that went wrong fails the build. `# @expect`, `# @extract` and `# @name` above a request say what must hold and what later blocks use.
 
 ### What behaves differently
 

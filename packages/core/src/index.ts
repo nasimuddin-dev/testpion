@@ -209,6 +209,7 @@ export * from './runner/runner.js';
 export type * from './model/run-limit-types.js';
 export { runDurationMs, suiteRunOptions } from './runner/run-limits.js';
 export * from './runner/loader.js';
+export * from './runner/doc-blocks.js';
 export * from './runner/test-select.js';
 export * from './runner/exposed-flows.js';
 export * from './runner/test-schema.js';

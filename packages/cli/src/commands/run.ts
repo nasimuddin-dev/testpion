@@ -70,7 +70,7 @@ import { type RunCliOptions, executeRun, type CollectionCliOptions, executeColle
 
 export function registerRunCommands(program: Command): void {
 
-  runOptions(program.command('test').description('run tests from files, directories, globs or a *.suite.yaml; one flow file once per data row (--data) or in several environments (--env-matrix)').argument('[paths...]', 'test files/dirs/globs'))
+  runOptions(program.command('test').description('run tests from files, directories, globs or a *.suite.yaml; one flow file once per data row (--data) or in several environments (--env-matrix)').argument('[paths...]', 'test files/dirs/globs; a Markdown page (guide.md, "docs/**/*.md") runs its ```http blocks'))
     .option('--data [file]', "one flow file: run it once per row of this data (CSV, JSON, JSONL, a SQLite database, postgres://… / mysql://… or env:NAME with --data-query), each row's fields as variables with $row and $index; without a value, the file's own data:")
     .option('--data-query <sql>', 'with a database as --data: the SELECT whose rows are the runs (read-only)')
     .option('--data-limit <n>', 'with --data: at most this many rows')

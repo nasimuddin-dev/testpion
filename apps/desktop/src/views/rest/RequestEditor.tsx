@@ -4,7 +4,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../store';
 import type { BodyConfig, HttpRequestSpec, KeyValue, SavedExample } from '../../types';
 import { ExamplesPanel } from '../../components/ExamplesPanel';
-import { Markdown } from '../../components/Markdown';
 import { ScriptsPanel } from '../../components/ScriptsPanel';
 import type { ScriptAiContext } from '../../components/ai/script-ai';
 
@@ -13,6 +12,7 @@ import { AuthEditor } from '../../components/AuthEditor';
 import { CodeEditor } from '../../components/CodeEditor';
 import { call } from '../../api';
 import { ChooseFile } from '../../components/ChooseFile';
+import { RunnableMarkdown } from '../../components/RunnableMarkdown';
 import { COMMON_HEADERS, HEADER_VALUES, KeyValueEditor } from '../../components/KeyValueEditor';
 import { LinkButton, Field, Input, Tabs, Textarea, useDebounced } from '../../components/ui';
 import { RequestSettings } from '../../components/RequestSettings';
@@ -95,7 +95,7 @@ export function RequestEditor({
           </div>
         )}
         {sub === 'scripts' && <ScriptsPanel pre={tab.preRequestScript ?? ''} post={tab.testScript ?? ''} onPre={(v) => update({ preRequestScript: v })} onPost={(v) => update({ testScript: v })} ai={scriptAi} />}
-        {sub === 'docs' && <DocsEditor value={tab.description ?? ''} onChange={(description) => update({ description })} />}
+        {sub === 'docs' && <DocsEditor collectionId={tab.collectionId} value={tab.description ?? ''} onChange={(description) => update({ description })} />}
         {sub === 'examples' && <ExamplesPanel key={tab.id} collectionId={tab.collectionId} requestId={tab.requestId} examples={tab.examples ?? []} onChange={setExamples} onSend={onSend} onSave={onSave} />}
         {sub === 'tests' && <AssertionEditor checks={tab.assertions} onChange={(assertions) => update({ assertions })} groups={['Response', 'Body']} />}
         {sub === 'settings' && <RequestSettings settings={r.settings ?? {}} onChange={(settings) => setReq({ settings })} />}
@@ -254,7 +254,7 @@ function BodyEditor({ body, onChange, stashKey = 'default', method, url }: { bod
 }
 
 /** Request documentation: Markdown source and a live preview side by side. */
-function DocsEditor({ value, onChange }: { value: string; onChange(v: string): void }) {
+function DocsEditor({ value, onChange, collectionId }: { value: string; onChange(v: string): void; collectionId?: string }) {
   return (
     <div className="h-full grid grid-cols-2 gap-3 p-2 min-h-0">
       <Textarea autoGrow={false}
@@ -265,7 +265,7 @@ function DocsEditor({ value, onChange }: { value: string; onChange(v: string): v
         aria-label="Request documentation (Markdown)"
       />
       <div className="overflow-auto border border-line rounded-md p-3">
-        {value.trim() ? <Markdown source={value} /> : <p className="text-sm text-muted">The preview appears here. The collection’s Docs tab shows the documentation of every request.</p>}
+        {value.trim() ? <RunnableMarkdown source={value} collectionId={collectionId} /> : <p className="text-sm text-muted">The preview appears here. The collection’s Docs tab shows the documentation of every request.</p>}
       </div>
     </div>
   );

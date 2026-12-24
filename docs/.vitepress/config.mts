@@ -172,6 +172,7 @@ const docsSidebar = [
       { text: 'CI/CD', link: '/test-runner/ci-cd' },
       { text: 'Integration testing', link: '/test-runner/integration-testing' },
       { text: 'Brokers, mail and directories', link: '/test-runner/protocol-steps' },
+      { text: 'Runnable documentation', link: '/test-runner/runnable-docs' },
       { text: 'Design a flow', link: '/test-runner/integration-testing#design-a-flow' },
       { text: 'Debug a flow', link: '/test-runner/integration-testing#debug-a-flow' },
       { text: 'Deploy a flow', link: '/test-runner/integration-testing#deploy-a-flow' },

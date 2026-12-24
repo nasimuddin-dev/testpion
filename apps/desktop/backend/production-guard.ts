@@ -111,6 +111,7 @@ const RULES: Record<string, Rule> = {
   },
   'col.run': (be, p) => collectionRun(be, p, (name) => `Run ${name}`),
   'col.rerunFailed': (be, p) => collectionRun(be, { ...p, selection: failedIds(be, p.runId) }, (name) => `Run the failed requests of ${name}`),
+  'docs.run': (_be, p) => run(str(p.environment), p.step ? 'Run a block of the documentation' : 'Run the documentation'),
   'tests.run': (_be, p) => run(str(p.environment), `Run ${Array.isArray(p.paths) && p.paths.length ? p.paths.join(', ') : 'all tests'}`),
   'tests.rerunFailed': (_be, p) => run(str(p.environment), 'Run the failed tests again'),
   'runs.runAgain': (be, p) => run(str(p.environment) ?? runEnvironment(be, p.runId), `Run ${p.resultIds?.length ? 'results of ' : ''}${p.runId === 'last' ? 'the last run' : `run ${p.runId}`} again`),

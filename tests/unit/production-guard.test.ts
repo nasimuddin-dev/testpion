@@ -203,6 +203,7 @@ describe('the backend boundary: every send and run method', () => {
     'col.run': { collectionId: 'shop', environment: 'Production' },
     'col.rerunFailed': { runId: 'run-x', collectionId: 'shop', environment: 'Production' },
     'tests.run': { paths: [], environment: 'Production' },
+    'docs.run': { markdown: '```http\nGET http://127.0.0.1:1\n```', environment: 'Production' },
     'tests.rerunFailed': { runId: 'run-x', environment: 'Production' },
     'runs.runAgain': { runId: 'run-x', environment: 'Production' },
     'tests.flowRun': { file: 'a.yaml', environment: 'Production' },

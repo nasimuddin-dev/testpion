@@ -13,6 +13,7 @@ import { readDataset, type DatasetRecord } from '../../runner/datasets.js';
 import { dbKindOf } from '../../runner/db-datasets.js';
 import { webhookFlows } from '../../runner/flow-webhook-config.js';
 import { isSuiteFile, streamTests } from '../../runner/loader.js';
+import { isDocFile } from '../../runner/doc-blocks.js';
 import { compareRuns } from '../../runner/run-records.js';
 import { breakdownOfRun, pageRunResults, reviewResult, runResultsFile, runReviewReport } from '../../runner/run-results.js';
 import type { RunEvent } from '../../runner/runner.js';
@@ -118,7 +119,7 @@ export function runTools(d: ModuleToolDeps): Tool[] {
       inputSchema: {
         type: 'object',
         properties: {
-          paths: { type: 'array', items: { type: 'string' }, description: 'Files or folders inside tests/ (default: all)' },
+          paths: { type: 'array', items: { type: 'string' }, description: 'Files or folders inside tests/ (default: all), or a Markdown page of the workspace (docs/guide.md): its ```http blocks run' },
           grep: str('Only tests whose name or id matches this regular expression'),
           tags: { type: 'array', items: { type: 'string' }, description: 'Only tests with one of these tags' },
           environment: str('Environment name'),
@@ -133,6 +134,8 @@ export function runTools(d: ModuleToolDeps): Tool[] {
         const rerun = a.rerunFailed ? store.failedTestIds(typeof a.rerunFailed === 'string' ? a.rerunFailed : 'last') : undefined;
         if (rerun && !rerun.ids.length) return { total: 0, message: `Nothing failed in ${rerun.runId}` };
         const paths = Array.isArray(a.paths) && a.paths.length ? (a.paths as unknown[]).map(String) : ['.'];
+        // a Markdown page (runnable documentation) is named from the workspace folder: docs are rarely under tests/
+        for (const [i, p] of paths.entries()) if (isDocFile(p) && !existsSync(store.path('tests', p))) paths[i] = store.safePath(p);
         const plan = a.from || a.seedRunId ? await planFlowRun(store, paths, a) : undefined;
         const { summary, ...run } = await recordedRun(environment, {
           name: rerun ? `Failed tests of ${rerun.runId}` : paths.join(', '),

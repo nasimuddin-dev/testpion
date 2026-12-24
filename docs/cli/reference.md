@@ -45,6 +45,7 @@ Add `--json` to almost any command to get the answer as data for a script, and `
 
 ```text
 testpion test [paths...]      Run test files, directories, globs or a *.suite.yaml
+testpion test guide.md        Run the ```http blocks of a Markdown page ("docs/**/*.md" for several)
 testpion test <flow> --data [file] | --env-matrix <envs>   One flow file once per data row, or in several environments side by side
 testpion test from-request <item>   Save a saved request (a folder, a collection, any item ref) as a test file, like Save as test… in the app
 testpion run --suite <name>   Run tests/<name>.suite.yaml from a workspace (or testpion run <file> for one test file)

@@ -1,4 +1,5 @@
 /** RPC handlers: Sending requests: HTTP (with response history), GraphQL and WebSocket. */
+import { docsRunHandlers } from './docs-run.js';
 import { slimSendResult } from '../send-result.js';
 import { dedupeSend } from '../send-dedupe.js';
 import { unresolvedVariables } from '../send-check.js';
@@ -63,6 +64,7 @@ export function requestsHandlers(be: Backend): Handlers {
       const summary = (x: typeof a) => ({ environment: x.environment, status: x.response?.status, durationMs: x.response?.durationMs, error: x.error });
       return { left: summary(a), right: summary(b), diff: diffResponses(comparable(a), comparable(b)) };
     },
+    ...docsRunHandlers(be),
     'http.cancel': ({ id }: { id: string }) => be.controllers.get(id)?.abort(),
     /** A grpcurl command for the call, with {{variables}} resolved (like Copy as cURL, secrets included). */
     'grpc.grpcurl': (p: { target: string; method: string; message?: string; metadata?: Array<{ key: string; value: string; enabled?: boolean }>; tls?: boolean; protoFiles?: string[]; timeoutMs?: number; environment?: string }) => {

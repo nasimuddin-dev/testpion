@@ -210,6 +210,9 @@ export interface RpcParamTypes {
   'diagnostics.bundle': RpcCommonParams;
   'diagnostics.get': RpcCommonParams;
   'diagnostics.zip': RpcCommonParams;
+  'docs.blocks': RpcCommonParams & { markdown: string };
+  'docs.cancel': RpcCommonParams & { id: string };
+  'docs.run': RpcCommonParams & { id?: string; markdown: string; step?: string };
   'env.delete': RpcCommonParams & { id: string };
   'env.diff': RpcCommonParams & { left: string; right: string };
   'env.duplicateGroup': RpcCommonParams & { group: string; newGroup: string };
@@ -672,4 +675,4 @@ export interface RpcParamTypes {
   'wsock.send': RpcCommonParams & { id: string; data: string };
 }
 
-export const RPC_METHOD_COUNT = 655;
+export const RPC_METHOD_COUNT = 658;
