@@ -32,7 +32,7 @@ import { saveAsTest } from '../lib/save-test';
 import type { NodeMenuCtx } from '../lib/node-menu';
 import { LABEL } from '../lib/vocabulary';
 import { requestCopyItems } from '../lib/request-copy';
-import { generateFlows } from '../lib/files';
+import { generateFlows, newApiDefinition } from '../lib/files';
 import { startAi } from './ai/AiAction';
 import { startAiAnalysis } from './ai/ai-analysis';
 import { startFlowGenerate } from './ai/flow-generate';
@@ -646,6 +646,7 @@ export function Explorer() {
           forceOpen={!!f && shownSpecs.length > 0}
           menu={() => ({
             create: [
+              { label: LABEL.newApiDefinition, icon: <FilePlus2 size={14} />, onSelect: () => void newApiDefinition().then((p) => (p ? load(false, SPECS) : undefined)) },
               { label: 'Import an OpenAPI document', icon: <Upload size={14} />, onSelect: importDefinition },
               // read-only, from a sibling checkout or a submodule: listed here, changed there
               { label: LABEL.sharedFromWorkspace, icon: <FolderInput size={14} />, onSelect: () => setSharing(true) },

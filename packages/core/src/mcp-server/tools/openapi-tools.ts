@@ -1,6 +1,7 @@
 import { readdirSync } from 'node:fs';
 import { lintOpenApi, OPENAPI_LINT_RULES, workspaceLintRules, type OpenApiLintSeverity } from '../../openapi/lint.js';
 import { openApiOutline } from '../../openapi/outline.js';
+import { createSpecFile, DESIGN_EDITS, editSpec, editSpecFile, newSpec, type DesignEdit } from '../../openapi/design.js';
 import { fuzzCases, runFuzz } from '../../openapi/fuzz.js';
 import { runStatefulFuzz } from '../../openapi/fuzz-stateful.js';
 import type { EngineContext } from '../../engine.js';
@@ -20,7 +21,7 @@ export function openApiTools(d: { store: WorkspaceStore; readSpecRef(ref: string
       name: 'generate_tests',
       write: true,
       description:
-        "Write a first test suite from an API definition in the workspace (`spec`, e.g. specs/clinic.yaml): a test file per tag under tests/<api>/ with, per operation, its example request checked for the documented success status, the OpenAPI contract and latency, and one invalid request (a missing required field, a wrong type …) that must get a 4xx; plus tests/<api>.suite.yaml. Existing files are kept unless overwrite. Review the example values (ids, tokens), then run_tests.",
+        "Write a first test suite from an API definition in the workspace (`spec`, e.g. specs/clinic.yaml): a test file per tag under tests/<api>/ with, per operation, its example request checked for the documented success status, the OpenAPI contract and latency, and one invalid request (a missing required field, a wrong type …) that must get a 4xx; plus tests/<api>.suite.yaml. Existing files are kept unless overwrite. Review the example values, then run_tests.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -155,7 +156,7 @@ export function openApiTools(d: { store: WorkspaceStore; readSpecRef(ref: string
     {
       name: 'openapi_outline',
       description:
-        'Read an OpenAPI 3 / Swagger 2 document the way a person reads its docs: operations grouped by tag with method, path, operationId, summary, parameters (name, in, required, type), the request body and each response with its schema as a short type outline, the security schemes, and the request an import would make (method, url with {{path params}}, query, headers, sample body). Narrow it with `tag` or `operationId`. `spec` is an http(s) link, a path inside the workspace (e.g. specs/pets.yaml) or the document text. Use it to understand an API before writing requests or tests.',
+        'Read an OpenAPI 3 / Swagger 2 document as its docs: operations by tag with parameters, the request body and each response (schemas as short type outlines), security, and the request an import would make. Narrow it with `tag` or `operationId`. `spec`: a link, a workspace path (specs/pets.yaml) or the text.',
       inputSchema: {
         type: 'object',
         properties: { spec: str('OpenAPI document: link, workspace path or text'), tag: str('Only this tag'), operationId: str('Only this operation') },
@@ -171,9 +172,27 @@ export function openApiTools(d: { store: WorkspaceStore; readSpecRef(ref: string
       },
     },
     {
+      name: 'openapi_edit',
+      write: true,
+      description:
+        'Design an API definition: make `edits` in its text (comments and order kept), all or none. `new`: a title, for a new definition. Operations: { op: add-operation, method, path, summary }, set-operation { method, path, set: { summary, tag, deprecated } }, move-operation { to: { path } }, set-parameter { method, path, name, in, set: { type, required } }, set-body { set: { type } }, set-response { status, set: { type } }. Schemas: set-schema { name }, set-property { schema, name, set: { type, required, enum } }. A type: string, uuid …, a schema name; [] for a list.',
+      inputSchema: {
+        type: 'object',
+        properties: { spec: str('specs/x.yaml'), new: str('Title of a new one'), edits: { type: 'array', items: { type: 'object', properties: { op: { type: 'string', enum: [...DESIGN_EDITS] } }, required: ['op'] } } },
+        required: ['edits'],
+      },
+      run: (a) => {
+        const edits = (Array.isArray(a.edits) ? a.edits : []) as DesignEdit[];
+        if (!a.new && !a.spec) throw new ApsError('ValidationError', 'Give spec (specs/x.yaml), or new (the title of a new definition)');
+        if (a.new) editSpec(newSpec(String(a.new)), edits);
+        const r = editSpecFile(d.store, a.new ? createSpecFile(d.store, String(a.new)) : String(a.spec), edits);
+        return { path: r.path, edits: edits.length, lint: lintOpenApi(r.text, { minSeverity: 'warning', ruleset: workspaceLintRules(d.store.root) }).problems.slice(0, 20) };
+      },
+    },
+    {
       name: 'openapi_lint',
       description:
-        "Lint an OpenAPI 3 / Swagger 2 document: errors that break tools and clients ($refs to nothing, path parameters not declared or not required, duplicate parameters or operationIds, undefined security schemes, operations without responses, paths that differ only in parameter names) and warnings / notes that make an API hard to use (examples that don't match their schema, no operationId, no success response, a success response without a schema, a body on GET, plain http servers, missing tags, summaries, parameter descriptions or error responses, unused components). Problems carry rule, line, column. `spec` is an http(s) link, a workspace path (specs/pets.yaml) or the text; left out, every document in specs/ is linted.",
+        "Lint an OpenAPI 3 / Swagger 2 document: errors that break tools and clients ($refs to nothing, undeclared path parameters, duplicate operationIds, operations without responses …) and warnings / notes that make an API hard to use (examples that don't match their schema, no success response, missing summaries, unused components …). Problems carry rule, line, column. `spec`: a link, a workspace path or the text; left out, every document in specs/.",
       inputSchema: {
         type: 'object',
         properties: {

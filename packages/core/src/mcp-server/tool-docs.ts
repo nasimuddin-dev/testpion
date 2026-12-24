@@ -196,6 +196,11 @@ export const TOOL_DOCS: Record<string, ToolDoc> = {
     example: { spec: 'specs/veterinary-api.yaml', tag: 'patients' },
     narrow: 'Give `tag` or `operation_id` to read part of it.',
   },
+  openapi_edit: {
+    when: 'Add or change operations, parameters, answers and schemas of an API definition.',
+    whenNot: 'Read it: `openapi_outline`; from traffic: `contract_drift`.',
+    example: { spec: 'specs/pets.yaml', edits: [{ op: 'add-operation', method: 'GET', path: '/pets' }] },
+  },
   openapi_lint: {
     when: 'Find errors and usability problems in an OpenAPI or Swagger document before testing it.',
     whenNot: 'Compare: `openapi_diff`; read: `openapi_outline`.',

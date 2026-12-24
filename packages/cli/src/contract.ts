@@ -41,6 +41,7 @@ export const WRITE_COMMANDS = new Set([
   'ci',
   'report',
   'workspace-report',
+  'openapi edit',
   'env set',
   'env unset',
   'env order',
@@ -139,6 +140,7 @@ const WRITES_ONLY_WHEN: Record<string, (o: Record<string, unknown>) => boolean> 
   'agents-md': (o) => !o.stdout,
   'workspace trust review': (o) => o.allow === true,
   'workspace share': (o) => !!(o.add || o.remove),
+  'openapi edit': (o) => !!(o.edits || o.new),
 };
 
 /** The commands that call the user's AI model: each takes `--max-cost <usd>`, refused before anything is sent when one call could cost more. */

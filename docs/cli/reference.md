@@ -102,6 +102,7 @@ testpion mock-mcp <file>      Serve an MCP mock (stdio, or --http) for AI agents
 testpion env set|unset|get <env> -w   Set or remove plain variables of an environment (a secret: `testpion secrets vault set`, or the app); set --type key=number|boolean|json|string gives a variable a type; set --also-in <envs> [--copy] adds them to others where missing
 testpion vars usages|rename -w   Where a variable is used; rename it everywhere
 testpion openapi-diff <old> <new>   List breaking changes between two versions of an OpenAPI, GraphQL or proto definition (--fail-on-breaking for CI)
+testpion openapi edit <spec> --edits <json>   Design an API definition: operations, parameters, responses and schemas, comments kept (--new starts one)
 testpion openapi-lint [specs...]     Lint OpenAPI documents: broken $refs, undeclared path parameters, duplicate operationIds …
 testpion eval list|run <name>   Evaluations saved in the app: list them, or run one by name (exit 1 on failures)
 testpion eval sample   Make the sample evaluation (10 cases, the offline demo model, no key) and run it
@@ -514,6 +515,36 @@ Compares two versions of an API definition (files or http(s) links) and lists br
 | `--fail-on-breaking` | Exit `1` when there are breaking changes. |
 | `--breaking-only` | Leave out the non-breaking changes. |
 | `--json` | Print `{ kind, breaking, nonBreaking, operations }` as JSON (`kind`: `openapi`, `graphql` or `proto`; `operations` counts operations, root fields or rpc methods). |
+
+## `openapi edit`
+
+Changes an API definition of the workspace by a list of edits, in the document's own text: comments and order stay, and all edits are made or none. In the app this is the **Design** tab of an API definition. OpenAPI 3 only.
+
+```bash
+testpion openapi edit specs/pets.yaml                              # the definition as the fields the edits change
+testpion openapi edit "Pet shop" --new --edits @first.json          # a new one, specs/pet-shop.yaml
+testpion openapi edit specs/pets.yaml --edits '[{"op":"add-operation","method":"GET","path":"/pets/{petId}"}]' --json
+```
+
+```json
+[
+  { "op": "set-schema", "name": "Pet" },
+  { "op": "set-property", "schema": "Pet", "name": "id", "set": { "type": "uuid", "required": true } },
+  { "op": "set-property", "schema": "Pet", "name": "kind", "set": { "enum": ["cat", "dog"] } },
+  { "op": "add-operation", "method": "GET", "path": "/pets", "summary": "All pets", "tag": "pets" },
+  { "op": "set-parameter", "method": "GET", "path": "/pets", "name": "limit", "in": "query", "set": { "type": "integer" } },
+  { "op": "set-response", "method": "GET", "path": "/pets", "status": "200", "set": { "type": "Pet[]" } }
+]
+```
+
+The edits: `set-info` (`title`, `version`, `description`), `set-servers`; `add-operation`, `set-operation`, `move-operation` (`to: { method, path }`), `rename-path` (`path`, `to`), `delete-operation`; `set-parameter`, `delete-parameter`; `set-body`, `delete-body`; `set-response`, `delete-response`; `set-schema` (`set: { name }` renames it everywhere), `delete-schema`; `set-property`, `delete-property`. A `type` is one word: `string`, `integer`, `number`, `boolean`, `object`, `any`, `date`, `date-time`, `uuid`, `email`, `uri`, `binary`, `int32`, `int64`, `float`, `double`, or a schema of the definition; `[]` after it makes a list. What the fields cannot say (alternatives, shared responses) stays as it is and is changed in the text.
+
+| Option | Description |
+|---|---|
+| `--edits <json>` | The edits: a JSON list, `@file.json`, or `-` for the standard input. Without it nothing is changed. |
+| `--new` | Make a new definition first; the argument is its title. |
+| `--dry-run` | Change nothing; list the files that would change. |
+| `--json` | Print `{ path, edits, design }` as JSON. |
 
 ## `openapi overlay`
 

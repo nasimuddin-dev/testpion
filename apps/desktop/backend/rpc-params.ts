@@ -382,6 +382,8 @@ export const RPC_PARAMS: Record<string, ParamSpec> = {
   'openapi.generateFlows': { path: 'wp?', overwrite: 'b?' },
   'openapi.lint': { path: 'wp?', text: 's?', disable: 'sa?' },
   'openapi.outline': { path: 'wp?', text: 's?' },
+  'openapi.design': { text: 's', edits: 'a?' },
+  'openapi.spec.create': { title: 's' },
   'openapi.replaceSpec': { kept: 's', original: 's' },
   'openapi.spec.save': { path: 'wp', text: 's' },
   'packages.delete': { name: 's' },

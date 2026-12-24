@@ -1,5 +1,5 @@
 import { call } from '../api';
-import { useApp, attempt } from '../store';
+import { useApp, attempt, promptText } from '../store';
 import { plural } from './format';
 
 /**
@@ -12,6 +12,18 @@ import { plural } from './format';
 export interface SaveResult {
   path?: string;
   download?: { name: string; content: string; encoding: 'base64' | 'utf8'; type: string };
+}
+
+/** Start an API definition from nothing: asks its name, makes it in specs/ and opens its Design tab. Its path, or undefined. */
+export async function newApiDefinition(): Promise<string | undefined> {
+  const title = (await promptText('New API definition', { message: 'What the API is called', placeholder: 'Orders API', okLabel: 'Create' }))?.trim();
+  if (!title) return undefined;
+  let path: string | undefined;
+  await attempt(async () => {
+    path = (await call<{ path: string }>('openapi.spec.create', { title })).path;
+    useApp.getState().openIntent('apidef', { spec: path, tab: 'design' });
+  });
+  return path;
 }
 
 /** Download content in the browser. */

@@ -20,7 +20,7 @@ export function aiDriftTools({ store, secrets, settings }: { store: WorkspaceSto
     {
       name: 'contract_drift',
       description:
-        "Compare an API definition (OpenAPI under specs/) with real traffic and report the drift, deterministically: an endpoint, a status or a content type the document lacks; a field or a type the schema does not have; a missing required field; a null the schema forbids; a value outside an enum — each with where (operation, status, JSON path), what the document says, what was seen, how often, and examples. The traffic is History (the newest `limit`, optionally one `host` or saved request), a HAR file (`har`) or a run (`runId`). With `ai: true` TestPion's model explains each finding (who is right, the impact, the action) and returns the fix as a verified proposal: a spec patch, or a contract check; apply it with ai_apply_proposal after the user agrees.",
+        "Compare an API definition (OpenAPI under specs/) with real traffic and report the drift, deterministically: an endpoint, status, content type, field or type the document lacks; a missing required field; a forbidden null; a value outside an enum — each with where, what the document says, what was seen, how often, and examples. The traffic is History (the newest `limit`, optionally one `host` or saved request), a HAR file (`har`) or a run (`runId`). With `ai: true` TestPion's model explains each finding (who is right, the impact, the action) and returns the fix as a verified proposal: a spec patch, or a contract check; apply it with ai_apply_proposal after the user agrees.",
       inputSchema: {
         type: 'object',
         properties: {

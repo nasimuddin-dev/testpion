@@ -32,6 +32,7 @@ const MOVES: Move[] = [
   { from: 'coverage', group: 'openapi', as: 'coverage' },
   { from: 'fuzz', group: 'openapi', as: 'fuzz' },
   { from: 'openapi-overlay', group: 'openapi', as: 'overlay' },
+  { from: 'openapi-edit', group: 'openapi', as: 'edit' },
   // into groups that already exist: the run history kept on disk is part of the history, what a workspace was allowed is part of the workspace
   { from: 'debug', group: 'debug', as: 'capture', isDefault: true },
   { from: 'debug-certificate', group: 'debug', as: 'certificate' },

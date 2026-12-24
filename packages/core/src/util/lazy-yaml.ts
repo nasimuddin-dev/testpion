@@ -45,6 +45,7 @@ export const stringifyYaml = ((...args: Parameters<typeof Yaml.stringify>) => ya
 export const parseDocument = ((...args: Parameters<typeof Yaml.parseDocument>) => yaml().parseDocument(...args)) as typeof Yaml.parseDocument;
 export const isMap = ((node: unknown) => yaml().isMap(node)) as typeof Yaml.isMap;
 export const isSeq = ((node: unknown) => yaml().isSeq(node)) as typeof Yaml.isSeq;
+export const visit = ((...args: Parameters<typeof Yaml.visit>) => yaml().visit(...args)) as typeof Yaml.visit;
 export const isScalar = ((node: unknown) => yaml().isScalar(node)) as typeof Yaml.isScalar;
 export const isPair = ((node: unknown) => yaml().isPair(node)) as typeof Yaml.isPair;
 /** A new yaml LineCounter (positions of parse errors and nodes). */

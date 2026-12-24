@@ -8,7 +8,7 @@
  * Operations are idempotent and independent (adding what is already there changes nothing), so a reviewer can accept any
  * subset of them, and applying them to a document that changed since the proposal still does the right thing.
  */
-import { isSeq, parseDocument } from '../util/lazy-yaml.js';
+import { isMap, isScalar, isSeq, parseDocument, visit } from '../util/lazy-yaml.js';
 import type { OpenApiDoc } from './contract.js';
 import { jsonType, resolveRef, type DriftFinding } from './drift.js';
 import { isRecord } from '@testpion/shared';
@@ -205,11 +205,16 @@ const defaultOf = (type: string | undefined): unknown => (type === 'integer' ? 0
 
 /* ------------------------------------------------------------------ applying */
 
-interface Editor {
+/** A document edited in place, by paths: YAML keeps its comments and order. */
+export interface Editor {
   get(path: Array<string | number>): unknown;
   set(path: Array<string | number>, v: unknown): void;
   del(path: Array<string | number>): void;
   push(path: Array<string | number>, v: unknown): void;
+  /** Give a key another name, where it stands. */
+  rename(path: Array<string | number>, key: string): void;
+  /** Change every text value of the document (references to a schema that got another name). */
+  mapText(fn: (s: string) => string): void;
   text(): string;
 }
 
@@ -240,19 +245,65 @@ function plainEditor(root: Json): Editor {
       if (Array.isArray(list)) list.push(v);
       else (walk(p.slice(0, -1), true) as Json)[p[p.length - 1] as string] = [v];
     },
+    rename: (p, key) => {
+      const parent = walk(p.slice(0, -1), false) as Json | undefined;
+      if (!parent || Array.isArray(parent)) return;
+      const entries = Object.entries(parent);
+      for (const k of Object.keys(parent)) delete parent[k];
+      for (const [k, v] of entries) parent[k === String(p.at(-1)) ? key : k] = v;
+    },
+    mapText: (fn) => {
+      const each = (o: unknown): void => {
+        if (!o || typeof o !== 'object') return;
+        for (const [k, v] of Object.entries(o)) typeof v === 'string' ? ((o as Json)[k] = fn(v)) : each(v);
+      };
+      each(root);
+    },
     text: () => `${JSON.stringify(root, null, 2)}\n`,
   };
 }
 
 function yamlEditor(text: string): Editor {
   const doc = parseDocument(text);
+  // `200:` is a number to YAML and a text to everybody else: a key is found either way
+  const at = (path: Array<string | number>): Array<string | number> => {
+    const out: Array<string | number> = [];
+    for (const k of path) {
+      const here = out.length ? doc.getIn(out, true) : doc.contents;
+      const number = typeof k === 'string' && /^\d+$/.test(k) && isMap(here) && !here.has(k) && here.has(Number(k));
+      out.push(number ? Number(k) : k);
+    }
+    return out;
+  };
   return {
     get: (p) => {
-      const n = doc.getIn(p, false);
+      const n = doc.getIn(at(p), false);
       return n && typeof n === 'object' && 'toJSON' in (n as object) ? (n as { toJSON(): unknown }).toJSON() : n;
     },
-    set: (p, v) => void doc.setIn(p, doc.createNode(v)),
-    del: (p) => void doc.deleteIn(p),
+    set: (p0, v) => {
+      const p = at(p0);
+      const old = doc.getIn(p, true);
+      // what is put into an empty `{}` is written out in lines
+      for (let i = 0; i < p.length; i++) {
+        const up = i ? doc.getIn(p.slice(0, i), true) : doc.contents;
+        if (isMap(up) && up.flow && !up.items.length) up.flow = false;
+      }
+      // (a value put in the place of a value keeps the comment beside it)
+      if (isScalar(old) && (v === null || typeof v !== 'object')) old.value = v;
+      else doc.setIn(p, doc.createNode(v));
+    },
+    del: (p) => void doc.deleteIn(at(p)),
+    rename: (p, key) => {
+      const parent = p.length > 1 ? doc.getIn(at(p.slice(0, -1)), true) : doc.contents;
+      if (!isMap(parent)) return;
+      const pair = parent.items.find((i) => String(isScalar(i.key) ? i.key.value : i.key) === String(p.at(-1)));
+      if (!pair) return;
+      if (isScalar(pair.key)) pair.key.value = key;
+      else pair.key = doc.createNode(key);
+    },
+    mapText: (fn) => {
+      visit(doc, { Scalar: (k, n) => void (k !== 'key' && typeof n.value === 'string' && (n.value = fn(n.value))) });
+    },
     push: (p, v) => {
       const node = doc.getIn(p, true);
       if (isSeq(node)) node.add(doc.createNode(v));
@@ -262,9 +313,12 @@ function yamlEditor(text: string): Editor {
   };
 }
 
+/** The document as something to edit; `json`: a JSON file, written with two spaces. */
+export const specEditor = (text: string, json: boolean): Editor => (json ? plainEditor(JSON.parse(text) as Json) : yamlEditor(text));
+
 /** The document's text with the operations applied; `json` re-writes the JSON file, otherwise YAML keeps its comments and order. */
 export function applyPatchOps(text: string, json: boolean, ops: PatchOp[]): string {
-  const ed = json ? plainEditor(JSON.parse(text) as Json) : yamlEditor(text);
+  const ed = specEditor(text, json);
   for (const o of ops) {
     switch (o.op) {
       case 'add-property':

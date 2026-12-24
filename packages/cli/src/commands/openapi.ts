@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { basename, resolve as resolvePath, sep } from 'node:path';
 import type { Command } from 'commander';
 import {
@@ -11,6 +11,12 @@ import {
   runStatefulFuzz,
   statefulFuzzMarkdown,
   applyOverlay,
+  createSpecFile,
+  editSpec,
+  editSpecFile,
+  newSpec,
+  specDesign,
+  type DesignEdit,
   writeTestsFromSpec,
   writeFuzzFindingTests,
   WorkspaceManager,
@@ -197,6 +203,43 @@ export function registerOpenApiCommands(program: Command): void {
       for (const w of r.warnings) console.error(yellow(w));
       if (o.output) console.error(green(`${o.output}: ${r.actions.filter((a) => a.matched).length} of ${r.actions.length} actions applied`));
       else process.stdout.write(r.text);
+    });
+  program
+    .command('openapi-edit')
+    .description(
+      'design an API definition of the workspace: make the edits of a list (add-operation, set-parameter, set-body, set-response, set-schema, set-property, rename-path …) in its text, comments and order kept, all of them or none; without --edits, print the definition as the fields the edits change',
+    )
+    .argument('<spec>', 'the API definition in the workspace (specs/clinic.yaml); with --new, its title')
+    .option('--new', 'make a new, empty definition with this title in specs/ first')
+    .option('--edits <json>', "the edits: a JSON list, @file.json, or - for the standard input; e.g. '[{\"op\":\"add-operation\",\"method\":\"GET\",\"path\":\"/pets\"}]'")
+    .option(...WORKSPACE_OPTION)
+    .option(...JSON_RESULT_OPTION)
+    .action((spec: string, o: { new?: boolean; edits?: string; workspace?: string; json?: boolean }) => {
+      return withWorkspace(o.workspace, (store) => {
+        let edits: DesignEdit[] | undefined;
+        if (o.edits) {
+          const text = o.edits === '-' ? readFileSync(0, 'utf8') : o.edits.startsWith('@') ? readFileSync(o.edits.slice(1), 'utf8') : o.edits;
+          let list: unknown;
+          try {
+            list = JSON.parse(text);
+          } catch (e) {
+            throw new CliError(`--edits is not JSON: ${(e as Error).message}`, EXIT.CONFIG_ERROR);
+          }
+          edits = (Array.isArray(list) ? list : [list]) as DesignEdit[];
+          // (a new definition is not made when its edits cannot be)
+          if (o.new) editSpec(newSpec(spec), edits);
+        }
+        const path = o.new ? createSpecFile(store, spec) : spec.replace(/\\/g, '/');
+        const text = edits ? editSpecFile(store, path, edits).text : readFileSync(store.safePath(path), 'utf8');
+        const design = specDesign(text);
+        if (o.json) return printJson({ path, ...(edits ? { edits: edits.length } : {}), design });
+        if (edits) return console.log(green(`${path}: ${edits.length} edit${edits.length === 1 ? '' : 's'} made`) + dim(`  ${design.operations.length} operations, ${design.schemas.length} schemas`));
+        console.log(bold(`${design.title} ${design.version}`) + dim(`  ${path}`));
+        for (const op of design.operations) console.log(`  ${op.method.padEnd(7)} ${op.path}${op.summary ? dim(`  ${op.summary}`) : ''}`);
+        for (const s of design.schemas) console.log(`  ${s.name}${dim(`  ${s.properties ? s.properties.map((p) => `${p.name}${p.required ? '' : '?'}`).join(', ') : s.outline}`)}`);
+      }).catch((e) => {
+        throw e instanceof CliError ? e : new CliError((e as Error).message, EXIT.CONFIG_ERROR);
+      });
     });
   program
     .command('integration-suite')

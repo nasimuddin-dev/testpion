@@ -240,6 +240,7 @@ export const CONFIRM_TOOLS: Record<string, { when?(a: Args): boolean; describe(a
     preview: (a) => ({ ...a, dryRun: true }),
   },
   write_test_file: { when: (a) => a.overwrite === true, describe: (a) => `overwrite tests/${String(a.path ?? '')} when it exists` },
+  openapi_edit: { when: (a) => Array.isArray(a.edits) && a.edits.some((e) => /^delete-/.test(String((e as { op?: unknown } | null)?.op))), describe: (a) => `delete parts of the API definition ${String(a.spec ?? a.new)}` },
   generate_tests: { when: (a) => a.overwrite === true, describe: () => 'overwrite generated test files that already exist' },
   generate_flows: { when: (a) => a.overwrite === true, describe: () => 'overwrite generated flow files that already exist' },
   generate_dataset: { when: (a) => a.overwrite === true, describe: (a) => `overwrite the dataset ${q(a.name)} when it exists` },
@@ -547,7 +548,7 @@ export function withToolContract(tools: Tool[], o: { docs: Record<string, ToolDo
               : 'Only needed after a long session of sends: the confirmation code the user gives you.',
             'string',
           )
-        : prop('true: go ahead (the user agreed); else nothing changes', 'boolean');
+        : prop('true: the user agreed; else nothing changes', 'boolean');
     const required = t.inputSchema.required?.map((r) => aliases.find(([, k]) => k === r)?.[0] ?? r);
     const doc = t.doc ?? o.docs[t.name];
     return {

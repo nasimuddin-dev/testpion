@@ -1,7 +1,7 @@
 import { SaveButton } from '../components/SaveButton';
 import { ItemBreadcrumb } from '../components/ItemBreadcrumb';
 import { openItemMenu } from '../lib/item-menu';
-import { FileCode2, RotateCcw, Sparkles, Upload } from 'lucide-react';
+import { FileCode2, FilePlus2, RotateCcw, Sparkles, Upload } from 'lucide-react';
 import { startFlowGenerate } from '../components/ai/flow-generate';
 import { startAiAnalysis } from '../components/ai/ai-analysis';
 import { useAiEnabled } from '../lib/use-ai-enabled';
@@ -21,12 +21,14 @@ import { ApiLintPanel, type ApiLintProblem, type ApiLintResult } from '../compon
 import { ApiPreviewPanel, type ApiOutline } from '../components/ApiPreviewPanel';
 import { ApiFuzzPanel } from '../components/ApiFuzzPanel';
 import { ApiOverlayPanel } from '../components/ApiOverlayPanel';
+import { ApiDesignPanel, NO_HISTORY } from '../components/ApiDesignPanel';
+import { newApiDefinition } from '../lib/files';
 import { AsyncPreviewPanel, type AsyncOutline } from '../components/AsyncPreviewPanel';
 import { useSingleEditorTab } from '../components/EditorTabs';
 import { Badge, Button, Empty, SharedNote, Tabs, useDebounced } from '../components/ui';
 import { plural } from '../lib/format';
 
-type Tab = 'definition' | 'preview' | 'lint' | 'fuzz' | 'coverage' | 'compare' | 'overlay';
+type Tab = 'definition' | 'design' | 'preview' | 'lint' | 'fuzz' | 'coverage' | 'compare' | 'overlay';
 
 /** Which document each API definition tab shows (each tab is its own document). */
 const tabSpec = persisted<{ spec?: string }>('apidef', {});
@@ -87,6 +89,7 @@ export function ApiDefinitionView() {
       (e) => setError(asError(e).message),
     );
   }, [spec, attemptNo]);
+  const [designed, setDesigned] = useState(NO_HISTORY);
   const dirty = text !== saved;
   const save = async () => {
     if (!spec || !dirty || shared) return;
@@ -163,9 +166,9 @@ export function ApiDefinitionView() {
       <Empty
         icon={<FileCode2 size={28} />}
         title="Open an API definition"
-        actions={[{ label: 'Import OpenAPI', icon: <Upload size={14} />, onClick: () => useApp.getState().openIntent('collections', { import: true }) }]}
+        actions={[{ label: LABEL.newApiDefinition, icon: <FilePlus2 size={14} />, onClick: () => void newApiDefinition() }, { label: 'Import OpenAPI', icon: <Upload size={14} />, onClick: () => useApp.getState().openIntent('collections', { import: true }) }]}
       >
-        Pick an OpenAPI document under <b>API definitions</b> in the sidebar, or import one: it's kept in the workspace for contract checks, API coverage and comparing versions.
+        Pick an OpenAPI document under <b>API definitions</b> in the sidebar, start a new one, or import one: it's kept in the workspace for contract checks, API coverage and comparing versions.
       </Empty>
     );
   return (
@@ -210,6 +213,7 @@ export function ApiDefinitionView() {
         onChange={setTab}
         tabs={[
           { id: 'definition', label: 'Definition' },
+          ...(isAsync ? [] : [{ id: 'design' as const, label: 'Design', title: 'Operations and schemas as fields' }]),
           { id: 'preview', label: 'Preview' },
           ...(isAsync
             ? []
@@ -233,7 +237,7 @@ export function ApiDefinitionView() {
         </SharedNote>
       )}
       <div className="flex-1 min-h-0">
-        {tab === 'definition' ? (
+        {tab === 'definition' || (tab === 'design' && error) ? (
           error ? (
             <Empty title="Couldn't open the document" actions={[{ label: 'Retry', icon: <RotateCcw size={13} />, onClick: retry }]}>
               {error}
@@ -251,6 +255,8 @@ export function ApiDefinitionView() {
               }}
             />
           )
+        ) : tab === 'design' ? (
+          text && <ApiDesignPanel key={spec} spec={spec} text={text} onText={setText} history={designed} onHistory={setDesigned} readOnly={shared ? `Shared from ${shared}: change it in that workspace` : undefined} />
         ) : tab === 'preview' && isAsync ? (
           <AsyncPreviewPanel outline={outline.async} error={outline.error} spec={spec} onRetry={retry} />
         ) : tab === 'preview' ? (

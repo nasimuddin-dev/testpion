@@ -108,6 +108,7 @@ export const LABEL = {
   generateTests: 'Generate tests…',
   generateFlows: 'Generate integration flows…',
   generateSpecTests: 'Generate tests from this spec…',
+  newApiDefinition: 'New API definition',
   tidyImport: 'Tidy with AI…',
   fixImportLeftovers: 'Fix what the import left…',
   preview: 'Preview',

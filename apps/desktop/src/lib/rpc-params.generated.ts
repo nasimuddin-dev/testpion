@@ -455,6 +455,7 @@ export interface RpcParamTypes {
   'mqtt.unsubscribe': RpcCommonParams & { id: string; topic: string };
   'openapi.bodySchema': RpcCommonParams & { method: string; url: string };
   'openapi.coverage': RpcCommonParams & { spec: unknown; runs?: string[]; history?: number; baseUrl?: string; excludeDeprecated?: boolean };
+  'openapi.design': RpcCommonParams & { text: string; edits?: unknown[] };
   'openapi.diff': RpcCommonParams & { old: Record<string, unknown>; new: Record<string, unknown> };
   'openapi.fuzz': RpcCommonParams & { path: string; baseUrl?: string; includeDelete?: boolean; allowRemote?: boolean; operations?: string[]; maxPerOperation?: number };
   'openapi.fuzzSaveTests': RpcCommonParams & { path: string; report: Record<string, unknown>; baseUrl?: string };
@@ -467,6 +468,7 @@ export interface RpcParamTypes {
   'openapi.overlay.apply': RpcCommonParams & { path: string; overlay: string; strict?: boolean; saveOverlay?: boolean; saveAs?: string; overwrite?: boolean };
   'openapi.overlay.read': RpcCommonParams & { path: string };
   'openapi.replaceSpec': RpcCommonParams & { kept: string; original: string };
+  'openapi.spec.create': RpcCommonParams & { title: string };
   'openapi.spec.delete': RpcCommonParams & { path: string };
   'openapi.spec.duplicate': RpcCommonParams & { path: string };
   'openapi.spec.get': RpcCommonParams & { path: string };
@@ -690,4 +692,4 @@ export interface RpcParamTypes {
   'wsock.send': RpcCommonParams & { id: string; data: string };
 }
 
-export const RPC_METHOD_COUNT = 673;
+export const RPC_METHOD_COUNT = 675;
