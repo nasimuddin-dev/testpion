@@ -109,6 +109,7 @@ testpion eval trust <run|last>   Grade ten answers yourself and see how often th
 testpion eval summary [run]   How a run went in a few sentences: 17 of 20 passed, the checks, the failed cases, against the last run
 testpion eval why <run> <case>   Why one case failed: an AI reviewer's reason, or the AI assistant (--dry-run shows what would be sent)
 testpion eval diff <run> <case>   A case's answer against the run before it
+testpion eval optimize <name>   Improve its prompt from the failing cases; the best rewrite is saved as a version
 testpion eval variants <name>   Compare the versions of an evaluation (eval run <name> --variants runs them)
 testpion eval compare <run> --baseline <run>   Compare an evaluation run with a baseline case by case; exit 1 on regressions (for CI)
 testpion eval matrix <runs...>   Evaluation runs side by side: cases × variants, against a baseline (a page at a time)
@@ -848,6 +849,10 @@ RAG systems under test (the RAG bots rail item ▸ Bots; the guide is [RAG testi
 ## `eval summary`, `eval why`, `eval diff`, `eval variants`
 
 `eval summary [run]` prints the report card of a run (an id, `last`, or an evaluation name; `--against <run>` compares with another run than the one before; `--json` has `headline`, `byCheck`, `failures`, `passLine`, `vsLast`, `trend` and `text`). `eval why <run> <case>` says why a failed case failed: the stored reason of an AI reviewer, else the AI task `eval-why` with your model (`--dry-run`, `--no-ai`, `--privacy`). `eval diff <run> <case>` shows the case's answer against the same case in the run before (`--against`). `eval run <name> --variants` runs the evaluation and each of its versions (set in the app's Compare) as runs of their own and prints the comparison; `eval variants <name>` prints it again from the latest runs (`--json`). A case is its key (`case-7`), its result id or its name. See [Evaluations](/ai-testing/evaluations#compare).
+
+## `eval optimize`
+
+`eval optimize <evaluation>` runs the evaluation, has the AI model rewrite the prompt from the failing cases, runs the rewrite on the same cases, and repeats (`--rounds 1-8`, default 3). The best is saved as a prompt version; the evaluation keeps its prompt until `eval version-use`. `--limit <n>`, `--max-cost <usd>` (all runs and rewrites together), `--dry-run` (what it takes), `--yes` (go ahead over $0.50 or 100 calls), `--json`. Exits `1` when nothing better was found. See [Improve the prompt from its failing cases](/ai-testing/evaluations#improve).
 
 ## `eval compare` and `eval matrix`
 

@@ -1,5 +1,5 @@
 /** RPC handlers: the report card of a run, why a case failed, a case against the run before, and compare mode (variants of an evaluation). */
-import { ApsError, evalCaseDiff, evalReport, evalReviewQueue, evalTrajectory, evalWhy, diffPromptVersions, listPromptVersions, reviewToDataset, savePromptVersion, setEvaluationBaseline, usePromptVersion, evaluationVariants, variantsSummary, type SavedEvaluation } from '@testpion/core';
+import { optimizable, optimizePlan, optimizePrompt, ApsError, evalCaseDiff, evalReport, evalReviewQueue, evalTrajectory, evalWhy, diffPromptVersions, listPromptVersions, reviewToDataset, savePromptVersion, setEvaluationBaseline, usePromptVersion, evaluationVariants, variantsSummary, type SavedEvaluation } from '@testpion/core';
 import type { Backend, Handlers } from '../backend.js';
 import { estimateDraft, startDraftRun } from './eval-quality.js';
 
@@ -35,6 +35,31 @@ export function evalReportHandlers(be: Backend): Handlers {
       be.host.emit('data.changed', { method: 'eval.useVersion', kinds: ['evaluations'], paths: ['library/evaluations.json'] });
       return r;
     },
+    /**
+     * Improve the prompt from its failing cases (runner/optimize-prompt.ts): the best rewrite is saved as a version. `dryRun` says what it
+     * takes at most; over $0.50 (or 100 calls) it asks (`confirm`). Progress is sent as `eval.optimize`; `ai.cancel` with `requestId` stops it.
+     */
+    'eval.optimize': (p: { evaluation: string; rounds?: number; environment?: string; confirm?: boolean; dryRun?: boolean; requestId?: string }) =>
+      be.withAiDeps(p, async (ai) => {
+        const ctx = { services: ai.services! };
+        const plan = optimizePlan(ctx.services, optimizable(be.ws, p.evaluation), p);
+        if (p.dryRun) return { plan };
+        if (plan.ask && !p.confirm) throw new ApsError('ValidationError', `${plan.summary}. Confirm to run it.`, { suggestions: [] });
+        const result = await optimizePrompt(
+          {
+            store: be.ws,
+            ctx,
+            ai,
+            environment: p.environment,
+            signal: ai.signal,
+            onProgress: (progress) => be.host.emit('eval.optimize', { requestId: p.requestId, ...progress }),
+            onRun: (s) => be.host.emit('data.changed', { method: 'eval.optimize', kinds: ['runs'], runId: s.runId }),
+          },
+          p,
+        );
+        if (result.saved) be.host.emit('data.changed', { method: 'eval.optimize', kinds: ['evaluations'], paths: ['library/evaluations.json'] });
+        return { plan, result };
+      }),
     /** Mark a run as the baseline of its agent evaluation (the golden trajectory), or clear it: later runs say how their tools differ. */
     'eval.setBaseline': ({ run, clear, evaluation }: { run?: string; clear?: boolean; evaluation?: string }) => {
       const r = setEvaluationBaseline(be.ws, { run, clear, evaluation });

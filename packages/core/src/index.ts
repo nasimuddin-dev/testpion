@@ -124,6 +124,7 @@ export { VARIABLE_TYPES, isVariableType, typedVariableValue, variableTypeProblem
 export * from './mock/mock-state.js';
 export * from './report/monitors-status.js';
 export * from './runner/prompt-versions.js';
+export * from './runner/optimize-prompt.js';
 export * from './eval/variants.js';
 export * from './eval/why.js';
 export * from './model/rag-types.js';

@@ -117,6 +117,22 @@ Open **Prompt versions** above the prompt (or the instructions of an agent). **S
 
 Confirm to go ahead anyway. If the prompt in use was not saved as a version, it is kept as *Before …* first, so nothing is lost. The same rule is there for CI and scripts: `testpion eval versions <evaluation>`, `eval version-save <evaluation> <name>`, and `eval version-use <evaluation> <version> [--confirm]`; for an agent, the MCP tool `eval_variants` with `versions: true`. A bot with sources has no prompt of its own to version.
 
+### Improve the prompt from its failing cases {#improve}
+
+**Improve with AI…** beside *Save as version…* does the loop for you: it runs the evaluation, gives the failing cases to the AI model, runs the rewritten prompt on the same cases, and repeats up to three times. The best one is saved as the version *Improved by AI*, with its result; **your prompt stays as it is** until you press *Make current*. Read *Changes* first.
+
+- **A third of the cases are held back** when there are 9 or more: the model never sees them. A rewrite that does better on the cases it saw but worse on the ones it did not has learned the cases, not the task, and is not saved. With fewer cases that check is missing, and the result says so.
+- **One case more can be chance.** Models vary from run to run: run the version again before you rely on a small gain.
+- **Cost:** it says the most it can take before it starts (every round runs all the cases again), asks when that is over $0.50 or 100 calls, and one cap covers all runs and rewrites together.
+
+```bash
+testpion eval optimize "Support intents" --dry-run        # what it takes
+testpion eval optimize "Support intents" --rounds 5 --max-cost 2
+testpion eval version-use "Support intents" "Improved by AI"
+```
+
+It exits 1 when nothing better was found. MCP: `run_evaluation` with `optimize_rounds`.
+
 ## Review answers: read them yourself {#review}
 
 Checks tell you what they decided; they cannot tell you if the answers are *good*. **Review answers** on the report card puts ten of the run's answers in front of you, one at a time: the failed ones first, then others spread across the run. Press <kbd>G</kbd> for good or <kbd>B</kbd> for bad, <kbd>J</kbd> for the next answer and <kbd>K</kbd> to go back, and write a note if you like. What the checks decided stays **hidden until you have graded that answer**, so your reading is your own; then it shows whether the checks agreed. At the end: *The checks agreed with you on 8 of 10.*

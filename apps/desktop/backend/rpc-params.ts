@@ -176,6 +176,7 @@ export const RPC_PARAMS: Record<string, ParamSpec> = {
   'eval.saveVersion': { evaluation: 's', name: 's', note: 's?', prompt: 's?', system: 's?' },
   'eval.useVersion': { evaluation: 's', version: 's', confirm: 'b?' },
   'eval.why': { run: 's', case: 's' },
+  'eval.optimize': { evaluation: 's', rounds: 'n?', confirm: 'b?', dryRun: 'b?', requestId: 's?' },
   'eval.runVariants': { draft: 'o', confirm: 'b?', dryRun: 'b?' },
   'eval.variantsSummary': { draft: 'o', runs: 'sa?' },
   'rag.check': { target: 'o' },

@@ -41,6 +41,7 @@
 - **Bulk edit** is in every table of names and values, not only the query parameters and headers. It leaves out secrets (they are never shown as text) and values with a line break, and keeps them as they were.
 - **Runnable documentation.** The `http` blocks of a Markdown page run: with a **Run** button under each in a collection's and a request's Docs, and with `testpion test guide.md` or `"docs/**/*.md"` in CI, so an example that went wrong fails the build. `# @expect`, `# @extract` and `# @name` above a request say what must hold and what later blocks use.
 - **AI completion in scripts.** Alt+\ in a script editor suggests what comes next as grey text; Tab takes it. By default nothing is sent until you press the key; **While I type** and **Off** are in Settings ▸ AI Assistant.
+- **Improve a prompt from its failing cases.** *Improve with AI…* on an evaluation (and `testpion eval optimize`) rewrites the prompt, runs each rewrite on the same cases and saves the best as a version; your prompt stays until you make it current. Cases held back from the model catch a rewrite that only learned the examples.
 
 ### What behaves differently
 
@@ -70,6 +71,7 @@
 - Text typed while a save is in progress stays marked unsaved, and a save that finishes after you switched tabs no longer touches the tab on screen.
 - Each open request tab has a draft of its own, and a full browser storage is reported.
 - Undoing an AI proposal leaves alone what was edited since it was applied, and says so (`testpion ai undo --force` puts the old content back all the same).
+- **Saving an evaluation no longer deletes its prompt versions.** Saving a version left the open tab marked as changed, and Save there wrote the evaluation back without the versions made since it was opened (and without its baseline run).
 
 ### Workspace files and git
 

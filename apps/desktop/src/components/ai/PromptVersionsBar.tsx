@@ -6,6 +6,7 @@ import { timeAgo } from '../../lib/format';
 import { useRpc } from '../../lib/use-rpc';
 import { confirmAction, promptText, toastError, useApp } from '../../store';
 import { Badge, Button, cx } from '../ui';
+import { ImprovePrompt } from './ImprovePrompt';
 
 /**
  * The versions of an evaluation's prompt (A-4, A-5): save the prompt as a named version, see the result of the run made with each
@@ -78,10 +79,11 @@ export function PromptVersionsBar({ evaluation, dirty, onUsed }: { evaluation?: 
         )}
       </summary>
       <div className="px-3 pb-2 flex flex-col gap-1.5">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" onClick={() => void save()} disabled={!!saveReason} reason={saveReason} title="Keep this wording under a name, with the result of the run made with it" data-version-save>
             Save as version…
           </Button>
+          <ImprovePrompt evaluation={evaluation} reason={!evaluation ? 'Save the evaluation first' : dirty ? 'Save your changes first: the saved prompt is the one improved' : undefined} />
           {data?.passLine ? <span className="text-xs text-muted">Pass line {data.passLine}%</span> : null}
         </div>
         {data?.versions.length ? (

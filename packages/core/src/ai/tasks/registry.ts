@@ -4,6 +4,7 @@
  * and which verifiers check it. The app, the CLI (`testpion ai tasks|run`), the MCP server (`ai_list_tasks`,
  * `ai_run_task`) and a cloud host all read this one table.
  */
+import { OPTIMIZE_PROMPT_SCHEMA } from '../../eval/optimize-prompt-task.js';
 import type { AiTaskId, ItemRef } from '@testpion/shared';
 import { slugify } from '../../util/ids.js';
 import type { CheckConfig, Collection } from '../../model/types.js';
@@ -715,6 +716,17 @@ export const AI_TASKS: readonly AiTaskDef[] = [
     context: 'case, prompt, reply, expected, failedChecks [{name, type, message, reviewerReason}], passedChecks, model',
     contextTokens: 6000,
     maxTokens: 800,
+  }),
+  T('optimize-prompt', {
+    title: 'Improve a prompt from its failing cases',
+    description: 'One rewrite of an evaluation’s prompt and system prompt, from the cases that fail with it. The loop that runs each rewrite on the cases and keeps the best as a version is `testpion eval optimize`.',
+    tier: 'large',
+    output: { kind: 'json', schema: OPTIMIZE_PROMPT_SCHEMA },
+    context: 'prompt, system, passed, failures [{sent, reply, expected, failedChecks}], passing [{sent, reply}], tried [{changes, result}]',
+    contextTokens: 12_000,
+    maxTokens: 4000,
+    temperature: 0.7,
+    maxRepairs: 2,
   }),
   T('rag-draft-metric', {
     title: 'Draft a custom RAG metric',

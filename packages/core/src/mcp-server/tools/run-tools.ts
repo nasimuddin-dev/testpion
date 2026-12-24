@@ -5,6 +5,8 @@ import { createEngineContext } from '../../engine.js';
 import { ApsError } from '../../errors.js';
 import { assertEvaluationRunnable } from '../../eval/rag/preflight.js';
 import { estimateEvaluation, spendPlan } from '../../eval/llm-estimate.js';
+import { aiRunDeps } from '../../ai/tasks/run.js';
+import { optimizable, optimizePlan, optimizePrompt } from '../../runner/optimize-prompt.js';
 import { evaluationVariants, variantsSummary } from '../../eval/variants.js';
 import type { TestResult } from '../../model/types.js';
 import { collectionRealtimeTests } from '../../runner/collection-realtime.js';
@@ -163,9 +165,10 @@ export function runTools(d: ModuleToolDeps): Tool[] {
           name: str('Saved evaluation name or id'),
           environment: str('Environment name'),
           limit: { type: 'number', description: 'Only the first n dataset records' },
-          max_cost_usd: { type: 'number', description: 'Stop the run once it has cost this much (USD). Default $1.00 for a paid model, none for the offline demo or a local model; 0 = no cap' },
+          max_cost_usd: { type: 'number', description: 'Stop once it has all cost this much (USD; default $1.00 for a paid model; 0 = no cap)' },
           confirm: { type: 'boolean', description: 'Go ahead although the estimate is over $0.50 (or 100 calls): ask the user first, then repeat the call with confirm: true' },
-          variants: { type: 'boolean', description: 'Compare mode: run the evaluation and each of its variants (other prompt versions and models, set in the app) on the same cases and return the comparison (eval_variants). The estimate covers all of them.' },
+          variants: { type: 'boolean', description: 'Compare mode: run the evaluation and its variants (set in the app) on the same cases and return the comparison (eval_variants)' },
+          optimize_rounds: { type: 'number', description: 'Improve the prompt instead: 1 to 8 AI rewrites from the failing cases; the best is saved as a prompt version' },
         },
         required: ['name'],
       },
@@ -173,6 +176,17 @@ export function runTools(d: ModuleToolDeps): Tool[] {
         const environment = checkEnvironment(a.environment);
         const saved = findSavedEvaluation(store, String(a.name ?? ''));
         const limit = Math.min(500, typeof a.limit === 'number' && a.limit > 0 ? a.limit : (saved.limit ?? 500));
+        if (a.optimize_rounds !== undefined) {
+          const o = { evaluation: saved.id, rounds: Number(a.optimize_rounds), limit, ...(typeof a.max_cost_usd === 'number' ? { maxCostUsd: a.max_cost_usd } : {}) };
+          const ctx = createEngineContext({ store, secrets, settings, environment, aiSurface: 'mcp' });
+          try {
+            const plan = optimizePlan(ctx.services, optimizable(store, saved.id, limit), o);
+            if (plan.ask && a.confirm !== true) throw new ApsError('ValidationError', `${plan.summary}. Ask the user, then repeat the call with confirm: true (or lower optimize_rounds or limit).`, { suggestions: [] });
+            return await optimizePrompt({ store, ctx, ai: aiRunDeps({ ctx, settings, store, surface: 'mcp' }), environment }, o);
+          } finally {
+            await ctx.dispose();
+          }
+        }
         if (a.variants === true) {
           if (saved.type === 'rag') throw new ApsError('ValidationError', 'Variants compare prompts and models of a prompt evaluation: this is an evaluation of a bot with sources', { suggestions: [] });
           const list = evaluationVariants({ ...saved, limit });

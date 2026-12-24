@@ -231,6 +231,7 @@ export interface RpcParamTypes {
   'eval.generateCases': RpcCommonParams & { source: string; draft: Record<string, unknown>; count?: number; evaluation?: string; spec?: string; collection?: string; folder?: string; paths?: string[]; urls?: string[]; historyLimit?: number; hint?: string; provider?: string; dryRun?: boolean; privacy?: string };
   'eval.matrix': RpcCommonParams & { runs: string[]; baseline?: string; threshold?: number; filter?: string; tag?: string; search?: string; sort?: string; column?: number; dir?: string; offset?: number; limit?: number };
   'eval.matrixResult': RpcCommonParams & { runId: string; resultId: string };
+  'eval.optimize': RpcCommonParams & { evaluation: string; rounds?: number; confirm?: boolean; dryRun?: boolean };
   'eval.reviewQueue': RpcCommonParams & { run: string; count?: number };
   'eval.reviewToDataset': RpcCommonParams & { run: string; resultIds?: string[] };
   'eval.run': RpcCommonParams & { template: Record<string, unknown>; name?: string; datasetText?: string; datasetPath?: string; datasetFormat?: string; limit?: number };
@@ -676,4 +677,4 @@ export interface RpcParamTypes {
   'wsock.send': RpcCommonParams & { id: string; data: string };
 }
 
-export const RPC_METHOD_COUNT = 659;
+export const RPC_METHOD_COUNT = 660;

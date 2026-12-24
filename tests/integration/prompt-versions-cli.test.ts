@@ -108,6 +108,20 @@ describe('prompt versions of a saved evaluation', () => {
   }, 120_000);
 });
 
+describe('eval optimize', () => {
+  it('says what it takes, refuses a bad number, and leaves a prompt alone that passes every case', async () => {
+    const dir = join(tmp.dir, 'opt');
+    WorkspaceStore.create(dir, 'OPT').close();
+    expect((await cli(['eval', 'sample', '-w', dir, '-q'])).status).toBe(0);
+    expect(cliData((await cli(['eval', 'optimize', SAMPLE_NAME, '--rounds', '2', '--dry-run', '-w', dir, '--json'])).out)).toMatchObject({ rounds: 2, cases: 10, heldBack: 3, calls: 32, ask: false });
+    expect((await cli(['eval', 'optimize', SAMPLE_NAME, '--rounds', 'x', '-w', dir])).status).toBe(2);
+    const done = await cli(['eval', 'optimize', SAMPLE_NAME, '-w', dir]);
+    expect(done.out).toContain('passes all 10 cases');
+    expect(done.status).toBe(0);
+    expect(cliData((await cli(['eval', 'versions', SAMPLE_NAME, '-w', dir, '--json'])).out).versions).toEqual([]);
+  }, 120_000);
+});
+
 describe('a draft prompt kept as a version', () => {
   it('is saved beside the others without changing the evaluation, and is refused when empty or already saved', async () => {
     const before = await versions();

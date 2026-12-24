@@ -98,6 +98,7 @@ describe('the MCP tools', () => {
       const ran = await call('run_evaluation', { name: SAMPLE, limit: 2, max_cost_usd: 0.5 });
       expect(ran).toMatchObject({ total: 2, passed: 2 });
       expect(ran.estimate).toContain('free');
+      expect((await call('run_evaluation', { name: SAMPLE, optimize_rounds: 1 })).text).toContain('passes all 10 cases');
       const ci = await call('ci_config', { provider: 'github', evaluation: SAMPLE });
       expect(ci.command).toContain('--baseline last-good --fail-on-regression --yes');
     } finally {

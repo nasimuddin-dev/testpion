@@ -5,7 +5,7 @@
  */
 import { readFileSync } from 'node:fs';
 import type { Command } from 'commander';
-import { aiRunDeps, evalCaseDiff, evalReport, evalReviewQueue, evalTrajectory, evalWhy, diffPromptVersions, listPromptVersions, reviewToDataset, savePromptVersion, setEvaluationBaseline, usePromptVersion, findSavedEvaluation, runAiTask, variantsSummary, WorkspaceManager } from '@testpion/core';
+import { aiRunDeps, DEFAULT_ROUNDS, formatEstimateUsd, MAX_ROUNDS, optimizable, optimizePlan, optimizePrompt, evalCaseDiff, evalReport, evalReviewQueue, evalTrajectory, evalWhy, diffPromptVersions, listPromptVersions, reviewToDataset, savePromptVersion, setEvaluationBaseline, usePromptVersion, findSavedEvaluation, runAiTask, variantsSummary, WorkspaceManager } from '@testpion/core';
 import { datasetHealth, formatUsd } from '@testpion/shared';
 import { EXIT, bold, dim, green, red, yellow, CliError, printJson, withWorkspace, cliContext, requireEnvironment, WORKSPACE_OPTION } from '../shared.js';
 import { printPreview } from './ai-print.js';
@@ -278,6 +278,65 @@ ${label}`));
         if (o.json) return printJson(r);
         console.log(green(`"${r.version}" is now the prompt of "${r.evaluation}"${r.kept ? `; the one before is kept as "${r.kept}"` : ''}`));
         for (const g of r.gated) console.log(yellow(`  confirmed anyway: ${g}`));
+      }),
+    );
+
+  ev.command('optimize')
+    .description('improve the prompt from its failing cases: run the evaluation, have the AI model rewrite the prompt, run the rewrite on the same cases, and repeat. The best one is saved as a prompt version (`eval version-use` makes it current); the evaluation is not changed. With 9 cases or more a third are held back from the model, and a rewrite that does worse on those is not kept. Exits 1 when nothing better was found')
+    .argument('<evaluation>', 'saved evaluation name or id')
+    .option(...WORKSPACE_OPTION)
+    .option('-e, --environment <name>', 'environment to use')
+    .option('--rounds <n>', `rewrites to try, 1 to ${MAX_ROUNDS} (default ${DEFAULT_ROUNDS})`)
+    .option('--limit <n>', 'only the first n dataset records')
+    .option('--max-cost <usd>', 'stop once all runs and rewrites together have cost this much (USD; default: the evaluation’s cap, else $1.00 for a paid model; 0 = no cap)')
+    .option('--yes', 'go ahead when the estimate is over $0.50 (or 100 calls); without it such a run is refused with the estimate')
+    .option('--dry-run', 'only say how many calls it takes and what it costs')
+    .option('--json', 'print as JSON (for scripts and AI agents)')
+    .action((ref: string, o: { workspace?: string; environment?: string; rounds?: string; limit?: string; maxCost?: string; yes?: boolean; dryRun?: boolean; json?: boolean }) =>
+      withWorkspace(o.workspace, async (store, ephemeral) => {
+        if (ephemeral) throw noWorkspace();
+        if (o.environment) requireEnvironment(store, o.environment);
+        const num = (v: string | undefined, name: string) => {
+          if (v === undefined) return undefined;
+          const n = Number(v);
+          if (!v.trim() || !Number.isFinite(n) || n < 0) throw new CliError(`${name} must be a number, not "${v}"`, EXIT.CONFIG_ERROR);
+          return n;
+        };
+        const opts = { rounds: num(o.rounds, '--rounds'), maxCostUsd: num(o.maxCost, '--max-cost'), limit: num(o.limit, '--limit') };
+        const ctx = cliContext(store, o.environment);
+        const ctrl = new AbortController();
+        const stop = () => ctrl.abort();
+        process.once('SIGINT', stop);
+        try {
+          const plan = optimizePlan(ctx.services, optimizable(store, ref, opts.limit), opts);
+          if (o.dryRun) return o.json ? printJson(plan) : console.log(`${plan.summary}${plan.capUsd !== undefined ? ` · stops at ${formatEstimateUsd(plan.capUsd)}` : ''}`);
+          if (plan.ask && !o.yes) throw new CliError(`${plan.summary}. Run again with --yes to go ahead, or lower --rounds.`, EXIT.CONFIG_ERROR);
+          if (!o.json) console.log(dim(plan.summary));
+          let last = '';
+          const r = await optimizePrompt(
+            {
+              store,
+              ctx,
+              ai: aiRunDeps({ ctx, settings: new WorkspaceManager().loadSettings(), store, surface: process.env.CI ? 'ci' : 'cli', env: process.env, signal: ctrl.signal }),
+              environment: o.environment,
+              signal: ctrl.signal,
+              onProgress: (p) => {
+                const line = p.step === 'rewrite' ? `Rewrite ${p.round} of ${p.rounds}: writing` : p.round ? `Rewrite ${p.round} of ${p.rounds}: running` : 'The prompt in use: running';
+                if (!o.json && line !== last) console.log(dim((last = line)));
+              },
+            },
+            { evaluation: ref, ...opts },
+          );
+          if (o.json) printJson(r);
+          else {
+            for (const x of r.rounds) console.log(`${x.better ? green('+') : ' '} ${x.round ? `Rewrite ${x.round}` : 'In use'}: ${x.score.passed} of ${x.score.total} passed${x.changes ? dim(` · ${x.changes}`) : ''}`);
+            console.log(r.saved ? green(r.text) : yellow(r.text));
+          }
+          if (!r.saved && r.rounds.some((x) => x.score.passed < x.score.total)) process.exitCode = EXIT.TEST_FAILURE;
+        } finally {
+          process.removeListener('SIGINT', stop);
+          await ctx.dispose();
+        }
       }),
     );
 
