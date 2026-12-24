@@ -12,7 +12,7 @@ import { netFetch } from '../../net/proxy.js';
 import type { Redactor } from '../../util/redact.js';
 
 /** The gRPC status names (OK, CANCELLED …), as the gRPC client says them. */
-const STATUS = [
+export const GRPC_STATUS = [
   'OK',
   'CANCELLED',
   'UNKNOWN',
@@ -49,7 +49,14 @@ export interface GrpcWebCall {
 }
 
 /** A message as JSON: the same options the gRPC client reads with (longs and enums as strings, defaults, oneofs). */
-const toJson = (type: protobuf.Type, m: protobuf.Message) => type.toObject(m, { longs: String, enums: String, defaults: true, oneofs: true });
+export const messageJson = (type: protobuf.Type, m: protobuf.Message) => type.toObject(m, { longs: String, enums: String, defaults: true, oneofs: true });
+
+/** Metadata becomes HTTP headers: a name or a value a header cannot carry is said here, not as a network error. */
+export function assertHeaderMetadata(metadata: Array<[string, string]>, over: string): void {
+  for (const [k, v] of metadata)
+    if (!/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(k) || /[\r\n\0]/.test(v))
+      throw new ApsError('ValidationError', `The metadata "${k}" cannot be sent as an HTTP header (${over}): use letters, digits and - in names, no line breaks in values`);
+}
 
 /** One frame: the flag byte, the length (4 bytes, big-endian) and the bytes. */
 export function grpcWebFrame(flag: number, bytes: Uint8Array): Buffer {
@@ -105,10 +112,7 @@ export async function executeGrpcWebCall(c: GrpcWebCall) {
   const resType = c.method.resolvedResponseType!;
   const problem = reqType.verify(c.message as Record<string, unknown>);
   if (problem) throw new ApsError('ValidationError', `The request message: ${problem}`);
-  // metadata becomes HTTP headers: a name or a value a header cannot carry is said here, not as a network error
-  for (const [k, v] of c.metadata)
-    if (!/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(k) || /[\r\n\0]/.test(v))
-      throw new ApsError('ValidationError', `The metadata "${k}" cannot be sent as an HTTP header (gRPC-Web): use letters, digits and - in names, no line breaks in values`);
+  assertHeaderMetadata(c.metadata, 'gRPC-Web');
   const body = grpcWebFrame(0, reqType.encode(reqType.fromObject(c.message as Record<string, unknown>)).finish());
   const url = `${c.baseUrl.replace(/\/+$/, '')}/${c.service}/${c.method.name}`;
   const timeout = AbortSignal.timeout(c.timeoutMs);
@@ -175,7 +179,7 @@ export async function executeGrpcWebCall(c: GrpcWebCall) {
       pending = pending.subarray(5 + len);
       if (f!.trailer) trailers = lines(f!.bytes.toString('utf8'));
       else {
-        const data = toJson(resType, resType.decode(f!.bytes));
+        const data = messageJson(resType, resType.decode(f!.bytes));
         const at = ms();
         messages.push({ data, atMs: at });
         c.onMessage?.(data, at);
@@ -205,7 +209,7 @@ export async function executeGrpcWebCall(c: GrpcWebCall) {
   const redact = (p: Array<[string, string]>) => (c.redactor ? (c.redactor.redact(p) as Array<[string, string]>) : p);
   return {
     code,
-    codeName: STATUS[code] ?? String(code),
+    codeName: GRPC_STATUS[code] ?? String(code),
     details,
     ...(c.method.responseStream ? { messages } : messages[0] ? { response: messages[0].data } : {}),
     metadata: redact(headers.filter(([k]) => k !== 'grpc-status' && k !== 'grpc-message')),

@@ -23,6 +23,8 @@ export interface SavedGrpcCall {
   tls?: boolean;
   /** gRPC-Web instead of gRPC. */
   web?: boolean;
+  /** The Connect protocol instead of gRPC. */
+  connect?: boolean;
   protoFiles?: Array<{ name: string; text: string }>;
   descriptorSet?: string;
 }
@@ -77,6 +79,7 @@ export function savedGrpcCallToTest(item: LibraryItem<SavedGrpcCall>, collection
     metadata: d.metadata,
     tls: d.tls,
     ...(d.web ? { web: true } : {}),
+    ...(d.connect ? { connect: true } : {}),
     protos: [],
     protoFiles: d.protoFiles?.length ? d.protoFiles : undefined,
     descriptorSet: d.protoFiles?.length ? undefined : d.descriptorSet,

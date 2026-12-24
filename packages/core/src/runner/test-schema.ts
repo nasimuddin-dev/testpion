@@ -122,6 +122,7 @@ const BY_TYPE: Record<string, TestKeyDoc[]> = {
     { key: 'protos', description: 'The .proto files (a path or a list); left out, the server is asked through reflection (proto works too).', shape: 'list' },
     { key: 'tls', description: 'true for a TLS connection.', shape: 'boolean' },
     { key: 'web', description: 'true: gRPC-Web over HTTP/1.1 (Envoy, a grpc-web proxy); the target may be an http(s) URL. Unary and server-streaming.', shape: 'boolean' },
+    { key: 'connect', description: 'true: the Connect protocol (connectrpc.com) over HTTP; the target may be an http(s) URL. Not for bidirectional streams.', shape: 'boolean' },
   ],
   websocket: [
     { key: 'url', description: 'ws://, wss:// (WebSocket), http(s):// (Socket.IO), mqtt:// (MQTT) or kafka://broker:9092 (Kafka; several brokers separated by commas).', shape: 'text' },

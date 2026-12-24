@@ -9,6 +9,7 @@ import type { KeyValue } from '../../model/types.js';
 import { assertUrlAllowed } from '../../net/policy.js';
 import type { Redactor } from '../../util/redact.js';
 import { grpcJs, protobufLib, protoLoaderLib, rootFromDescriptorSet } from './grpc-libs.js';
+import { executeConnectCall } from './connect.js';
 import { executeGrpcWebCall } from './grpc-web.js';
 import { makeDispatcher } from '../../net/proxy.js';
 
@@ -204,6 +205,8 @@ export interface GrpcRequestSpec {
   timeoutMs?: number;
   /** gRPC-Web (HTTP/1.1, as a browser calls it through Envoy or a grpc-web proxy) instead of gRPC: unary and server-streaming methods. */
   web?: boolean;
+  /** The Connect protocol (connectrpc.com) instead of gRPC: unary, server-streaming and client-streaming methods. */
+  connect?: boolean;
 }
 
 export interface GrpcTlsOptions {
@@ -287,9 +290,8 @@ function parseMessage(text: string | undefined, what: string): unknown {
   }
 }
 
-/** The method a request names (found in its protos), a client for its service and the request's metadata. */
-/** A call over gRPC-Web (grpc-web.ts): the method from the protos, the target as an http(s) base (a path prefix kept). */
-async function grpcWebOf(spec: GrpcRequestSpec, address: string, tls: boolean, opts: { signal?: AbortSignal; redactor?: Redactor; onMessage?: (data: unknown, atMs: number) => void }) {
+/** A call over plain HTTP, gRPC-Web (grpc-web.ts) or Connect (connect.ts): the method from the protos, the target as an http(s) base (a path prefix kept). */
+async function httpCallOf(spec: GrpcRequestSpec, address: string, tls: boolean, opts: { signal?: AbortSignal; redactor?: Redactor; onMessage?: (data: unknown, atMs: number) => void }) {
   const root = grpcRoot(spec);
   const name = spec.method.replace(/^\//, '');
   const info = describeRoot(root).find((m) => m.name === name || `${m.service.split('.').pop()}/${m.method}` === name);
@@ -303,13 +305,14 @@ async function grpcWebOf(spec: GrpcRequestSpec, address: string, tls: boolean, o
   const dispatcher = t && (t.ca || t.cert || t.key) ? makeDispatcher({ ...(t.ca ? { ca: t.ca } : {}), ...(t.cert ? { cert: t.cert } : {}), ...(t.key ? { key: t.key } : {}) }) : undefined;
   let r;
   try {
-    r = await executeGrpcWebCall({ method, service: info.service, baseUrl, message: parseMessage(spec.message, 'request message'), metadata, timeoutMs: spec.timeoutMs ?? 30_000, dispatcher, ...opts });
+    r = await (spec.connect ? executeConnectCall : executeGrpcWebCall)({ method, service: info.service, baseUrl, message: parseMessage(spec.message, 'request message'), metadata, timeoutMs: spec.timeoutMs ?? 30_000, dispatcher, ...opts });
   } finally {
     void dispatcher?.close().catch(() => undefined);
   }
   return { ...r, method: info.name };
 }
 
+/** The method a request names (found in its protos), a client for its service and the request's metadata. */
 function methodClient(spec: GrpcRequestSpec, address: string, tls: boolean): { info: GrpcMethodInfo; client: grpc.Client; md: grpc.Metadata } {
   const root = grpcRoot(spec);
   const methods = describeRoot(root);
@@ -370,16 +373,17 @@ export async function prepareGrpcCall(spec: GrpcRequestSpec): Promise<{ method: 
 export async function executeGrpc(spec: GrpcRequestSpec, opts: { signal?: AbortSignal; redactor?: Redactor; onMessage?: (data: unknown, atMs: number) => void } = {}): Promise<GrpcResponseData> {
   const t0 = performance.now();
   const ms = () => Math.round((performance.now() - t0) * 100) / 100;
-  // gRPC-Web: an http(s) URL, a path prefix allowed (https://api.example.com/grpc)
-  if (spec.web && /^https?:\/\//i.test(spec.target.trim())) {
+  const overHttp = spec.web || spec.connect;
+  // gRPC-Web and Connect: an http(s) URL, a path prefix allowed (https://api.example.com/grpc)
+  if (overHttp && /^https?:\/\//i.test(spec.target.trim())) {
     const url = new URL(spec.target.trim());
     await assertUrlAllowed(url);
-    return { ...(await grpcWebOf(spec, url.host, url.protocol === 'https:', opts)), target: url.host };
+    return { ...(await httpCallOf(spec, url.host, url.protocol === 'https:', opts)), target: url.host };
   }
   const { address, tls: tlsFromTarget } = parseGrpcTarget(spec.target, spec.tls);
   const tls = tlsFromTarget || !!spec.tlsOptions?.ca || !!spec.tlsOptions?.cert;
   await assertUrlAllowed(new URL(`${tls ? 'https' : 'http'}://${address}`));
-  if (spec.web) return { ...(await grpcWebOf(spec, address, tls, opts)), target: address };
+  if (overHttp) return { ...(await httpCallOf(spec, address, tls, opts)), target: address };
 
   const { info, client, md } = methodClient(spec, address, tls);
   const callOpts: grpc.CallOptions = { deadline: new Date(Date.now() + (spec.timeoutMs ?? 30_000)) };

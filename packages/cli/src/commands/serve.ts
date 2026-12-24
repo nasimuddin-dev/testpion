@@ -884,6 +884,8 @@ ${cyan(r.url)}`);
     .option('-d, --data <json>', 'request message as JSON (a JSON list for client streaming), or @file.json', '{}')
     .option('-H, --metadata <key:value...>', 'metadata entries')
     .option('--tls', 'use TLS')
+    .option('--web', 'gRPC-Web over HTTP/1.1 (needs --proto; the target may be an http(s) URL)')
+    .option('--connect', 'the Connect protocol over HTTP (needs --proto; the target may be an http(s) URL)')
     .option('--timeout <ms>', 'deadline in ms', '30000')
     .option(...JSON_RESULT_OPTION)
     .action(async (target: string, method: string | undefined, o) => {
@@ -893,6 +895,7 @@ ${cyan(r.url)}`);
         if (i <= 0) throw new CliError(`--metadata expects key:value, got "${kv}"`, EXIT.CONFIG_ERROR);
         return { key: kv.slice(0, i).trim(), value: kv.slice(i + 1).trim() };
       });
+      if ((o.web || o.connect) && !protoFiles.length) throw new CliError('--web and --connect need the .proto files (--proto): server reflection works over gRPC only', EXIT.CONFIG_ERROR);
       // no proto files: the server describes itself (server reflection)
       const descriptorSet = protoFiles.length ? undefined : (await reflectServer(parseGrpcTarget(target, o.tls), { metadata })).descriptorSet;
       if (!method) {
@@ -902,7 +905,7 @@ ${cyan(r.url)}`);
         return;
       }
       const data = String(o.data).startsWith('@') ? readFileSync(String(o.data).slice(1), 'utf8') : String(o.data);
-      const r = await executeGrpc({ target, method, message: data, metadata, protoFiles, descriptorSet, tls: o.tls, timeoutMs: Number(o.timeout) }, { redactor: new Redactor() });
+      const r = await executeGrpc({ target, method, message: data, metadata, protoFiles, descriptorSet, tls: o.tls, ...(o.web ? { web: true } : {}), ...(o.connect ? { connect: true } : {}), timeoutMs: Number(o.timeout) }, { redactor: new Redactor() });
       if (o.json) printJson(r);
       else {
         console.log(`${r.code === 0 ? green(`${r.code} ${r.codeName}`) : red(`${r.code} ${r.codeName}`)} ${dim(`${r.method} @ ${r.target} · ${Math.round(r.durationMs)} ms`)}${r.details ? ` ${r.details}` : ''}`);

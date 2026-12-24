@@ -9,7 +9,7 @@ import { slugify } from '../util/ids.js';
 export type TestSource =
   | { kind: 'http'; request: { method: string; url: string; params?: KeyValue[]; headers?: KeyValue[]; body?: BodyConfig; auth?: AuthConfig }; preRequestScript?: string; testScript?: string; status?: number }
   | { kind: 'graphql'; endpoint: string; query: string; variables?: Record<string, unknown>; operationName?: string; headers?: KeyValue[]; auth?: AuthConfig }
-  | { kind: 'grpc'; target: string; method: string; message?: unknown; metadata?: KeyValue[]; tls?: boolean }
+  | { kind: 'grpc'; target: string; method: string; message?: unknown; metadata?: KeyValue[]; tls?: boolean; web?: boolean; connect?: boolean }
   | { kind: 'websocket'; mode?: 'websocket' | 'socketio' | 'mqtt' | 'kafka'; url: string; send?: unknown[]; subscribe?: Array<string | { topic: string; fromBeginning?: boolean }>; headers?: KeyValue[]; waitMs?: number; username?: string; password?: string }
   /** An MCP tool call: the server by its name in the workspace. */
   | { kind: 'mcp'; server: string; tool: string; arguments?: Record<string, unknown> }
@@ -77,6 +77,8 @@ export function testObjectFromRequest(name: string, src: TestSource, assertions?
         message: src.message,
         metadata: kv(src.metadata),
         tls: src.tls || undefined,
+        web: src.web || undefined,
+        connect: src.connect || undefined,
         protos: [],
         assertions: assertions?.length ? assertions : [{ type: 'grpc-status', expected: 'OK' }],
       });

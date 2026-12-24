@@ -14,7 +14,7 @@ import { CodeEditor } from '../components/CodeEditor';
 import { KeyValueEditor } from '../components/KeyValueEditor';
 import { JsonTree } from '../components/JsonView';
 import { VarInput } from '../components/VarInput';
-import { Badge, Bar, BAR_CLASS, Button, cx, Empty, Field, IconButton, Input, Select, Split, Tabs, Textarea, Toggle, VirtualList } from '../components/ui';
+import { Badge, Bar, BAR_CLASS, Button, cx, Empty, Field, IconButton, Input, Segmented, Select, Split, Tabs, Textarea, Toggle, VirtualList } from '../components/ui';
 import { ResponseSplit } from '../components/ResponseSplit';
 import { pickTextFile } from '../lib/files';
 import { useSticky } from '../lib/sticky';
@@ -73,6 +73,8 @@ const drafts = persisted('grpc', {
   tls: false,
   /** gRPC-Web (HTTP/1.1 through Envoy or a grpc-web proxy) instead of gRPC. */
   web: false,
+  /** The Connect protocol instead of gRPC (never both). */
+  connect: false,
   timeoutMs: 30000,
   /** Public certificates (PEM or {{variables}}); the private key is never saved here. */
   ca: undefined as string | undefined,
@@ -292,7 +294,7 @@ export function GrpcView() {
     setError(undefined);
     setSelected(undefined);
     try {
-      const r = await call<GrpcResult>('grpc.send', { id, target: d.target, method: d.method, message: d.message, metadata: d.metadata, ...(d.descriptorSet ? { descriptorSet: d.descriptorSet } : { protoFiles: d.protoFiles }), tls: d.tls || undefined, web: d.web || undefined, tlsOptions, timeoutMs: d.timeoutMs, environment: env });
+      const r = await call<GrpcResult>('grpc.send', { id, target: d.target, method: d.method, message: d.message, metadata: d.metadata, ...(d.descriptorSet ? { descriptorSet: d.descriptorSet } : { protoFiles: d.protoFiles }), tls: d.tls || undefined, web: d.web || undefined, connect: d.connect || undefined, tlsOptions, timeoutMs: d.timeoutMs, environment: env });
       setResult(r);
       setResTab('response');
       if (r.unresolved?.length) useApp.getState().toast(`Unresolved variables: ${r.unresolved.join(', ')}`, 'error');
@@ -363,7 +365,7 @@ export function GrpcView() {
     } catch {
       /* kept as text */
     }
-    void saveAsTestFile(`${d.method.split('/').pop() ?? 'gRPC call'} works`, { kind: 'grpc', target: d.target, method: d.method, message, metadata: d.metadata, tls: d.tls, ...(d.web ? { web: true } : {}) });
+    void saveAsTestFile(`${d.method.split('/').pop() ?? 'gRPC call'} works`, { kind: 'grpc', target: d.target, method: d.method, message, metadata: d.metadata, tls: d.tls, ...(d.web ? { web: true } : {}), ...(d.connect ? { connect: true } : {}) });
   };
   const [tabTitle, setTabTitle] = useSticky<string | undefined>(`grpc:title:${docId ?? 'main'}`, undefined, { persist: true });
   // a new tab is "New gRPC request" (the save dialog suggests the method's name)
@@ -567,7 +569,19 @@ export function GrpcView() {
             {tab === 'settings' && (
               <div className="p-3 flex flex-col gap-3 max-w-md">
                 <Toggle checked={d.tls} onChange={(v) => set({ tls: v })} label="Use TLS (also on with a grpcs:// address)" />
-                <Toggle checked={!!d.web} onChange={(v) => set({ web: v })} label="gRPC-Web (HTTP/1.1, through Envoy or a grpc-web proxy)" title="As a browser calls it: one HTTP/1.1 POST per call, through Envoy's grpc_web filter or a grpc-web proxy. Unary and server-streaming methods; the address may be an http(s):// URL with a path. Needs the .proto files (server reflection works over gRPC only)." data-grpc-web />
+                <Field label="Protocol">
+                  <Segmented
+                    label="Protocol"
+                    value={d.connect ? 'connect' : d.web ? 'web' : 'grpc'}
+                    onChange={(p) => set({ web: p === 'web', connect: p === 'connect' })}
+                    options={[
+                      { value: 'grpc', label: 'gRPC', title: 'HTTP/2, every kind of method' },
+                      { value: 'web', label: 'gRPC-Web', title: "As a browser calls it: one HTTP/1.1 POST per call, through Envoy's grpc_web filter or a grpc-web proxy. Unary and server-streaming methods" },
+                      { value: 'connect', label: 'Connect', title: 'The Connect protocol (connectrpc.com): plain HTTP. Unary, server-streaming and client-streaming methods' },
+                    ]}
+                  />
+                </Field>
+                {(d.web || d.connect) && <p className="text-xs text-muted -mt-2">The address may be an http(s):// URL with a path. Needs the .proto files: server reflection works over gRPC only.</p>}
                 <Field label="Deadline (ms)">
                   <Input type="number" value={d.timeoutMs} onChange={(e) => set({ timeoutMs: Number(e.target.value) || 30000 })} />
                 </Field>

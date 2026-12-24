@@ -760,6 +760,7 @@ testpion grpc grpcs://api.example.com vet.v1.PetService/ListPets -p pets.proto -
 | `-d, --data <json>` | The request message as JSON (a JSON list for client streaming), or `@file.json`. Default `{}`. |
 | `-H, --metadata <key:value...>` | Metadata entries. |
 | `--tls` | Use TLS (also on with a `grpcs://` address). |
+| `--web`, `--connect` | gRPC-Web, or the Connect protocol, over plain HTTP. Needs `--proto`; the target may be an `http(s)://` URL with a path. |
 | `--timeout <ms>` | Deadline (default 30000). |
 | `--json` | Print the result as JSON, for scripts and AI agents. |
 

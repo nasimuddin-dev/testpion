@@ -229,6 +229,7 @@ export function normalizeTest(raw: Record<string, unknown>, file?: string, index
         protos: (Array.isArray(protos) ? protos : protos ? [protos] : []).map(String),
         ...(raw.tls !== undefined ? { tls: !!raw.tls } : {}),
         ...(raw.web === true ? { web: true } : {}),
+        ...(raw.connect === true ? { connect: true } : {}),
         variables: vars,
       };
     }

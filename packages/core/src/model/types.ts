@@ -315,7 +315,7 @@ export interface GrpcTest extends TestBase {
   /** A FileDescriptorSet (base64) from an earlier server reflection; used when there are no .proto files. */
   descriptorSet?: string;
   tls?: boolean;
-  web?: boolean; // gRPC-Web (HTTP/1.1, grpc-web.ts) instead of gRPC
+  web?: boolean; connect?: boolean; // gRPC-Web (HTTP/1.1, grpc-web.ts) or the Connect protocol (connect.ts) instead of gRPC
 }
 
 /**
