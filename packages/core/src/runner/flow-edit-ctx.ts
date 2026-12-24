@@ -1,4 +1,5 @@
 /** The parsed flow file an edit works on (its YAML document, the steps sequence, ids and connections) and the small helpers every edit operation shares. See flow-edit.ts. */
+import { isPact } from '../contracts/pact.js';
 import { basename, extname } from 'node:path';
 import type { Document, Node, Pair, YAMLMap, YAMLSeq } from 'yaml';
 import { isMap, isScalar, isSeq, parseDocument } from '../util/lazy-yaml.js';
@@ -39,6 +40,8 @@ export function open(text: string, file?: string): Ctx {
     doc.contents = doc.createNode({ tests: [] }) as never;
     root = doc.contents as Node;
   }
+  // a step added to it would make the consumer's contract a file that is neither
+  if (isMap(root) && pairOf(root, 'consumer') && isPact(root.toJSON())) throw new ApsError('ConfigurationError', 'This is a contract (a Pact file): the consumer writes it, so its steps cannot be edited here. It can be run.');
   let seq: YAMLSeq;
   if (isSeq(root)) seq = root;
   else if (isMap(root)) {

@@ -1,3 +1,4 @@
+import { isPact } from '../contracts/pact.js';
 import type { Node, Pair } from 'yaml';
 import { isMap, isSeq, isScalar, lineCounter, parseDocument } from '../util/lazy-yaml.js';
 import { checkTypes } from '../eval/checks.js';
@@ -537,6 +538,8 @@ export function lintTestFile(text: string, opts: { file?: string; suite?: boolea
   if (doc.errors.length) return out;
   const root = doc.contents;
   if (!root) return out;
+  // a Pact file (a consumer's contract) is a test file of its own form
+  if (isMap(root) && root.has('consumer') && root.has('provider') && isPact(root.toJSON())) return out;
   if (!isMap(root)) {
     add('error', 'A test file is a map: name, tests: … (or one test with its keys at the top)', root);
     return out;

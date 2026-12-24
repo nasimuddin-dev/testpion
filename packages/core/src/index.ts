@@ -31,6 +31,8 @@ export * from './trace/tracer.js';
 export * from './trace/otlp.js';
 export * from './trace/span-checks.js';
 export * from './contracts/schema-diff.js';
+export { isPact, pactTests } from './contracts/pact.js';
+export { collectionToPact } from './contracts/pact-export.js';
 
 export * from './protocols/http/client.js';
 export * from './protocols/http/auth.js';
@@ -209,7 +211,8 @@ export * from './scripts/aliases.js';
 export * from './runner/execute.js';
 export * from './runner/runner.js';
 export type * from './model/run-limit-types.js';
-export { runDurationMs, suiteRunOptions } from './runner/run-limits.js';
+export { runDurationMs } from './runner/run-limit-keys.js';
+export { suiteRunOptions } from './runner/run-limits.js';
 export * from './runner/loader.js';
 export * from './runner/doc-blocks.js';
 export * from './runner/test-select.js';

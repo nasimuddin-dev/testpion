@@ -88,7 +88,7 @@ export interface RpcParamTypes {
   'col.docs': RpcCommonParams & { id?: string; collection?: Record<string, unknown> };
   'col.docsHtml': RpcCommonParams & { id?: string; collection?: Record<string, unknown> };
   'col.duplicate': RpcCommonParams & { id: string };
-  'col.export': RpcCommonParams & { id: string; format?: string };
+  'col.export': RpcCommonParams & { id: string; format?: string; consumer?: string; provider?: string };
   'col.get': RpcCommonParams & { id: string };
   'col.getMany': RpcCommonParams & { ids: string[] };
   'col.import': RpcCommonParams & { text: string; fileName?: string; keepPm?: boolean };

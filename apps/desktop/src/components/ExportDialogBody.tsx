@@ -2,11 +2,11 @@ import { Download } from 'lucide-react';
 import { useState } from 'react';
 import { call } from '../api';
 import { toastError, useApp } from '../store';
-import { Button, Field, Modal, Select } from './ui';
+import { Button, Field, Input, Modal, Select } from './ui';
 import { deliverSave, type SaveResult } from '../lib/files';
 import { exportWorkspace } from '../lib/workspace-export';
 
-type Format = 'testpion' | 'postman' | 'openapi' | 'bruno' | 'http' | 'asyncapi' | 'postman-package' | 'bruno-package';
+type Format = 'testpion' | 'postman' | 'openapi' | 'bruno' | 'http' | 'asyncapi' | 'postman-package' | 'bruno-package' | 'pact';
 
 const FORMATS: Array<[Format, string, string]> = [
   ['testpion', 'TestPion collection (.json)', 'Everything: requests, scripts, examples, and its gRPC calls and connections. Imports back as it was.'],
@@ -14,6 +14,7 @@ const FORMATS: Array<[Format, string, string]> = [
   ['openapi', 'OpenAPI 3.1 (.yaml)', "A description of the collection's HTTP requests, for documentation and code generators."],
   ['http', '.http file', 'One file of requests for VS Code REST Client and the JetBrains HTTP Client. HTTP requests only; scripts are left out.'],
   ['asyncapi', 'AsyncAPI 3.0 (.yaml)', "The collection's Kafka, MQTT, WebSocket and Socket.IO connections as channels, with their saved messages as examples."],
+  ['pact', 'Pact contract (.json)', 'What a consumer expects of this API, one interaction per saved example. Keep it with the provider\'s tests: testpion test runs it. Secret values never.'],
   ['bruno', 'Bruno collection folder', 'A folder of .bru files, with the environments (secret values never). Desktop app only.'],
   ['postman-package', 'Postman package with what it uses (.zip)', 'The Postman collection, the environments it uses, the workspace variables as Postman globals, API definitions, data files and an .mcp.json. Secret values never. Test files, monitors and saved calls are listed as not included.'],
   ['bruno-package', 'Bruno collection with what it uses (.zip)', 'The Bruno folder (extract it), with the API definitions, data files and an .mcp.json beside it. Secret values never.'],
@@ -24,10 +25,13 @@ const FORMATS: Array<[Format, string, string]> = [
  * collection, environment, test, saved item and the files of specs/, datasets/, mocks/ and protos/; secret values
  * never). Saved where you choose in the desktop app; downloaded in a browser.
  */
-export function ExportDialogBody({ collections, initial, onClose }: { collections: Array<{ id: string; name: string }>; initial?: string; onClose(): void }) {
+export function ExportDialogBody({ collections, initial, initialFormat, onClose }: { collections: Array<{ id: string; name: string }>; initial?: string; initialFormat?: Format; onClose(): void }) {
   const workspace = useApp((s) => s.workspace);
   const [what, setWhat] = useState(initial ?? collections[0]?.id ?? 'workspace');
-  const [format, setFormat] = useState<Format>('testpion');
+  const [format, setFormat] = useState<Format>(initialFormat ?? 'testpion');
+  // a contract is between two: who expects the answers, and who gives them
+  const [consumer, setConsumer] = useState('');
+  const [provider, setProvider] = useState('');
   const [busy, setBusy] = useState(false);
   const toast = useApp.getState().toast;
   const run = async () => {
@@ -38,7 +42,7 @@ export function ExportDialogBody({ collections, initial, onClose }: { collection
         if (await exportWorkspace(workspace.path)) onClose();
         return;
       }
-      const r = await call<SaveResult & { name: string; notes: string[] }>('col.export', { id: what, format });
+      const r = await call<SaveResult & { name: string; notes: string[] }>('col.export', { id: what, format, ...(format === 'pact' ? { consumer, provider } : {}) });
       if (!deliverSave(r)) return; // the save dialog was cancelled
       const extra = r.notes.length ? ` Not exported: ${r.notes.join('; ')}.` : '';
       toast(`${r.path ? `Exported to ${r.path}.` : 'Exported.'}${extra}`, r.notes.length ? 'info' : 'success');
@@ -90,6 +94,16 @@ export function ExportDialogBody({ collections, initial, onClose }: { collection
               ))}
             </Select>
           </Field>
+        )}
+        {what !== 'workspace' && format === 'pact' && (
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Consumer" hint="Who reads the answers: your app">
+              <Input value={consumer} onChange={(e) => setConsumer(e.target.value)} placeholder="web-shop" aria-label="Consumer" />
+            </Field>
+            <Field label="Provider" hint="Who gives them: this API">
+              <Input value={provider} onChange={(e) => setProvider(e.target.value)} placeholder={collections.find((c) => c.id === what)?.name} aria-label="Provider" />
+            </Field>
+          </div>
         )}
       </div>
     </Modal>

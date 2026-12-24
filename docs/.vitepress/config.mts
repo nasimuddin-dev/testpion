@@ -173,6 +173,7 @@ const docsSidebar = [
       { text: 'Integration testing', link: '/test-runner/integration-testing' },
       { text: 'Brokers, mail and directories', link: '/test-runner/protocol-steps' },
       { text: 'Runnable documentation', link: '/test-runner/runnable-docs' },
+      { text: 'Consumer contracts (Pact)', link: '/test-runner/contracts' },
       { text: 'Design a flow', link: '/test-runner/integration-testing#design-a-flow' },
       { text: 'Debug a flow', link: '/test-runner/integration-testing#debug-a-flow' },
       { text: 'Deploy a flow', link: '/test-runner/integration-testing#deploy-a-flow' },

@@ -887,7 +887,7 @@ testpion export-environment Staging -o staging.postman_environment.json
 | Option | Description |
 |---|---|
 | `-w, --workspace` | Workspace name or directory (default: nearest `workspace.json`). |
-| `-f, --format` | `postman` (default), `testpion`, `openapi`, `bruno`, `http`, `asyncapi`, `insomnia` (v5 YAML), `insomnia-v4` (JSON), `opencollection` (Bruno's YAML folder; `--out <folder>`) or `opencollection-file` (`export` only). The workspace's environments go with Insomnia and OpenCollection (secret values never). |
+| `-f, --format` | `postman` (default), `testpion`, `openapi`, `bruno`, `http`, `asyncapi`, `pact` (a [consumer contract](/test-runner/contracts) from the saved examples, with `--consumer` and `--provider`), `insomnia` (v5 YAML), `insomnia-v4` (JSON), `opencollection` (Bruno's YAML folder; `--out <folder>`) or `opencollection-file` (`export` only). The workspace's environments go with Insomnia and OpenCollection (secret values never). |
 | `-o, --out <file>` | Write to a file instead of standard output. |
 
 Parts that Postman can't represent are listed on standard error as `not exported: …`. Secret environment values are never written.

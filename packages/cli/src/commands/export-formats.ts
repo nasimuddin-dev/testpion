@@ -1,13 +1,14 @@
 import { writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { collectionSavedItems, collectionToAsyncApi, collectionToHttpFile, type Collection } from '@testpion/core';
+import { collectionSavedItems, collectionToAsyncApi, collectionToHttpFile, collectionToPact, type Collection } from '@testpion/core';
 import { yellow, findWorkspaceUp, withWorkspace } from '../shared.js';
 
 /** `testpion export` formats written as one text file: .http (REST Client, JetBrains) and AsyncAPI (the connections). */
-export async function exportTextFormat(format: string, c: Collection, o: { workspace?: string; out?: string }): Promise<boolean> {
+export async function exportTextFormat(format: string, c: Collection, o: { workspace?: string; out?: string; consumer?: string; provider?: string }): Promise<boolean> {
   let text: string;
   let notes: string[];
   if (format === 'http') ({ text, notes } = collectionToHttpFile(c));
+  else if (format === 'pact') ({ text, notes } = collectionToPact(c, o));
   else if (format === 'asyncapi') {
     // the connections live beside the collection in its workspace
     const ws = o.workspace ?? findWorkspaceUp(process.cwd());

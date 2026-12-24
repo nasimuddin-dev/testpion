@@ -80,7 +80,7 @@ export const RPC_PARAMS: Record<string, ParamSpec> = {
   'col.delete': { id: 's' },
   'col.docs': { id: 's?', collection: 'o?' },
   'col.duplicate': { id: 's' },
-  'col.export': { id: 's', format: 's?' },
+  'col.export': { id: 's', format: 's?', consumer: 's?', provider: 's?' },
   'col.docsHtml': { id: 's?', collection: 'o?', environment: 's?' },
   'col.get': { id: 's' },
   'col.getMany': { ids: 'sa' },

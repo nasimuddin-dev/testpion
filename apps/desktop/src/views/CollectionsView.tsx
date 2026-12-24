@@ -1,6 +1,7 @@
 import { generateFlowItems } from '../components/ai/flow-generate';
 import { CollectionOverview } from '../components/CollectionOverview';
 import { openReverseProxyCapture } from '../lib/capture';
+import { ExportDialog } from '../components/ExportDialog';
 import { ReplaceDialog } from '../components/ReplaceDialog';
 import { MoveVariablesDialog } from '../components/MoveVariablesDialog';
 import { TidyDialog } from '../components/TidyDialog';
@@ -184,6 +185,8 @@ export function CollectionsView() {
   const unsavedIds = dirtyCollectionIds(entries);
   useUnsaved('collection-settings', unsavedIds.length > 0, unsavedIds.map((id) => `the settings of "${entries[id]!.draft.name}"`).join(', '), { view: 'collections', volatile: true });
   useLeaveGuard('collections', dirty, draft ? `The settings of "${draft.name}"` : 'The collection settings', saveDraft);
+  /** The collection to write a contract of: who reads its answers is asked first. */
+  const [pactFor, setPactFor] = useState<string>();
   const exportAs = async (id: string, format: 'testpion' | 'postman' | 'openapi' | 'bruno' | 'http' | 'asyncapi') => {
     try {
       const r = await call<SaveResult & { name: string; notes: string[] }>('col.export', { id, format });
@@ -204,6 +207,7 @@ export function CollectionsView() {
     { label: 'Bruno collection folder…', icon: <FolderOpen size={14} />, onSelect: () => void exportAs(c.id, 'bruno') },
     { label: '.http file (REST Client, JetBrains)', icon: <FileCode size={14} />, onSelect: () => void exportAs(c.id, 'http') },
     { label: 'AsyncAPI 3.0 (its connections)', icon: <Radio size={14} />, onSelect: () => void exportAs(c.id, 'asyncapi') },
+    { label: 'Pact contract (from its examples)…', icon: <FileJson size={14} />, onSelect: () => setPactFor(c.id) },
   ];
   /** The collection being renamed in place in the list (F2, or Rename in its menu). */
   const [renamingId, setRenamingId] = useState<string>();
@@ -263,6 +267,7 @@ export function CollectionsView() {
   });
   return (
     <>
+      {pactFor && <ExportDialog collections={cols.map((c) => ({ id: c.id, name: c.name }))} initial={pactFor} initialFormat="pact" onClose={() => setPactFor(undefined)} />}
       <Split id="collections" sidebar collapsed initial={24}>
         <div className="h-full flex flex-col bg-panel/50">
           <SectionTitle

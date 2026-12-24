@@ -42,6 +42,7 @@
 - **Runnable documentation.** The `http` blocks of a Markdown page run: with a **Run** button under each in a collection's and a request's Docs, and with `testpion test guide.md` or `"docs/**/*.md"` in CI, so an example that went wrong fails the build. `# @expect`, `# @extract` and `# @name` above a request say what must hold and what later blocks use.
 - **AI completion in scripts.** Alt+\ in a script editor suggests what comes next as grey text; Tab takes it. By default nothing is sent until you press the key; **While I type** and **Off** are in Settings ▸ AI Assistant.
 - **Improve a prompt from its failing cases.** *Improve with AI…* on an evaluation (and `testpion eval optimize`) rewrites the prompt, runs each rewrite on the same cases and saves the best as a version; your prompt stays until you make it current. Cases held back from the model catch a rewrite that only learned the examples.
+- **Consumer contracts (Pact).** A Pact file is a test file: `testpion test pacts/web-orders.json` checks that a provider still answers what its consumer reads, with provider states. *Export ▸ Pact contract* writes one from a collection's saved examples. Files in git, no broker.
 
 ### What behaves differently
 

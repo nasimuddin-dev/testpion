@@ -8,9 +8,10 @@ import { agentCaseChecks, type RagTarget } from '@testpion/shared';
 import { docsOf, listOf } from '../eval/rag/lists.js';
 import { turnsOf } from '../eval/rag/record.js';
 import { ApsError } from '../errors.js';
-import { parseRequires, runDurationMs } from './run-limits.js';
+import { parseRequires, runDurationMs } from './run-limit-keys.js';
 import { slugify } from '../util/ids.js';
 import { docBlocks, docTests, isDocFile } from './doc-blocks.js';
+import { isPact, pactTests } from '../contracts/pact.js';
 import { globToRegex } from '../util/glob.js';
 import { readDataset, type DatasetSource } from './datasets.js';
 import { dbKindOf } from './db-datasets.js';
@@ -428,6 +429,7 @@ export async function* loadTestsFromFile(path: string, text?: string, opts: { te
     for (const t of data) yield normalizeTest(t as Record<string, unknown>, rel, i++);
     return;
   }
+  if (isPact(data)) return yield* pactTests(data as Record<string, unknown>, path, normalizeTest);
   if (Array.isArray(data.tests) && !isSuiteFile(path)) {
     // webhook: { path, secret } is read by the webhook server; a bad block is refused here as it is there
     if (data.webhook !== undefined) parseWebhook(data.webhook, path);
