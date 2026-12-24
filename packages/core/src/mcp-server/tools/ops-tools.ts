@@ -21,7 +21,7 @@ export function opsTools(d: ModuleToolDeps): Tool[] {
       inputSchema: {
         type: 'object',
         properties: {
-          provider: { type: 'string', enum: ['github', 'gitlab', 'azure', 'jenkins'] },
+          provider: { type: 'string', enum: ['github', 'gitlab', 'azure', 'jenkins', 'bitbucket', 'circleci'] },
           suite: str('Suite name (tests/<name>.suite.yaml)'),
           collection: str('Collection name or id'),
           folders: { type: 'array', items: { type: 'string' }, description: 'With collection: folder or request names' },

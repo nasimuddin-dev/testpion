@@ -22,12 +22,14 @@ interface CiConfig {
   localCommand?: string;
 }
 
-type Provider = 'github' | 'gitlab' | 'azure' | 'jenkins';
+type Provider = 'github' | 'gitlab' | 'azure' | 'jenkins' | 'bitbucket' | 'circleci';
 const PROVIDERS: Array<{ id: Provider; label: string }> = [
   { id: 'github', label: 'GitHub Actions' },
   { id: 'gitlab', label: 'GitLab CI' },
   { id: 'azure', label: 'Azure Pipelines' },
-  { id: 'jenkins', label: 'Jenkins' },
+  { id: 'jenkins', label: 'Jenkins' },
+  { id: 'bitbucket', label: 'Bitbucket Pipelines' },
+  { id: 'circleci', label: 'CircleCI' },
 ];
 
 interface TreeNode {

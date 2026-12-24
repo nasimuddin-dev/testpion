@@ -43,6 +43,8 @@
 - **AI completion in scripts.** Alt+\ in a script editor suggests what comes next as grey text; Tab takes it. By default nothing is sent until you press the key; **While I type** and **Off** are in Settings ▸ AI Assistant.
 - **Improve a prompt from its failing cases.** *Improve with AI…* on an evaluation (and `testpion eval optimize`) rewrites the prompt, runs each rewrite on the same cases and saves the best as a version; your prompt stays until you make it current. Cases held back from the model catch a rewrite that only learned the examples.
 - **Consumer contracts (Pact).** A Pact file is a test file: `testpion test pacts/web-orders.json` checks that a provider still answers what its consumer reads, with provider states. *Export ▸ Pact contract* writes one from a collection's saved examples. Files in git, no broker.
+- **Bitbucket Pipelines and CircleCI** in *Run in CI…*, `testpion ci` and `ci_config`.
+- **Results in Xray and TestRail.** A tag such as `xray:SHOP-12`, `requirement:SHOP-3` or `testrail:C123` on a test goes into the JUnit report as the property their importers read.
 
 ### What behaves differently
 

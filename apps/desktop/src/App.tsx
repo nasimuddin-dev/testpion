@@ -526,7 +526,7 @@ export default function App() {
       { id: 'm-new-col', label: 'New collection…', hint: 'File', run: () => void runMenuCommand('new-collection') },
       { id: 'm-new-env', label: 'New environment…', hint: 'File', run: () => void runMenuCommand('new-environment') },
       { id: 'm-open-examples', label: 'Open examples workspace', hint: 'Help', run: () => void runMenuCommand('open-examples') },
-      { id: 'm-ci', label: 'Run in CI (GitHub Actions, GitLab, Azure, Jenkins)…', hint: VIEW_NAME.tests, run: () => useApp.getState().set({ ci: {} }) },
+      { id: 'm-ci', label: 'Run in CI (GitHub Actions, GitLab, Azure, Jenkins, Bitbucket, CircleCI)…', hint: VIEW_NAME.tests, run: () => useApp.getState().set({ ci: {} }) },
       { id: 'm-record', label: LABEL.captureReverseProxy, hint: 'Debugger: a reverse proxy in front of one API', run: () => openReverseProxyCapture() },
       { id: 'm-var-usages', label: 'Find variable usages / rename a variable everywhere…', hint: VIEW_NAME.environments, run: () => useApp.getState().set({ variableUsages: true }) },
       { id: 'm-openapi-diff', label: 'Compare OpenAPI versions (breaking changes)…', hint: VIEW_NAME.tests, run: () => useApp.getState().set({ openapiDiff: true }) },

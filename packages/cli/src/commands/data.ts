@@ -785,7 +785,7 @@ export function registerDataCommands(program: Command): void {
   program
     .command('ci')
     .description('write a CI pipeline that runs a suite, a collection or test files: GitHub Actions, GitLab CI, Azure Pipelines or Jenkins')
-    .argument('<provider>', 'github, gitlab, azure or jenkins')
+    .argument('<provider>', 'github, gitlab, azure, jenkins, bitbucket or circleci')
     .requiredOption('-w, --workspace <nameOrPath>')
     .option('--suite <name>', 'run tests/<name>.suite.yaml')
     .option('--collection <nameOrId>', 'run a collection')

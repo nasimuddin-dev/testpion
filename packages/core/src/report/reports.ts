@@ -61,6 +61,22 @@ export async function writeJsonReport(path: string, summary: RunSummary, results
   });
 }
 
+/**
+ * The test cases and requirements a test stands for, from its tags, as the properties the importers of Xray (`test_key`,
+ * `requirements`) and the TestRail CLI (`test_id`, with --case-matcher property) read.
+ */
+export function caseLinks(tags: string[] | undefined): Array<[string, string]> {
+  const of = (re: RegExp) => (tags ?? []).flatMap((t) => re.exec(t.trim())?.[1] ?? []);
+  const xray = of(/^xray:\s*([A-Z][A-Z0-9_]*-\d+)$/i).slice(0, 1);
+  const testrail = of(/^testrail:\s*(C?\d+)$/i).map((c) => (/^c/i.test(c) ? c.toUpperCase() : `C${c}`));
+  const requirements = of(/^requirement:\s*([A-Z][A-Z0-9_]*-\d+)$/i);
+  return [
+    ...xray.map((k): [string, string] => ['test_key', k.toUpperCase()]),
+    ...(testrail.length ? [['test_id', testrail.join(', ')] as [string, string]] : []),
+    ...(requirements.length ? [['requirements', requirements.map((k) => k.toUpperCase()).join(',')] as [string, string]] : []),
+  ];
+}
+
 export async function writeJUnitReport(path: string, summary: RunSummary, results: AsyncIterable<TestResult>): Promise<void> {
   await writeAll(path, async (w) => {
     await w('<?xml version="1.0" encoding="UTF-8"?>\n');
@@ -72,6 +88,8 @@ export async function writeJUnitReport(path: string, summary: RunSummary, result
     );
     for await (const r of results) {
       await w(`    <testcase name="${xml(r.name)}" classname="${xml(r.file ?? r.type)}" time="${(r.durationMs / 1000).toFixed(3)}">\n`);
+      const linked = caseLinks(r.tags);
+      if (linked.length) await w(`      <properties>${linked.map(([k, v]) => `<property name="${k}" value="${xml(v)}"/>`).join('')}</properties>\n`);
       if (r.status === 'failed') await w(`      <failure message="${xml(r.checks.filter((c) => !c.passed).map((c) => c.message).join('; ').slice(0, 500))}">${xml(failureText(r))}</failure>\n`);
       else if (r.status === 'error') await w(`      <error message="${xml(r.error?.message ?? 'error')}" type="${xml(r.error?.kind ?? 'Error')}">${xml(failureText(r))}</error>\n`);
       else if (r.status === 'skipped') await w(`      <skipped message="${xml(r.metadata?.reason ?? '')}"/>\n`);

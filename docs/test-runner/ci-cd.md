@@ -40,12 +40,12 @@ The other direction works too. If part of a team or pipeline stays on Newman, `t
 
 ## Generate a pipeline
 
-TestPion writes the pipeline file for you, like Postman's *Run in CI*. It works for **GitHub Actions**, **GitLab CI**, **Azure Pipelines** and **Jenkins**, and can run a suite, a collection (or some of its folders), or all tests.
+TestPion writes the pipeline file for you, like Postman's *Run in CI*. It works for **GitHub Actions**, **GitLab CI**, **Azure Pipelines**, **Jenkins**, **Bitbucket Pipelines** and **CircleCI**, and can run a suite, a collection (or some of its folders), or all tests.
 
-- **In the app:** choose **Run in CI…** in the ⋯ menu at the top of the **Tests** list, right-click a collection and choose **Run in CI…**, or use the command palette (**Run in CI (GitHub Actions, GitLab, Azure, Jenkins)…**). Choose the CI system, what to run, the environment, and where the workspace folder is in your repository. **Try it here first** shows the same run as a command on this computer, with **Copy** and **Run in terminal**. Then **Copy** the file or **Save** it.
+- **In the app:** choose **Run in CI…** in the ⋯ menu at the top of the **Tests** list, right-click a collection and choose **Run in CI…**, or use the command palette (**Run in CI (GitHub Actions, GitLab, Azure, Jenkins, Bitbucket, CircleCI)…**). Choose the CI system, what to run, the environment, and where the workspace folder is in your repository. **Try it here first** shows the same run as a command on this computer, with **Copy** and **Run in terminal**. Then **Copy** the file or **Save** it.
 - **From a run:** a run's ⋯ (the results header in **Tests** or the Collection runner) has **Run in CI…**, the dialog preselected with what the run ran (its test files with their name and tag filter, or its collection and the folders and requests it picked) and its environment, and **Copy CLI command**, the `testpion` command that runs it again from a terminal. The command palette has both for the last run (**Run last run in CI…**, **Copy CLI command of last run**). From a terminal: `testpion ci github -w . --run <runId|last>`; agents: `ci_config` with `runId`.
 - **From a flow:** in the flow designer, **Deploy** ▸ **CI** ▸ **Set up…** opens the dialog for that one file. Under **Run the flow** pick **once**, **once per data row** (the file's own `data:` or a dataset) or **in several environments**, and tick **Keep the run as an HTML timeline** to keep `test-results/timeline.html`, also when the run fails. See [Run a flow at scale](/test-runner/integration-testing#run-a-flow-at-scale).
-- **From the terminal:** `testpion ci <github|gitlab|azure|jenkins>`
+- **From the terminal:** `testpion ci <github|gitlab|azure|jenkins|bitbucket|circleci>`
 
   ```bash
   testpion ci github -w . --suite regression -e Staging -o .github/workflows/testpion.yml
@@ -72,6 +72,28 @@ The pipeline does four things:
 A flow run once per data row or in several environments keeps its rows in `test-results/data-run.json` (or the matrix in `env-matrix.json`) instead of the plain reports. These files are the CLI's [JSON envelope](/cli/reference#json-output-dry-runs-and-scripts): the generated pipeline only archives them, and a step of your own that reads them reads `.data` (`jq '.data.summary' test-results/data-run.json`).
 
 With an **OpenAPI document** (`--openapi`, or the field in the dialog), pull requests also compare the document with the target branch's version and fail on [breaking changes](#catch-breaking-api-changes).
+
+Bitbucket and CircleCI keep a nightly schedule in their own settings, so the file says what to enter there. They hand no results from one pipeline to the next: a regression gate needs the last good `results.jsonl` at `previous/results.jsonl`. CircleCI does not name the target branch of a pull request, so the OpenAPI check compares with the default branch.
+
+## Results in Xray and TestRail {#xray-testrail}
+
+Tag a test with the case it stands for; the JUnit report then carries the link, and the importers of both products read it.
+
+```yaml
+tests:
+  - name: Refund an order
+    tags: ["xray:SHOP-12", "requirement:SHOP-3"]   # Xray: the test, and what it covers
+  - name: Cancel an order
+    tags: ["testrail:C123"]                       # TestRail: the case
+```
+
+| Tag | In `junit.xml` | Read by |
+| --- | --- | --- |
+| `xray:KEY-1` | `test_key` | Xray's JUnit import |
+| `requirement:KEY-1` (any number) | `requirements` | Xray's JUnit import |
+| `testrail:C1` (any number) | `test_id` | the TestRail CLI: `trcli … parse_junit -f test-results/junit.xml --case-matcher property` |
+
+Xray also reads `test_id`, as an id of its own, and prefers it: do not give one test both an `xray:` and a `testrail:` tag. TestPion writes the report; sending it, with your credentials, is a step of your pipeline.
 
 A failing test fails the build. The file never contains secret values. Instead, TestPion lists the **CI secrets to create**, such as `TESTPION_SECRET_ENV_STAGING_APIKEY` for the *Staging* environment's secret `apiKey`, and the pipeline passes them to the CLI.
 

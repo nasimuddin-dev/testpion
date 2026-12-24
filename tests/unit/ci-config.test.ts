@@ -19,7 +19,7 @@ afterAll(() => {
 
 describe('CI pipeline generation', () => {
   it('writes valid YAML for each provider, pinned to this version, with secrets by name only', () => {
-    for (const provider of ['github', 'gitlab', 'azure'] as CiProvider[]) {
+    for (const provider of ['github', 'gitlab', 'azure', 'bitbucket', 'circleci'] as CiProvider[]) {
       const c = ciConfig(store, { provider, suite: 'regression', environment: 'Staging', workspaceDir: 'api tests' });
       expect(() => parseYaml(c.content)).not.toThrow();
       expect(c.content).toContain(`--branch v${ENGINE_VERSION}`);
@@ -34,7 +34,7 @@ describe('CI pipeline generation', () => {
   });
 
   it('installs the CLI by building @testpion/shared before core and cli, for every provider (its dist/ is not in git)', () => {
-    for (const provider of ['github', 'gitlab', 'azure', 'jenkins'] as CiProvider[]) {
+    for (const provider of ['github', 'gitlab', 'azure', 'jenkins', 'bitbucket', 'circleci'] as CiProvider[]) {
       const c = ciConfig(store, { provider, suite: 'regression' });
       expect(c.content).toContain('npm ci --no-audit --no-fund && npm run build -w @testpion/shared -w @testpion/core -w @testpion/cli');
       expect(c.content).not.toMatch(/npm run build -w @testpion\/core/);
@@ -80,7 +80,7 @@ describe('CI pipeline generation', () => {
   });
 
   it('adds a breaking-change check of an OpenAPI document on pull requests', () => {
-    for (const provider of ['github', 'gitlab', 'azure', 'jenkins'] as CiProvider[]) {
+    for (const provider of ['github', 'gitlab', 'azure', 'jenkins', 'bitbucket', 'circleci'] as CiProvider[]) {
       const c = ciConfig(store, { provider, openapi: './api/openapi.yaml' });
       expect(c.content, provider).toContain('openapi-diff');
       expect(c.content, provider).toContain('FETCH_HEAD:api/openapi.yaml');
@@ -91,9 +91,10 @@ describe('CI pipeline generation', () => {
   });
 
   it('starts the system under test and waits for its health URL before integration tests', () => {
-    for (const provider of ['github', 'gitlab', 'azure', 'jenkins'] as CiProvider[]) {
+    for (const provider of ['github', 'gitlab', 'azure', 'jenkins', 'bitbucket', 'circleci'] as CiProvider[]) {
       const c = ciConfig(store, { provider, suite: 'regression', start: 'npm start', waitFor: 'http://127.0.0.1:3000/health', waitSeconds: 120 });
-      expect(c.content, provider).toContain('(npm start) &');
+      if (provider === 'circleci') expect(parseYaml(c.content).jobs['api-tests'].steps.find((x: any) => x.run?.background).run.command.trim()).toBe('npm start');
+      else expect(c.content, provider).toContain('(npm start) &');
       expect(c.content, provider).toContain('wait-for http://127.0.0.1:3000/health --timeout 120');
       // the system starts before the tests run
       expect(c.content.indexOf('npm start'), provider).toBeLessThan(c.content.indexOf('--suite regression'));
@@ -101,8 +102,25 @@ describe('CI pipeline generation', () => {
     }
   });
 
+  it('Bitbucket and CircleCI: the steps are where those services read them, with a schedule for a nightly run', () => {
+    store.saveLibrary('evaluations', { schemaVersion: '1.0', folders: [], items: [{ id: 'ci-rag', name: 'Nightly RAG', data: { name: 'Nightly RAG', type: 'rag' } }] } as never);
+    const o = { suite: 'regression', openapi: 'openapi.yaml', start: 'npm start', waitFor: 'http://127.0.0.1:3000' };
+    const b = parseYaml(ciConfig(store, { provider: 'bitbucket', ...o }).content);
+    expect(b.pipelines.default[0].step.script.at(-1)).toContain('--suite regression');
+    expect(b.pipelines.default[0].step.artifacts).toEqual(['test-results/**']);
+    expect(b.pipelines['pull-requests']['**'][0].step).toEqual(b.pipelines.default[0].step);
+    const c = parseYaml(ciConfig(store, { provider: 'circleci', ...o }).content);
+    expect(c.version).toBe(2.1);
+    expect(c.jobs['api-tests'].steps.map((x: any) => (typeof x === 'string' ? x : (x.run?.name ?? Object.keys(x)[0])))).toEqual(['checkout', `Install the TestPion CLI (v${ENGINE_VERSION})`, 'Check openapi.yaml for breaking changes against the default branch', 'Start the system under test', 'Wait until it answers', 'Run suite regression', 'store_test_results', 'store_artifacts']);
+    const nightly = { ragEvaluation: 'Nightly RAG', ragNightly: '0 3 * * *', ragRegression: true };
+    const n = ciConfig(store, { provider: 'bitbucket', ...nightly }).content;
+    expect(parseYaml(n).pipelines.custom.nightly[0].step.script.at(-1)).toContain('rag run');
+    expect(n).toContain('previous/results.jsonl');
+    expect(ciConfig(store, { provider: 'circleci', ...nightly }).content).toContain('0 3 * * *');
+  });
+
   it('rejects unknown providers, suites, collections and environments', () => {
-    expect(() => ciConfig(store, { provider: 'travis' as CiProvider })).toThrow(/github, gitlab, azure, jenkins/);
+    expect(() => ciConfig(store, { provider: 'travis' as CiProvider })).toThrow(/github, gitlab, azure, jenkins, bitbucket, circleci/);
     expect(() => ciConfig(store, { provider: 'github', suite: 'nope' })).toThrow(/No suite "nope"/);
     expect(() => ciConfig(store, { provider: 'github', collection: 'Nope' })).toThrow(/No collection/);
     expect(() => ciConfig(store, { provider: 'github', environment: 'Nope' })).toThrow(/No environment/);
@@ -113,7 +131,7 @@ describe('CI pipeline generation', () => {
 describe('CI pipelines and the CLI JSON envelope', () => {
   // `test --data` / `--env-matrix` keep their result as test-results/<kind>.json: since 0.46 that file is the CLI's JSON
   // envelope ({ schema_version, command, status, data: { rows, summary } … }). No generated step may read the old shape.
-  const providers: CiProvider[] = ['github', 'gitlab', 'azure', 'jenkins'];
+  const providers: CiProvider[] = ['github', 'gitlab', 'azure', 'jenkins', 'bitbucket', 'circleci'];
   store.writeTestFile('rest/checkout.yaml', 'tests:\n  - { id: a, url: "{{baseUrl}}/a" }\n');
   const runs = [
     { kind: 'data-run', o: { tests: ['rest/checkout.yaml'], data: 'datasets/users.csv' } },

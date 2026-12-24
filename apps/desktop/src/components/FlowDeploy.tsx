@@ -210,7 +210,7 @@ export function DeployPanel({
                 data="ci"
                 icon={<Workflow size={16} />}
                 title="CI"
-                state={status.ci ? `A pipeline runs it: ${(status.ciFiles ?? []).join(', ') || 'yes'}` : 'Run it on every push (GitHub Actions, GitLab, Azure, Jenkins).'}
+                state={status.ci ? `A pipeline runs it: ${(status.ciFiles ?? []).join(', ') || 'yes'}` : 'Run it on every push (GitHub Actions, GitLab, Azure, Jenkins, Bitbucket, CircleCI).'}
               >
                 <Button size="sm" onClick={() => (setOpen(false), onCi())}>
                   {status.ci ? 'Open the pipeline dialog' : 'Set up…'}
