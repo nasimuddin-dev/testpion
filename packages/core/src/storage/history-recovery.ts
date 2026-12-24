@@ -73,7 +73,11 @@ function readableRows(db: Reader, table: string, each: (r: Row) => void): { dama
   let low: number | undefined;
   try {
     for (;;) {
-      const rows = (low === undefined ? db.prepare(`SELECT rowid AS _at, * FROM ${table} ORDER BY rowid LIMIT ${PAGE}`).all() : db.prepare(`SELECT rowid AS _at, * FROM ${table} WHERE rowid > ? ORDER BY rowid LIMIT ${PAGE}`).all(low)) as Row[];
+      const rows = (
+        low === undefined
+          ? db.prepare(`SELECT rowid AS _at, * FROM ${table} ORDER BY rowid LIMIT ${PAGE}`).all()
+          : db.prepare(`SELECT rowid AS _at, * FROM ${table} WHERE rowid > ? ORDER BY rowid LIMIT ${PAGE}`).all(low)
+      ) as Row[];
       rows.forEach(each);
       if (rows.length < PAGE) return { damaged: false };
       low = Number(rows.at(-1)!._at);
@@ -83,10 +87,14 @@ function readableRows(db: Reader, table: string, each: (r: Row) => void): { dama
   }
   let high: number | undefined;
   // smaller steps: a page of rows that ends in the damage gives none of them
-  for (let size = PAGE; size >= 1; )
+  for (let size = PAGE; size >= 1;)
     try {
       const after = low ?? Number.MIN_SAFE_INTEGER;
-      const rows = (high === undefined ? db.prepare(`SELECT rowid AS _at, * FROM ${table} WHERE rowid > ? ORDER BY rowid DESC LIMIT ${size}`).all(after) : db.prepare(`SELECT rowid AS _at, * FROM ${table} WHERE rowid > ? AND rowid < ? ORDER BY rowid DESC LIMIT ${size}`).all(after, high)) as Row[];
+      const rows = (
+        high === undefined
+          ? db.prepare(`SELECT rowid AS _at, * FROM ${table} WHERE rowid > ? ORDER BY rowid DESC LIMIT ${size}`).all(after)
+          : db.prepare(`SELECT rowid AS _at, * FROM ${table} WHERE rowid > ? AND rowid < ? ORDER BY rowid DESC LIMIT ${size}`).all(after, high)
+      ) as Row[];
       rows.forEach(each);
       if (rows.length < size) break;
       high = Number(rows.at(-1)!._at);
@@ -98,7 +106,8 @@ function readableRows(db: Reader, table: string, each: (r: Row) => void): { dama
 
 /** Bring back what the set-aside databases and the run folders still hold. */
 export function recoverHistory(store: WorkspaceStore): HistoryRecovery {
-  if (store.meta.problem && store.meta.problem.code !== 'damaged') throw new ApsError('ConfigurationError', `${store.meta.problem.message} Recover the old history when it can be opened.`, { suggestions: [] });
+  if (store.meta.problem && store.meta.problem.code !== 'damaged')
+    throw new ApsError('ConfigurationError', `${store.meta.problem.message} Recover the old history when it can be opened.`, { suggestions: [] });
   const files = setAsideHistories(store.root);
   const out: HistoryRecovery = { files: [], history: 0, traces: 0, runs: 0, aiCalls: 0 };
   const calls = new Set(store.meta.listAiCalls({ limit: 1_000_000 }).map((c) => c.id));

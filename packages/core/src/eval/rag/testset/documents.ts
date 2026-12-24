@@ -1,7 +1,7 @@
 /**
  * Loading the documents a test set is made from (planning/rag-testing.md §4b): markdown, text and HTML files of the
- * workspace (a file or a folder), and public https pages. Only text is read: a PDF has no extractor in TestPion, so it is
- * refused with what to do (extract the text first). Nothing in a document is executed. Folder walks are capped.
+ * workspace (a file or a folder), the text of PDF files (pdf-text.ts; a scan or an encrypted file is left out with the
+ * reason), and public https pages. Nothing in a document is executed. Folder walks are capped.
  */
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -9,12 +9,19 @@ import { ApsError } from '../../../errors.js';
 import type { WorkspaceStore } from '../../../storage/workspace.js';
 import { chunkCorpus } from './chunk.js';
 import { fetchDocument, MAX_DOC_BYTES, MAX_URLS, type GuardDeps } from './url-guard.js';
+import { PdfError, pdfToText } from './pdf-text.js';
 import type { Corpus, SourceDoc } from './types.js';
 
 export const MAX_FILES = 500;
 const MAX_TOTAL_BYTES = 20 * 1024 * 1024;
 const TEXT = /\.(md|markdown|txt|text)$/i;
 const HTML = /\.(html?|xhtml)$/i;
+const PDF = /\.pdf$/i;
+/** A PDF carries its fonts and pictures: more bytes for the same text. */
+const MAX_PDF_BYTES = MAX_TOTAL_BYTES;
+
+/** Whether a file, by its name, can be a document of a test set (what a folder gives, and what the picker of the window lists). */
+export const isTestsetDocument = (name: string): boolean => TEXT.test(name) || HTML.test(name) || PDF.test(name);
 
 /** The readable text of an HTML page: scripts, styles, navigation and forms dropped, block elements on their own lines, headings as markdown. */
 export async function htmlToText(html: string): Promise<string> {
@@ -45,13 +52,18 @@ export async function htmlToText(html: string): Promise<string> {
 const looksLikeMarkdown = (name: string, text: string) => /\.(md|markdown)$/i.test(name) || /^#{1,6}\s/m.test(text);
 
 async function fileDoc(abs: string, name: string, skipped: string[]): Promise<SourceDoc | undefined> {
-  if (/\.pdf$/i.test(name)) {
-    skipped.push(`${name}: a PDF cannot be read here; extract its text first (for example pdftotext) and use the .txt file`);
-    return undefined;
+  if (PDF.test(name)) {
+    try {
+      return { name, kind: 'file', text: pdfToText(readFileSync(abs)), format: 'markdown' };
+    } catch (e) {
+      // (a fault of the reader on a strange file is that file's reason too: the other documents go on)
+      skipped.push(`${name}: ${e instanceof PdfError ? e.message : 'it is damaged and cannot be read'}`);
+      return undefined;
+    }
   }
   const isHtml = HTML.test(name);
   if (!isHtml && !TEXT.test(name)) {
-    skipped.push(`${name}: not a text, markdown or HTML file`);
+    skipped.push(`${name}: not a text, markdown, HTML or PDF file`);
     return undefined;
   }
   const raw = readFileSync(abs, 'utf8');
@@ -84,7 +96,8 @@ export async function loadDocuments(store: WorkspaceStore, o: LoadOptions): Prom
   const add = async (abs: string, name: string) => {
     const st = lstatSync(abs);
     if (st.isSymbolicLink()) return void skipped.push(`${name}: a link is not followed`);
-    if (st.size > MAX_DOC_BYTES) return void skipped.push(`${name}: larger than ${MAX_DOC_BYTES / 1024 / 1024} MB`);
+    const most = PDF.test(name) ? MAX_PDF_BYTES : MAX_DOC_BYTES;
+    if (st.size > most) return void skipped.push(`${name}: larger than ${most / 1024 / 1024} MB`);
     if (++files > MAX_FILES) throw new ApsError('ValidationError', `More than ${MAX_FILES} files: name a smaller folder`);
     bytes += st.size;
     if (bytes > MAX_TOTAL_BYTES) throw new ApsError('ValidationError', `More than ${MAX_TOTAL_BYTES / 1024 / 1024} MB of documents: name a smaller folder`);
@@ -98,7 +111,7 @@ export async function loadDocuments(store: WorkspaceStore, o: LoadOptions): Prom
       const childName = `${name}/${e.name}`;
       if (e.isDirectory()) await walk(child, childName);
       else if (e.isFile()) {
-        if (TEXT.test(e.name) || HTML.test(e.name)) await add(child, childName);
+        if (isTestsetDocument(e.name)) await add(child, childName);
       }
     }
   };
@@ -138,7 +151,7 @@ export async function loadDocuments(store: WorkspaceStore, o: LoadOptions): Prom
 
 export async function loadCorpus(store: WorkspaceStore, o: LoadOptions & { chunkTokens?: number }): Promise<Corpus> {
   const { docs, skipped } = await loadDocuments(store, o);
-  if (!docs.length) throw new ApsError('ConfigurationError', 'No document could be read', { why: skipped.join('; ') || 'Nothing was named.', suggestions: ['Name markdown, text or HTML files (or a folder of them), or public https pages.'] });
+  if (!docs.length) throw new ApsError('ConfigurationError', 'No document could be read', { why: skipped.join('; ') || 'Nothing was named.', suggestions: ['Name markdown, text, HTML or PDF files (or a folder of them), or public https pages.'] });
   const c = chunkCorpus(docs, { tokens: o.chunkTokens });
   return { ...c, skipped };
 }

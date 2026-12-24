@@ -84,7 +84,7 @@ describe('chunking', () => {
 });
 
 describe('documents', () => {
-  it('reads files and folders of the workspace in name order, skips what is not text, refuses PDFs and paths outside', async () => {
+  it('reads files and folders of the workspace in name order, skips what is not text, says why a PDF gives none, refuses paths outside', async () => {
     const t = tempDir('tp-ts-');
     const store = WorkspaceStore.create(join(t.dir, 'ws'), 'ts');
     mkdirSync(join(store.root, 'docs', 'sub'), { recursive: true });
@@ -92,15 +92,15 @@ describe('documents', () => {
     writeFileSync(join(store.root, 'docs', 'a.txt'), 'Plain a.');
     writeFileSync(join(store.root, 'docs', 'sub', 'c.html'), '<html><nav>menu</nav><h1>Title</h1><p>Body text.</p><script>evil()</script></html>');
     writeFileSync(join(store.root, 'docs', 'img.png'), 'x');
-    writeFileSync(join(store.root, 'docs', 'paper.pdf'), '%PDF');
+    writeFileSync(join(store.root, 'docs', 'paper.pdf'), '%PDF-1.4 nothing else');
     try {
-      const r = await loadDocuments(store, { paths: ['docs', 'docs/paper.pdf'] });
+      const r = await loadDocuments(store, { paths: ['docs'] });
       expect(r.docs.map((d) => d.name)).toEqual(['docs/a.txt', 'docs/b.md', 'docs/sub/c.html']);
       const html = r.docs.find((d) => d.name.endsWith('c.html'))!;
       expect(html.text).toContain('# Title');
       expect(html.text).toContain('Body text.');
       expect(html.text).not.toMatch(/menu|evil/);
-      expect(r.skipped.join('\n')).toMatch(/paper\.pdf.*extract its text first/);
+      expect(r.skipped.join('\n')).toBe('docs/paper.pdf: it has no pages that can be read');
       await expect(loadDocuments(store, { paths: ['../outside.md'] })).rejects.toThrow(/escapes the workspace/);
       await expect(loadDocuments(store, { paths: [join(t.dir, 'x.md')] })).rejects.toThrow(/outside the workspace/);
     } finally {

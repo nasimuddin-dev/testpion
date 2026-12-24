@@ -40,8 +40,8 @@ export function registerRagTestsetCommands(rag: Command): void {
   rag
     .command('generate-dataset')
     .alias('generate-testset')
-    .description('make a RAG test set from documents (markdown, text, HTML files or folders, public https pages): questions with reference answers and the chunk ids they come from, each verified, as a proposal; --apply adds the ticked rows to datasets/<name>.jsonl')
-    .argument('[docs...]', 'files or folders of documents (md, txt, html); a PDF must be extracted to text first')
+    .description('make a RAG test set from documents (markdown, text, HTML, PDF files or folders, public https pages): questions with reference answers and the chunk ids they come from, each verified, as a proposal; --apply adds the ticked rows to datasets/<name>.jsonl')
+    .argument('[docs...]', 'files or folders of documents (md, txt, html, pdf)')
     .option('--url <https-url>', 'a public https page to use as a document (repeatable, at most 20)', collect)
     .option('--count <n>', 'how many questions (1 to 60)', '10')
     .option('--types <list>', `question types, comma separated: ${TESTSET_TYPES.join(', ')} (default: all)`)

@@ -180,6 +180,7 @@ export * from './eval/rag/failure.js';
 export * from './eval/rag/score.js';
 export { ConversationCookies, parseSetCookie, withCookieHeader } from './eval/rag/conversation-cookies.js';
 export * from './eval/rag/r4.js';
+export { isTestsetDocument } from './eval/rag/testset/documents.js';
 export { generateTestset, estimateGeneration, type GenerateOptions } from './runner/rag-testset-generate.js';
 export { prepareAuthorContext, authorInputs } from './runner/rag-author-context.js';
 export * from './runner/rag-calibrate.js';

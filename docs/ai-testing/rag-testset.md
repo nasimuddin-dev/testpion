@@ -34,7 +34,10 @@ The estimate counts the few extra words. In the window they are in the dialog, u
 
 * **Files and folders of the workspace**: markdown, text and HTML (scripts, styles, navigation and forms are dropped; headings become
   markdown headings). A folder is read in name order, at most 500 files and 20 MB; links and hidden folders are not followed.
-  A **PDF** cannot be read here (TestPion has no PDF extractor): extract its text first and use the text file; the run says so.
+* **PDF** files of the workspace, up to 20 MB: their text in page order, larger lines as headings, without the header, footer and page
+  numbers that repeat on the pages. A table is read as lines, and columns side by side can run into each other, so look at the passages of
+  such a file. A scan has no text (run text recognition on it first) and an encrypted file is not opened; the run says which files it left
+  out and why. Name a PDF as a file: a web address must be a page.
 * **Public https pages**, at most 20 per run. The address must be a public one: a URL with a user name, a local or private address, a
   host that resolves to one (checked again when the socket connects, so DNS tricks fail), a redirect to another host or to http, more
   than 3 redirects, a body over 2 MB, a type other than HTML, text or markdown, or more than 30 seconds are all refused with the reason.

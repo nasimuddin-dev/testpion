@@ -147,14 +147,14 @@ export function RagTestsetDialog({ onClose, onDone }: { onClose(): void; onDone?
         }
       >
         <div className="grid gap-4 text-sm" data-rag-testset-dialog>
-          <Field as="group" label="Documents of the workspace" hint="Markdown, text and HTML files. A PDF needs its text extracted first. Pick a folder to use everything in it.">
+          <Field as="group" label="Documents of the workspace" hint="Markdown, text, HTML and PDF files (a scanned PDF has no text to read). Pick a folder to use everything in it.">
             <div className="border border-line rounded-lg max-h-44 overflow-auto" data-rag-testset-files>
               {!src && (
                 <div className="p-3">
                   <Spinner />
                 </div>
               )}
-              {src && !src.files.length && <EmptyNote inset>No documents in the workspace yet. Add markdown or text files to it, or give public https pages below.</EmptyNote>}
+              {src && !src.files.length && <EmptyNote inset>No documents in the workspace yet. Add markdown, text or PDF files to it, or give public https pages below.</EmptyNote>}
               {src?.folders.map((f) => (
                 <Checkbox
                   key={`d-${f.path}`}

@@ -4,7 +4,7 @@
 // references) opens the one proposal review with a row per question and its checks (an unanswerable question that the documents
 // answer is unticked), "Add to dataset" writes the ticked rows to datasets/handbook.jsonl, and the Data list shows the file.
 // Part of the end-to-end UI regression suite (see e2e/run-e2e.mjs and .claude/skills/ui-regression).
-const { mkdirSync, readFileSync, writeFileSync } = require('node:fs');
+const { copyFileSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { withExpect, step, setSelect } = require('../lib.cjs');
 
@@ -28,6 +28,8 @@ const VERDICT = { reasoning: 'checked', items: [{ text: 'claim', verdict: true, 
 function prepare(ws) {
   mkdirSync(join(ws, 'docs'), { recursive: true });
   writeFileSync(join(ws, 'docs', 'handbook.md'), DOC);
+  mkdirSync(join(ws, 'papers'), { recursive: true });
+  copyFileSync(join(__dirname, '../../../../tests/fixtures/pdf/clinic-handbook.pdf'), join(ws, 'papers', 'clinic.pdf'));
   const p = join(ws, 'providers.json');
   const c = JSON.parse(readFileSync(p, 'utf8'));
   const rules = c.providers.find((x) => x.id === 'demo').headers.find((h) => h.key === 'x-mock-rules');
@@ -58,6 +60,16 @@ const steps = [
      for (const id of ['multi-hop', 'abstract', 'adversarial']) { const c = dlg.querySelector('input[aria-label="' + id + '"]'); if (c?.checked) await __t.real.click(c); }
      const est = await __t.waitFor(() => /write-questions/.test(dlg.querySelector('[data-rag-testset-estimate]')?.textContent ?? '') && dlg.querySelector('[data-rag-testset-estimate]'), 15000); if (!est) return 'NO ESTIMATE';
      return 'estimate: ' + /reference-support/.test(est.textContent) + ' | passages: ' + /1 document, 1 passages/.test(est.textContent) + ' | file written: ' + (await window.aps.invoke('rag.testset.sources')).datasets.some((d) => d.name === 'handbook.jsonl');`,
+  ),
+  step(
+    'a-pdf-is-a-document-too',
+    `const dlg = document.querySelector('[data-rag-testset-dialog]');
+     const box = dlg.querySelector('input[aria-label="papers/clinic.pdf"]'); if (!box) return 'NO FILE papers/clinic.pdf';
+     const says = (re) => __t.waitFor(() => re.test(dlg.querySelector('[data-rag-testset-estimate]')?.textContent ?? ''), 15000);
+     await __t.real.click(box);
+     const two = !!(await says(/2 documents, [2-9] passages/));
+     await __t.real.click(dlg.querySelector('input[aria-label="papers/clinic.pdf"]'));
+     return 'read: ' + two + ' | without it again: ' + !!(await says(/1 document, 1 passages/));`,
   ),
   step(
     'voices-and-the-meaning-check-are-in-the-dialog',
@@ -106,6 +118,7 @@ module.exports = withExpect(
   {
     'voices-and-the-meaning-check-are-in-the-dialog': /^personas: true \| styles: 6 \| embedder before: false \| embedder shown: true \| estimate line: true \| embedder hidden again: true$/,
     'the-data-tab-offers-generation': /^datasets: \d+ \| generate: true \| capture: true$/,
+    'a-pdf-is-a-document-too': /^read: true \| without it again: true$/,
     'the-dialog-estimates-before-anything-is-sent': /^estimate: true \| passages: true \| file written: false$/,
     'what-will-be-sent-shows-the-passages': /^passage shown: true \| dialog still open: true$/,
     'generate-opens-the-review-with-checks': /^rows: 4 \| ticked: xxx- \| failing: testset-answerable \| first: true$/,

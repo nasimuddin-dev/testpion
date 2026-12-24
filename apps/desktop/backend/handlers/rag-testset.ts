@@ -6,10 +6,9 @@
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
-import { ApsError, estimateGeneration, generateTestset, listWorkspaceDatasets, TESTSET_STYLES, TESTSET_STYLE_HELP, TESTSET_TYPES, TESTSET_TYPE_HELP, type GenerateOptions } from '@testpion/core';
+import { ApsError, estimateGeneration, generateTestset, isTestsetDocument, listWorkspaceDatasets, TESTSET_STYLES, TESTSET_STYLE_HELP, TESTSET_TYPES, TESTSET_TYPE_HELP, type GenerateOptions } from '@testpion/core';
 import type { Backend, Handlers } from '../backend.js';
 
-const DOC = /\.(md|markdown|txt|text|html?)$/i;
 const SKIP = new Set(['node_modules', 'datasets', 'runs', 'payloads', 'traces', 'reports', 'baselines', 'collections', 'environments', 'tests', 'library', 'metrics', 'labels']);
 
 /** Document-like files of the workspace (the picker's list), capped. */
@@ -21,7 +20,7 @@ function docFiles(root: string): Array<{ path: string; size: number }> {
       if (e.name.startsWith('.') || (depth === 0 && SKIP.has(e.name))) continue;
       const p = join(dir, e.name);
       if (e.isDirectory()) walk(p, depth + 1);
-      else if (e.isFile() && DOC.test(e.name)) out.push({ path: relative(root, p).split(sep).join('/'), size: statSync(p).size });
+      else if (e.isFile() && isTestsetDocument(e.name)) out.push({ path: relative(root, p).split(sep).join('/'), size: statSync(p).size });
     }
   };
   walk(root, 0);
