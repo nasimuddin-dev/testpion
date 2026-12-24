@@ -2,7 +2,7 @@
   "name": "testpion",
   "displayName": "TestPion",
   "description": "Run and check TestPion API and AI tests in the editor: Test Explorer, problems while you type, environments.",
-  "version": "0.60.1",
+  "version": "0.61.0",
   "publisher": "testpion",
   "license": "MIT",
   "homepage": "https://nasimuddin-dev.github.io/testpion/",

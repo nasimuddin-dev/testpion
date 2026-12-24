@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.61.0 — 2026-12-24
 
 **Whole-code review: fixes.** A review of the whole code found about a hundred problems, most of them small. These are the fixes, each with a test. The first section lists what behaves differently from 0.60.1.
 
@@ -151,6 +151,7 @@
 
 ### Security
 
+- Security updates of the packages inside TestPion: Electron 44.13, the HTML and XML readers, the certificate library and the web server of the MCP server.
 - The network policy also covers OAuth addresses, gRPC targets and proxies, and body files obey the local-files rule of a shared server.
 - HTTP Debugger: a device on the network can no longer reach this computer's own services through a nested tunnel.
 - Only http and https addresses are opened in the browser; a `testpion://` link can only open an item; a crafted workspace id cannot name files outside the app folder.

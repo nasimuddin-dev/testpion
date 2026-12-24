@@ -1068,6 +1068,7 @@ tests:
   const failedRow = `__cap.one('[data-run-row="${failing.runId}"]')`;
   await until(failedRow, 'the failed run in Runs');
   await js(`(() => { const r = ${failedRow}; const b = r.getBoundingClientRect(); r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 40, clientY: b.top + 10, button: 2 })); return true; })()`);
+  await click('AI', '[role=menuitem]'); // several AI items sit together in the AI submenu
   await click('Explain and fix failures with AI…', '[role=menuitem]');
   await until(`__cap.one('[data-ai-analysis="triage"]') && /failure/.test(__cap.text(__cap.one('[data-ai-analysis-subject]'))) && /tokens in/.test(__cap.text(__cap.one('[data-ai-analysis-estimate]')))`, 'the triage dialog with its estimate', 20000);
   await shot('ai-triage-dialog');
@@ -1201,6 +1202,8 @@ tests:
       await closeMenu();
       // the gRPC tab closed again, so the shots after these show the request editors as before
       await clickSel('[aria-label="Close New gRPC request"]', 'the close button of the gRPC tab');
+      // it was never saved: the app asks first
+      await click('Discard changes', '[role=dialog] button');
       await until(`!__cap.one('[aria-label="Close New gRPC request"]')`, 'the gRPC tab to close');
       await clickOn(`__cap.all('[role=tablist][aria-label="Open requests"] [role=tab]').find((t) => __cap.text(t).includes('Get patient'))`, 'the Get patient tab');
       await until(`__cap.all('[role=tablist][aria-label="Open requests"] [role=tab][aria-selected="true"]').some((t) => __cap.text(t).includes('Get patient'))`, 'the Get patient tab on screen');
@@ -1223,11 +1226,13 @@ tests:
   // token by a variable, and its Delete goes at once with Undo
   const mcpServers = (await invoke('mcp.servers')).map(({ connected: _c, ...s }) => s);
   await invoke('mcp.saveServers', {
-    servers: [...mcpServers, { id: 'petstore-mcp', name: 'Petstore MCP', transport: 'streamable-http', url: 'http://127.0.0.1:4010/mcp', headers: [{ key: 'Authorization', value: 'Bearer demo-token', enabled: true }] }],
+    servers: [...mcpServers, { id: 'petstore-mcp', name: 'Petstore MCP', transport: 'streamable-http', url: 'http://127.0.0.1:4010/mcp', collectionId: 'veterinary-api', headers: [{ key: 'Authorization', value: 'Bearer demo-token', enabled: true }] }],
   });
-  const petstoreMcp = `__cap.one('${EXPLORER} [data-node-id="mcp:petstore-mcp"]')`;
+  const petstoreMcp = `__cap.one('${EXPLORER} [data-node-id="veterinary-api:mcp:petstore-mcp"]')`;
+  // servers sit in their collection: open it when it is folded
+  const unfoldVet = `__cap.all('${EXPLORER} [data-tree-row][aria-expanded="false"]').find((b) => __cap.text(b).startsWith('Veterinary API'))`;
   await clickSel(`${EXPLORER} button[aria-label="Refresh"]`, 'Refresh');
-  await until(petstoreMcp, 'the Petstore MCP server in the explorer');
+  await until(`${petstoreMcp} || ((${unfoldVet})?.click(), false)`, 'the Petstore MCP server in the explorer');
 
   // Export ▸ The whole workspace: what the file holds, its name; then the message listing what was replaced
   await clickSel(`${EXPLORER} button[aria-label="Export a collection or the workspace"]`, 'the Export button');
@@ -1282,7 +1287,7 @@ tests:
 
   // Delete the MCP server: at once, with Undo in the message (left to pass, so Recently deleted keeps it)
   await clickSel(`${EXPLORER} button[aria-label="Refresh"]`, 'Refresh');
-  await until(petstoreMcp, 'the Petstore MCP server in the explorer');
+  await until(`${petstoreMcp} || ((${unfoldVet})?.click(), false)`, 'the Petstore MCP server in the explorer');
   await js(`(() => { const r = ${petstoreMcp}; const b = r.getBoundingClientRect(); r.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 40, clientY: b.top + 10, button: 2 })); return true; })()`);
   await click('Delete…', '[role=menuitem]');
   await until(`__cap.all('[data-sonner-toast]').some((t) => /Deleted the MCP server "Petstore MCP"/.test(__cap.text(t)) && /Undo/.test(__cap.text(t)))`, 'the message with Undo');
