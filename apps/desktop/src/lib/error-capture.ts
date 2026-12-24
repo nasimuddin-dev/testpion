@@ -23,6 +23,9 @@ export function reportClientError(error: unknown, where?: string): void {
   void call('app.clientError', { message: e.message, stack: e.stack, where }).catch(() => undefined);
 }
 
+/** The code editor's own "this work was cancelled" (Monaco's CancellationError): nothing handles it when a grey suggestion goes away before it was announced to screen readers. */
+export const isEditorCancel = (r: unknown): boolean => r instanceof Error && r.name === 'Canceled' && r.message === 'Canceled';
+
 let installed = false;
 export function installErrorCapture(): void {
   if (installed) return;
@@ -34,6 +37,7 @@ export function installErrorCapture(): void {
   });
   addEventListener('unhandledrejection', (ev) => {
     const r = (ev as PromiseRejectionEvent).reason;
+    if (isEditorCancel(r)) return ev.preventDefault();
     // a refused RPC that nothing caught (a `void call(...)` without .catch): the user is told here, never left with a
     // button that silently did nothing; a cancel is not news, and a bug (InternalError) also goes to the app log
     if (r && typeof r === 'object' && 'kind' in r && 'suggestions' in r) {
