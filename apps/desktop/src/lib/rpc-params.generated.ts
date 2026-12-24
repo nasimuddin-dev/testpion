@@ -58,6 +58,7 @@ export interface RpcParamTypes {
   'app.info': RpcCommonParams;
   'app.openExternal': RpcCommonParams & { url: string };
   'app.openPath': RpcCommonParams & { path: string };
+  'app.openWindow': RpcCommonParams & { ref: string };
   'app.running': RpcCommonParams;
   'app.stopRunning': RpcCommonParams & { kind: string; id: string };
   'app.takeOpenLinks': RpcCommonParams;
@@ -687,4 +688,4 @@ export interface RpcParamTypes {
   'wsock.send': RpcCommonParams & { id: string; data: string };
 }
 
-export const RPC_METHOD_COUNT = 670;
+export const RPC_METHOD_COUNT = 671;

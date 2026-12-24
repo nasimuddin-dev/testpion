@@ -18,6 +18,9 @@ export async function stopFlowWebhooks(be: Backend): Promise<void> {
   await s.close().catch(() => undefined);
 }
 
+/** Where the backend serves its flow webhooks (the Running list); undefined when it does not. */
+export const flowWebhooksUrl = (be: Backend): string | undefined => servers.get(be)?.url;
+
 export function flowDeployHandlers(be: Backend): Handlers {
   const status = () => {
     const s = servers.get(be);

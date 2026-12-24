@@ -132,6 +132,7 @@ import { guardProduction } from './production-guard.js';
 import { closeWorkspaceSessions } from './workspace-sessions.js';
 import { adoptCurrentValues } from './current-owner.js';
 import { monitorApproved } from './monitor-trust.js';
+import type { WindowHost } from './windows.js';
 import { VizPages } from './viz-pages.js';
 import { OwnWrites, type OwnWriteBatch } from './own-writes.js';
 import { workspaceMemory } from './app-files.js';
@@ -153,7 +154,7 @@ const LOCAL_READS = /^(app\.info|settings\.get|ws\.(current|list|examplesAdded)|
 /** RPC methods that change what the workspace lists (collections, saved items, environments, monitors, MCP servers). */
 const DATA_CHANGING = /^(col\.(save|delete|import\w*|move\w*|duplicate\w*)|lib\.save|env\.(save|delete|reorder|import\w*)|vars\.setInEnvironment|monitor\.(save|delete)|mcp\.(saveServers|connect|disconnect)|trash\.restore|debug\.saveToCollection|ws\.(open|import\w*|openExamples))$/;
 
-export interface BackendHost {
+export interface BackendHost extends WindowHost {
   appDir: string;
   cipher?: SecretCipher;
   emit(channel: string, payload: unknown): void;
@@ -188,8 +189,7 @@ export interface BackendHost {
 }
 
 export type Handler = (params: any) => Promise<unknown> | unknown;
-/** A domain's RPC methods by name (see handlers/). */
-export type Handlers = Record<string, Handler>;
+export type Handlers = Record<string, Handler>; // a domain's RPC methods by name (see handlers/)
 
 interface RunState {
   ctrl: AbortController;
@@ -296,7 +296,7 @@ export class Backend {
     });
     this.terminals = createTerminals(this);
     this.handlers = this.buildHandlers();
-    if (!host.serverMode) setDefaultNet(this.net); // one person's computer: global fetch and timers follow this session
+    if (!host.serverMode && !host.workspace) setDefaultNet(this.net); // one person's computer: global fetch and timers follow the main window's session
     this.applyProxy();
     if (this.manager.settingsProblem) this.logger.warn(`Settings were reset to defaults: ${this.manager.settingsProblem}`);
     this.bootstrapWorkspace();
@@ -317,7 +317,7 @@ export class Backend {
       onWebhook: (m, r) => (r.ok ? this.logger.info(`Monitor ${m.name}: webhook notified`) : this.logger.warn(`Monitor ${m.name}: webhook failed: ${r.error ?? `HTTP ${r.status}`}`)),
       onError: (m, e) => this.logger.error(`Monitor ${m.name} could not run: ${(e as Error).message}`),
     });
-    // the schedulers and the examples update start once the window is up: nothing of them is needed in the first seconds
+    // (once the window is up: nothing of them is needed in the first seconds)
     if (!host.noMonitors) this.deferred.push(setTimeout(() => (this.monitorScheduler.start(), this.gitAutoFetch.start()), SCHEDULERS_DELAY_MS));
     this.deferred.push(setTimeout(() => this.updateExamples(), 0));
     for (const t of this.deferred) (t as { unref?(): void }).unref?.();
@@ -343,7 +343,7 @@ export class Backend {
   /** Open the last workspace, or create a starter workspace on first launch. */
   private bootstrapWorkspace(): void {
     try {
-      const last = this.settings.lastWorkspace && this.manager.resolve(this.settings.lastWorkspace);
+      const last = this.host.workspace ?? (this.settings.lastWorkspace && this.manager.resolve(this.settings.lastWorkspace));
       if (last) return this.openStore(last);
       const list = this.manager.list();
       if (list.length) return this.openStore(list[0]!.path);
@@ -355,7 +355,7 @@ export class Backend {
       this.openStore(examples?.path ?? this.manager.resolve('My Workspace')!);
     } catch (e) {
       this.logger.error('Failed to open workspace', normalizeError(e));
-      reportStartupProblem(this, this.settings.lastWorkspace, e);
+      reportStartupProblem(this, this.host.workspace ?? this.settings.lastWorkspace, e);
     }
   }
   /** Why no workspace is open after the start (the last one is broken or newer than this app): shown to the window, never silent. */
@@ -437,7 +437,7 @@ export class Backend {
     void this.cookieStore?.flush().catch(() => undefined);
     this.cookieStore = memory.cookies;
     this.search = new WorkspaceSearch(this.store);
-    if (this.settings.lastWorkspace !== this.store.root) this.settings = this.manager.saveSettings({ ...this.settings, lastWorkspace: this.store.root });
+    if (!this.host.workspace && this.settings.lastWorkspace !== this.store.root) this.settings = this.manager.saveSettings({ ...this.settings, lastWorkspace: this.store.root });
     this.logger.info(`Opened workspace ${this.store.workspace.name}`, { migrations: this.store.migrationsApplied });
     reportMetaProblem(this, this.store);
     this.store.onWarn = (m) => this.logger.warn(m);

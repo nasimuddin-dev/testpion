@@ -1,14 +1,15 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, safeStorage, screen, session, shell, nativeTheme, type MessageBoxOptions } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, protocol, safeStorage, screen, session, shell, nativeTheme, type MessageBoxOptions } from 'electron';
 import { existsSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import * as nodeModule from 'node:module';
 import { createRequire } from 'node:module';
-import { Backend } from '../backend/backend.js';
+import { Backend, type BackendHost } from '../backend/backend.js';
 import { LOCAL_USER } from '../backend/request-context.js';
 import { argsBeforeLinks, openLinksIn, queueOpenLink } from '../backend/open-links.js';
 import { guardedOpener } from '../backend/external-url.js';
 import { DISPOSE_BUDGET_MS } from '../backend/backend-health.js';
-import { liveWindow, showWindow, unloadGoesAhead } from './window-state.js';
+import { closeMeans, liveWindow, showWindow, unloadGoesAhead } from './window-state.js';
+import { setTray } from './tray.js';
 import { canInstallInPlace, createUpdater } from './updater.js';
 import { installAppMenu, installTextContextMenu } from './app-menu.js';
 import { defaultAppDir, normalizeError, runMergeDriver, safeStorageCipher, textconvFile, warmLazyLibraries, type SafeStorageLike } from '@testpion/core';
@@ -93,6 +94,24 @@ if (cliAt >= 0) {
 // scripts (charts) never share the app's origin, storage or IPC bridge
 protocol.registerSchemesAsPrivileged([{ scheme: 'tpviz', privileges: { standard: true, secure: true } }]);
 let win: BrowserWindow | null = null;
+/** A window opened for one workspace beside the main one: a session of its own, which ends with it. */
+interface SecondWindow {
+  win: BrowserWindow;
+  backend: Backend;
+}
+const seconds = new Set<SecondWindow>();
+/** The sessions of closed second windows that are still saving: quitting waits for them. */
+const ending = new Set<Promise<unknown>>();
+/** The session a page belongs to: the main window's (once its backend is there) or a second window's. */
+const secondOf = (wc: Electron.WebContents): SecondWindow | undefined => [...seconds].find((s) => !s.win.isDestroyed() && s.win.webContents === wc);
+/** The window in front: what the application menu acts on. */
+const frontWindow = (): BrowserWindow | null => {
+  const f = BrowserWindow.getFocusedWindow();
+  return f && [...seconds].some((s) => s.win === f) ? f : liveWindow(win);
+};
+const sendTo = (w: BrowserWindow | null, channel: string, payload: unknown): void => {
+  if (w && !w.isDestroyed()) w.webContents.send('aps:event', channel, payload);
+};
 /** The operating system opens web addresses only (external-url.ts): never a file:, a share or a program's own scheme. */
 const openWeb = guardedOpener((url) => shell.openExternal(url));
 /** Whether the window asked for an update check this session (see the native fallback prompt). */
@@ -147,7 +166,7 @@ process.on('unhandledRejection', (e) => {
 /** An end-to-end plan drives the app: a modal box would idle the run until the runner's kill (no dialog under a plan; the reload or the exit is automatic). */
 const automated = !!(process.env.E2E_PLAN || process.env.TESTPION_E2E);
 const crashes: CrashRecord = { times: [] };
-async function recoverRenderer(d: { reason: string; exitCode: number }): Promise<void> {
+async function recoverRenderer(d: { reason: string; exitCode: number }, w: BrowserWindow | null = win): Promise<void> {
   console.error(`[aps] renderer gone: ${d.reason} (exit ${d.exitCode})`);
   try {
     backend?.appLog('error', crashMessage('renderer', d, process.memoryUsage() as unknown as Record<string, number>));
@@ -155,7 +174,6 @@ async function recoverRenderer(d: { reason: string; exitCode: number }): Promise
     /* the log itself failed */
   }
   if (d.reason === 'clean-exit' || quitting) return;
-  const w = win;
   if (!w || w.isDestroyed()) return;
   if (onRendererCrash(crashes, Date.now(), d.reason) === 'reload') {
     w.webContents.reload();
@@ -235,10 +253,10 @@ function windowIcon(): string | undefined {
 const overlayTitleBar = process.platform !== 'darwin';
 const TITLE_BAR_HEIGHT = 48;
 
-function createWindow(): void {
-  // the window opens maximised; this size (fitted to the screen) is what it restores down to
+function windowOptions(): Electron.BrowserWindowConstructorOptions {
+  // the main window opens maximised; this size (fitted to the screen) is what it restores down to
   const area = screen.getPrimaryDisplay().workAreaSize;
-  win = new BrowserWindow({
+  return {
     width: capture ? 1440 : Math.min(1440, area.width),
     // capture mode renders at an exact size even on small screens
     enableLargerThanScreen: !!capture,
@@ -262,18 +280,74 @@ function createWindow(): void {
       spellcheck: false,
       plugins: true, // Chromium's PDF viewer (a PDF response is shown in its own sandboxed process); nothing else is a plug-in
     },
+  };
+}
+
+/** What every window of the app has: the text menu, no way to navigate away, its page's messages in the log. */
+function guardPage(w: BrowserWindow): void {
+  installTextContextMenu(w);
+  w.webContents.on('render-process-gone', (_e, d) => void recoverRenderer(d, w));
+  w.webContents.on('console-message', (e) => {
+    const level = (e as unknown as { level?: string }).level;
+    if (level === 'error' || level === 'warning') console.error(`[renderer ${level}] ${(e as unknown as { message: string }).message}`);
   });
+  // never let the renderer navigate away or open windows; external links go to the OS browser
+  w.webContents.setWindowOpenHandler(({ url }) => {
+    void openWeb(url).catch(() => undefined);
+    return { action: 'deny' };
+  });
+  w.webContents.on('will-navigate', (e, url) => {
+    // a reload of the app's own page (location.reload(): the crash screen's Reload) also comes here: let it through
+    const own = w.webContents.getURL().split('#')[0];
+    if (own && url.split('#')[0] === own) return;
+    if (!isDev || !url.startsWith(process.env.VITE_DEV_SERVER_URL!)) e.preventDefault();
+  });
+}
+
+const loadPage = (w: BrowserWindow): void => void (isDev ? w.loadURL(process.env.VITE_DEV_SERVER_URL!) : w.loadFile(join(__dirname, '../dist/index.html')));
+
+/** Say which program and icon the taskbar button belongs to (Windows otherwise reuses what it cached for the id). */
+function setTaskbarIdentity(w: BrowserWindow): void {
+  if (process.platform !== 'win32') return;
+  w.setAppDetails({ appId: APP_ID, appIconPath: windowIcon() ?? process.execPath, appIconIndex: 0, relaunchCommand: app.isPackaged ? `"${process.execPath}"` : `"${process.execPath}" "${app.getAppPath()}"`, relaunchDisplayName: 'TestPion' });
+}
+
+/** A workspace in a window of its own, with its own session: its monitors, mocks and connections run beside the main window's. */
+function openSecondWindow(root: string): void {
+  const w = new BrowserWindow({ ...windowOptions(), width: 1280, height: 800 });
+  const be = new Backend({ ...hostOf(() => liveWindow(w)), workspace: root });
+  desktopHandlers(be);
+  const second: SecondWindow = { win: w, backend: be };
+  seconds.add(second);
+  setTaskbarIdentity(w);
+  guardPage(w);
+  let closing = false;
+  w.on('close', () => (closing = true));
+  w.webContents.on('will-prevent-unload', (e) => {
+    if (unloadGoesAhead({ closing, updating, disposed })) return e.preventDefault();
+    closing = false;
+    quitAfterClose = false;
+    quitting = false;
+  });
+  w.on('closed', () => {
+    seconds.delete(second);
+    const end = be.dispose().catch(() => undefined);
+    ending.add(end);
+    void end.then(() => ending.delete(end));
+  });
+  w.once('ready-to-show', () => w.show());
+  loadPage(w);
+}
+
+function createWindow(): void {
+  win = new BrowserWindow(windowOptions());
   // the window's shells end with it (macOS keeps the app running without a window); a reload keeps them (the page reattaches)
   const created = win;
   win.on('closed', () => {
     backend?.terminals.dispose('window');
     if (win === created) win = null; // a closed window is a destroyed object: nothing may call it again
   });
-  // say which program and icon the taskbar button belongs to (Windows otherwise reuses what it cached for the id)
-  if (process.platform === 'win32') {
-    const icon = windowIcon() ?? process.execPath;
-    win.setAppDetails({ appId: APP_ID, appIconPath: icon, appIconIndex: 0, relaunchCommand: app.isPackaged ? `"${process.execPath}"` : `"${process.execPath}" "${app.getAppPath()}"`, relaunchDisplayName: 'TestPion' });
-  }
+  setTaskbarIdentity(win);
   win.once('ready-to-show', () => {
     mark('readyToShow');
     // V8's compile cache (boot.cjs): written now, with the code compiled for the start, not only at exit
@@ -283,39 +357,30 @@ function createWindow(): void {
     win?.show();
     mark('shown');
   });
-  installTextContextMenu(win);
+  guardPage(win);
   // the page may stop a close to ask about unsaved work (lib/unsaved-work.ts); a reload, an update and a finished shutdown go ahead
   let closing = false;
-  win.on('close', () => (closing = true));
+  win.on('close', (e) => {
+    if (closeMeans({ keepInTray: backend?.settings.keepInTray === true, tray: applyTray(), quitting: quitting || quitAfterClose, updating }) === 'hide') {
+      e.preventDefault();
+      created.hide();
+      return sayStillRunning();
+    }
+    closing = true;
+  });
   win.webContents.on('will-prevent-unload', (e) => {
     if (unloadGoesAhead({ closing, updating, disposed })) return e.preventDefault();
     closing = false;
     quitAfterClose = false;
     quitting = false;
+    if (!created.isVisible()) created.show(); // it asks about unsaved work: that must be seen
   });
   win.webContents.once('dom-ready', () => mark('domReady'));
   win.webContents.on('did-finish-load', () => (mark('didFinishLoad'), console.log('[aps] renderer loaded')));
-  win.webContents.on('render-process-gone', (_e, d) => void recoverRenderer(d));
   responsive = true;
   win.on('unresponsive', () => ((responsive = false), backend?.appLog('warn', 'The window stopped responding')));
   win.on('responsive', () => ((responsive = true), backend?.appLog('info', 'The window responds again')));
-  win.webContents.on('console-message', (e) => {
-    const level = (e as unknown as { level?: string }).level;
-    if (level === 'error' || level === 'warning') console.error(`[renderer ${level}] ${(e as unknown as { message: string }).message}`);
-  });
-  // never let the renderer navigate away or open windows; external links go to the OS browser
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    void openWeb(url).catch(() => undefined);
-    return { action: 'deny' };
-  });
-  win.webContents.on('will-navigate', (e, url) => {
-    // a reload of the app's own page (location.reload(): the crash screen's Reload) also comes here: let it through
-    const own = win?.webContents.getURL().split('#')[0];
-    if (own && url.split('#')[0] === own) return;
-    if (!isDev || !url.startsWith(process.env.VITE_DEV_SERVER_URL!)) e.preventDefault();
-  });
-  if (isDev) void win.loadURL(process.env.VITE_DEV_SERVER_URL!);
-  else void win.loadFile(join(__dirname, '../dist/index.html'));
+  loadPage(win);
   if (capture) {
     const w = win;
     w.webContents.once('did-finish-load', () => {
@@ -340,18 +405,43 @@ function createWindow(): void {
 }
 
 function emit(channel: string, payload: unknown): void {
-  if (win && !win.isDestroyed()) win.webContents.send('aps:event', channel, payload);
+  sendTo(win, channel, payload);
+}
+
+/** Bring the main window back, or open one when it was closed (macOS). */
+const showMain = () => void showWindow(win, createWindow);
+
+/** The icon beside the clock, as the setting says; false when there is none (macOS, a script's run, a desktop without a place for it). */
+function applyTray(): boolean {
+  if (process.platform === 'darwin' || !backend) return false;
+  return setTray(backend.settings.keepInTray === true, {
+    icon: windowIcon() ?? join(process.resourcesPath, 'icon.png'),
+    open: showMain,
+    monitors: () => (showMain(), emit('menu.command', { command: 'monitors' })),
+    quit: () => app.quit(),
+  });
+}
+
+/** Said once a start: a window that closed but whose app goes on would otherwise look like a quit. */
+let saidStillRunning = false;
+function sayStillRunning(): void {
+  if (saidStillRunning || automated || !Notification.isSupported()) return;
+  saidStillRunning = true;
+  const n = new Notification({ title: 'TestPion keeps running', body: 'Monitors and servers go on. Open it again, or quit, with its icon beside the clock.', silent: true });
+  n.on('click', showMain);
+  n.show();
 }
 
 /** Whether the page answers (Electron's unresponsive / responsive). */
 let responsive = true;
 /** A command of the application menu, run by the renderer (menu-commands.ts). */
-const menu = (command: string) => emit('menu.command', { command });
+const menu = (command: string) => sendTo(frontWindow(), 'menu.command', { command });
 /** View ▸ Reload: the page asks about unsaved work, then reloads itself; one that crashed, hangs or is still loading cannot ask. */
 function reloadWindow(): void {
-  const wc = liveWindow(win)?.webContents;
+  const w = frontWindow();
+  const wc = w?.webContents;
   if (!wc) return;
-  if (wc.isCrashed() || wc.isLoading() || !responsive) return wc.reload();
+  if (wc.isCrashed() || wc.isLoading() || (w === win && !responsive)) return wc.reload();
   menu('reload');
 }
 
@@ -389,9 +479,10 @@ function start(): void {
   session.defaultSession.setPermissionCheckHandler((_wc, permission, origin) => permissionAllowed(permission, origin, process.env.VITE_DEV_SERVER_URL));
   ipcMain.handle('aps:rpc', async (e, method: string, params: unknown, meta?: { requestId?: unknown }) => {
     // only the app's own page (the window's top frame) may call the backend, never an embedded frame
-    if (!win || e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame) return { ok: false, error: normalizeError(new Error('Not allowed')) };
+    const second = secondOf(e.sender);
+    if ((!second && (!win || e.sender !== win.webContents)) || e.senderFrame !== e.sender.mainFrame) return { ok: false, error: normalizeError(new Error('Not allowed')) };
     try {
-      const be = await backendReady;
+      const be = second?.backend ?? (await backendReady);
       return { ok: true, data: await be.invoke(method, params, { requestId: typeof meta?.requestId === 'string' ? meta.requestId : undefined, user: LOCAL_USER }) };
     } catch (err) {
       // a plain object keeps kind and suggestions (IPC would reduce an Error to its message)
@@ -402,35 +493,41 @@ function start(): void {
   // the drawn title bar: whether there is one, its colours (the page follows the app's theme), and the ☰ menu
   ipcMain.on('aps:titlebar', (e) => (e.returnValue = overlayTitleBar));
   ipcMain.on('aps:titlebar-colors', (e, c: { color: string; symbolColor: string; height?: number }) => {
-    if (!overlayTitleBar || !win || e.sender !== win.webContents) return;
+    const w = secondOf(e.sender)?.win ?? liveWindow(win);
+    if (!overlayTitleBar || !w || e.sender !== w.webContents) return;
     try {
       // the top bar's height in CSS pixels, times the page zoom (the UI scale setting), is its height on screen
-      const height = c.height ? Math.round(c.height * win.webContents.getZoomFactor()) : TITLE_BAR_HEIGHT;
-      win.setTitleBarOverlay({ color: c.color, symbolColor: c.symbolColor, height });
+      const height = c.height ? Math.round(c.height * w.webContents.getZoomFactor()) : TITLE_BAR_HEIGHT;
+      w.setTitleBarOverlay({ color: c.color, symbolColor: c.symbolColor, height });
     } catch {
       /* not a colour Electron understands */
     }
   });
   ipcMain.on('aps:app-menu', (e, p: { x: number; y: number }) => {
-    if (!win || e.sender !== win.webContents) return;
-    Menu.getApplicationMenu()?.popup({ window: win, x: Math.round(p.x), y: Math.round(p.y) });
+    const w = secondOf(e.sender)?.win ?? liveWindow(win);
+    if (!w || e.sender !== w.webContents) return;
+    Menu.getApplicationMenu()?.popup({ window: w, x: Math.round(p.x), y: Math.round(p.y) });
   });
 
   installAppMenu({
     menu,
     reload: reloadWindow,
-    tabs: (command) => emit('tabs.command', { command }),
-    checkForUpdates: () => emit('update.checkManual', {}),
+    tabs: (command) => sendTo(frontWindow(), 'tabs.command', { command }),
+    checkForUpdates: () => sendTo(frontWindow(), 'update.checkManual', {}),
     openExternal: (url) => void openWeb(url).catch(() => undefined),
   });
   protocol.handle('tpviz', async (req) => {
     const id = new URL(req.url).hostname;
-    const pdf = await backend?.vizPages.pdf(id);
+    // the page of a response, an MCP App: the session that made it has it
+    const pages = [backend, ...[...seconds].map((s) => s.backend)].filter((b) => !!b);
+    const owner = pages.find((b) => b.visualizationPage(id) !== undefined);
+    let pdf: Awaited<ReturnType<Backend['vizPages']['pdf']>>;
+    for (const b of pages) if ((pdf = await b.vizPages.pdf(id))) break;
     if (pdf) return new Response(new Uint8Array(pdf), { headers: { 'content-type': 'application/pdf', 'x-content-type-options': 'nosniff' } });
-    const page = backend?.visualizationPage(id);
+    const page = owner?.visualizationPage(id);
     return new Response(page ?? 'This visualization is no longer available. Send the request again.', {
       status: page ? 200 : 404,
-      headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': backend?.vizPages.csp(id) ?? Backend.VIZ_CSP, 'x-content-type-options': 'nosniff' },
+      headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': owner?.vizPages.csp(id) ?? Backend.VIZ_CSP, 'x-content-type-options': 'nosniff' },
     });
   });
   createWindow();
@@ -461,13 +558,15 @@ function start(): void {
   if (!win) begin();
 }
 
-function startBackend(): void {
-  const t0 = Date.now();
-  backend = new Backend({
+/** What a session gets from the desktop app: files, dialogs over its own window, shells, more windows. */
+function hostOf(windowOf: () => BrowserWindow | null): BackendHost {
+  return {
     appDir: process.env.TESTPION_HOME || defaultAppDir(),
     // on Linux without a keyring Electron's "encrypted" store has a public key: refused unless the person opts in (storage/secrets.ts)
     cipher: safeStorageCipher(safeStorage as unknown as SafeStorageLike),
-    emit,
+    emit: (channel, payload) => sendTo(windowOf(), channel, payload),
+    focusWindow: () => (windowOf() ? void showWindow(windowOf(), () => undefined) : showMain()),
+    openWindow: openSecondWindow,
     // scripts run in a pool of worker threads, so a slow script never freezes the window (TESTPION_SCRIPT_WORKERS=0 turns it off)
     scriptWorkers: 1,
     // bundled with the installer (electron-builder extraResources); the repo's copy when running from source
@@ -480,21 +579,41 @@ function startBackend(): void {
     mcpCommand: app.isPackaged ? { command: process.execPath, args: [] } : { command: process.execPath, args: [app.getAppPath()] },
     // the Terminal panel's shells (node-pty loads at the first terminal)
     terminal: ptyHost,
-    saveDialog: async (opts) => (win ? (await dialog.showSaveDialog(win, opts)).filePath || undefined : undefined),
+    saveDialog: async (opts) => {
+      const w = windowOf();
+      return w ? (await dialog.showSaveDialog(w, opts)).filePath || undefined : undefined;
+    },
     openDialog: async (opts) => {
-      if (!win) return undefined;
-      const r = await dialog.showOpenDialog(win, { properties: [opts.directory ? 'openDirectory' : 'openFile'], filters: opts.filters });
+      const w = windowOf();
+      if (!w) return undefined;
+      const r = await dialog.showOpenDialog(w, { properties: [opts.directory ? 'openDirectory' : 'openFile'], filters: opts.filters });
       return r.canceled ? undefined : r.filePaths[0];
     },
-  });
+  };
+}
 
-  // updates live in the Electron process (not the shared backend, which also serves the browser bridge)
-  const be = backend;
-  const updater = createUpdater(emit, (level, message) => be.appLog(level, message));
-  const baseInfo = backend.handlers['app.info']!;
-  backend.handlers['app.info'] = async (p) => ({ ...((await baseInfo(p)) as object), appVersion: app.getVersion(), packaged: app.isPackaged, canUpdateInPlace: canInstallInPlace() });
+/** One updater for the app, whichever window asks: it follows the main session's setting (every session has the same). */
+let theUpdater: ReturnType<typeof createUpdater> | undefined;
+const appUpdater = () =>
+  (theUpdater ??= createUpdater(
+    (channel, payload) => [win, ...[...seconds].map((s) => s.win)].forEach((w) => sendTo(w, channel, payload)),
+    (level, message) => backend?.appLog(level, message),
+    () => (backend?.settings.updateChannel === 'beta' ? 'beta' : 'stable'),
+  ));
+
+/** What the Electron process adds to a session: updates and the icon beside the clock (not in the shared backend, which also serves the browser bridge). */
+function desktopHandlers(be: Backend): void {
+  const updater = appUpdater();
+  const save = be.handlers['settings.save']!;
+  be.handlers['settings.save'] = async (p) => {
+    const saved = await save(p);
+    applyTray();
+    return saved;
+  };
+  const baseInfo = be.handlers['app.info']!;
+  be.handlers['app.info'] = async (p) => ({ ...((await baseInfo(p)) as object), appVersion: app.getVersion(), packaged: app.isPackaged, canUpdateInPlace: canInstallInPlace() });
   // every check and failure is logged, so "updates don't work" can be diagnosed from the Logs panel
-  backend.handlers['update.check'] = async () => {
+  be.handlers['update.check'] = async () => {
     rendererCheckedUpdates = true;
     try {
       const r = await updater.check();
@@ -505,7 +624,7 @@ function startBackend(): void {
       throw e;
     }
   };
-  backend.handlers['update.install'] = async () => {
+  be.handlers['update.install'] = async () => {
     try {
       await updater.install();
       updating = true;
@@ -514,6 +633,15 @@ function startBackend(): void {
       throw e;
     }
   };
+}
+
+function startBackend(): void {
+  const t0 = Date.now();
+  backend = new Backend(hostOf(() => liveWindow(win)));
+  const be = backend;
+  desktopHandlers(be);
+  const updater = appUpdater();
+  applyTray();
 
   // Safety net: the update prompt normally comes from the window (5 s after start). If the window can't
   // show it (it failed to render, or its renderer crashed), ask here with a native dialog instead, so a
@@ -591,15 +719,16 @@ app.on('before-quit', (e) => {
   quitting = true;
   if (disposed || !backend) return;
   e.preventDefault();
-  const open = liveWindow(win);
-  if (open && !quitAfterClose && !updating && !automated) {
+  const open = [liveWindow(win), ...[...seconds].map((s) => liveWindow(s.win))].filter((w) => !!w);
+  if (open.length && !quitAfterClose && !updating && !automated) {
     quitAfterClose = true;
-    return open.close(); // window-all-closed quits once it is gone; Cancel in the question keeps the app, with its backend, running
+    for (const w of open) w.close();
+    return; // window-all-closed quits once it is gone; Cancel in the question keeps the app, with its backend, running
   }
   disposed = true;
   const done = () => app.quit();
   const timer = setTimeout(done, DISPOSE_BUDGET_MS + 1000);
-  void backend.dispose().then(
+  void Promise.allSettled([backend.dispose(), ...[...seconds].map((s) => s.backend.dispose()), ...ending]).then(
     () => (clearTimeout(timer), done()),
     () => (clearTimeout(timer), done()),
   );

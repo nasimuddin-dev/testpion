@@ -120,7 +120,8 @@ jobs:
           # the VS Code extension is the same file on every system: made once
           if [ "${{ runner.os }}" = "Linux" ]; then node scripts/pack-vscode.mjs --out out; fi
           # update manifests for in-place updates: latest.yml (Windows installer), latest-linux.yml (AppImage)
-          for f in latest.yml latest-linux.yml; do
+          # (a test version, v0.61.0-beta.1, has beta.yml / beta-linux.yml)
+          for f in latest.yml latest-linux.yml beta.yml beta-linux.yml; do
             [ -f "apps/desktop/release/$f" ] && cp "apps/desktop/release/$f" out/
           done
           # blockmaps are only used for differential Windows/AppImage updates
@@ -164,7 +165,7 @@ jobs:
         shell: bash
         run: |
           version="${TAG#v}"
-          awk -v v="$version" '$0 ~ "^## "v {f=1; next} /^## / {f=0} f' CHANGELOG.md > notes.md
+          awk -v v="$version" '$0 ~ "^## "v"([^-.0-9A-Za-z]|$)" {f=1; next} /^## / {f=0} f' CHANGELOG.md > notes.md
           {
             echo
             echo "### Downloads"
@@ -182,7 +183,9 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" out/* --clobber
           else
-            gh release create "$TAG" out/* --title "TestPion ${TAG#v}" --notes-file notes.md
+            # a test version is marked so: people on finished versions are not offered it
+            pre=""; case "$TAG" in *-*) pre="--prerelease";; esac
+            gh release create "$TAG" out/* $pre --title "TestPion ${TAG#v}" --notes-file notes.md
           fi
 
   npm:
@@ -220,7 +223,8 @@ jobs:
           if npm view "testpion@$version" version >/dev/null 2>&1; then
             echo "testpion@$version is already on npm"
           else
-            npm publish "dist/npm/testpion-$version.tgz" --access public --provenance
+            tag=latest; case "$version" in *-*) tag=beta;; esac
+            npm publish "dist/npm/testpion-$version.tgz" --access public --provenance --tag "$tag"
           fi
       - name: No NPM_TOKEN secret
         if: env.NPM_TOKEN == ''

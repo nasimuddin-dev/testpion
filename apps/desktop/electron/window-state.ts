@@ -8,6 +8,7 @@ export interface WindowLike {
   isMinimized(): boolean;
   restore(): void;
   focus(): void;
+  show?(): void;
 }
 
 /** The window when it can be used, null when there is none or it was closed. */
@@ -19,6 +20,12 @@ export const liveWindow = <W extends Pick<WindowLike, 'isDestroyed'>>(w: W | nul
  */
 export const unloadGoesAhead = (o: { closing: boolean; updating: boolean; disposed: boolean }): boolean => !o.closing || o.updating || o.disposed;
 
+/**
+ * Closing the main window: `hide` keeps the app running beside the clock (the setting is on and there is an icon to come
+ * back by), `close` ends it as always. Quitting, an update and a run by a script always close.
+ */
+export const closeMeans = (o: { keepInTray: boolean; tray: boolean; quitting: boolean; updating: boolean }): 'hide' | 'close' => (o.keepInTray && o.tray && !o.quitting && !o.updating ? 'hide' : 'close');
+
 /** A second launch (or a link) brings the window to the front; without a usable one, `create` opens it. True when it created one. */
 export function showWindow(w: WindowLike | null | undefined, create: () => void): boolean {
   const live = liveWindow(w);
@@ -26,6 +33,7 @@ export function showWindow(w: WindowLike | null | undefined, create: () => void)
     create();
     return true;
   }
+  live.show?.(); // hidden beside the clock
   if (live.isMinimized()) live.restore();
   live.focus();
   return false;

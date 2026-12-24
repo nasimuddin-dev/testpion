@@ -33,6 +33,16 @@ Hover a workspace and click **⋯**, or right-click it:
 | **Export…** | Save the workspace to one `<name>.testpion.zip` bundle, with the files of `specs/`, `datasets/`, `mocks/` and `protos/` ([what an export holds](/api-testing/collections#export-the-whole-workspace)). Secret values are never exported: typed-in tokens and passwords become variables, and the message lists each one. |
 | **Delete…** | See below. |
 
+### Two workspaces side by side {#windows}
+
+**Open in a new window** in a workspace's menu (desktop app) opens it beside the one you have: each window has its own workspace, tabs, environment, mock servers, connections and monitors. A workspace is open in one window at a time: choosing it again brings that window to the front. Settings are shared by all windows. Closing a second window ends what it was running; the next start opens the workspace of the main window.
+
+### Keep running after closing the window {#tray}
+
+On Windows and Linux, **Settings ▸ Appearance ▸ Keep running when I close the window** leaves TestPion running with an icon beside the clock: monitors keep their schedule and mock servers keep answering. Click the icon to open the window again; right-click it to quit. On macOS the app keeps running without a window anyway.
+
+What runs now is in the status bar (**MCP servers connected · more running**): runs, mock servers, webhooks of flows, the recorder, a capture, connections, terminals, calls in progress and the monitors on a schedule, each with **Stop** or a way to its view.
+
 ### Deleting a workspace
 
 **Delete…** opens a dialog that shows the workspace's folder and what it holds (collections, environments, test files). Type the workspace name to confirm; the case doesn't matter.

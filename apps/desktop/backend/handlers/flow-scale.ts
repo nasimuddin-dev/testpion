@@ -56,6 +56,9 @@ export function scaleRowsPage(be: Backend, { id, offset, limit, status }: { id: 
   return j?.writer ? j.writer.page({ offset, limit, status }) : readScaleRows(be.ws, id, { offset, limit, status });
 }
 
+/** The data runs and matrices in progress (the Running list). */
+export const runningScaleJobs = (be: Backend): Array<{ id: string; kind: 'data' | 'matrix'; file: string }> => [...(jobsOf.get(be)?.values() ?? [])].filter((j) => !j.ctrl.signal.aborted).map(({ id, kind, file }) => ({ id, kind, file }));
+
 /** Cancel every running data run and matrix of a backend. */
 export function cancelScaleRuns(be: Backend): void {
   for (const j of jobsOf.get(be)?.values() ?? []) j.ctrl.abort();

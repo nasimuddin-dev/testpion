@@ -809,7 +809,7 @@ export interface AppSettings {
   /** Lowest-precedence variables shared by all workspaces. */
   globalVariables: KeyValue[];
   /** Check GitHub for a newer version when the desktop app starts. */
-  checkForUpdates: boolean;
+  checkForUpdates: boolean; /** which versions are offered: finished ones (default), or test versions too */ updateChannel?: 'stable' | 'beta'; /** closing the window keeps the app running beside the clock (monitors, mocks) */ keepInTray?: boolean;
   /** Ask before a POST / PUT / PATCH / DELETE is sent with a {{variable}} that has no value. Default on. */
   confirmUnresolvedSend?: boolean;
   /** Show a desktop notification when a run (tests, collection, evaluation) finishes while the app isn't in front. Default on. */

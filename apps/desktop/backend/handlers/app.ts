@@ -26,12 +26,14 @@ import { resolve } from 'node:path';
 import type { Backend, Handlers } from '../backend.js';
 import { runningHandlers } from './running.js';
 import { watchSharedEnvironments } from '../shared-watch.js';
+import { shareSettings, windowHandlers } from '../windows.js';
 
 export function appHandlers(be: Backend): Handlers {
   // environments of other workspaces' folders: a change there refreshes the window too
   watchSharedEnvironments(be);
   return {
     ...runningHandlers(be),
+    ...windowHandlers(be),
     'app.info': () => ({
       version: ENGINE_VERSION,
       /** The version of the RPC contract (parameters and answers of the methods): a window checks it when it connects. */
@@ -46,7 +48,9 @@ export function appHandlers(be: Backend): Handlers {
       node: process.versions.node,
       electron: process.versions.electron,
       /** What this host can do beyond the shared RPCs: `shell` (real shells in the Terminal panel) only in the desktop app. */
-      capabilities: { shell: be.terminals.available, localFiles: !be.host.serverMode },
+      capabilities: { shell: be.terminals.available, localFiles: !be.host.serverMode, windows: !!be.host.openWindow },
+      /** A window opened for one workspace beside the main one: it leaves the update check at the start to the main one. */
+      secondWindow: !!be.host.workspace,
     }),
     /** Stop a call in flight by the id the caller gave it (internal: the window and the bridge cancel their own calls). */
     'rpc.cancel': ({ id }: { id: string }) => be.calls.cancel(id),
@@ -110,6 +114,7 @@ export function appHandlers(be: Backend): Handlers {
       be.logger.setLevel(be.settings.logLevel);
       be.logger.redactor.setFields(be.settings.redactFields);
       be.applyProxy();
+      shareSettings(be);
       return be.settings;
     },
     /** The proxy password lives in the secret store, never in settings.json. */

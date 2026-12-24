@@ -28,6 +28,8 @@ export const SETTING_SPECS: Record<string, Spec> = {
   defaultTimeoutMs: { kind: 'number', doc: 'Request timeout in milliseconds when a request sets none.' },
   maxPreviewBytes: { kind: 'number', doc: 'Largest response body shown in the app, in bytes.' },
   checkForUpdates: { kind: 'boolean', doc: 'Ask GitHub for a newer version when the app starts.' },
+  updateChannel: { kind: { oneOf: ['stable', 'beta'] }, doc: 'Which versions the app offers as an update: stable, or beta (test versions too).' },
+  keepInTray: { kind: 'boolean', doc: 'Closing the window keeps the app running in the notification area, so monitors and mock servers go on (Windows, Linux).' },
   notifyRunFinished: { kind: 'boolean', doc: 'A desktop notification when a run finishes while the app is in the background.' },
   'loadTesting.allowRemoteHosts': { kind: 'boolean', doc: 'Allow load tests against hosts that are not on this computer.' },
   'loadTesting.maxVirtualUsers': { kind: 'number', doc: 'Most virtual users a load test may use.' },

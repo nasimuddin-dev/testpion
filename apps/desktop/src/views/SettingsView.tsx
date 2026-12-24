@@ -6,7 +6,8 @@ import { KeyboardSettings } from '../components/KeyboardSettings';
 import { AiSettingsPanel } from '../components/ai/AiSettingsPanel';
 import { Plus, Save, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { asError, call } from '../api';
+import { asError, bridge, call } from '../api';
+import { openDocs } from '../lib/docs-link';
 import { pickTextFile } from '../lib/files';
 import { toastError, useApp } from '../store';
 import { useIntent, useLeaveGuard, useSaveShortcut } from '../hooks';
@@ -132,6 +133,9 @@ export function SettingsView() {
               </Field>
               <Toggle checked={s.reducedMotion} onChange={(reducedMotion) => set({ reducedMotion })} label="Reduce motion" />
               <Toggle checked={s.notifyRunFinished !== false} onChange={(notifyRunFinished) => set({ notifyRunFinished })} label="Notify me when a run finishes while TestPion is in the background" />
+              {bridge.kind === 'electron' && info?.platform !== 'darwin' && (
+                <Toggle checked={s.keepInTray === true} onChange={(keepInTray) => set({ keepInTray })} label="Keep running when I close the window: Monitors and mock servers go on, with an icon beside the clock" />
+              )}
               <p className="text-xs text-muted">
                 Keyboard shortcuts: every one, and changing their keys, in{' '}
                 <button className="text-accent hover:underline" onClick={() => setTab('keyboard')}>
@@ -307,6 +311,19 @@ export function SettingsView() {
                   Check now
                 </Button>
               </div>
+              <Field label="Versions to offer" hint="Test versions come out before a finished one, to try what is new. They can have faults: keep your workspaces in git.">
+                <Select value={s.updateChannel ?? 'stable'} onChange={(e) => set({ updateChannel: e.target.value as AppSettings['updateChannel'] })}>
+                  <option value="stable">Finished versions</option>
+                  <option value="beta">Test versions too (beta)</option>
+                </Select>
+              </Field>
+              <p className="text-xs text-muted">
+                A new version gives you trouble?{' '}
+                <button className="text-accent hover:underline" onClick={() => openDocs('getting-started/installation#earlier')}>
+                  Go back to an earlier version
+                </button>
+                : how, and what to know first.
+              </p>
               <p className="text-xs text-muted">
                 {info?.canUpdateInPlace
                   ? 'Updates are downloaded from GitHub, verified and installed in place; the app restarts.'

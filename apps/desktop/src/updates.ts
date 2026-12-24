@@ -94,7 +94,9 @@ export async function checkForUpdates({ manual }: { manual: boolean }): Promise<
     return 'error';
   }
   if (!found.version) {
-    if (manual) toast(`You're up to date. TestPion ${found.current} is the latest version.`, 'success');
+    // a test version with test versions switched off again: it stays until a finished version is newer
+    const ahead = found.current.includes('-') && useApp.getState().settings?.updateChannel !== 'beta';
+    if (manual) toast(ahead ? `TestPion ${found.current} is a test version. The next finished version is offered when it is out.` : `You're up to date. TestPion ${found.current} is the latest version.`, 'success');
     return 'current';
   }
   if (!manual && (load(SKIP_KEY) === found.version || offered.has(found.version))) return 'available';
@@ -129,7 +131,7 @@ export async function checkForUpdates({ manual }: { manual: boolean }): Promise<
 export function scheduleUpdateCheck(): void {
   if (bridge.kind !== 'electron') return;
   const s = useApp.getState();
-  if (s.settings?.checkForUpdates === false || !s.info?.packaged) return;
+  if (s.settings?.checkForUpdates === false || !s.info?.packaged || s.info.secondWindow) return;
   setTimeout(() => void checkForUpdates({ manual: false }), 5000);
   setInterval(() => {
     if (useApp.getState().settings?.checkForUpdates !== false) void checkForUpdates({ manual: false });

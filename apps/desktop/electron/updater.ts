@@ -74,34 +74,63 @@ function setUp(autoUpdater: AppUpdater, onProgress: (downloaded: number, total: 
   // (HTTP 501); some networks reset the connection instead. Always download the whole (verified) file.
   autoUpdater.disableDifferentialDownload = true;
   autoUpdater.autoInstallOnAppQuit = false;
-  autoUpdater.allowPrerelease = false;
   autoUpdater.on('download-progress', (p) => onProgress(p.transferred, p.total || null));
 }
 
+/** Which releases are offered: finished ones, or test versions (0.61.0-beta.1) too. */
+export type UpdateChannel = 'stable' | 'beta';
+
+/**
+ * electron-updater on a channel. `beta` reads the newest release of any kind (its beta.yml, else its latest.yml); naming a
+ * channel lets the updater go back to older versions, which an update never does here.
+ */
+function setChannel(autoUpdater: AppUpdater, channel: UpdateChannel): void {
+  autoUpdater.allowPrerelease = channel === 'beta';
+  autoUpdater.channel = channel === 'beta' ? 'beta' : 'latest';
+  autoUpdater.allowDowngrade = false;
+}
+
+interface GithubRelease {
+  tag_name: string;
+  body?: string;
+  html_url: string;
+  draft?: boolean;
+}
+
+/** The newest of the releases by version (GitHub lists them by date: a fix of an older line can come later). */
+export function newestRelease<R extends Pick<GithubRelease, 'tag_name' | 'draft'>>(list: R[]): R | undefined {
+  return list.filter((r) => !r.draft && /^v?\d+\.\d+\.\d+/.test(r.tag_name)).sort((a, b) => compareVersions(b.tag_name, a.tag_name))[0];
+}
+
 /** Ask GitHub for the latest release (used where electron-updater can't install in place). */
-async function latestRelease(): Promise<{ version: string; notes: string; url: string }> {
-  const res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
+async function latestRelease(channel: UpdateChannel): Promise<{ version: string; notes: string; url: string }> {
+  const res = await fetch(`https://api.github.com/repos/${REPO}/releases${channel === 'beta' ? '?per_page=20' : '/latest'}`, {
     headers: { accept: 'application/vnd.github+json', 'user-agent': `TestPion/${app.getVersion()}` },
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) throw new Error(`GitHub returned HTTP ${res.status}`);
-  const j = (await res.json()) as { tag_name: string; body?: string; html_url: string };
-  return { version: j.tag_name.replace(/^v/, ''), notes: j.body ?? '', url: DOWNLOAD_PAGE };
+  const body = (await res.json()) as GithubRelease | GithubRelease[];
+  const j = Array.isArray(body) ? newestRelease(body) : body;
+  if (!j) throw new Error('GitHub lists no release');
+  const version = j.tag_name.replace(/^v/, '');
+  // the download page has the finished versions; a test version is on its own release page
+  return { version, notes: j.body ?? '', url: version.includes('-') ? `https://github.com/${REPO}/releases/tag/${encodeURIComponent(j.tag_name)}` : DOWNLOAD_PAGE };
 }
 
-export function createUpdater(emit: (channel: string, payload: unknown) => void, log: UpdateLog = () => undefined) {
+export function createUpdater(emit: (channel: string, payload: unknown) => void, log: UpdateLog = () => undefined, channel: () => UpdateChannel = () => 'stable') {
   const progress = (downloaded: number, total: number | null) => emit('update.progress', { downloaded, total });
   return {
     async check(): Promise<UpdateCheckResult> {
       const current = app.getVersion();
       if (canInstallInPlace()) {
         const autoUpdater = await configure(progress, log);
+        setChannel(autoUpdater, channel());
         const r = await autoUpdater.checkForUpdates();
         const info = r?.updateInfo;
         const newer = info && compareVersions(info.version, current) > 0;
         return { current, version: newer ? info.version : null, notes: newer ? notesText(info.releaseNotes) : '', installable: true, url: DOWNLOAD_PAGE };
       }
-      const latest = await latestRelease();
+      const latest = await latestRelease(channel());
       const newer = compareVersions(latest.version, current) > 0;
       return { current, version: newer ? latest.version : null, notes: newer ? latest.notes : '', installable: false, url: latest.url };
     },

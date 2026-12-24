@@ -40,6 +40,18 @@ Open the `examples/veterinary-workspace` folder from the workspace menu (**Open 
 | Settings, logs, encrypted secrets | `~/.testpion/` (override with `TESTPION_HOME`) |
 | Workspaces | `~/.testpion/workspaces/<name>/`, or any folder you open (for example inside a git repo) |
 
+## Test versions, and going back {#channels}
+
+**Settings ▸ About ▸ Versions to offer** chooses what the app offers as an update: **Finished versions** (the default), or **Test versions too (beta)**: versions such as `0.61.0-beta.1`, made before a finished one so that you can try what is new. The same setting is `updateChannel` (`testpion settings set updateChannel beta`). Switching back to finished versions changes nothing at once: the next finished version is offered when it is newer than what you have.
+
+### Go back to an earlier version {#earlier}
+
+1. Close TestPion, and quit it from its icon beside the clock if it has one.
+2. Take the installer of the version you want from [the releases](https://github.com/nasimuddin-dev/testpion/releases) and install it over the one you have. Settings, workspaces and secrets stay.
+3. When the app offers the newer version again, choose **Skip this version**.
+
+A workspace that a newer version has already converted may not open in an older one: the older app says so instead of changing it. With the workspace in git, go back to the commit from before the update; without git, keep a copy of its folder before you update.
+
 ## Next
 
 - [Start here](/getting-started/start-here): pick the path that fits you.

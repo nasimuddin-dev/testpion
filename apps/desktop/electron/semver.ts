@@ -12,5 +12,14 @@ export function compareVersions(a: string, b: string): number {
   }
   if (x.pre && !y.pre) return -1;
   if (!x.pre && y.pre) return 1;
-  return (x.pre ?? '').localeCompare(y.pre ?? '');
+  // beta.10 is newer than beta.9: number parts compare as numbers, and a longer one wins when all before it are equal
+  const [p, q] = [(x.pre ?? '').split('.'), (y.pre ?? '').split('.')];
+  for (let i = 0; i < Math.max(p.length, q.length); i++) {
+    if (p[i] === undefined) return -1;
+    if (q[i] === undefined) return 1;
+    const [m, n] = [Number(p[i]), Number(q[i])];
+    const d = Number.isNaN(m) || Number.isNaN(n) ? p[i]!.localeCompare(q[i]!) : m - n;
+    if (d) return d;
+  }
+  return 0;
 }

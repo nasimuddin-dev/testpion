@@ -275,6 +275,9 @@ export default function App() {
 
   // a workspace opened: what it asks for on this computer, said once for each (after the window has settled)
   const workspacePath = workspace?.path;
+  // two windows are told apart in the taskbar by the workspace they show
+  const workspaceName = workspace?.name;
+  useEffect(() => void (document.title = workspaceName ? `${workspaceName} - TestPion` : 'TestPion'), [workspaceName]);
   useEffect(() => {
     if (!workspacePath) return;
     const t = setTimeout(() => void offerTrustReview(), 3000);
@@ -309,6 +312,8 @@ export default function App() {
     // testpion://open links (testpion open <ref>, an agent, a report): the item opens here
     const offLinks = watchOpenLinks();
     const offUpdate = on('update.checkManual', () => void checkForUpdates({ manual: true }));
+    // another window of the app saved the settings: they count here too
+    const offSettings = on<NonNullable<ReturnType<typeof useApp.getState>['settings']>>('settings.changed', (settings) => useApp.getState().set({ settings }));
     // files changed outside the app (git pull, a branch switch, another editor): show the new state and say so
     const offDisk = on<{ message: string; kinds: string[] }>('workspace.changedOnDisk', (p) => {
       const s = useApp.getState();
@@ -367,6 +372,7 @@ export default function App() {
     return () => {
       off();
       offUpdate();
+      offSettings();
       offDisk();
       offPulled();
       offBehind();

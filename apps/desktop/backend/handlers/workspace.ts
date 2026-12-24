@@ -63,6 +63,7 @@ import { takeOpenLinks } from '../open-links.js';
 import { isExamplesWorkspace } from '../backend-examples.js';
 import { saveText } from './save-text.js';
 import { itemChanged } from './kinds.js';
+import { openElsewhere, refuseOpenElsewhere } from '../windows.js';
 
 /** What the workspace reads from other workspaces' folders, and the environments it gives (the dialog and `testpion workspace share`). */
 function sharedOf(be: Backend) {
@@ -211,6 +212,7 @@ export function workspaceHandlers(be: Backend): Handlers {
       }
       if (!ref && !be.host.openDialog) throw new ApsError('ValidationError', 'There is no folder picker here: give the path of the workspace folder');
       if (!path) throw new ApsError('ConfigurationError', `Workspace ${ref} not found`);
+      refuseOpenElsewhere(be, path);
       be.openStore(path);
       return be.handlers['ws.current']!({});
     },
@@ -249,11 +251,12 @@ export function workspaceHandlers(be: Backend): Handlers {
     'ws.delete': ({ ref }: { ref: string }) => {
       const p = be.manager.resolve(ref);
       if (!p) throw new ApsError('ConfigurationError', `Workspace "${ref}" not found`);
+      refuseOpenElsewhere(be, p, 'delete');
       let switchedTo: string | undefined;
       // the open one by any name (a link to it, its real path): switched away from before its folder goes
       if (be.store && samePath(p, be.store.root)) {
-        const other = be.manager.list().find((w) => !samePath(w.path, p));
-        if (!other) throw new ApsError('ValidationError', 'This is your only workspace. Create another workspace first, then delete this one.');
+        const other = be.manager.list().find((w) => !samePath(w.path, p) && !openElsewhere(be, w.path));
+        if (!other) throw new ApsError('ValidationError', 'This is your only workspace that no other window shows. Create another workspace first, then delete this one.');
         be.openStore(other.path);
         switchedTo = other.name;
       }

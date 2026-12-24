@@ -17,6 +17,7 @@ import { plural, uid } from './lib/format';
  * commands work in the browser version (from the palette).
  */
 export type MenuCommand =
+  | 'monitors'
   | 'git-ready'
   | 'git-fix'
   | 'git-clone'
@@ -180,6 +181,8 @@ export async function runMenuCommand(cmd: MenuCommand): Promise<void> {
         return void window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, metaKey: navigator.platform.startsWith('Mac'), bubbles: true }));
       case 'shortcuts':
         return s.set({ shortcutsOpen: true });
+      case 'monitors':
+        return s.setView('monitors');
       case 'settings':
         return s.setView('settings');
     }

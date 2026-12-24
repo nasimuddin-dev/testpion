@@ -59,6 +59,10 @@
 - **Two more kinds of AI provider.** OpenAI Responses (the API of OpenAI's newest models) and Google Vertex AI (Gemini in your own Google Cloud project, with a service account's key).
 - **Evaluations at half the price.** `testpion eval run <name> --batch` uses the batch APIs of OpenAI and Anthropic: the answers come within 24 hours, most within one, and an interrupted run is picked up by the same command.
 - **Ask AI about anything.** The menu of every item (an environment, a dataset, a monitor, an MCP server, a trace, a saved capture and the rest) has **Ask AI about this…**: what it is, what it does and what looks wrong in it, or your own question. Secret values are left out, and you see what will be sent first. In a terminal: `testpion ai run explain-item --item <kind>:<id>`. (`environment:<id>` now names that environment in every command; the id was dropped before.)
+- **A second window.** Open another workspace beside the one you have (**Open in a new window** in its menu): each window has its own tabs, environment, servers and monitors, and the window's title names its workspace.
+- **Keep running after closing the window** (Settings ▸ Appearance; Windows, Linux): monitors keep their schedule and mock servers keep answering, with an icon beside the clock.
+- **Test versions.** Settings ▸ About ▸ **Versions to offer** can include beta versions, and the documentation says how to go back to an earlier version.
+- **The Running list is complete.** It now also has webhooks of flows, data runs, terminals, calls in progress and the monitors on a schedule.
 - **MCP Apps.** A tool whose server has a page for it shows that page with its result, on the tab **App**, with every message between the page and the host beside it. The page is isolated: it cannot see the app, and it reaches only the sites its server declared. The server check (`testpion mcp --check`) tests these pages, and a mock can have one.
 - **Find MCP servers in the MCP Registry.** Search the public registry from a new server's settings, the commands or `testpion mcp --search`, and take a hit over as a server: what it needs becomes a variable, never a key in a file.
 

@@ -174,8 +174,8 @@ describe('closing the window over unsaved work', () => {
   it('Quit closes the window (which may ask) before the backend shuts down', () => {
     const at = main.indexOf("app.on('before-quit'");
     const body = main.slice(at);
-    expect(body.indexOf('return open.close()')).toBeGreaterThan(0);
-    expect(body.indexOf('return open.close()')).toBeLessThan(body.indexOf('backend.dispose()'));
+    expect(body.indexOf('for (const w of open) w.close()')).toBeGreaterThan(0);
+    expect(body.indexOf('for (const w of open) w.close()')).toBeLessThan(body.indexOf('backend.dispose()'));
     expect(main).toContain("process.platform !== 'darwin' || quitAfterClose");
   });
 });

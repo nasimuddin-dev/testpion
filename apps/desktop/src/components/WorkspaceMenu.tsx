@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Copy, Download, FolderOpen, FolderPlus, GitBranch, Layers, MoreHorizontal, Pencil, Plus, Trash2, Upload } from 'lucide-react';
+import { AppWindow, Check, ChevronDown, Copy, Download, FolderOpen, FolderPlus, GitBranch, Layers, MoreHorizontal, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import { mayDropUnsaved } from '../lib/unsaved-work';
 import { runMenuCommand } from '../menu-commands';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -34,6 +34,7 @@ type NameDialog = { mode: 'create' | 'rename' | 'duplicate'; target?: WorkspaceI
  */
 export function WorkspaceMenu() {
   const ws = useApp((s) => s.workspace);
+  const canOpenWindows = useApp((s) => s.info?.capabilities?.windows === true);
   const { toast, refreshWorkspace } = useApp.getState();
   const [open, setOpen] = useState(false);
   const [list, setList] = useState<WorkspaceInfo[]>([]);
@@ -102,6 +103,9 @@ export function WorkspaceMenu() {
   const exportWorkspace = (w: { name: string; path: string }) => void exportWorkspaceFile(w.path).catch(toastError);
   const rowMenu = (w: WorkspaceInfo): MenuItem[] => [
     { label: isCurrent(w) ? 'Open (current)' : 'Open', icon: <Check size={14} />, disabled: isCurrent(w), reason: 'It is the open workspace', onSelect: () => switchTo(w) },
+    ...(canOpenWindows
+      ? [{ label: 'Open in a new window', icon: <AppWindow size={14} />, disabled: isCurrent(w), reason: 'It is open in this window', onSelect: () => (setOpen(false), void call('app.openWindow', { ref: w.path }).catch(toastError)) }]
+      : []),
     { label: 'Rename', icon: <Pencil size={14} />, onSelect: () => setNameDialog({ mode: 'rename', target: w, value: w.name }) },
     { label: 'Duplicate…', icon: <Copy size={14} />, onSelect: () => setNameDialog({ mode: 'duplicate', target: w, value: `${w.name} copy` }) },
     { label: 'Show in folder', icon: <FolderOpen size={14} />, onSelect: () => void call('app.openPath', { path: w.path }).catch(toastError) },

@@ -202,7 +202,7 @@ interface AppState {
   workspace?: WorkspaceCurrent;
   environment?: string;
   settings?: AppSettings;
-  info?: { version: string; appVersion?: string; packaged?: boolean; canUpdateInPlace?: boolean; secretBackend: string; metaBackend?: string; platform: string; nativeDialogs?: boolean; checkTypes: string[]; electron?: string; node?: string; capabilities?: { shell?: boolean } };
+  info?: { version: string; appVersion?: string; packaged?: boolean; canUpdateInPlace?: boolean; secretBackend: string; metaBackend?: string; platform: string; nativeDialogs?: boolean; checkTypes: string[]; electron?: string; node?: string; capabilities?: { shell?: boolean; windows?: boolean }; secondWindow?: boolean };
   paletteOpen: boolean;
   /** What the palette opens with (Quick Open's mode prefix: '' items, '>' commands, '#' environments); unset: '>'. */
   paletteQuery?: string;
