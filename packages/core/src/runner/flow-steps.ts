@@ -116,6 +116,7 @@ export function flowStepOf(t: TestCase): FlowStep {
     s.method = t.request.method;
     s.url = t.request.url;
   } else if (t.type === 'graphql') s.url = t.endpoint;
+  else if ((t.type as string) === 'browser') s.url = (t as unknown as { url?: string }).url;
   else if (t.type === 'grpc') {
     s.method = t.method;
     s.url = t.target;

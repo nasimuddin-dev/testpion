@@ -135,6 +135,8 @@ export interface ExecServices {
   sqlPools?: import('../samplers/sql.js').SqlPools;
   /** The addresses this run's webhook steps opened; they close with the run. */
   webhooks?: import('../samplers/webhook.js').WebhookHub;
+  /** The browser of this run's browser steps, started by the first of them; it closes with the run. */
+  browsers?: import('../samplers/browser.js').BrowserSessions;
   /** The run's receiver of the traced system's spans (the `spans` check); it starts with the first step that has one. */
   traces?: TraceSink;
   /** Whether a command step may run this program with these arguments, in this folder and with these environment variables (all as written): the workspace's approvals on this computer. Without it: never. */

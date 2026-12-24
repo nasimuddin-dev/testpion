@@ -4,7 +4,7 @@
  * FlowDesigner.
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Bot, Cable, CheckCheck, Code2, Columns2, Cpu, Database, Eraser, FolderInput, GitBranch, Globe, Hourglass, LogOut, Radio, Repeat, ScrollText, Share2, Sparkles, SquareTerminal, Timer, Variable, Workflow } from 'lucide-react';
+import { AppWindow, Bot, Cable, CheckCheck, Code2, Columns2, Cpu, Database, Eraser, FolderInput, GitBranch, Globe, Hourglass, LogOut, Radio, Repeat, ScrollText, Share2, Sparkles, SquareTerminal, Timer, Variable, Workflow } from 'lucide-react';
 import { aiButton } from '../lib/ai-menu';
 import { setDragBlock } from '../lib/drag-ref';
 import type { PaletteCommand } from './Shell';
@@ -111,6 +111,8 @@ const FIELDS: Record<string, Array<[key: string, label: string, kind: 'line' | '
   ],
   rag: [['question', 'Question', 'text']],
   agent: [['input', 'Task', 'text']],
+  // (its actions, `do:`, are a list: edited in the YAML)
+  browser: [['url', 'Page address', 'line']],
 };
 
 export function StepInspector({
@@ -640,6 +642,14 @@ export const PALETTE: PaletteBlock[] = [
     detail: 'Open an address another system calls back; a second webhook step (url: that address) waits for the call and checks its signature',
     icon: i(Cable),
     step: { name: 'Open a webhook address', type: 'webhook', listen: true, extract: { callbackUrl: '$.url' } },
+  },
+  {
+    type: 'browser',
+    label: 'Browser page',
+    group: 'Servers',
+    detail: 'Fill in and click on a page in the installed Chrome or Edge, and read what it shows',
+    icon: i(AppWindow),
+    step: { name: 'Sign in on the page', type: 'browser', url: '{{baseUrl}}/login', do: [{ fill: { Email: '{{user}}', Password: '{{password}}' } }, { click: 'Sign in' }, { waitFor: 'Welcome' }], read: { heading: 'css=h1' } },
   },
   {
     type: 'mail',

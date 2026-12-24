@@ -1,6 +1,6 @@
 ---
 title: Message brokers, mail and directory steps
-description: "Flow steps for Kafka (with Schema Registry), RabbitMQ, JMS brokers over STOMP, NATS, Redis, mail (SMTP, POP3, IMAP), FTP, LDAP and webhooks: what each sends, what the checks see, and the limits."
+description: "Flow steps for Kafka (with Schema Registry), RabbitMQ, JMS brokers over STOMP, NATS, Redis, mail (SMTP, POP3, IMAP), FTP, LDAP, webhooks and browser pages: what each sends, what the checks see, and the limits."
 ---
 
 # Message brokers, mail and directory steps
@@ -22,6 +22,7 @@ All of them are written in TestPion itself: nothing to install, no Java, no clie
 | [`ftp`](#ftp-steps) | FTP, FTPS | list a folder, read, write, rename, delete |
 | [`ldap`](#ldap-steps) | LDAP v3 | sign in, search, compare; add, modify, delete |
 | [`webhook`](#webhook-steps) | HTTP, as the one that is called | open a callback address, wait for the call, check its signature |
+| [`browser`](#browser-steps) | a page in the installed Chrome or Edge | fill in, click, and read what the page shows |
 
 For a SQL query, a raw TCP exchange or a program on this computer, see [Databases, sockets and programs as steps](./integration-testing.md#databases-sockets-and-programs-as-steps).
 
@@ -91,6 +92,68 @@ Without `forMs` the step fails at its time limit (`timeoutMs`), and says how man
 Stripe, Slack and Standard Webhooks sign the time as well: a call older than 300 seconds is refused (`toleranceSec`, 0 for any age).
 
 To start a whole flow when something calls it, see `testpion serve flows` in [Integration testing](./integration-testing.md) instead.
+
+## Browser steps
+
+Some parts of a flow have only a page: a sign-in form, a checkout, an admin screen that shows what the API did. A `browser` step does it in the Chrome, Edge or Chromium that is installed on the computer, without a window, and reads what the page then shows.
+
+```yaml
+tests:
+  - name: Create the order
+    id: order
+    type: http
+    method: POST
+    url: "{{baseUrl}}/orders"
+    body: { pet: Rex, items: 3 }
+    extract: { orderId: $.id }
+  - name: The office sees it
+    type: browser
+    dependsOn: [order]
+    url: "{{baseUrl}}/admin/login"
+    do:
+      - fill: { Email: "{{user}}", Password: "{{password}}" }
+      - click: Sign in
+      - waitFor: Orders
+      - click: "Order {{orderId}}"
+    read:
+      status: "#order-status"
+      rows: { from: ".order-line", what: count }
+    assertions:
+      - { type: equals, path: $.read.status, expected: Open }
+      - { type: equals, path: $.read.rows, expected: 3 }
+```
+
+**Naming an element.** A field is named by its label (or its placeholder or name), a button or a link by its text. `#id`, `.class`, `[attribute]` and `css=h1` are CSS selectors, `testid=save` is a `data-testid`, and `text=Total` is any text of the page. Web components with an open shadow root are searched too; frames of other pages are not.
+
+**No waiting to write.** Every action waits until its element is there, shown, enabled, uncovered and has stopped moving, up to the step's `timeoutMs`. When it never is, the error says what was in the way and which fields or buttons the page has, and a picture of the page is kept in `reports/browser/`.
+
+| In `do:` | |
+|---|---|
+| `goto: /path` | open another page (relative to the one that is open) |
+| `click: Save`, `hover: Menu` | the browser's own mouse |
+| `fill: { Label: value }` | one or more fields; an empty text clears the field |
+| `select: { Label: choice }` | a list of choices, by the text of the choice or its value |
+| `check: Label`, `uncheck: Label` | a tick box or a switch |
+| `press: Enter` | a key, also `Escape`, `ArrowDown`, `Control+A` |
+| `waitFor: text`, `waitForGone: text`, `waitForUrl: /done` | until something is there, is gone, or the address holds a text |
+| `back`, `reload` | |
+
+| Key | |
+|---|---|
+| `read` | `{ name: element }`, or `{ name: { from, what, attribute } }` with `what: text` (default; a field gives its value), `all` (a list) or `count` |
+| `session` | steps with the same name go on in one window, signed in as before (put them in order with `dependsOn`); without it each step has a new private window |
+| `dialogs` | how `alert`, `confirm` and `prompt` are answered: `accept` (default) or `dismiss` |
+| `viewport` | the size of the window, `1280x800` unless changed; `390x844` for a phone |
+| `screenshot: true` | keep a picture at the end as well |
+| `insecure: true` | take a self-signed certificate |
+
+The checks see `{ url, title, text, read, errors, dialogs }`: `errors` are the page's own script errors and `console.error` lines, `dialogs` the texts of its windows. `status` is that of the last page loaded, and `contains` searches the text of the page.
+
+- The browser starts with an empty profile that is deleted after the run: none of your sign-ins, cookies or extensions. Downloads are refused. Another browser: its path in the environment variable `TESTPION_BROWSER`.
+- A CI computer needs a browser too: GitHub's and Azure's hosted runners have one; in a container, install `chromium` and run as a user that is not root.
+- What is typed is not in the results, but a picture shows the page as it is. `reports/` is for this computer; look at a picture before you share it.
+- On a production environment a step that clicks or types asks first, like any request that changes data. Browser steps do not run on a shared server.
+- Under load each round opens a window of its own: use a few users beside an API load test, not hundreds.
 
 ## Kafka steps
 

@@ -238,7 +238,7 @@ export interface CheckResult {
 
 /* ------------------------------------------------------------------ tests */
 
-export type TestType = 'http' | 'graphql' | 'grpc' | 'websocket' | 'mcp' | 'llm' | 'rag' | 'agent' | 'delay' | 'condition' | 'script' | 'flow' | 'log' | 'set' | 'assert' | 'sql' | 'tcp' | 'command' | 'redis' | 'nats' | 'amqp' | 'stomp' | 'kafka' | 'ftp' | 'ldap' | 'mail' | 'webhook';
+export type TestType = 'http' | 'graphql' | 'grpc' | 'websocket' | 'mcp' | 'llm' | 'rag' | 'agent' | 'delay' | 'condition' | 'script' | 'flow' | 'log' | 'set' | 'assert' | 'sql' | 'tcp' | 'command' | 'redis' | 'nats' | 'amqp' | 'stomp' | 'kafka' | 'ftp' | 'ldap' | 'mail' | 'webhook' | 'browser';
 
 export interface TestBase {
   id?: string;

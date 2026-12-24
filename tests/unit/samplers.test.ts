@@ -82,7 +82,7 @@ const read = async (yaml: string) => {
 
 describe('the sampler contract', () => {
   it('lists the step types written on it, each with its aliases', () => {
-    expect(samplerList().map((s) => s.type).sort()).toEqual(['amqp', 'command', 'ftp', 'kafka', 'ldap', 'mail', 'nats', 'redis', 'sql', 'stomp', 'tcp', 'webhook']);
+    expect(samplerList().map((s) => s.type).sort()).toEqual(['amqp', 'browser', 'command', 'ftp', 'kafka', 'ldap', 'mail', 'nats', 'redis', 'sql', 'stomp', 'tcp', 'webhook']);
     expect(samplerOf('jdbc')?.type).toBe('sql');
     expect(samplerOf('exec')?.type).toBe('command');
     expect(samplerOf('http')).toBeUndefined();
