@@ -479,6 +479,8 @@ export * from './record/recorder.js';
 export * from './record/reverse-capture.js';
 export * from './import/postman-export.js';
 export * from './codegen/codegen.js';
+export { collectionToTestCode } from './codegen/test-code.js';
+export { isTestCodeFormat, TEST_CODE_FORMATS, type TestCodeFormat } from './codegen/test-code-model.js';
 export * from './engine.js';
 
 export { ENGINE_VERSION } from './version.js';

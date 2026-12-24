@@ -47,6 +47,7 @@
 - **Results in Xray and TestRail.** A tag such as `xray:SHOP-12`, `requirement:SHOP-3` or `testrail:C123` on a test goes into the JUnit report as the property their importers read.
 - **Load tests against a trend.** `testpion load … --baseline last:5` compares with the median of the last five runs of the same test, so one odd run does not decide.
 - **Could it be chance?** Comparing two versions or runs of an evaluation says whether the difference is larger than chance explains.
+- **Tests for k6, Playwright and pytest.** A collection exports as test code with its checks (`testpion export … --format k6|playwright|pytest`), and the Code panel writes one request the same way. Secrets are never in the file.
 
 ### What behaves differently
 

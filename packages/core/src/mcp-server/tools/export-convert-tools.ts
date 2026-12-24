@@ -1,3 +1,5 @@
+import { collectionToTestCode } from '../../codegen/test-code.js';
+import { TEST_CODE_FORMATS, type TestCodeFormat } from '../../codegen/test-code-model.js';
 import { ApsError } from '../../errors.js';
 import { collectionToBru } from '../../import/bru-export.js';
 import { convertCollectionScriptsFrom, convertScriptText, requireScriptTool, SCRIPT_TOOLS } from '../../import/convert-api.js';
@@ -12,7 +14,7 @@ import type { Collection } from '../../model/types.js';
 import type { WorkspaceStore } from '../../storage/workspace.js';
 import { str, type Tool } from '../tool.js';
 
-const EXPORT_FORMATS = ['postman', 'insomnia', 'insomnia-v4', 'opencollection', 'opencollection-file', 'bruno', 'http', 'openapi', 'pact'] as const;
+const EXPORT_FORMATS = ['postman', 'insomnia', 'insomnia-v4', 'opencollection', 'opencollection-file', 'bruno', 'http', 'openapi', 'pact', ...TEST_CODE_FORMATS] as const;
 
 /**
  * MCP tools for the way out and for scripts: `export_collection` (a collection as a file other tools import: Postman,
@@ -31,7 +33,7 @@ export function exportConvertTools({ store }: { store: WorkspaceStore }): Tool[]
     {
       name: 'export_collection',
       description:
-        'A collection of the workspace as a file other tools import, returned as text (nothing is written): `postman` (collection v2.1 JSON), `insomnia` (v5 YAML), `insomnia-v4` (JSON), `opencollection-file` (Bruno\'s YAML, one file), `opencollection` / `bruno` (the files of a folder: [{ path, text }]), `http` (.http file), `openapi` (OpenAPI 3.1 YAML), `pact` (a consumer contract from the saved examples). The workspace\'s environments go with Insomnia and OpenCollection (secret values never). `notes` lists what the format cannot hold. Scripts are written in the target tool\'s API.\nWhen to use: to hand a collection to someone using another tool.\nWhen not: to share with TestPion users (use export_bundle).\nExample: {"collection":"Orders API","format":"insomnia"}',
+        'A collection of the workspace as a file other tools import, returned as text (nothing is written): `postman` (collection v2.1 JSON), `insomnia` (v5 YAML), `insomnia-v4` (JSON), `opencollection-file` (Bruno\'s YAML, one file), `opencollection` / `bruno` (the files of a folder: [{ path, text }]), `http` (.http file), `openapi` (OpenAPI 3.1 YAML), `pact` (a contract from the saved examples), `k6` / `playwright` / `pytest` (test code). The workspace\'s environments go with Insomnia and OpenCollection (secret values never). `notes` lists what the format cannot hold. Scripts are written in the target tool\'s API.\nWhen to use: to hand a collection to someone using another tool.\nWhen not: to share with TestPion users (use export_bundle).\nExample: {"collection":"Orders API","format":"insomnia"}',
       inputSchema: { type: 'object', properties: { collection: str('Collection name or id'), format: { type: 'string', enum: [...EXPORT_FORMATS], description: 'The target format' }, consumer: str('pact: who expects this'), provider: str('pact: who answers (default: the collection)') }, required: ['collection', 'format'] },
       run: (a) => {
         const c = collectionOf(a.collection);
@@ -59,6 +61,10 @@ export function exportConvertTools({ store }: { store: WorkspaceStore }): Tool[]
             return { format: 'openapi', text: collectionToOpenApiText(c), notes: [] };
           case 'pact':
             return { format: 'pact', ...collectionToPact(c, { consumer: a.consumer as string | undefined, provider: a.provider as string | undefined }) };
+          case 'k6':
+          case 'playwright':
+          case 'pytest':
+            return { format: a.format, ...collectionToTestCode(c, a.format as TestCodeFormat) };
           default:
             throw new ApsError('ValidationError', `Unknown format "${String(a.format)}"`, { suggestions: [`Use one of: ${EXPORT_FORMATS.join(', ')}`] });
         }

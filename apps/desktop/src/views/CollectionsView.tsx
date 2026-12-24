@@ -187,11 +187,11 @@ export function CollectionsView() {
   useLeaveGuard('collections', dirty, draft ? `The settings of "${draft.name}"` : 'The collection settings', saveDraft);
   /** The collection to write a contract of: who reads its answers is asked first. */
   const [pactFor, setPactFor] = useState<string>();
-  const exportAs = async (id: string, format: 'testpion' | 'postman' | 'openapi' | 'bruno' | 'http' | 'asyncapi') => {
+  const exportAs = async (id: string, format: 'testpion' | 'postman' | 'openapi' | 'bruno' | 'http' | 'asyncapi' | 'k6' | 'playwright' | 'pytest') => {
     try {
       const r = await call<SaveResult & { name: string; notes: string[] }>('col.export', { id, format });
       if (!deliverSave(r)) return; // the save dialog was cancelled
-      const extra = r.notes.length ? ` Not exported (no Postman equivalent): ${r.notes.join('; ')}.` : '';
+      const extra = r.notes.length ? ` Not exported: ${r.notes.join('; ')}.` : '';
       useApp.getState().toast(`${r.path ? `Exported to ${r.path}.` : 'Exported.'}${extra}`, r.notes.length ? 'info' : 'success');
     } catch (e) {
       toastError(e);
@@ -207,6 +207,9 @@ export function CollectionsView() {
     { label: 'Bruno collection folder…', icon: <FolderOpen size={14} />, onSelect: () => void exportAs(c.id, 'bruno') },
     { label: '.http file (REST Client, JetBrains)', icon: <FileCode size={14} />, onSelect: () => void exportAs(c.id, 'http') },
     { label: 'AsyncAPI 3.0 (its connections)', icon: <Radio size={14} />, onSelect: () => void exportAs(c.id, 'asyncapi') },
+    { label: 'k6 load test (.js)', icon: <FileCode size={14} />, onSelect: () => void exportAs(c.id, 'k6') },
+    { label: 'Playwright API tests (.spec.ts)', icon: <FileCode size={14} />, onSelect: () => void exportAs(c.id, 'playwright') },
+    { label: 'pytest tests (.py)', icon: <FileCode size={14} />, onSelect: () => void exportAs(c.id, 'pytest') },
     { label: 'Pact contract (from its examples)…', icon: <FileJson size={14} />, onSelect: () => setPactFor(c.id) },
   ];
   /** The collection being renamed in place in the list (F2, or Rename in its menu). */

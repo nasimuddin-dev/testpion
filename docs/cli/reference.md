@@ -78,6 +78,7 @@ testpion open <ref>              Open an item in the TestPion app by its ref (a 
 testpion tests-from-spec <spec> Write a first test suite from an API definition (examples and invalid requests)
 testpion integration-suite <spec|collection> Write an integration suite: a flow per resource (create, read, update, list, delete), the login first
 testpion generate-data <name>  Generate rows of test data into datasets/ from a JSON schema or an API operation
+testpion export <c> -f k6      Write it as test code: k6, playwright or pytest
 testpion export <c> -f http    Write a collection as an .http file (REST Client, JetBrains HTTP Client)
 testpion export <c> -f asyncapi Write a collection's connections as an AsyncAPI 3.0 document
 testpion openapi-ops <spec>    List an OpenAPI document's operations by tag (--json: schemas and a request per operation)

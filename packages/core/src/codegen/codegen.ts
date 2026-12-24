@@ -1,5 +1,7 @@
 import { shellSplit } from '../import/curl.js';
 import { ApsError } from '../errors.js';
+import { snippetTestCode } from './test-code-emit.js';
+import { isTestCodeFormat } from './test-code-model.js';
 /**
  * Code snippets for a prepared request (Postman's "Code" panel). The input is the request after
  * variable resolution and auth, so snippets run as-is. Secrets can be masked by the caller.
@@ -39,6 +41,9 @@ export const CODE_LANGUAGES: CodeLanguage[] = [
   { id: 'ruby', label: 'Ruby – Net::HTTP', syntax: 'ruby' },
   { id: 'rust', label: 'Rust – reqwest', syntax: 'rust' },
   { id: 'swift', label: 'Swift – URLSession', syntax: 'swift' },
+  { id: 'k6', label: 'k6 – load test', syntax: 'javascript' },
+  { id: 'playwright', label: 'Playwright – API test', syntax: 'typescript' },
+  { id: 'pytest', label: 'pytest – requests', syntax: 'python' },
   { id: 'raw', label: 'HTTP (raw)', syntax: 'http' },
 ];
 
@@ -537,6 +542,7 @@ export function parseGrpcurl(command: string): { target: string; method?: string
 }
 
 export function generateCode(r: SnippetRequest, language: string): string {
+  if (isTestCodeFormat(language)) return snippetTestCode(language, r);
   const g = generators[language];
   if (!g) throw new Error(`Unknown code language ${language}`);
   return g(r);

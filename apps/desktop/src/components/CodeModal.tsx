@@ -21,6 +21,7 @@ const CODE_FILES: Record<string, [string, string]> = {
   bat: ['cmd', 'Windows batch file (.cmd)'],
   powershell: ['ps1', 'PowerShell script (.ps1)'],
   javascript: ['js', 'JavaScript file (.js)'],
+  typescript: ['ts', 'TypeScript file (.ts)'],
   python: ['py', 'Python file (.py)'],
   go: ['go', 'Go file (.go)'],
   java: ['java', 'Java file (.java)'],
@@ -34,7 +35,7 @@ const CODE_FILES: Record<string, [string, string]> = {
   http: ['http', 'HTTP file (.http)'],
 };
 
-/** Postman-style "Code snippet" panel: the request as code in 15 languages/tools. */
+/** Postman-style "Code snippet" panel: the request as code of a language, a tool or a test runner. */
 export function CodeModal({ request, collectionId, requestId, onClose }: { request: HttpRequestSpec; collectionId?: string; requestId?: string; onClose(): void }) {
   const env = useApp((s) => s.environment);
   const [langs, setLangs] = useState<Lang[]>([]);

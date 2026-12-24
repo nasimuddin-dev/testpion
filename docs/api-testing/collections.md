@@ -121,6 +121,15 @@ Replace the placeholders and send. The response is XML: `xml2Json(tp.response.te
 
 To try it, run the [demo servers](/getting-started/installation#try-it-with-the-demo-servers) and import the link `http://127.0.0.1:4010/soap/patients?wsdl` (`GetPatient` with id `1` or `2`, `RegisterPatient`).
 
+### Tests for other tools {#test-code}
+
+**Export ▸ k6 load test**, **Playwright API tests** and **pytest tests** write every HTTP and GraphQL request of a collection as a test file of that tool (`testpion export "Web shop" --format k6 --out shop.k6.js`, or `playwright`, `pytest`). The **Code** panel of a request writes one request the same way.
+
+- **Variables** stay variables. The file holds the collection's values, and an environment variable with `TP_` before the name changes one: `TP_baseUrl=https://staging.example.com`.
+- **Secrets are never written.** A secret variable, a password or a key typed into a request has to be given as an environment variable (the export names them), and a test that misses one says which.
+- **Checks** go along when the other tool can say the same: status, response time, a value is there or equals a text, a number or true/false, the answer contains a text, a header. A request without checks gets one: it succeeds.
+- **Not in the file:** scripts (`tp.*`), other checks, and sign-ins other than bearer, basic and API key. Each is a comment at its request and is listed after the export. A value that a script takes from one answer for the next request is therefore missing: give it, or write that step.
+
 ### .http files
 
 A `.http` or `.rest` file becomes a collection named after the file, one request per `###` block:
