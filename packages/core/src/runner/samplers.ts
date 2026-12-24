@@ -7,7 +7,7 @@
  * variables, `if`, `repeat`, retries, the time limit, scripts, `extract`, checks, traces.
  *
  * The step types added after it exist are written on it (sql, tcp, command, redis, nats, amqp, stomp, kafka, ftp, ldap,
- * mail: packages/core/src/samplers). The older
+ * mail, webhook: packages/core/src/samplers). The older
  * ones (http, graphql, grpc, websocket, mcp, llm, rag, agent) are still dispatched by name in execute.ts.
  */
 import type { CheckResult, TestBase } from '../model/types.js';
@@ -26,6 +26,7 @@ import { kafkaSampler } from '../samplers/kafka.js';
 import { ftpSampler } from '../samplers/ftp.js';
 import { ldapSampler } from '../samplers/ldap.js';
 import { mailSampler } from '../samplers/mail.js';
+import { webhookSampler } from '../samplers/webhook.js';
 
 export interface SamplerResult {
   /** What the checks and `extract` see: the status, the body (JSONPath runs on it), the text, the time. */
@@ -80,4 +81,4 @@ export function isKafkaStep(raw: Record<string, unknown>): boolean {
 /** The samplers, each once. */
 export const samplerList = (): Sampler[] => [...new Set(samplers.values())];
 
-for (const s of [sqlSampler, tcpSampler, commandSampler, redisSampler, natsSampler, amqpSampler, stompSampler, kafkaSampler, ftpSampler, ldapSampler, mailSampler]) registerSampler(s as unknown as Sampler<never>);
+for (const s of [sqlSampler, tcpSampler, commandSampler, redisSampler, natsSampler, amqpSampler, stompSampler, kafkaSampler, ftpSampler, ldapSampler, mailSampler, webhookSampler]) registerSampler(s as unknown as Sampler<never>);

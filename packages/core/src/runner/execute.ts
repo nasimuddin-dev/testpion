@@ -132,6 +132,8 @@ export interface ExecServices {
   ragJudge?: RagJudgeHost;
   /** The SQL connections of this run (sql steps); without it a shared set that closes itself when idle. */
   sqlPools?: import('../samplers/sql.js').SqlPools;
+  /** The addresses this run's webhook steps opened; they close with the run. */
+  webhooks?: import('../samplers/webhook.js').WebhookHub;
   /** The run's receiver of the traced system's spans (the `spans` check); it starts with the first step that has one. */
   traces?: TraceSink;
   /** Whether a command step may run this program with these arguments, in this folder and with these environment variables (all as written): the workspace's approvals on this computer. Without it: never. */

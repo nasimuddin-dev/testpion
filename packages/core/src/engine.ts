@@ -10,6 +10,7 @@ import { ProviderRegistry } from './ai/index.js';
 import { setAiTimeouts } from './ai/http.js';
 import { McpManager, type McpTraceEvent } from './protocols/mcp/client.js';
 import { mcpTokenStore } from './protocols/mcp/oauth.js';
+import { WebhookHub } from './samplers/webhook.js';
 import type { ExecServices } from './runner/execute.js';
 import type { WorkspaceStore } from './storage/workspace.js';
 import { recordCertificate } from './storage/certificates.js';
@@ -170,10 +171,12 @@ export function createEngineContext(opts: ContextOptions): EngineContext {
   setAiTimeouts({ requestMs: settings.ai?.requestTimeoutMs, idleMs: settings.ai?.idleTimeoutMs }); // how long a model may be silent (Settings ▸ AI)
 
   const sqlPools = new SqlPools();
+  const webhooks = new WebhookHub();
   const traces = new TraceSink();
   const services: ExecServices = {
     vars,
     sqlPools,
+    webhooks,
     traces,
     // a command step: this exact program and arguments were allowed for the workspace on this computer (or the run's own switch)
     commandAllowed: (command, args, setting) => process.env[TRUST_COMMANDS_ENV] === '1' || isCommandTrusted(store, command, args, setting),
@@ -227,7 +230,7 @@ export function createEngineContext(opts: ContextOptions): EngineContext {
     },
     ragJudge: createRagJudgeHost({ store, providers, redactor, settings, surface: opts.aiSurface ?? 'cli', env: opts.aiEnv }),
   };
-  return { services, vars, redactor, environment, collection, dispose: async () => void (await Promise.all([mcp.close(), sqlPools.closeAll(), traces.close()])) };
+  return { services, vars, redactor, environment, collection, dispose: async () => void (await Promise.all([mcp.close(), sqlPools.closeAll(), webhooks.close(), traces.close()])) };
 }
 
 /** Resolve inherited auth for a request inside a collection (nearest folder wins, then the collection). */

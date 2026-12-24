@@ -30,7 +30,7 @@ const COMMON: TestKeyDoc[] = [
   {
     key: 'type',
     description: 'The kind of test; left out, it is guessed: url → http, query → graphql, proto → grpc, tool → mcp, prompt → llm. wait is a request polled with until:.',
-    values: ['http', 'graphql', 'grpc', 'websocket', 'mcp', 'llm', 'rag', 'agent', 'delay', 'condition', 'script', 'flow', 'log', 'set', 'assert', 'sql', 'tcp', 'command', 'redis', 'nats', 'amqp', 'stomp', 'kafka', 'ftp', 'ldap', 'mail', 'wait'],
+    values: ['http', 'graphql', 'grpc', 'websocket', 'mcp', 'llm', 'rag', 'agent', 'delay', 'condition', 'script', 'flow', 'log', 'set', 'assert', 'sql', 'tcp', 'command', 'redis', 'nats', 'amqp', 'stomp', 'kafka', 'ftp', 'ldap', 'mail', 'webhook', 'wait'],
     shape: 'text',
   },
   { key: 'description', description: 'Notes for the reader (Markdown).', shape: 'text' },
@@ -325,6 +325,14 @@ const BY_TYPE: Record<string, TestKeyDoc[]> = {
     { key: 'limit', description: 'IMAP search: how many of the newest messages come back (default 10, at most 50).', shape: 'number' },
     { key: 'waitFor', description: 'IMAP: wait until a matching message is there: { subject | from | to | text, timeoutMs }.', shape: 'map' },
     { key: 'markSeen', description: 'IMAP: a uid to mark as seen (needs write: true).', shape: 'text' },
+  ],
+  webhook: [
+    { key: 'listen', description: 'Open an address another system calls: true, or { port, path, host, publicUrl, respond: { status, headers, body } }. The checks see { url, path, port }: extract: { callbackUrl: $.url }.', shape: 'map' },
+    { key: 'url', description: 'Wait for a call to an address a step before this one opened: "{{callbackUrl}}". The checks see { call, calls }; a call is { method, path, query, headers, body, json }.', shape: 'text' },
+    { key: 'where', description: 'Only a call that matches: { method, headers, query, json (the fields it must hold), contains }.', shape: 'map' },
+    { key: 'verify', description: 'Check the signature: { scheme: github | stripe | slack | standard | hmac, secret } (hmac: header, algorithm, encoding, prefix).', shape: 'map' },
+    { key: 'calls', description: 'How many calls to wait for (default 1; 0 with forMs: none may come).', shape: 'number' },
+    { key: 'forMs', description: 'Listen this long and take what came, instead of failing at the time limit.', shape: 'number' },
   ],
   assert: [{ key: 'subject', description: "What the assertions check: response (default: the previous step's response) or variables (path: $.name reads a variable).", values: ['response', 'variables'], shape: 'text' }],
   delay: [{ key: 'ms', description: 'A pause in the flow: the milliseconds to wait (0 to 600000, ten minutes; duration: 2s works too). Never longer than the timeout; a cancelled run stops it at once.', shape: 'number' }],

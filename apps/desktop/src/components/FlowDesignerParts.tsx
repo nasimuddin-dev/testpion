@@ -634,6 +634,14 @@ export const PALETTE: PaletteBlock[] = [
     step: { name: 'Redis command', type: 'redis', url: 'redis://localhost:6379', command: ['GET', 'key'], assertions: [{ type: 'equals', path: '$.reply', expected: 'value' }] },
   },
   {
+    type: 'webhook',
+    label: 'Webhook address',
+    group: 'Servers',
+    detail: 'Open an address another system calls back; a second webhook step (url: that address) waits for the call and checks its signature',
+    icon: i(Cable),
+    step: { name: 'Open a webhook address', type: 'webhook', listen: true, extract: { callbackUrl: '$.url' } },
+  },
+  {
     type: 'mail',
     label: 'Mail',
     group: 'Servers',

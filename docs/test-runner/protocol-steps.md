@@ -1,6 +1,6 @@
 ---
 title: Message brokers, mail and directory steps
-description: "Flow steps for Kafka (with Schema Registry), RabbitMQ, JMS brokers over STOMP, NATS, Redis, mail (SMTP, POP3, IMAP), FTP and LDAP: what each sends, what the checks see, and the limits."
+description: "Flow steps for Kafka (with Schema Registry), RabbitMQ, JMS brokers over STOMP, NATS, Redis, mail (SMTP, POP3, IMAP), FTP, LDAP and webhooks: what each sends, what the checks see, and the limits."
 ---
 
 # Message brokers, mail and directory steps
@@ -21,8 +21,76 @@ All of them are written in TestPion itself: nothing to install, no Java, no clie
 | [`mail`](#mail-steps) | SMTP, POP3, IMAP | wait for the confirmation mail and take its link; send a mail |
 | [`ftp`](#ftp-steps) | FTP, FTPS | list a folder, read, write, rename, delete |
 | [`ldap`](#ldap-steps) | LDAP v3 | sign in, search, compare; add, modify, delete |
+| [`webhook`](#webhook-steps) | HTTP, as the one that is called | open a callback address, wait for the call, check its signature |
 
 For a SQL query, a raw TCP exchange or a program on this computer, see [Databases, sockets and programs as steps](./integration-testing.md#databases-sockets-and-programs-as-steps).
+
+## Webhook steps
+
+Payments, exports and approvals often finish later, with a call to an address you gave. Two `webhook` steps test that: one opens the address before the request that needs it, one waits for the call.
+
+```yaml
+tests:
+  - id: open
+    name: Open the callback address
+    type: webhook
+    listen: true
+    extract: { callbackUrl: $.url }
+  - id: pay
+    name: Pay
+    dependsOn: [open]
+    type: http
+    method: POST
+    url: "{{baseUrl}}/payments"
+    body: { amount: 10, callback: "{{callbackUrl}}" }
+  - id: confirmed
+    name: The payment is confirmed
+    dependsOn: [pay]
+    type: webhook
+    url: "{{callbackUrl}}"
+    where: { method: POST, json: { type: payment.succeeded } }
+    verify: { scheme: stripe, secret: "{{webhookSecret}}" }
+    timeoutMs: 20000
+    extract: { paymentId: $.call.json.data.id }
+```
+
+**Opening.** `listen` is `true`, or a map:
+
+| Key | Meaning |
+|---|---|
+| `port` | a fixed port (default: a free one) |
+| `path` | a fixed path (default: a random one nobody can guess) |
+| `host` | `127.0.0.1` by default, so only this computer reaches it; `0.0.0.0` opens it to your network |
+| `publicUrl` | the address of your tunnel or proxy, when the other system is elsewhere; `$.url` is then built from it |
+| `respond` | the answer to every call: `{ status, headers, body }` (default: 200, empty) |
+
+The checks see `{ url, path, port }`. The address stays open to the end of the run. TestPion does not make a tunnel for you.
+
+**Waiting.** The checks see `{ call, calls }`; a call is `{ method, path, query, headers, body, json, receivedAt }`, with header names in lower case. Calls that came before the step ran count too, and a call one step took is not given to the next.
+
+| Key | Meaning |
+|---|---|
+| `url` | the address the first step opened |
+| `where` | only a call that matches: `method`, `headers`, `query`, `json` (the fields it must hold; others are ignored), `contains` |
+| `calls` | how many to wait for (default 1); `0` with `forMs` passes when none comes |
+| `forMs` | listen this long and take what came |
+| `verify` | check the signature: a wrong one fails the step |
+
+Without `forMs` the step fails at its time limit (`timeoutMs`), and says how many calls came that did not match.
+
+`verify` takes a `scheme` and a `secret`:
+
+| `scheme` | Reads |
+|---|---|
+| `github` | `X-Hub-Signature-256` |
+| `stripe` | `Stripe-Signature` |
+| `slack` | `X-Slack-Signature` |
+| `standard` | `webhook-signature` ([Standard Webhooks](https://www.standardwebhooks.com)) |
+| `hmac` | the header named by `header` (default `x-signature`), with `algorithm` (`sha256`, `sha1`, `sha512`), `encoding` (`hex`, `base64`, `base64url`) and `prefix` |
+
+Stripe, Slack and Standard Webhooks sign the time as well: a call older than 300 seconds is refused (`toleranceSec`, 0 for any age).
+
+To start a whole flow when something calls it, see `testpion serve flows` in [Integration testing](./integration-testing.md) instead.
 
 ## Kafka steps
 
