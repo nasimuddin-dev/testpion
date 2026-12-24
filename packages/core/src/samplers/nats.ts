@@ -1,6 +1,6 @@
 /**
  * The NATS step: publish a message, ask a service and wait for its one reply, or listen on a subject. The client is
- * written here over a socket (core NATS, no JetStream): no driver is needed.
+ * written here over a socket (core NATS; JetStream in nats-jetstream.ts): no driver is needed.
  *
  *   - name: Ask for the price
  *     type: nats
@@ -32,6 +32,7 @@ import type { ExecServices } from '../runner/execute.js';
 import type { SpanHandle } from '../trace/tracer.js';
 import type { VariableScope } from '../vars/variables.js';
 import { tlsServerName } from './tcp.js';
+import { consumeStream, jsMetadata, JsRefused, readConsume, readPubAck, type NatsConsume } from './nats-jetstream.js';
 
 interface NatsOut {
   subject: string;
@@ -50,9 +51,12 @@ export type NatsTest = Omit<TestBase, 'type'> & {
   tls?: boolean;
   /** TLS: do not check the certificate (development only). */
   insecure?: boolean;
-  publish?: NatsOut;
+  /** `jetstream`: a stream must store the message and say so. */
+  publish?: NatsOut & { jetstream?: boolean };
   request?: NatsOut;
   subscribe?: { subject: string; queue?: string; messages?: number; forMs?: number };
+  /** Messages of a JetStream stream. */
+  consume?: NatsConsume;
 };
 
 /** What a NATS server sends. */
@@ -226,8 +230,9 @@ async function run(test: NatsTest, scope: VariableScope, svc: ExecServices, span
   // what is sent, with the variables filled in
   const out = test.publish ?? test.request;
   const sub = test.subscribe;
-  const kind = test.publish ? 'publish' : test.request ? 'request' : 'subscribe';
-  const subject = scope.resolve((out ?? sub)!.subject);
+  const consume = test.consume ? (scope.resolveDeep(test.consume) as NatsConsume) : undefined;
+  const kind = test.publish ? 'publish' : test.request ? 'request' : consume ? 'consume' : 'subscribe';
+  const subject = consume ? (consume.subject ?? consume.stream!) : scope.resolve((out ?? sub)!.subject);
   if (!subjectOk(subject))
     throw new ApsError(
       'ConfigurationError',
@@ -256,8 +261,9 @@ async function run(test: NatsTest, scope: VariableScope, svc: ExecServices, span
     headerBlock = Buffer.from(`${block}\r\n`, 'utf8');
   }
   const want = sub ? (sub.messages ?? (sub.forMs ? MAX_MESSAGES : 1)) : 0;
-  if (sub?.forMs !== undefined && sub.forMs >= timeoutMs)
-    throw new ApsError('ConfigurationError', `subscribe.forMs of "${test.name}" is ${sub.forMs} ms, but the step may take ${timeoutMs} ms at most: raise timeoutMs above forMs`);
+  const forMs = (sub ?? consume)?.forMs;
+  if (forMs !== undefined && forMs >= timeoutMs)
+    throw new ApsError('ConfigurationError', `${kind}.forMs of "${test.name}" is ${forMs} ms, but the step may take ${timeoutMs} ms at most: raise timeoutMs above forMs`);
 
   const s = span.child(`nats ${kind} ${subject}`.slice(0, 120), 'internal', { attributes: { address: name, subject } });
   if (signal.aborted) {
@@ -361,7 +367,62 @@ async function run(test: NatsTest, scope: VariableScope, svc: ExecServices, span
     const checks: CheckResult[] = [];
     let body: Record<string, unknown>;
     let status = 200;
-    if (kind === 'publish') {
+    // a request whose reply decides: an inbox of this step alone, for as many replies as come
+    const inboxOf = () => {
+      const name = `_INBOX.${randomBytes(12).toString('hex')}`;
+      socket.write(`SUB ${name}.* 1\r\n`);
+      return name;
+    };
+    /** JetStream's refusal is a failed check with its words, not a broken step. */
+    const refused = (e: unknown) => {
+      if (!(e instanceof JsRefused)) throw e;
+      status = e.status;
+      checks.push({ type: 'nats', name: 'nats jetstream', passed: false, source: 'deterministic', message: safe(e.message) });
+      return { status: e.status, error: safe(e.message) };
+    };
+    if (kind === 'publish' && test.publish!.jetstream) {
+      const inboxName = inboxOf();
+      waitingFor = `confirm that a stream stored the message on ${subject}`;
+      socket.write(pub(`${inboxName}.1`));
+      const m = await next('msg');
+      try {
+        body = { published: true, ...readPubAck(m, subject) };
+      } catch (e) {
+        body = refused(e);
+      }
+    } else if (consume) {
+      const inboxName = inboxOf();
+      if (consume.forMs) forTimer = setTimeout(() => inbox.push({ op: 'time-up' }), consume.forMs);
+      try {
+        const r = await consumeStream(
+          {
+            inbox: inboxName,
+            waiting: (what) => (waitingFor = what),
+            send: (to, payload, replyTo) => socket.write(Buffer.concat([Buffer.from(`PUB ${to}${replyTo ? ` ${replyTo}` : ''} ${payload.length}\r\n`), payload, Buffer.from('\r\n')])),
+            next: async () => {
+              for (;;) {
+                const e = await inbox.next();
+                if (e.op === 'time-up') return undefined;
+                if (e.op === 'msg') return e;
+              }
+            },
+          },
+          consume,
+          t0 + (consume.forMs ?? timeoutMs),
+        );
+        const messages = r.messages.map((m) => ({ ...shownMessage({ op: 'msg', sid: '1', ...m, replyTo: undefined }), ...jsMetadata(m.replyTo) }));
+        body = { stream: r.stream, ...(r.consumer ? { consumer: r.consumer } : {}), messages };
+        if (consume.messages !== undefined && messages.length < consume.messages)
+          checks.push({ type: 'nats', name: 'nats messages', passed: false, source: 'deterministic', message: `${messages.length} of ${consume.messages} messages came from the stream ${r.stream} within ${consume.forMs} ms` });
+      } catch (e) {
+        body = refused(e);
+      }
+      // (what was acknowledged and the consumer that was removed are read by the server before the connection ends)
+      clearTimeout(forTimer);
+      waitingFor = 'take the acknowledgements';
+      socket.write('PING\r\n');
+      await next('pong');
+    } else if (kind === 'publish') {
       // the PING after it is answered once the server has read the message: an error it has comes before the PONG
       waitingFor = 'take the message';
       socket.write(Buffer.concat([pub(), Buffer.from('PING\r\n')]));
@@ -407,7 +468,7 @@ async function run(test: NatsTest, scope: VariableScope, svc: ExecServices, span
     }
     const ms = Math.round((performance.now() - t0) * 100) / 100;
     const text = JSON.stringify(body);
-    const count = kind === 'subscribe' ? { messages: (body.messages as unknown[]).length } : { bytesSent: data.length };
+    const count = kind === 'subscribe' || kind === 'consume' ? { messages: ((body.messages as unknown[] | undefined) ?? []).length } : { bytesSent: data.length };
     s.setAttributes({ durationMs: ms, ...count });
     s.end({ status: checks.length ? 'error' : 'ok', output: safe(text.slice(0, 16_000)) });
     return {
@@ -444,15 +505,15 @@ interface NatsSampler extends Omit<Sampler, 'run' | 'production' | 'targets'> {
 
 const sampler: NatsSampler = {
   type: 'nats',
-  summary: 'nats (publish, request or subscribe on a NATS server)',
+  summary: 'nats (publish, request or subscribe on a NATS server; JetStream: a confirmed publish, consume)',
   read(raw, where) {
     const url = raw.url ?? raw.address ?? raw.server;
     if (typeof url !== 'string' || !url.trim()) throw new ApsError('ConfigurationError', `A nats step needs url: nats://host:4222 (tls:// for TLS) ${where}`);
     // (the url may hold a password: the message does not repeat it)
     if (!/\{\{/.test(url) && !parseNatsUrl(url))
       throw new ApsError('ConfigurationError', `url: of a nats step is nats://[user:password@]host:4222, nats://token@host:4222, tls://… or host:port ${where}`);
-    const given = ['publish', 'request', 'subscribe'].filter((k) => has(raw[k]));
-    if (given.length !== 1) throw new ApsError('ConfigurationError', `A nats step does one thing: publish, request or subscribe${given.length ? `, not ${given.join(' and ')}` : ''} ${where}`);
+    const given = ['publish', 'request', 'subscribe', 'consume'].filter((k) => has(raw[k]));
+    if (given.length !== 1) throw new ApsError('ConfigurationError', `A nats step does one thing: publish, request, subscribe or consume${given.length ? `, not ${given.join(' and ')}` : ''} ${where}`);
     const result: Record<string, unknown> = { url: url.trim() };
     const username = raw.username ?? raw.user;
     if (has(username)) result.username = String(username);
@@ -471,8 +532,8 @@ const sampler: NatsSampler = {
       if (!has(raw[key])) continue;
       const o = raw[key] as Record<string, unknown>;
       if (typeof o !== 'object' || Array.isArray(o)) throw new ApsError('ConfigurationError', `${key}: is { subject, data, headers } ${where}`);
-      const unknown = Object.keys(o).filter((k) => !['subject', 'data', 'payload', 'headers'].includes(k));
-      if (unknown.length) throw new ApsError('ConfigurationError', `${key}: has subject, data and headers, not ${unknown.join(', ')} ${where}`);
+      const unknown = Object.keys(o).filter((k) => !['subject', 'data', 'payload', 'headers', ...(key === 'publish' ? ['jetstream'] : [])].includes(k));
+      if (unknown.length) throw new ApsError('ConfigurationError', `${key}: has subject, data${key === 'publish' ? ', headers and jetstream' : ' and headers'}, not ${unknown.join(', ')} ${where}`);
       const subject = subjectOf(o, key);
       if (key === 'publish' && /[*>]/.test(subject)) throw new ApsError('ConfigurationError', `publish.subject names one subject: * and > are for subscribe ${where}`);
       const data = o.data ?? o.payload;
@@ -486,8 +547,9 @@ const sampler: NatsSampler = {
           headers[k] = String(v);
         }
       }
-      result[key] = { subject, ...(has(data) ? { data: typeof data === 'object' ? data : String(data) } : {}), ...(headers && Object.keys(headers).length ? { headers } : {}) };
+      result[key] = { subject, ...(has(data) ? { data: typeof data === 'object' ? data : String(data) } : {}), ...(headers && Object.keys(headers).length ? { headers } : {}), ...(key === 'publish' && (o.jetstream === true || o.jetstream === 'true') ? { jetstream: true } : {}) };
     }
+    if (has(raw.consume)) result.consume = readConsume(raw.consume, where, { messages: MAX_MESSAGES });
     if (has(raw.subscribe)) {
       // (a text alone is the subject)
       const o = (typeof raw.subscribe === 'string' ? { subject: raw.subscribe } : raw.subscribe) as Record<string, unknown>;
@@ -508,7 +570,10 @@ const sampler: NatsSampler = {
   },
   run,
   production: (test) =>
-    test.subscribe
+    test.consume
+      ? // (a consumer of theirs moves on when its messages are acknowledged; the step's own takes nothing from anyone)
+        { action: `NATS messages read by "${test.name}"${test.consume.consumer ? ` as the consumer ${test.consume.consumer}` : ''}`, changesData: !!test.consume.consumer }
+      : test.subscribe
       ? // (in a queue group a message goes to one member: the step takes it from the others)
         { action: `NATS subscription "${test.name}"${test.subscribe.queue ? ` in the queue group ${test.subscribe.queue}` : ''}`, changesData: !!test.subscribe.queue }
       : { action: `NATS message ${test.request ? 'requested' : 'published'} by "${test.name}"`, changesData: true },

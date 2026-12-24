@@ -16,7 +16,7 @@ All of them are written in TestPion itself: nothing to install, no Java, no clie
 | [`kafka`](#kafka-steps) | Kafka, Confluent Schema Registry | produce a message, read a topic until the message you expect is there |
 | [`amqp`](#amqp-steps-rabbitmq) | AMQP 0-9-1 (RabbitMQ) | publish with confirms, read a queue, declare and purge |
 | [`stomp`](#stomp-steps-jms-brokers) | STOMP 1.2 (ActiveMQ, Artemis, RabbitMQ) | reach a JMS broker's queues and topics |
-| [`nats`](#nats-steps) | NATS | publish, request and reply, subscribe |
+| [`nats`](#nats-steps) | NATS, JetStream | publish, request and reply, subscribe, read a stream |
 | [`redis`](#redis-steps) | Redis (RESP) | run commands, a pipeline, publish and subscribe |
 | [`mail`](#mail-steps) | SMTP, POP3, IMAP | wait for the confirmation mail and take its link; send a mail |
 | [`ftp`](#ftp-steps) | FTP, FTPS | list a folder, read, write, rename, delete |
@@ -463,6 +463,8 @@ The body the checks and `extract` see:
 | `publish` | `{ published: true }` (the server has read the message) |
 | `request` | `{ reply: { subject, data, json?, headers?, status?, description? } }` |
 | `subscribe` | `{ messages: [{ subject, data, json?, headers?, replyTo? }] }` |
+| `publish` with `jetstream: true` | `{ published: true, stream, seq, duplicate? }` |
+| `consume` | `{ stream, consumer?, messages: [{ subject, data, json?, headers?, seq, time, delivered, pending }] }` |
 
 `data` is the text of the message; bytes that are not text are base64 with `binary: true`. `json` is the data read as JSON, when it is JSON. `headers` are the message's headers (a name sent twice has its values joined with `, `).
 
@@ -470,7 +472,30 @@ A request nobody answers is status 503, the body `{ status: 503, error: "no resp
 
 A subscription ends when its `messages` came (default 1). With `forMs` it ends after that time with what came by then: when `messages` is given too and fewer came, the step fails. Without `forMs` it waits for the step's time limit.
 
-Limits: core NATS only (no JetStream, no key-value store), one server per step (no cluster list, no reconnect), sign-in with user and password or a token (no NKey, JWT or credentials file). Every step opens a connection of its own, so a `subscribe` step hears only what is published while it runs: to test a publish and its event together, run the two steps side by side. An error the server sends (`-ERR`, e.g. a permissions violation or a refused sign-in) fails the step with the server's text. Headers need a server that has them on (NATS 2.2 or later). A publish or a request is a data-changing step on a production environment; a subscription is not.
+### JetStream
+
+```yaml
+tests:
+  - name: Store an order
+    type: nats
+    url: "{{NATS_URL}}"
+    publish: { subject: orders.new, data: { id: "{{orderId}}" }, jetstream: true, headers: { Nats-Msg-Id: "{{orderId}}" } }
+    extract: { seq: $.seq }
+
+  - name: It is in the stream
+    type: nats
+    url: "{{NATS_URL}}"
+    dependsOn: Store an order
+    consume: { stream: ORDERS, from: "{{seq}}", messages: 1, forMs: 3000 }
+    assertions: [{ type: equals, path: "$.messages[0].json.id", expected: "{{orderId}}" }]
+```
+
+- `jetstream: true` waits until a stream says it stored the message. When no stream takes the subject, the step fails and says so.
+- `consume` reads a stream. Without `stream:` the stream that stores `subject:` is looked up; with both, `subject:` filters. `from` is `all` (the default), `new`, `last`, a sequence number or a time. It ends like a subscription: after `messages` (default 1), or after `forMs`.
+- The step reads with a consumer of its own, made for the step and removed after it, so no other reader misses a message. `consumer: billing` pulls as an existing consumer of yours instead: its messages are acknowledged, so they are not handed out again (`ack: false` leaves them), and on a production environment that is a data-changing step.
+- `domain:` for a JetStream domain. Streams and consumers are not created by the step, and push consumers are not read.
+
+Limits: no key-value or object store of their own, one server per step (no cluster list, no reconnect), sign-in with user and password or a token (no NKey, JWT or credentials file). Every step opens a connection of its own, so a `subscribe` step hears only what is published while it runs: to test a publish and its event together, run the two steps side by side. An error the server sends (`-ERR`, e.g. a permissions violation or a refused sign-in) fails the step with the server's text. Headers need a server that has them on (NATS 2.2 or later). A publish or a request is a data-changing step on a production environment; a subscription is not.
 
 ## Redis steps
 

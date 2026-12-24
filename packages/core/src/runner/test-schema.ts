@@ -247,9 +247,10 @@ const BY_TYPE: Record<string, TestKeyDoc[]> = {
     { key: 'token', description: 'A token instead of user and password.', shape: 'text' },
     { key: 'tls', description: 'true for TLS when the url does not say tls://.', shape: 'boolean' },
     { key: 'insecure', description: 'TLS: do not check the certificate (development only).', shape: 'boolean' },
-    { key: 'publish', description: 'Send a message: { subject, data, headers }.', shape: 'map' },
+    { key: 'publish', description: 'Send a message: { subject, data, headers }. jetstream: true waits until a stream stored it; the checks see { stream, seq }.', shape: 'map' },
     { key: 'request', description: 'Send a message and wait for its one reply: { subject, data, headers }. The checks see { reply }.', shape: 'map' },
     { key: 'subscribe', description: 'Listen on a subject: { subject, queue, messages: 1, forMs }. The checks see { messages }.', shape: 'map' },
+    { key: 'consume', description: 'Read a JetStream stream: { stream, subject, consumer, from: all | new | last | sequence | time, messages: 1, forMs, ack }. The checks see { stream, messages }.', shape: 'map' },
   ],
   amqp: [
     { key: 'url', description: 'The broker: amqp://user:password@host:5672/vhost or amqps://… (RabbitMQ, AMQP 0-9-1).', shape: 'text' },
