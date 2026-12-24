@@ -65,6 +65,15 @@ export function runGit(cwd: string, args: string[], opts: { input?: string; time
   return execGit(cwd, args, opts, 'utf8');
 }
 
+/** The end of what git said, always with the line that says what is wrong (after it git may list many files). */
+function lastLines(text: string): string {
+  const lines = text.trim().split('\n');
+  const end = lines.slice(-3);
+  const says = (l: string) => /^(error|fatal): /.test(l);
+  const cause = end.some(says) ? undefined : lines.findLast(says);
+  return [...(cause ? [cause] : []), ...end].join(' ');
+}
+
 /** Like runGit, but stdout as bytes (a blob is not always text, and a batch holds many of them). */
 export function runGitBytes(cwd: string, args: string[], opts: { input?: string; timeoutMs?: number; env?: Record<string, string> } = {}): Promise<Buffer> {
   return execGit(cwd, args, opts, 'buffer');
@@ -108,7 +117,7 @@ function execGit<E extends 'utf8' | 'buffer'>(cwd: string, args: string[], opts:
         // a merge, a stash or a revert on a computer that has never told git who it is: the same plain error as a commit
         if (/Author identity unknown|unable to auto-detect email address|empty ident name|Committer identity unknown/i.test(text)) return fail(identityError());
         fail(
-          new ApsError('ConfigurationError', missing ? 'Git is not installed' : (text || err.message).trim().split('\n').slice(-3).join(' '), {
+          new ApsError('ConfigurationError', missing ? 'Git is not installed' : lastLines(text || err.message), {
             suggestions: missing ? ['Install Git from https://git-scm.com and restart TestPion.'] : gitHints(text),
           }),
         );

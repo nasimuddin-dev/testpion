@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { ApsError } from '../errors.js';
 import { copyFileSync, statSync } from 'node:fs';
-import { atomicWrite, PRIVATE_FILE_MODE, readJson } from './fsutil.js';
+import { atomicWrite, PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, readJson } from './fsutil.js';
 import { withFileLock } from './file-lock.js';
 import type { SecretReader } from '../vars/variables.js';
 
@@ -240,7 +240,7 @@ export class EncryptedFileSecretStore implements SecretStore {
       this.raw[name] = enc;
       this.cache.set(name, value);
       this.flush();
-    });
+    }, PRIVATE_DIR_MODE);
   }
 
   async delete(name: string): Promise<void> {
@@ -250,7 +250,7 @@ export class EncryptedFileSecretStore implements SecretStore {
       if (!(name in this.raw)) return;
       delete this.raw[name];
       this.flush();
-    });
+    }, PRIVATE_DIR_MODE);
   }
 
   list(): string[] {

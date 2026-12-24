@@ -75,6 +75,15 @@ describe('earlier saves', () => {
     expect(listSaves(store.root, 'tests/t.yaml')).toHaveLength(50);
   });
 
+  it('goes on when the clock was set back, and for saves within one millisecond', () => {
+    const at = Date.now();
+    for (const [i, now] of [at, at, at - 3_600_000].entries()) {
+      writeFileSync(abs('tests/c.yaml'), `name: c${i}\n`);
+      expect(keepSave(store.root, 'tests/c.yaml', { now })).toBeDefined();
+    }
+    expect(listSaves(store.root, 'tests/c.yaml')).toHaveLength(3);
+  });
+
   it('a variable made secret leaves no copy of its value', () => {
     const env = (value: string, secret: boolean) => ({ id: 'dev', name: 'dev', variables: [{ key: 'token', value, enabled: true, secret }] }) as never;
     store.saveEnvironment(env('hunter2-plain', false));

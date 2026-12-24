@@ -56,7 +56,8 @@ export function keepSave(root: string, file: string, o: { force?: boolean; now?:
     const dir = dirOf(root, file);
     const ids = idsIn(dir);
     const newest = ids[0] && ID.exec(ids[0]);
-    if (newest && !o.force && now - parseInt(newest[1]!, 36) < saveBurst.ms) return undefined;
+    // (Math.abs: a clock that was set back must not stop the keeping until it has caught up)
+    if (newest && !o.force && Math.abs(now - parseInt(newest[1]!, 36)) < saveBurst.ms) return undefined;
     const bytes = readFileSync(abs);
     const hash = sha1Hex(bytes).slice(0, 12);
     if (newest && newest[3] === hash) return ids[0];

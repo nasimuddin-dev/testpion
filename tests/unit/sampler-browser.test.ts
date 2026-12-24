@@ -44,7 +44,9 @@ beforeAll(async () => {
   });
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-});
+  // the first start of a browser on a computer can take longer than a whole step
+  if (findBrowser()) await browsers.get();
+}, 120_000);
 afterAll(async () => {
   await browsers.close();
   server.closeAllConnections();
@@ -64,7 +66,7 @@ const run = async (yaml: string) => {
   await runTests({
     name: 't',
     tests: await load(yaml),
-    services: { ...fakeServices({ timeoutMs: 10_000, vars: { base, password: 's3cret-pass' } }), workspaceRoot: temp.dir, browsers },
+    services: { ...fakeServices({ timeoutMs: 30_000, vars: { base, password: 's3cret-pass' } }), workspaceRoot: temp.dir, browsers },
     traceMode: 'none',
     onEvent: (e) => void (e.type === 'test-end' && results.push(e.result)),
   });
@@ -74,7 +76,7 @@ const why = (r: TestResult | undefined) => r?.error?.message ?? r?.checks.find((
 
 /** A computer without a browser (a slim container) runs the rest of this file. */
 describe.skipIf(!findBrowser())('the browser step, in the installed browser', () => {
-  it('fills in a form by its labels, waits for what comes later, reads the page and goes on in the same window', { timeout: 60_000 }, async () => {
+  it('fills in a form by its labels, waits for what comes later, reads the page and goes on in the same window', { timeout: 120_000 }, async () => {
     const r = await run(`
 tests:
   - name: Sign in
@@ -131,7 +133,7 @@ tests:
     expect(r['Sign in']!.metadata?.pageErrors).toBe(2);
   });
 
-  it('reaches into web components, answers dialogs and presses keys', { timeout: 60_000 }, async () => {
+  it('reaches into web components, answers dialogs and presses keys', { timeout: 120_000 }, async () => {
     const r = await run(`
 tests:
   - name: Parts
@@ -168,8 +170,8 @@ tests:
     for (const x of Object.values(r)) expect(why(x), x.name).toBe('');
   });
 
-  it('says what was missing, with what the page offers and a picture of it', { timeout: 60_000 }, async () => {
-    const step = (name: string, rest: string) => `  - name: ${name}\n    type: browser\n    url: "{{base}}${rest.split('|')[0]}"\n    timeoutMs: 2500\n    do: ${rest.split('|')[1]}\n`;
+  it('says what was missing, with what the page offers and a picture of it', { timeout: 120_000 }, async () => {
+    const step = (name: string, rest: string) => `  - name: ${name}\n    type: browser\n    url: "{{base}}${rest.split('|')[0]}"\n    timeoutMs: 6000\n    do: ${rest.split('|')[1]}\n`;
     const r = await run(
       `tests:\n${step('none', '/login|[{ click: Log on }]')}${step('covered', '/parts|[{ click: Pay }]')}${step('fixed', '/parts|[{ fill: { Fixed: "2" } }]')}${step('choice', '/login|[{ select: { Role: Boss } }]')}${step('selector', '/login|[{ click: "#a[" }]')}${step('address', '/login|[{ goto: "file:///c:/x.txt" }]')}`,
     );

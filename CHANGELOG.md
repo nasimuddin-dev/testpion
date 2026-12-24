@@ -185,6 +185,7 @@
 - Switching workspace stops what still runs in the one you leave; the Running list shows load tests and fuzz runs.
 - The response panel remembers the chosen tab per request; the Debugger's actions always apply to the selected exchange; unticking a row in a flow step no longer deletes it.
 - Keyboard: hidden buttons appear on focus, Delete closes the focused tab, Alt+arrows stay with the field while typing.
+- On macOS, a test file can be renamed when only the case of its name changes ("exists already" was the answer). When git refuses a pull, the message always has the line that says why.
 
 ## 0.60.1 — 2026-12-13
 

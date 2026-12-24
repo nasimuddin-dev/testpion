@@ -5,7 +5,7 @@
  * deleted as a whole. (A move of a folder into itself used to copy it and then delete the folder with the copy in it.)
  */
 import { existsSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { ApsError } from '../errors.js';
 import { atomicWrite, isInside, noteOwnChange, relativeInside, removeOwned, renameOwned, samePath } from './fsutil.js';
 
@@ -43,12 +43,19 @@ function walkFolder(dir: string): { files: string[]; dirs: string[] } {
 
 /** The name the folder entry really has (its case, on a file system that ignores case), or the name as given. */
 function nameOnDisk(path: string): string {
+  const name = basename(path);
   try {
+    const names = readdirSync(dirname(path));
+    const found = names.includes(name) ? name : names.find((n) => n.toLowerCase() === name.toLowerCase());
+    if (found) return found;
     return basename(realpathSync.native(path));
   } catch {
     return basename(path);
   }
 }
+
+/** One folder entry under two spellings, on a file system that ignores case (macOS too, where the paths themselves do not compare equal). */
+const sameEntry = (a: string, b: string) => samePath(a, b) || (samePath(dirname(a), dirname(b)) && existsSync(b) && nameOnDisk(a) === nameOnDisk(b));
 
 /** Move `from` to `to` (both relative to tests/). Returns the old and new path of each file; nothing when they are the same path. */
 export function moveTestPath(store: TestMoveStore, fromAsked: string, toAsked: string): Array<{ from: string; to: string }> {
@@ -63,7 +70,7 @@ export function moveTestPath(store: TestMoveStore, fromAsked: string, toAsked: s
   const listed = isDir ? walkFolder(src) : { files: [''], dirs: [] };
   const moved = listed.files.map((f) => ({ from: `${from}${f}`, to: `${to}${f}` }));
 
-  if (samePath(src, dst)) {
+  if (sameEntry(src, dst)) {
     // the same entry: nothing to do, unless only the case of its name changes (a rename where the file system ignores case)
     if (basename(dst) === nameOnDisk(src) || basename(dst).toLowerCase() !== nameOnDisk(src).toLowerCase()) return [];
     renameOwned(src, dst);

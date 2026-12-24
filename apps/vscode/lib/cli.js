@@ -15,7 +15,7 @@ const isFile = (p) => {
 /** npm puts a .cmd beside the PATH on Windows, which only a shell can start: the script it names is started instead. */
 function scriptOfShim(cmd) {
   const m = /"%(?:~dp0|dp0%)\\([^"]+\.(?:js|mjs|cjs))"/i.exec(readFileSync(cmd, 'utf8'));
-  const js = m && join(dirname(cmd), m[1]);
+  const js = m && join(dirname(cmd), ...m[1].split('\\'));
   return js && existsSync(js) ? js : undefined;
 }
 

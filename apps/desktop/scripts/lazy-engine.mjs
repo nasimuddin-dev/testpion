@@ -1,4 +1,4 @@
-import { readdirSync } from 'node:fs';
+import { readdirSync, realpathSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -80,9 +80,10 @@ export function lazyEnginePlugin(options, lazyModules) {
       });
       build.onResolve({ filter: /^\.\/lazy\/engine-[\w-]+\.cjs$/ }, (args) => ({ path: args.path, external: true }));
       // the entry hands the shared modules over; the imports for it come last, so the order the engine is evaluated in stays the same
-      const entries = new Set([build.initialOptions.entryPoints].flat().map((p) => slash(resolve(p))));
+      // (esbuild names a file by its real path: a folder reached through a link, as macOS's /var, is still the entry)
+      const entries = new Set([build.initialOptions.entryPoints].flat().map((p) => slash(realpathSync(resolve(p)))));
       build.onLoad({ filter: /\.ts$/ }, async (args) => {
-        if (!entries.has(slash(args.path))) return undefined;
+        if (!entries.has(slash(realpathSync(args.path)))) return undefined;
         const { readFile } = await import('node:fs/promises');
         const from = (id) => slash(id === '@testpion/shared' ? fileURLToPath(new URL('../../../packages/shared/dist/index.js', import.meta.url)) : join(core, id));
         const imports = hosts.map((id, i) => `import * as __engine${i} from ${JSON.stringify(from(id))};`).join('\n');

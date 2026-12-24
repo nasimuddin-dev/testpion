@@ -7,7 +7,7 @@ const STALE_MS = 5_000;
 const WAIT_MS = 6_000;
 
 /** One try to take `<file>.lock`: made only if it is not there, so one process has it. */
-function take(lock: string): 'taken' | 'busy' | 'impossible' {
+function take(lock: string, dirMode?: number): 'taken' | 'busy' | 'impossible' {
   for (let i = 0; i < 2; i++) {
     try {
       closeSync(openSync(lock, 'wx', 0o600));
@@ -15,7 +15,7 @@ function take(lock: string): 'taken' | 'busy' | 'impossible' {
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
       if (code === 'ENOENT' && i === 0) {
-        mkdirSync(dirname(lock), { recursive: true });
+        mkdirSync(dirname(lock), { recursive: true, mode: dirMode });
         continue;
       }
       // (Windows says EPERM for a file that is being deleted)
@@ -31,15 +31,16 @@ function take(lock: string): 'taken' | 'busy' | 'impossible' {
 /**
  * Read, change and write `file` while no other process does (the app, its MCP server and the command line share
  * secrets.json): two that read the same version and write one after the other would lose what the first one added. `work` is
- * synchronous and short. With nobody else at it, it runs before this function first waits.
+ * synchronous and short. With nobody else at it, it runs before this function first waits. `dirMode`: the mode of the folder when
+ * the lock is the first thing in it (a private file's folder must be private from the start).
  */
-export async function withFileLock<T>(file: string, work: () => T): Promise<T> {
+export async function withFileLock<T>(file: string, work: () => T, dirMode?: number): Promise<T> {
   const lock = `${file}.lock`;
   const until = Date.now() + WAIT_MS;
-  let got = take(lock);
+  let got = take(lock, dirMode);
   while (got === 'busy' && Date.now() < until) {
     await new Promise((r) => setTimeout(r, 10 + Math.random() * 30));
-    got = take(lock);
+    got = take(lock, dirMode);
   }
   try {
     return work();

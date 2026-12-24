@@ -221,7 +221,7 @@ describe('gitPull with uncommitted changes', () => {
     await remote.git('push');
     await r.git('update-index', '--assume-unchanged', 'notes.txt');
     r.write('notes.txt', 'one\nlocal\n');
-    await expect(gitPull(r.ws)).rejects.toThrow(/commit your changes or stash them/i);
+    await expect(gitPull(r.ws)).rejects.toThrow(/local changes to the following files would be overwritten/i);
     expect((await r.git('stash', 'list')).trim().split('\n')).toHaveLength(1);
     expect(await r.git('stash', 'list')).toContain('last week');
     expect(existsSync(join(r.ws, 'earlier.txt'))).toBe(false);
