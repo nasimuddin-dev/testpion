@@ -118,6 +118,7 @@ describe('the Git view after a save (F-25)', () => {
       'git.fixPlan': { steps: [] },
       'git.autoFetch': undefined,
       'git.large': [],
+      'git.largeCheck': [],
       'git.stashList': [],
     });
   });
@@ -126,18 +127,18 @@ describe('the Git view after a save (F-25)', () => {
   it('a save that moved nothing reads the status once and nothing else; a changed file reads only what follows the files', async () => {
     const r = await renderStyled(h(DocScope, { active: true }, h(GitView)));
     await settle();
-    expect(calls()).toEqual(expect.arrayContaining(['git.changes', 'git.branches', 'git.log', 'git.pullRequestUrl', 'git.proposal', 'git.large']));
+    expect(calls()).toEqual(expect.arrayContaining(['git.changes', 'git.branches', 'git.log', 'git.pullRequestUrl', 'git.proposal', 'git.large', 'git.largeCheck']));
     vi.mocked(call).mockClear();
     // a burst of saves: one status read once they settled, nothing else (the answer is the same). It was 11 calls per save.
     for (let i = 0; i < 3; i++) await act(async () => emit('data.changed', { method: 'col.save' }));
     await settle(2200);
     expect(calls()).toEqual(['git.changes']);
-    // a save that changed a file: the status, and the big-files check (it follows the files); not the branches, the log or the pull request
+    // a save that changed a file: the status, and the big-files checks (they follow the files); not the branches, the log or the pull request
     vi.mocked(call).mockClear();
     answers['git.changes'] = status({ files: [{ path: 'collections/a.json', state: 'modified', staged: false }] });
     await act(async () => emit('data.changed', { method: 'col.save' }));
     await settle(2200);
-    expect(calls().sort()).toEqual(['git.changes', 'git.large']);
+    expect(calls().sort()).toEqual(['git.changes', 'git.large', 'git.largeCheck']);
     await act(async () => r.unmount());
   });
 
@@ -181,7 +182,7 @@ describe('the Git view after a save (F-25)', () => {
     vi.mocked(call).mockClear();
     await act(async () => show(true));
     await settle();
-    expect(calls().sort()).toEqual(['git.branches', 'git.large', 'git.log', 'git.proposal', 'git.pullRequestUrl', 'git.stashList']);
+    expect(calls().sort()).toEqual(['git.branches', 'git.large', 'git.largeCheck', 'git.log', 'git.proposal', 'git.pullRequestUrl', 'git.stashList']);
     await act(async () => r.unmount());
   });
 });

@@ -10,11 +10,11 @@
  * The ticket is always for the host the request goes to, never for one a request names: a workspace of somebody else cannot
  * have a ticket for one server made and sent to another.
  */
-import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { isIP, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
+import { execFileChecked } from '../../net/process.js';
 import { ApsError } from '../../errors.js';
 import { getNetworkPolicy } from '../../net/policy.js';
 
@@ -47,7 +47,8 @@ export async function negotiateAuthorization(url: URL, o: { signal?: AbortSignal
     });
     const { port } = server.address() as AddressInfo;
     const said = await new Promise<string>((resolve, reject) =>
-      execFile(
+      execFileChecked(
+        'Kerberos ticket (curl)',
         program.file,
         // -q: no settings file; --connect-to: whatever the host is, the request goes to the listener above
         [...(program.args ?? []), '-q', '-sS', '-v', '--negotiate', '-u', ':', '--noproxy', '*', '--max-time', String(TIMEOUT_MS / 1000), '--connect-to', `::127.0.0.1:${port}`, `http://${url.hostname}/`],

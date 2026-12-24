@@ -93,7 +93,7 @@ const roughTokens = (texts: readonly string[]) => Math.ceil(texts.reduce((n, t) 
  * Vectors already asked for while the program runs, by model and text: the same reference answer or passage is compared by
  * several metrics and again in the next run. In memory only (vectors tell about their text), the oldest leave first.
  */
-const embedded = new Map<string, number[]>(); // cache: vectors by provider settings, model and text hash
+const embedded = new Map<string, number[]>(); // bounded: MAX_EMBEDDED vectors, by provider settings, model and text hash
 const MAX_EMBEDDED = 5_000;
 function remember(key: string, vector: number[]): void {
   embedded.delete(key);

@@ -338,14 +338,14 @@ describe('E-5 quit: a cookie set just before the app quits is there at the next 
     const home = mkdtempSync(join(tmpdir(), 'tp-quit-cookie-'));
     const cipher = { backend: 'test', isAvailable: () => true, encrypt: (s: string) => Buffer.from(s, 'utf8'), decrypt: (b: Buffer) => b.toString('utf8') };
     const first = new Backend({ appDir: home, emit: () => {}, noMonitors: true, cipher } as never);
-    first.jar().set({ name: 'session', value: 'abc123', domain: 'quit.example.test', path: '/' } as never);
+    first.cookies().jar.set({ name: 'session', value: 'abc123', domain: 'quit.example.test', path: '/' } as never);
     await first.dispose(); // immediately: the jar's own timer has not fired
     const second = new Backend({ appDir: home, emit: () => {}, noMonitors: true, cipher } as never);
     try {
       expect(
         second
-          .jar()
-          .list('quit.example.test')
+          .cookies()
+          .jar.list('quit.example.test')
           .map((c) => `${c.name}=${c.value}`),
       ).toEqual(['session=abc123']);
     } finally {

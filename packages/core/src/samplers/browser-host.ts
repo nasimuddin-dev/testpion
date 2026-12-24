@@ -4,13 +4,15 @@
  * so no port is open for other programs. One browser per run, started by the first browser step; every page is in a private
  * context of its own.
  */
-import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
+import { spawnChecked } from '../net/process.js';
 import { ApsError } from '../errors.js';
+
+type ChildProcess = ReturnType<typeof spawnChecked>;
 
 type Params = Record<string, unknown>;
 type Listener = (method: string, params: Params) => void;
@@ -131,7 +133,8 @@ async function start(): Promise<Browser> {
       suggestions: ['Install one of them, or give the path of another Chromium browser in the environment variable TESTPION_BROWSER.'],
     });
   const profile = mkdtempSync(join(tmpdir(), 'testpion-browser-'));
-  const child = spawn(
+  const child = spawnChecked(
+    'browser step',
     file,
     [
       '--headless=new',

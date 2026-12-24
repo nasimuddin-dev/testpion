@@ -217,13 +217,16 @@ class Page implements Closable {
 
   async goto(url: string): Promise<void> {
     this.failed = undefined;
+    // (set before the question: a quick page has stopped loading by the time its answer is read here)
+    const before = this.loading;
+    this.loading = true;
     const r = (await this.send('Page.navigate', { url })) as { errorText?: string; loaderId?: string };
     if (r.errorText && r.errorText !== 'net::ERR_ABORTED')
       throw new ApsError('NetworkError', `The browser could not open ${url}: ${r.errorText.replace(/^net::/, '')}`, {
         suggestions: /CERT|SSL/.test(r.errorText) ? ['For a self-signed certificate of your own server: insecure: true.'] : ['Check that the address is reachable from this computer.'],
       });
     // (a jump inside the page loads nothing)
-    if (r.loaderId) this.loading = true;
+    if (!r.loaderId) this.loading = before;
     this.world = undefined;
   }
   async history(back: boolean): Promise<boolean> {
