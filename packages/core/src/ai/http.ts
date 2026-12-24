@@ -50,7 +50,8 @@ export async function doFetch(
   url: string,
   body: unknown,
   headers: Record<string, string>,
-  opts: { signal?: AbortSignal; redactor?: Redactor; provider: string; method?: string; timeoutMs?: number },
+  /** `raw`: a body that is not JSON (a file to upload). */
+  opts: { signal?: AbortSignal; redactor?: Redactor; provider: string; method?: string; timeoutMs?: number; raw?: { body: string; type: string } },
 ): Promise<Response> {
   let res: Response;
   await assertUrlAllowed(url);
@@ -64,8 +65,8 @@ export async function doFetch(
   try {
     res = await netFetch(url, {
       method: opts.method ?? 'POST',
-      headers: { 'content-type': 'application/json', ...headers },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: { 'content-type': opts.raw?.type ?? 'application/json', ...headers },
+      body: opts.raw?.body ?? (body === undefined ? undefined : JSON.stringify(body)),
       signal: ctl.signal,
     });
   } catch (e) {

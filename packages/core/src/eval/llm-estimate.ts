@@ -48,9 +48,9 @@ const fill = (template: string, row: CaseRow): string =>
     return v === undefined ? m : typeof v === 'string' ? v : JSON.stringify(v);
   });
 
-function lineOf(e: Pick<EvalEstimate, 'cases' | 'costUsd' | 'priced' | 'free' | 'offline' | 'seconds'>): string {
+function lineOf(e: Pick<EvalEstimate, 'cases' | 'costUsd' | 'priced' | 'free' | 'offline' | 'seconds'> & { batched?: boolean }): string {
   const cases = `${e.cases} case${e.cases === 1 ? '' : 's'}`;
-  const time = e.seconds < 1 ? 'a moment' : e.seconds < 90 ? `~${Math.round(e.seconds)} s` : `~${Math.round(e.seconds / 60)} min`;
+  const time = e.batched ? 'as a batch, up to 24 hours' : e.seconds < 1 ? 'a moment' : e.seconds < 90 ? `~${Math.round(e.seconds)} s` : `~${Math.round(e.seconds / 60)} min`;
   if (e.offline) return `${cases} · free (offline demo model) · ${time}`;
   if (e.free) return `${cases} · free (runs on this computer) · ${time}`;
   if (!e.priced || e.costUsd === undefined) return `${cases} · cost unknown (no price for this model) · ${time}`;
@@ -81,7 +81,7 @@ export function estimateEvaluation(svc: { providers: ProviderRegistry; pricing: 
   const costUsd = free ? 0 : price?.cost;
   const seconds = offline ? cases * 0.02 : Math.ceil(calls / Math.max(1, d.concurrency || 4)) * 1.5 * (1 + reviewerChecks * 0.5);
   const base = { cases, calls, inputTokens, outputTokens, ...(costUsd !== undefined ? { costUsd } : {}), priced: free || costUsd !== undefined, offline, free, seconds, provider: config?.name ?? d.provider, model, reviewerChecks };
-  return { ...base, summary: lineOf(base) };
+  return { ...base, summary: lineOf({ ...base, batched: (config as { batched?: boolean } | undefined)?.batched }) };
 }
 
 /** What may be spent on a run, and whether it asks first. */

@@ -2,6 +2,7 @@ import type { Node, Pair, YAMLMap } from 'yaml';
 import { isMap, isScalar, isSeq, lineCounter, parseDocument } from '../util/lazy-yaml.js';
 import { schemaProblems, type OpenApiDoc } from './contract.js';
 import { jsonPointerGet } from '../util/json-ref.js';
+import { findLintRules, readLintRulesFile, runLintRules, type LintRuleset } from './lint-rules.js';
 
 /**
  * Lint an OpenAPI 3.x / Swagger 2.0 document: mistakes that break tools and clients (a $ref to nothing, a path
@@ -65,14 +66,23 @@ export const OPENAPI_LINT_RULES: OpenApiLintRule[] = [
 ];
 
 const METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'];
+/** The lint rules a team keeps in its workspace (`.spectral.yaml`), when it does. */
+export const workspaceLintRules = (root: string): LintRuleset | undefined => findLintRules(root, OPENAPI_LINT_RULES.map((r) => r.id));
+/** The same from a file somebody names. */
+export const lintRulesOf = (file: string): LintRuleset | undefined => readLintRulesFile(file, OPENAPI_LINT_RULES.map((r) => r.id));
+export type { LintRuleset };
+
 type Json = Record<string, any>;
 type Seg = string | number;
 
 const RANK: Record<OpenApiLintSeverity, number> = { error: 0, warning: 1, info: 2 };
 
-export function lintOpenApi(text: string, opts: { disable?: string[]; minSeverity?: OpenApiLintSeverity } = {}): OpenApiLintResult {
+export function lintOpenApi(text: string, opts: { disable?: string[]; minSeverity?: OpenApiLintSeverity; /** The team's rules (lint-rules.ts). */ ruleset?: LintRuleset } = {}): OpenApiLintResult {
   const severityOf = new Map(OPENAPI_LINT_RULES.map((r) => [r.id, r.severity]));
   const off = new Set(opts.disable ?? []);
+  const set = opts.ruleset;
+  if (set && !set.builtIn) for (const r of OPENAPI_LINT_RULES) if (!(r.id in set.levels)) off.add(r.id);
+  for (const [id, level] of Object.entries(set?.levels ?? {})) level === 'off' ? off.add(id) : severityOf.set(id, level);
   const min = RANK[opts.minSeverity ?? 'info'];
   const problems: OpenApiLintProblem[] = [];
   const lc = lineCounter();
@@ -186,10 +196,10 @@ export function lintOpenApi(text: string, opts: { disable?: string[]; minSeverit
       if (!literal) walk(v, [...path, k], depth + 1);
     }
   };
-  const where = (path: Seg[]): string => {
+  function where(path: Seg[]): string {
     if (path[0] === 'paths' && typeof path[1] === 'string') return typeof path[2] === 'string' && METHODS.includes(path[2]) ? `${path[2].toUpperCase()} ${path[1]}` : path[1];
     return path.slice(0, 3).join('.') || 'document';
-  };
+  }
   walk(doc, [], 0);
   const deref = (x: any, seen = 0): any => (x && typeof x.$ref === 'string' && seen < 20 ? deref(resolve(x.$ref), seen + 1) : x);
 
@@ -334,6 +344,14 @@ export function lintOpenApi(text: string, opts: { disable?: string[]; minSeverit
   for (const name of Object.keys(schemes))
     if (!usedSchemes.has(name))
       add('component-unused', `Security scheme "${name}" is not used by any security requirement`, [...(v2 ? ['securityDefinitions'] : ['components', 'securitySchemes']), name], 'security');
+
+  if (set) {
+    const put = (rule: string, severity: OpenApiLintSeverity, message: string, path: Seg[]) => {
+      if (!off.has(rule) && RANK[severity] <= min) problems.push({ rule, severity, message, where: where(path), ...locate(path) });
+    };
+    runLintRules(doc, set, (v) => deref(v), (r, message, path) => put(r.id, r.severity, message, path), (text) => put('ruleset', 'info', `${set.file}: ${text}`, []));
+    for (const n of set.notes) put('ruleset', 'info', n, []);
+  }
 
   return done(operations);
 }

@@ -2,6 +2,7 @@ import { envColor } from '../components/EnvSelect';
 import { Plus, ArrowLeftRight, Copy, Grid3x3, Download, FileJson, FileText, FolderInput, KeyRound, Save, ScanSearch, TriangleAlert } from 'lucide-react';
 import { SharedSourcesDialog, SharedWaitingNotice } from '../components/SharedSourcesDialog';
 import { SecretRefsLine } from '../components/SecretRefsLine';
+import { TeamSecrets } from '../components/TeamSecrets';
 import { useGitRepo } from '../lib/git';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCollectionTree } from '../lib/collections-store';
@@ -122,6 +123,9 @@ export function EnvironmentsView() {
   const [unused, setUnused] = useState<string[]>([]);
   const refreshUnused = (env?: string) => void (env ? call<string[]>('vars.unused', { environment: env }).then(setUnused, () => setUnused([])) : setUnused([]));
   const [secretStatus, setSecretStatus] = useState<Record<string, boolean>>({});
+  const refreshSecretStatus = (e = envs.find((x) => x.id === sel)) => {
+    if (e && !e.problem) void call('env.secretStatus', { envId: e.id, keys: (e.variables ?? []).filter((v) => v.secret).map((v) => v.key) }).then(setSecretStatus, toastError);
+  };
   const [scope, setScope] = useState<'environment' | 'collection' | 'workspace' | 'global'>('environment');
   const [colVarsFor, setColVarsFor] = useState<string>();
   // only how many collection variables there are: the outline counts them
@@ -182,7 +186,7 @@ export function EnvironmentsView() {
     }
     // a tab keeps its unsaved edits (switching tabs, a save elsewhere); without edits it shows the environment as saved
     refreshUnused(e?.name);
-    if (e && !e.problem) void call('env.secretStatus', { envId: e.id, keys: (e.variables ?? []).filter((v) => v.secret).map((v) => v.key) }).then(setSecretStatus, toastError);
+    refreshSecretStatus(e);
   }, [sel, envs]);
   // a variable to add (from the variables overview: "{{name}} is not defined anywhere ▸ Add"): a row ready for its value
   const pendingAdd = useRef<{ envId: string; key: string } | undefined>(undefined);
@@ -529,11 +533,12 @@ export function EnvironmentsView() {
                   </p>
                 )}
                 <SecretRefsLine environment={draft.id} version={JSON.stringify(envs.find((e) => e.id === draft.id)?.variables ?? [])} />
+                {!draft.problem && <TeamSecrets environment={draft.id} name={draft.name} version={secretStatus} onChange={() => refreshSecretStatus()} />}
                 <CurrentValues envName={draft.name} />
                 <div className="text-xs text-muted flex items-start gap-2 bg-panel rounded-md p-2">
                   <KeyRound size={13} className="mt-0.5 shrink-0" />
                   <span>
-                    Secret variables are encrypted with the OS credential store and are never written to workspace files, exports, logs, traces or reports. In CI, provide them as environment variables named <span className="mono">TESTPION_SECRET_ENV_{'<ENV_ID>'}_{'<KEY>'}</span> or reference{' '}
+                    Secret variables are encrypted with the OS credential store and are never written in plain text to workspace files, exports, logs, traces or reports. In CI, provide them as environment variables named <span className="mono">TESTPION_SECRET_ENV_{'<ENV_ID>'}_{'<KEY>'}</span> or reference{' '}
                     <span className="mono">{'{{$env.NAME}}'}</span>.
                   </span>
                 </div>

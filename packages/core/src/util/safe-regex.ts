@@ -170,6 +170,18 @@ export function compileUserRegex(pattern: string, flags = '', what = 'The patter
   return re;
 }
 
+/**
+ * A pattern of a file somebody else wrote (a lint ruleset), whose shape may be one compileUserRegex refuses: compiled as it
+ * is, and `safeTest` always runs it with the deadline. For `safeTest` only.
+ */
+export function compileTimedRegex(pattern: string, flags = ''): RegExp {
+  if (!analyze(pattern).refuse) return compileUserRegex(pattern, flags);
+  if (pattern.length > MAX_PATTERN) throw new ApsError('ValidationError', `The pattern is longer than ${MAX_PATTERN} characters`);
+  const re = new RegExp(pattern, flags);
+  watched.set(re, 0);
+  return re;
+}
+
 const sandbox = createContext({ re: undefined as RegExp | undefined, text: '', rep: '' });
 const testScript = new Script('re.lastIndex = 0, re.test(text)');
 const replaceScript = new Script('text.replace(re, rep)');

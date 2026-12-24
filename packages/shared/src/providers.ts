@@ -2,7 +2,7 @@
  * The AI provider kinds, as every part of the app names them: the engine (core), the window (the Providers list,
  * its presets) and the workspace defaults. One table, so a base URL or a label is not kept in three places.
  */
-export type ProviderKind = 'openai-compatible' | 'azure-openai' | 'anthropic' | 'gemini' | 'bedrock' | 'ollama' | 'mock';
+export type ProviderKind = 'openai-compatible' | 'openai-responses' | 'azure-openai' | 'anthropic' | 'gemini' | 'vertex' | 'bedrock' | 'ollama' | 'mock';
 
 interface ProviderKindInfo {
   kind: ProviderKind;
@@ -13,9 +13,11 @@ interface ProviderKindInfo {
 
 export const PROVIDER_KINDS: readonly ProviderKindInfo[] = [
   { kind: 'openai-compatible', label: 'OpenAI-compatible', baseUrl: 'https://api.openai.com/v1' },
+  { kind: 'openai-responses', label: 'OpenAI Responses', baseUrl: 'https://api.openai.com/v1' },
   { kind: 'azure-openai', label: 'Azure OpenAI', baseUrl: 'https://YOUR-RESOURCE.openai.azure.com/openai/deployments/YOUR-DEPLOYMENT' },
   { kind: 'anthropic', label: 'Anthropic', baseUrl: 'https://api.anthropic.com' },
   { kind: 'gemini', label: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com' },
+  { kind: 'vertex', label: 'Google Vertex AI', baseUrl: 'https://us-central1-aiplatform.googleapis.com/v1/projects/YOUR-PROJECT/locations/us-central1' },
   { kind: 'bedrock', label: 'Amazon Bedrock', baseUrl: 'https://bedrock-runtime.us-east-1.amazonaws.com' },
   { kind: 'ollama', label: 'Ollama (local)', baseUrl: 'http://127.0.0.1:11434/v1' },
   { kind: 'mock', label: 'Mock (offline, deterministic)', baseUrl: 'mock://local' },

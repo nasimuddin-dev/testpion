@@ -193,6 +193,16 @@ In the **Pretty** view of a JSON response, click a key to open its menu:
 
 Each choice adds a check to the request's **Tests** tab. Save the request to keep it; collection runs, monitors and CI then check it every time.
 
+## Would the checks notice? {#would-the-checks-notice}
+
+A request with one check on the status passes even when the body comes back empty. **Tests ▸ Would these checks notice?** takes the good answer on screen (or a saved example), breaks it in the ways APIs break, and lets the request's checks and test scripts judge each broken answer: a field missing, null or of another type, an empty list, an empty body, an HTML error page with status 200, a 500, an answer that takes a minute. It lists the ones that **would pass**, and **Add checks** adds the few that notice most of them (the shape of the answer, the status, a time limit). Nothing is sent and no AI model is used.
+
+- A check that already fails on the good answer, or that needs a model, takes no part and is named.
+- A field that may be null is your call: the shape check accepts null, so those stay in the list.
+- Up to 60 fields are broken one by one, fewer in a large answer; a list is judged by its first item.
+
+For a whole collection: `testpion lint checks Shop` tries each request on its saved example, or on its last good answer in the history. `--min 80` makes a pipeline fail when less than 80 % would be noticed, `--json` has the checks to add. AI agents: `lint_tests { collection }`, then `set_request_checks`.
+
 ## Server-Sent Events
 
 A `text/event-stream` response (live feeds, notifications, streaming LLM APIs) is shown **event by event while it arrives**: time, event type, id and data, newest at the bottom. Click an event to see its data in full (JSON as a tree), and filter by type, id or data.
@@ -270,6 +280,8 @@ tp.environment.set('patientId', tp.response.json().items[0].id);
 | Variables | `tp.variables`, `tp.environment`, `tp.collectionVariables`, `tp.globals` (`get/set/unset/has/clear/toObject/replaceIn`; `replaceIn` also fills dynamic variables such as `{{$randomFirstName}}`), `tp.iterationData` |
 | Other | `tp.info`, `tp.cookies`, `tp.cookies.jar()` (`get`, `getAll`, `set`, `unset`, `clear`), `tp.execution.setNextRequest`, `tp.execution.location` (collection, folders and request; `.current` is the request), `tp.sendRequest`, `tp.visualizer.set/clear`, `postman.setNextRequest`, `postman.setEnvironmentVariable` / `clearEnvironmentVariable` / `getResponseHeader` / `getResponseCookie` (and the globals versions), `xml2Json` (XML and SOAP responses, as in Postman), `setTimeout` / `setInterval` (a timer the script waits for, as in `await new Promise((r) => setTimeout(r, 500))`, is really waited for, up to 10 seconds a script in all and not counted in the script's time limit; the other callbacks run after the script, in delay order, without waiting; `setInterval` runs once; an error thrown in a callback is the script's error), `tp.response.size()`, `tp.expect.fail()`, `CryptoJS` (hashes, HMAC, Base64/Hex/Utf8), `btoa`/`atob`, `require('crypto-js')`, `require('tv4')`, `require('ajv')` (`new Ajv().compile(schema)`), `require('chai')`, `require('xml2js')`, `require('csv-parse/lib/sync')`, lodash as `_` or `require('lodash')`, `cheerio` (HTML with CSS selectors: `const $ = cheerio.load(tp.response.text()); $('title').text()`, `.find`, `.attr`, `.each`, `.map` …), `moment` (formatting, `add`/`subtract`, `startOf`/`endOf`, `diff`, comparisons; times are UTC), `console.log` |
 | Bruno | A [Bruno](/api-testing/collections#bruno) import writes its scripts with `tp.*` (`bru.setVar` → `tp.collectionVariables.set` …); Bruno's API still runs, for scripts imported by earlier versions or pasted in: `bru.getEnvVar` / `setEnvVar` / `getVar` / `setVar` / `interpolate` / `setNextRequest` / `runner.skipRequest`, `req.getUrl` / `setHeader` / `getBody` / `setBody` …, `res.status` / `res.body` / `res.getBody()` / `res.getHeader()` / `res('path')`, `test()` and `expect()` |
+
+**TypeScript.** A script may be written in TypeScript, in the app and in files: interfaces, type annotations, `as`, generics. There is nothing to switch on. The types are left out when the script runs and are not checked, and errors name the lines you see. `enum` and `namespace` need more than that and are refused: use an object. The same holds for script packages and script metrics.
 
 **Script packages** (`tp.require`) are shared modules for scripts, like Postman's package library: code you'd otherwise copy into many requests (signing, token handling, common checks). Open **Scripts ▸ Packages…** to create and edit them; each is a CommonJS module in the workspace's `packages/` folder (`packages/@clinic/auth.js` for `@clinic/auth`), so they're versioned with the workspace and run the same in the app, the CLI and monitors.
 

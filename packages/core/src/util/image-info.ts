@@ -131,7 +131,7 @@ export function prepareImage(raw: Uint8Array): PreparedImage | { refused: string
 
 /** Tokens an image costs a vision model, by each provider family's published rule (estimates for the "what will be sent" preview and the cost). */
 export function imageTokens(kind: string, width = 1024, height = 1024): number {
-  if (kind === 'gemini') return 258;
+  if (kind === 'gemini' || kind === 'vertex') return 258;
   if (kind === 'anthropic' || kind === 'bedrock') return Math.min(1600, Math.ceil((width * height) / 750));
   // OpenAI-compatible: 85 for the base, 170 per 512 px tile after the longest side is fitted to 2048 and the shortest to 768
   let w = width;

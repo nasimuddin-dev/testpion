@@ -6,7 +6,7 @@ import { VariableScope } from './vars/variables.js';
 import { savedRequestSpec } from './runner/saved-request.js';
 import { Redactor } from './util/redact.js';
 import { Logger } from './log/logger.js';
-import { ProviderRegistry } from './ai/index.js';
+import { ProviderRegistry, type BatchOptions } from './ai/index.js';
 import { setAiTimeouts } from './ai/http.js';
 import { McpManager, type McpTraceEvent } from './protocols/mcp/client.js';
 import { mcpTokenStore } from './protocols/mcp/oauth.js';
@@ -63,6 +63,8 @@ export interface ContextOptions {
   cookieJar?: CookieJar | false;
   /** Providers available besides the workspace's (the app's own Claude provider); a workspace provider with the same id wins. */
   extraProviders?: ProviderConfig[];
+  /** Model calls go through the providers' batch APIs: half the price, answers within 24 hours (ai/batch.ts). */
+  batch?: BatchOptions;
   /**
    * A production environment: whether data-changing steps may run (net/production-guard.ts). Unset: the consent of the
    * call this context is created in (`allowProductionFor`, the CLI's --allow-production), else none.
@@ -166,7 +168,7 @@ export function createEngineContext(opts: ContextOptions): EngineContext {
   const extra = [...(opts.extraProviders ?? [])];
   if (!extra.some((p) => p.id === APP_CLAUDE_ID) && opts.secrets.get(APP_CLAUDE_SECRET))
     extra.push(appClaudeProvider((settings.assistantProvider === APP_CLAUDE_ID && settings.assistantModel) || undefined));
-  const providers = new ProviderRegistry([...own, ...extra.filter((p) => !own.some((o) => o.id === p.id))], vars, redactor);
+  const providers = new ProviderRegistry([...own, ...extra.filter((p) => !own.some((o) => o.id === p.id))], vars, redactor, opts.batch);
   const logger = opts.logger ?? new Logger(settings.logLevel, redactor);
   setAiTimeouts({ requestMs: settings.ai?.requestTimeoutMs, idleMs: settings.ai?.idleTimeoutMs }); // how long a model may be silent (Settings ▸ AI)
 

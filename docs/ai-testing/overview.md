@@ -49,9 +49,11 @@ The Playground's **Saved prompts** list keeps prompts with their model, paramete
 | Kind | Notes |
 |---|---|
 | OpenAI-compatible | OpenAI, vLLM, LM Studio, OpenRouter and any `/chat/completions` server. |
+| OpenAI Responses | OpenAI's `/responses` API, which its newest models are made for. Same key and base URL as OpenAI. Nothing is stored at OpenAI (`store: false`), and the API has no `seed`. |
 | Azure OpenAI | Deployment URL plus `api-version`. |
 | Anthropic | Messages API. |
 | Google Gemini | `generateContent` / `streamGenerateContent`. |
+| Google Vertex AI | Gemini models in your Google Cloud project. The base URL names the project and the region: `https://us-central1-aiplatform.googleapis.com/v1/projects/<project>/locations/us-central1` (`https://aiplatform.googleapis.com/v1/projects/<project>/locations/global` for the global endpoint). The key is a service account's JSON key, the whole file; TestPion asks Google for a token with it and renews it. An access token (`gcloud auth print-access-token`, valid for an hour) or an API key works too. |
 | Amazon Bedrock | The Converse API, so every Bedrock model works the same way (text, system prompt, tools). The key is `accessKeyId:secretAccessKey` (add `:sessionToken` for temporary credentials), signed with AWS Signature V4, or a Bedrock API key. Set the region (or use a `bedrock-runtime.<region>` base URL). Answers arrive whole rather than streamed. Embeddings use Titan (default) or Cohere models. |
 | Ollama | Local, OpenAI-compatible endpoint. LM Studio's local server is an OpenAI-compatible preset, **LM Studio (local)**. |
 | Mock | Offline and deterministic, with configurable rules. |

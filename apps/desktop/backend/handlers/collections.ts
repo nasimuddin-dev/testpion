@@ -1,7 +1,7 @@
 /** RPC handlers: Collections (requests, folders, examples, import/export) and their mock servers. */
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
-import { isDeviceFileName, copyFolderEntry, moveFolderEntry, atomicWriteAsync, writeOwned, renameOwned, copyOwned, ApsError, dbKindOf, redactDbUrl, isSqliteDataset, collectionVariableFlow, listWorkspaceDatasets, appendDatasetRow, readDataset, readWorkspaceDataset, removeItem, sqliteTables, bruFilesToBrunoExport, collectionToBru, importIntoWorkspace, diffDefinitions, lintOpenApi, openApiOutline, asyncApiOutline, workspaceApiCoverage, apiCoverageMarkdown, collectionSecurityFindings, definedVariableNames, listSpecs, findBodySchema, readSpecRef, type SpecRef, collectionToOpenApiText, collectionToHttpFile, collectionToPact, collectionToTestCode, isTestCodeFormat, type TestCodeFormat, collectionToAsyncApi, exportCollectionPackage, writeZip, generateWorkspaceDataset, replaceInCollection, moveCollectionVariablesToEnvironments, tidyCollection, applyTidy, type ReplaceField, writeTestsFromSpec, writeFlows, exampleFromResponse, startMockServer, parseMockFaults, collectionMarkdown, collectionHtml, exportPostmanCollection, withRequestExamples, type SavedExample, convertCollectionScripts, importRequestSnippet, isRequestSnippet, type Collection, collectionSavedItems, collectionFolders, callFolderPath, duplicateCollection, shortId, collectionTreeOf, replaceSpecWithImported, collectionOwners, sharedSpecSource, specFileToRead, sharedDataSource, sharedDataFile } from '@testpion/core';
+import { isDeviceFileName, copyFolderEntry, moveFolderEntry, atomicWriteAsync, writeOwned, renameOwned, copyOwned, ApsError, dbKindOf, redactDbUrl, isSqliteDataset, collectionVariableFlow, listWorkspaceDatasets, appendDatasetRow, readDataset, readWorkspaceDataset, removeItem, sqliteTables, bruFilesToBrunoExport, collectionToBru, importIntoWorkspace, diffDefinitions, lintOpenApi, workspaceLintRules, openApiOutline, asyncApiOutline, workspaceApiCoverage, apiCoverageMarkdown, collectionSecurityFindings, requestCheckStrength, definedVariableNames, listSpecs, findBodySchema, readSpecRef, type SpecRef, collectionToOpenApiText, collectionToHttpFile, collectionToPact, collectionToTestCode, isTestCodeFormat, type TestCodeFormat, collectionToAsyncApi, exportCollectionPackage, writeZip, generateWorkspaceDataset, replaceInCollection, moveCollectionVariablesToEnvironments, tidyCollection, applyTidy, type ReplaceField, writeTestsFromSpec, writeFlows, exampleFromResponse, startMockServer, parseMockFaults, collectionMarkdown, collectionHtml, exportPostmanCollection, withRequestExamples, type SavedExample, convertCollectionScripts, importRequestSnippet, isRequestSnippet, type Collection, collectionSavedItems, collectionFolders, callFolderPath, duplicateCollection, shortId, collectionTreeOf, replaceSpecWithImported, collectionOwners, sharedSpecSource, specFileToRead, sharedDataSource, sharedDataFile } from '@testpion/core';
 import type { Backend, Handlers, CollectionRunParams } from '../backend.js';
 import { countDatasetRecords, datasetFormatOfName } from '@testpion/shared';
 import { recordIncoming } from './debugger.js';
@@ -213,6 +213,15 @@ export function collectionsHandlers(be: Backend): Handlers {
         void ctx.dispose();
       }
     },
+    /** Would the checks notice a broken answer? The request as it is being edited, on the answer it got; nothing is sent. */
+    'col.checkStrength': async (p: { collectionId?: string; requestId?: string; environment?: string } & Omit<Parameters<typeof requestCheckStrength>[0], 'collection'>) => {
+      const ctx = be.context({ environment: p.environment, collectionId: p.collectionId });
+      try {
+        return await requestCheckStrength({ ...p, collection: p.collectionId ? be.ws.getCollection(p.collectionId) : undefined }, { vars: ctx.vars, readFile: ctx.services.readFile });
+      } finally {
+        await ctx.dispose();
+      }
+    },
     /** OpenAPI documents kept in the workspace (specs/), for comparing versions. */
     // the API definitions list shows AsyncAPI documents too; coverage, diff and the data generator take OpenAPI only
     // then those a shared folder gives (../platform-shared/specs/x.yaml: workspace.json `shared`), read-only
@@ -267,7 +276,7 @@ export function collectionsHandlers(be: Backend): Handlers {
     },
     /** Lint problems of an OpenAPI document (the text being edited, or a document in specs/), with their places. */
     'openapi.lint': ({ path, text, disable }: { path?: string; text?: string; disable?: string[] }) => {
-      return lintOpenApi(text ?? readFileSync(specToRead(path), 'utf8'), { disable });
+      return lintOpenApi(text ?? readFileSync(specToRead(path), 'utf8'), { disable, ruleset: workspaceLintRules(be.ws.root) });
     },
     /** Breaking and other changes between two OpenAPI versions; each side is a workspace path, a link or the text. */
     'openapi.diff': async ({ old, new: next }: { old: SpecRef; new: SpecRef }) => diffDefinitions(await readSpecRef(be.ws, old), await readSpecRef(be.ws, next), { old: old?.path ?? old?.url, new: next?.path ?? next?.url }),

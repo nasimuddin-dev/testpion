@@ -34,25 +34,25 @@ export function aiSecurityTools({
     {
       name: 'security_tests_generate',
       description:
-        "OWASP API security tests for a collection or folder, as a proposal of one test file with deterministic verdicts: BOLA (a second user repeats the owner's request for the owner's object and must be refused and must not see their data), broken authentication (no credentials and an invalid token must be refused), mass assignment (privileged fields such as role or isAdmin added to a body must not come back) and function-level authorization (a lower-privilege user calls an admin function and must be refused). The model chooses which saved requests to probe and which variables hold the two principals' credentials (names, never values); TestPion writes every step from the saved requests and a fixed catalogue, and each verdict is a check the runner computes from the responses (a status that must be 401/403/404, a value that must not appear) — never an opinion of the model. Safe by design: GET/HEAD/OPTIONS only unless includeWrite / includeDelete are asked for, paced (rate requests a second), capped (max probes), refuses a production environment. Nothing runs and nothing is written: apply the proposal with ai_apply_proposal after the user agrees, then run it with security_tests_run against a test environment. Without a model TestPion's own probes are the proposal. `dryRun` returns what would be sent.",
+        "OWASP API security tests for a collection or folder, as a proposal of one test file with deterministic verdicts: BOLA (a second user repeats the owner's request and must be refused), broken authentication (no credentials, an invalid token), mass assignment (fields such as role or isAdmin added to a body), function-level authorization (a lower-privilege user calls an admin function) and injection (harmless values in parameters and text fields). The model chooses which saved requests to probe and which variables hold the two principals' credentials (names, never values); TestPion writes every step from the saved requests and a fixed catalogue, and each verdict is a check the runner computes. Safe by design: GET/HEAD/OPTIONS only unless includeWrite / includeDelete are asked for, paced (rate requests a second), capped (max probes), refuses a production environment. Nothing runs and nothing is written: apply the proposal with ai_apply_proposal after the user agrees, then run it with security_tests_run against a test environment.",
       inputSchema: {
         type: 'object',
         properties: {
           collection: str('The collection: its name or id (list_collections)'),
           folder: str('One folder of it: its name, its path (Orders/Refunds) or its id'),
           identities: {
-            description: 'The variables that hold the two principals’ credentials: {owner: "tokenA", other: "tokenB"} or "owner=tokenA,other=tokenB". The owner is the user the saved requests were written for. Names only, never credentials.',
+            description: 'The variables that hold the two principals’ credentials: {owner: "tokenA", other: "tokenB"} or "owner=tokenA,other=tokenB". The owner is the user of the saved requests. Names only.',
           },
-          probes: { type: 'array', items: { type: 'string', enum: [...SECURITY_PROBES] }, description: 'Default: all four' },
+          probes: { type: 'array', items: { type: 'string', enum: [...SECURITY_PROBES] }, description: 'Default: all' },
           includeWrite: { type: 'boolean', description: 'Also probe POST / PUT / PATCH requests (they change data; mass assignment needs them). Default false' },
-          includeDelete: { type: 'boolean', description: 'Also probe DELETE requests (they destroy data). Default false' },
+          includeDelete: { type: 'boolean', description: 'Also probe DELETE requests. Default false' },
           rate: { type: 'number', description: 'Requests a second (the file’s pace), default 4' },
           max: { type: 'number', description: 'Most probes in the file, default 40' },
           hint: str('An extra instruction for the model, e.g. "orders belong to the user of tokenA"'),
           privacy: PRIVACY,
           path: str('The test file to propose, under tests/ (default tests/security/<collection>.yaml)'),
           environment: str('The test environment the tests are for: its variable names (never values) are known to the model; a production environment is refused'),
-          noAi: { type: 'boolean', description: 'Only the probes TestPion makes itself (no model is called)' },
+          noAi: { type: 'boolean', description: 'Only the probes TestPion makes itself, no model' },
           dryRun: { type: 'boolean', description: 'Send nothing: return what would be sent and the estimate' },
         },
         required: ['collection'],
@@ -85,7 +85,7 @@ export function aiSecurityTools({
       name: 'security_tests_run',
       write: true,
       description:
-        "Run a generated security test file (security_tests_generate, applied) and judge it: one step at a time, paced by the file's own rate limit, in a test environment — a production environment is refused unless the server allows it and allowProduction is true. Every step's verdict is computed from its checks: a finding (the API accepted what it must refuse: the other user read the object, a request without credentials succeeded, a privileged field came back), pass, or inconclusive (the owner's setup request failed, so nothing was proven). Findings first, each with the checks that failed. Only files made by security_tests_generate run here; run_tests runs the others.",
+        "Run a generated security test file (security_tests_generate, applied) and judge it: one step at a time, paced by the file's own rate limit, in a test environment; production is refused unless the server allows it and allowProduction is true. Every step's verdict is computed from its checks: a finding (the API accepted what it must refuse), pass, or inconclusive (the owner's setup request failed, so nothing was proven). Findings first, each with the checks that failed. Only files made by security_tests_generate run here; run_tests runs the others.",
       inputSchema: {
         type: 'object',
         properties: {

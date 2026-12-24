@@ -1,0 +1,53 @@
+{
+  "name": "testpion",
+  "displayName": "TestPion",
+  "description": "Run and check TestPion API and AI tests in the editor: Test Explorer, problems while you type, environments.",
+  "version": "0.60.1",
+  "publisher": "testpion",
+  "license": "MIT",
+  "homepage": "https://nasimuddin-dev.github.io/testpion/",
+  "repository": { "type": "git", "url": "https://github.com/nasimuddin-dev/testpion.git", "directory": "apps/vscode" },
+  "bugs": { "url": "https://github.com/nasimuddin-dev/testpion/issues" },
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Testing", "Linters"],
+  "keywords": ["api testing", "rest", "graphql", "grpc", "llm", "postman"],
+  "main": "./extension.js",
+  "icon": "icon.png",
+  "activationEvents": ["workspaceContains:**/workspace.json"],
+  "extensionKind": ["workspace"],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false, "description": "Tests send requests and can start programs, so they run in trusted folders only." },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "commands": [
+      { "command": "testpion.selectEnvironment", "title": "Select environment", "category": "TestPion" },
+      { "command": "testpion.runFile", "title": "Run the tests of this file", "category": "TestPion", "icon": "$(play)" },
+      { "command": "testpion.openReport", "title": "Open the report of the last run", "category": "TestPion" },
+      { "command": "testpion.refresh", "title": "Read the tests again", "category": "TestPion", "icon": "$(refresh)" },
+      { "command": "testpion.showOutput", "title": "Show the log", "category": "TestPion" }
+    ],
+    "menus": {
+      "editor/title/run": [{ "command": "testpion.runFile", "when": "resourcePath in testpion.testFiles", "group": "navigation" }],
+      "commandPalette": [{ "command": "testpion.runFile", "when": "resourcePath in testpion.testFiles" }]
+    },
+    "configuration": {
+      "title": "TestPion",
+      "properties": {
+        "testpion.path": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "The `testpion` command line: a program, or its `testpion.js`. Empty: the one on the PATH (`npm install -g testpion`)."
+        },
+        "testpion.docs": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "markdownDescription": "Markdown pages whose `http` blocks are tests too, as a pattern from the workspace folder, for example `docs/**/*.md`."
+        },
+        "testpion.lintOnType": { "type": "boolean", "default": true, "scope": "window", "description": "Check a test file while you type, not only when it is saved." }
+      }
+    }
+  }
+}

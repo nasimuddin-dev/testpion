@@ -27,6 +27,7 @@ const PROBES = [
   { id: 'auth', label: 'Authentication', title: 'API2 · no credentials, and an invalid token, must be refused' },
   { id: 'mass-assignment', label: 'Mass assignment', title: 'API3 · privileged fields (role, isAdmin, balance …) added to a body must not come back (needs write requests)' },
   { id: 'bfla', label: 'Admin functions', title: 'API5 · a lower-privilege user calls an admin function and must be refused' },
+  { id: 'injection', label: 'Injection', title: 'A03 · a stray quote, a sum and a path out of the folder in parameters and text fields: no server error, no database error, nothing worked out' },
 ] as const;
 type Probe = (typeof PROBES)[number]['id'];
 
@@ -227,7 +228,7 @@ export function FlowGenerateDialog({ request, onClose }: { request: FlowGenerate
             { value: 'collection', label: 'From a collection or folder', title: 'Its saved requests become the steps (by id); TestPion’s draft is improved' },
             { value: 'describe', label: 'Describe in words', title: 'One or two sentences; the assistant writes the steps' },
             { value: 'spec', label: 'From a spec', title: 'Tests for the gaps in what is tested of an API definition: positive, negative, boundary and security cases' },
-            { value: 'security', label: 'Security tests', title: 'OWASP API probes (BOLA, authentication, mass assignment, admin functions) with verdicts computed from the responses' },
+            { value: 'security', label: 'Security tests', title: 'OWASP API probes (BOLA, authentication, mass assignment, admin functions, injection) with verdicts computed from the responses' },
           ]}
         />
         {mode === 'spec' ? (

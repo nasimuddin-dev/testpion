@@ -14,6 +14,8 @@
  *   API2 auth     no credentials, and an invalid token: refused (401 / 403)
  *   API3 BOPLA    (write verbs) a privileged field (role, isAdmin, balance …) added to the body must not come back
  *   API5 BFLA     a function of the owner's (an admin path, a delete) called by the other principal must be refused
+ *   A03 injection a parameter or text field with a stray quote and a sum, or a path out of the folder: no server error, no
+ *                 database error, the sum not worked out, no system file (values that change and destroy nothing)
  *
  * Safe by design: GET / HEAD / OPTIONS only unless write or delete verbs are asked for; every step is paced (a rate
  * limit across the file); at most `max` probes; the steps are the collection's own requests with credentials changed,
@@ -37,7 +39,7 @@ import type { AiTaskInput, DraftItem, PreparedItem, ProposalDescription } from '
 import { stringList } from '../util/collections.js';
 import { registerVerifier, verifyItems, type VerifyContext } from './verify.js';
 
-export const SECURITY_PROBES = ['bola', 'auth', 'mass-assignment', 'bfla'] as const;
+export const SECURITY_PROBES = ['bola', 'auth', 'mass-assignment', 'bfla', 'injection'] as const;
 export type SecurityProbe = (typeof SECURITY_PROBES)[number];
 
 /** What each probe tests, in the words of OWASP's API Security Top 10 (2023). */
@@ -50,9 +52,14 @@ export const SECURITY_CATALOGUE: Record<SecurityProbe, { owasp: string; title: s
     text: 'A privileged field (role, isAdmin, balance …) added to a create or update body must not be accepted and returned.',
   },
   bfla: { owasp: 'API5', title: 'Broken function level authorization', text: "A function of the owner's (an admin path, a delete) called by the other user must be refused (401 or 403)." },
+  injection: {
+    owasp: 'A03',
+    title: 'Injection',
+    text: 'A parameter or a text field with a stray quote and a sum in it, or a path out of the folder, must be handled as text: no server error, no database error, the sum not worked out, no system file. The values change and destroy nothing.',
+  },
 };
 
-const KIND_NAME: Record<SecurityProbe, string> = { bola: 'BOLA', auth: 'broken authentication', 'mass-assignment': 'mass assignment', bfla: 'BFLA' };
+const KIND_NAME: Record<SecurityProbe, string> = { bola: 'BOLA', auth: 'broken authentication', 'mass-assignment': 'mass assignment', bfla: 'BFLA', injection: 'injection' };
 
 /** Statuses a refused request may carry: not authenticated, forbidden, or hidden as not found. */
 const DENIED_OBJECT = [401, 403, 404];
@@ -94,6 +101,7 @@ interface SecurityPlanProbe {
   /** bola: a JSONPath of the owner's response that identifies their data (an email, a name, an id). */
   ownerField?: string;
   /** mass-assignment: privileged field names to add. */
+  /** …; injection: the parameters or body fields to put the values in. */
   fields?: string[];
   why?: string;
 }
@@ -151,6 +159,22 @@ const DEFAULT_MASS = ['role', 'isAdmin', 'verified', 'balance'];
 function massFieldValue(name: string): unknown {
   if (!/^[A-Za-z_][\w]{0,40}$/.test(name)) return undefined;
   return MASS_FIELDS.find((f) => f.name.test(name))?.value;
+}
+
+/** The values of an injection probe: harmless on a system that is wrong too (no statement that writes, no command). */
+const INJECTED_TEXT = `tp'"\${7*191191}`;
+const INJECTED_SUM = '1338337';
+const INJECTED_PATH = '../../../../../../etc/passwd';
+/** Names whose value is likely to name a file. */
+const PATH_NAME = /(^|[_-])(file|files|filename|path|dir|folder|document|doc|template|include|page|download|attachment)([_-]|$)|(File|Path|Template)(Name)?$/i;
+const DB_ERROR = 'SQL syntax|SQLSTATE|SQLITE_ERROR|ORA-\\d{5}|unclosed quotation mark|unterminated quoted string|syntax error at or near|near "[^"]{0,40}": syntax error|MongoServerError|PDOException|org\\.hibernate';
+const MAX_INJECTED = 3;
+
+/** Where an injection probe may put a value: the query parameters, and the text fields of a JSON body when writes were asked for. */
+function injectable(n: Extract<Saved, { kind: 'http' }>): Array<{ name: string; in: 'param' | 'body' }> {
+  const params = (n.request.params ?? []).filter((p) => p.enabled !== false && p.key && !CRED_PARAM.test(p.key)).map((p) => ({ name: p.key, in: 'param' as const }));
+  const body = WRITE.test(n.request.method) ? Object.entries(jsonBodyOf(n) ?? {}).filter(([k, v]) => typeof v === 'string' && !CRED_PARAM.test(k) && !/passw/i.test(k)) : [];
+  return [...params, ...body.map(([k]) => ({ name: k, in: 'body' as const }))];
 }
 
 const allowedVerb = (method: string, o: { includeWrite: boolean; includeDelete: boolean }): boolean =>
@@ -258,6 +282,7 @@ function deterministicProbes(requests: Array<{ node: Saved; auth?: AuthConfig }>
       if (o.identities.other) probes.push({ kind: 'bfla', request: node.id });
       else needsPrincipals = true;
     }
+    if (want.has('injection') && injectable(node).length) probes.push({ kind: 'injection', request: node.id });
   }
   if (needsPrincipals) skipped.push('BOLA and BFLA probes need two principals: name the variables that hold their credentials (--identities owner=tokenA,other=tokenB).');
   if (writeSkipped) skipped.push(`${writeSkipped} POST / PUT / PATCH request${writeSkipped === 1 ? '' : 's'} not probed: they change data (ask for write probes to include them).`);
@@ -401,6 +426,37 @@ function buildSecurityFile(plan: SecurityPlan, local: SecurityLocal, o: { by: st
           assertions: fields.map((f) => ({ type: 'not-equals', path: `$.${f}`, expected: massFieldValue(f), name: `${label}: ${f} is not accepted` })),
         }),
       );
+    } else if (kind === 'injection') {
+      const places = injectable(node);
+      const asked = Array.isArray(p.fields) ? p.fields.map(String) : [];
+      for (const f of asked.filter((x) => !places.some((y) => y.name === x))) notes.push(`${where}: "${f}" is not a query parameter or a text field of the body, so nothing is put in it.`);
+      const picked = (asked.length ? places.filter((x) => asked.includes(x.name)) : places).slice(0, MAX_INJECTED);
+      if (!picked.length) {
+        notes.push(`Dropped injection probe of ${where}: it has no query parameter and no text field to put a value in.`);
+        continue;
+      }
+      picked.forEach((place, i) => {
+        const path = PATH_NAME.test(place.name);
+        const value = path ? INJECTED_PATH : INJECTED_TEXT;
+        const step = probeStep(node, r.auth, ids.owner ? { var: ids.owner } : 'keep', {
+          id: `${stem}-${i + 1}`,
+          name: `${label}: ${place.name} ${where}`,
+          ...(place.in === 'body' ? { body: { type: 'json', content: JSON.stringify({ ...jsonBodyOf(node), [place.name]: value }, null, 2) } } : {}),
+          assertions: [
+            { type: 'status', expected: ['2xx', '3xx', '4xx'], name: `${label}: ${place.name} causes no server error` },
+            { type: 'not-regex', expected: DB_ERROR, flags: 'i', name: `${label}: no database error is shown` },
+            path
+              ? { type: 'not-regex', expected: 'root:[^:]{0,20}:0:0:', name: `${label}: no system file is returned` }
+              : { type: 'not-contains', expected: INJECTED_SUM, name: `${label}: the text is not worked out as an expression` },
+          ],
+        });
+        if (place.in === 'param') {
+          const req = step.request as { params?: Record<string, unknown> };
+          req.params = { ...(req.params ?? {}), [place.name]: value };
+        }
+        add(kind, node, step);
+      });
+      n += picked.length - 1;
     } else {
       add(kind, node, probeStep(node, r.auth, { var: ids.other! }, { id: stem, name: `${label}: lower-privilege user ${where}`, assertions: [{ type: 'status', expected: DENIED_FUNCTION, name: `${label}: a lower-privilege user is refused (401 or 403)` }] }));
     }
@@ -456,7 +512,7 @@ export const SECURITY_PLAN_SCHEMA: Record<string, unknown> = {
           kind: { type: 'string', enum: [...SECURITY_PROBES], description: 'One of the catalogue (context.catalogue); nothing else exists' },
           request: { type: 'string', description: 'The id of a request in context.requests (never invented)' },
           ownerField: { type: 'string', description: 'bola: a JSONPath into the owner\'s response that identifies their data, e.g. $.email' },
-          fields: { type: 'array', items: { type: 'string' }, description: 'mass-assignment: privileged field names to add (role, isAdmin, balance …)' },
+          fields: { type: 'array', items: { type: 'string' }, description: 'mass-assignment: privileged field names to add (role, isAdmin, balance …); injection: the query parameters or body fields to put a harmless value in (at most 3)' },
           why: { type: 'string', description: 'Why this request is worth this probe' },
         },
       },

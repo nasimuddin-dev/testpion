@@ -46,6 +46,7 @@ Add `--json` to almost any command to get the answer as data for a script, and `
 ```text
 testpion test [paths...]      Run test files, directories, globs or a *.suite.yaml
 testpion test guide.md        Run the ```http blocks of a Markdown page ("docs/**/*.md" for several)
+testpion test --list [paths...]   Run nothing: the test files and their tests, each with its line (`--json` for editors and scripts; --tags and --grep filter)
 testpion test <flow> --data [file] | --env-matrix <envs>   One flow file once per data row, or in several environments side by side
 testpion test from-request <item>   Save a saved request (a folder, a collection, any item ref) as a test file, like Save as test… in the app
 testpion run --suite <name>   Run tests/<name>.suite.yaml from a workspace (or testpion run <file> for one test file)
@@ -84,6 +85,7 @@ testpion export <c> -f asyncapi Write a collection's connections as an AsyncAPI 
 testpion openapi-ops <spec>    List an OpenAPI document's operations by tag (--json: schemas and a request per operation)
 testpion secrets <environment> Check an environment's secret manager references (op://, vault://, aws-sm:// …)
 testpion secrets vault status|list|set|delete   The secret store the command line can write to (the app reads it too): `secrets vault set <name> [-e <environment> | --global | --provider] [-w <ws>] [--from-env VAR]` reads the value from standard input
+testpion secrets team status|init|key|unlock|share|remove|rotate -w   Secret values shared with the team: encrypted in the workspace's team-secrets.json, which is committed. `init` makes it and prints the key once; `share [names…] -e <environment> | --global` puts this computer's values in; a teammate runs `unlock` once (the key on standard input, or --from-env); a pipeline sets TESTPION_TEAM_KEY; `rotate` makes a new key
 testpion record <target>      Record traffic through a local reverse proxy; -w saves it as a collection (see Record traffic)
 testpion debug (or debugger) [capture] [--throttle modem|edge|slow-3g|3g|slow-4g|custom [--down-kbps n --up-kbps n --latency-ms n]] [-p port] [-o session.har] [--rules debugger/rules.json] [--decrypt] [--system-proxy --yes] [--dry-run] [-w workspace] [--json] [--save-collection [name] | --to <collection>] [--group host|path|none]   The HTTP Debugger's proxy: other programs' traffic (HTTP_PROXY=…), printed as it happens (program, process id, server); rules applied
 testpion debugger remap [host=target] [--keep-host] [--scheme auto|http|https] [--list] [--remove <host>] [--import-hosts [file]] [--rules file] [--dry-run] [--json]   Host remapping rules of a rules file (default: the workspace's debugger/rules.json); the hosts-file entries are imported switched off
@@ -130,6 +132,7 @@ testpion import <input...> -w [--preview|--apply] [--report file]   Import OpenA
 testpion env list|order|diff -w  List environments; set their order; compare two
 testpion monitor list|add|remove|run|results|uptime|start -w  Collections or test files (flows) on a schedule (monitors; add --test-file <path>)
 testpion ci <github|gitlab|azure|jenkins|bitbucket|circleci> -w  A CI pipeline file for a suite, collection or tests (--start, --wait-for: start the system under test first; --run last: what a run ran; one flow: --data, --env-matrix, --timeline-html)
+testpion lint checks <collection>  Which broken answers its checks would let through (--min 80 fails below 80 %, --json)
 testpion lint-tests [paths] -w   Check test files before running them: unknown types, check types, misspelt keys, dependsOn ids (--json; exit 1 on errors)
 testpion flow <file> -w       A test file as a flow: the steps in columns with the latest run's results and the designer's checks (cycles, steps that never run; -e <env> also unset variables) (--json for steps, edges, layers, problems, checks, notes and frames, and `inheritedAuth`: per HTTP step the `defaults: auth:` it runs with, `overridden: true` when it has its own; --dot for Graphviz)
 testpion flow runs <file> -w  A flow's run history, newest first; --run <id> shows that run's steps with the variables after each; --cursor <n> for older runs (--json)
@@ -212,7 +215,7 @@ A load test that is stopped (Ctrl+C, or the SIGTERM a CI server sends when a job
 
 **`--max-cost <usd>`** on the commands that call the AI model (`ai run`, `ai triage`, `ai script`, `generate tests`, `tidy --ai`, `flow generate`, `security generate`, `openapi-drift --ai`, `search --ask`, `rag generate-dataset / draft-references / author`): the command refuses before anything is sent when one call could cost more (the context plus the most the answer may use, at the price in Settings ▸ Model Pricing; a model on this computer is free). The MCP tools take `max_cost_usd` the same way, and every AI result carries `usage` and `costUsd`.
 
-**One structure.** Related commands live under one word, and `testpion --help` lists them in groups: `lint` (`lint <collection>`, `lint tests`, `lint openapi`), `mock` (`mock <collection>`, `mock mcp`, `mock graphql`) and `openapi` (`diff`, `ops`, `drift`, `coverage`, `fuzz`). The old spellings `lint-tests`, `openapi-lint`, `mock-mcp`, `mock-graphql`, `openapi-diff`, `openapi-ops`, `openapi-drift`, `coverage` and `fuzz` keep working, and so does `openapi lint`. A collection called `tests`, `openapi`, `mcp` or `graphql` is reached with `lint collection tests` / `mock collection mcp`. `node packages/cli/dist/index.js` works like `bin/testpion.js`.
+**One structure.** Related commands live under one word, and `testpion --help` lists them in groups: `lint` (`lint <collection>`, `lint tests`, `lint openapi`, `lint checks`), `mock` (`mock <collection>`, `mock mcp`, `mock graphql`) and `openapi` (`diff`, `ops`, `drift`, `coverage`, `fuzz`). The old spellings `lint-tests`, `openapi-lint`, `mock-mcp`, `mock-graphql`, `openapi-diff`, `openapi-ops`, `openapi-drift`, `coverage` and `fuzz` keep working, and so does `openapi lint`. A collection called `tests`, `openapi`, `mcp` or `graphql` is reached with `lint collection tests` / `mock collection mcp`. `node packages/cli/dist/index.js` works like `bin/testpion.js`.
 
 **A wrong command** answers with a hint: a misspelt command says `Did you mean testpion agent-info?` (and in the `--json` envelope, `errors[].hint`).
 
@@ -232,6 +235,7 @@ The app's settings (the ones in Settings in the window, per computer) for script
 | `TESTPION_NON_INTERACTIVE=1` | Never wait for input (also set by `CI`) |
 | `TESTPION_SECRET_<NAME>` | The value of a secret variable (it wins over the vault) |
 | `TESTPION_VAULT_PASSPHRASE` | The passphrase of the vault (`testpion secrets vault`) where no OS keyring is available: CI, containers |
+| `TESTPION_TEAM_KEY` | The team key: opens the workspace's `team-secrets.json` ([team secrets](../security/secrets.md#team-secrets-share-values-in-git-encrypted)) |
 | `TESTPION_AI_PROVIDER`, `TESTPION_AI_MODEL` (`_SMALL`, `_LARGE`), `TESTPION_AI_LOCAL_ONLY` | The AI model the CLI and CI use |
 | `TESTPION_NO_PROXY`, `TESTPION_USE_SYSTEM_CA`, `TESTPION_CA_FILE` | Outbound proxy off, the OS certificate store, extra CA certificates |
 | `TESTPION_RESOLVE` | Host addresses for everything the CLI sends, like `curl --resolve`: `api.example.com=10.0.0.5, *.shop.example=staging.internal`. The commands that send also take `--resolve name=address` (repeatable). The URL, `Host` header and TLS name stay; direct connections only. |
@@ -553,6 +557,7 @@ testpion openapi-lint --fail-on warning --disable operation-tags,component-unuse
 | Option | Description |
 |---|---|
 | `-w, --workspace <dir>` | With no documents given: the workspace folder whose `specs/` to lint. |
+| `--ruleset <file>` | [Your own rules](/test-runner/ci-cd#your-own-lint-rules) (default: `.spectral.yaml` of the workspace). |
 | `--disable <rules>` | Rules to leave out, comma separated. |
 | `--severity <level>` | Show only `error`, `warning` or `info` (the default) and worse. |
 | `--fail-on <level>` | Exit `1` when a problem of this level or worse is found: `error` (the default), `warning`, `info` or `none`. |
@@ -844,6 +849,8 @@ RAG systems under test (the RAG bots rail item ▸ Bots; the guide is [RAG testi
 ## `eval generate-cases`, `eval trust`
 
 `eval generate-cases <name>` writes test cases for a saved prompt evaluation with the configured AI model. `--from` is `prompt` (the default), `spec` (with `--spec specs/<file>`), `collection` (with `--collection <name|id>` and optionally `--folder`), `documents` (with `--documents <paths…>` and `--url`, the engine of `rag generate-dataset`) or `history` (with `--history-limit`). `--count` is 1 to 30; `--hint` says what to focus on; `--provider demo` uses the offline demo model; `--dry-run` shows what would be sent and the estimate and sends nothing. Every case is verified and the result is one proposal; `--apply` adds the ticked cases to the evaluation (`testpion ai undo <id>` takes them back). `eval trust <run|last>` lists ten answers of a run for you to grade with the reviewer's verdict hidden (`--grade <resultId> --as pass|fail|clear` records yours; `--check` picks the check; `--count` changes how many), and once all are graded says how often the AI reviewer agreed. Both take `--json`. See [Evaluations](/ai-testing/evaluations#generate-test-cases-with-ai).
+
+`eval run --batch` sends the model calls through the provider's batch API (OpenAI, Anthropic): half the price, answers within 24 hours; the same command picks up an interrupted run. See [Batches](/ai-testing/evaluations#batch).
 
 `eval run` stops at a spend cap (`--max-cost <usd>`: $1.00 for a paid model, none for the offline demo model, `0` for no cap), refuses a run estimated over $0.50 or 100 calls until `--yes`, and takes `--baseline last-good`, the last run of the evaluation that passed (the first run has none and becomes it). `ci <provider> --evaluation <name>` writes the pipeline for it.
 

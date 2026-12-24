@@ -47,6 +47,7 @@ export const SECRET_VALUE_PATTERNS: readonly SecretValuePattern[] = [
   { id: 'slack', kind: 'api-key', confidence: 'high', hint: 'xox[abprs]-', re: /\bxox[abprs]-[A-Za-z0-9-]{10,}/g },
   { id: 'stripe', kind: 'api-key', confidence: 'high', hint: '[srp]k_(?:live|test)_', re: /\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}/g },
   { id: 'gitlab', kind: 'api-key', confidence: 'high', hint: 'glpat-', re: /\bglpat-[A-Za-z0-9_-]{20,}/g },
+  { id: 'testpion-team', kind: 'api-key', confidence: 'high', hint: 'tpteam_', re: /\btpteam_[A-Za-z0-9_-]{43}/g },
   { id: 'npm', kind: 'api-key', confidence: 'high', hint: 'npm_', re: /\bnpm_[A-Za-z0-9]{36}/g },
   { id: 'huggingface', kind: 'api-key', confidence: 'high', hint: 'hf_', re: /\bhf_[A-Za-z0-9]{30,}/g },
   { id: 'sendgrid', kind: 'api-key', confidence: 'high', hint: 'SG\\.', re: /\bSG\.[A-Za-z0-9_-]{16,32}\.[A-Za-z0-9_-]{16,64}/g },

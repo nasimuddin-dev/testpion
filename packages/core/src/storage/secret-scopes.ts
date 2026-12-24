@@ -15,6 +15,9 @@
  * Its cookie jar (`cookies.<workspace id>`) and the sensitive values its scripts set (`current.<workspace id>.…`) are kept
  * the same way.
  *
+ * Last, it asks the team's secrets, which travel with the workspace, encrypted (storage/team-secrets.ts): a value typed here or
+ * given to the process wins over the team's.
+ *
  * The token belongs to a workspace id *in a folder* (`<app folder>/secret-scopes.json`). The same id in another folder
  * is another workspace (a copy, a second clone) and starts without secrets — unless the folder it was in no longer holds
  * that workspace, which is a move or a rename: the workspace keeps its token.
@@ -31,6 +34,7 @@ import { safeFileName } from '../util/ids.js';
 import { defaultAppDir } from './app-dir.js';
 import { atomicWrite, readJson, realPathOf, samePath } from './fsutil.js';
 import type { SecretStore } from './secrets.js';
+import { TEAM_KEY_ENV, TeamSecrets, teamKeyName } from './team-secrets.js';
 
 export const SECRET_SCOPES_FILE = 'secret-scopes.json';
 /** At most this many workspaces are remembered (the ones whose folder is gone go first). */
@@ -186,6 +190,8 @@ export class WorkspaceSecretStore implements SecretStore {
   readonly kind: string;
   readonly writable: boolean;
   private found?: SecretScope;
+  /** The team's secrets of this workspace. The key: of the environment (a pipeline), else kept on this computer. */
+  readonly team: TeamSecrets;
 
   constructor(
     readonly base: SecretStore,
@@ -194,6 +200,7 @@ export class WorkspaceSecretStore implements SecretStore {
   ) {
     this.kind = base.kind;
     this.writable = base.writable;
+    this.team = new TeamSecrets(workspace.root, workspace.id, () => process.env[TEAM_KEY_ENV]?.trim() || this.here(teamKeyName(workspace.id)));
   }
 
   /** Worked out when a store kept on this computer is first asked (a pipeline that passes every secret never writes the list). */
@@ -204,11 +211,16 @@ export class WorkspaceSecretStore implements SecretStore {
   /** Whether the name is one of the workspace's own: an environment's secret, a workspace variable's, its cookie jar, a value a script set or the sign-in to one of its MCP servers. */
   private own(name: string): boolean {
     const id = this.workspace.id;
-    return name.startsWith('env.') || name.startsWith(`ws.${id}.`) || name === `cookies.${id}` || name.startsWith(`current.${id}.`) || name.startsWith(`mcp.${id}.`);
+    return name.startsWith('env.') || name.startsWith(`ws.${id}.`) || name === `cookies.${id}` || name.startsWith(`current.${id}.`) || name.startsWith(`mcp.${id}.`) || name === teamKeyName(id);
   }
 
   get(name: string): string | undefined {
     if (!this.own(name)) return this.base.get(name);
+    return this.here(name) ?? this.team.get(name);
+  }
+
+  /** One of the workspace's own as this computer (or this process) has it, the team's left out. */
+  here(name: string): string | undefined {
     for (const leaf of leaves(this.base)) {
       if (leaf.store.portable) {
         const v = leaf.store.get(name);
@@ -272,6 +284,7 @@ export class WorkspaceSecretStore implements SecretStore {
         } else if (!n.startsWith('scope.') && (!this.own(n) || (scope.legacy && leaf.store.get(scopedSecretName(scope.token, n)) !== GONE))) out.add(n);
       }
     }
+    if (this.team.status().key === 'ok') for (const n of this.team.names()) out.add(n);
     return [...out];
   }
 }
@@ -291,7 +304,7 @@ export function workspaceSecretReader<T extends { get(name: string): string | un
  * other workspace's (see the top of the file); every other name (a provider's key, the app's own) is the store's.
  * Wrapping twice is wrapping once, so every function that is given a workspace and a store may call it.
  */
-export function workspaceSecrets(store: SecretStore, workspace: ScopedWorkspace, o: { appDir?: string } = {}): SecretStore {
+export function workspaceSecrets(store: SecretStore, workspace: ScopedWorkspace, o: { appDir?: string } = {}): WorkspaceSecretStore {
   let base = store;
   while (base instanceof WorkspaceSecretStore) {
     if (base.workspace.id === workspace.id && base.workspace.root === workspace.root) return base;

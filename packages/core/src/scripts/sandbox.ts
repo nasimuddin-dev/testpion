@@ -9,6 +9,7 @@ import { queryHtml } from './html.js';
 import { currentScriptRunner } from './script-runner.js';
 import { ApsError } from '../errors.js';
 import { sleep } from '../util/concurrency.js';
+import { withoutTypes } from './typescript.js';
 import { MAX_TIMER_WAIT_MS } from './script-watchdog.js';
 
 const USES_MOMENT = /\bmoment\b/;
@@ -121,6 +122,14 @@ function withEngine<T>(fn: () => Promise<T>): Promise<T> {
     () => undefined,
   );
   return run;
+}
+
+/** A workspace script package, without its types when it is TypeScript; one that cannot run throws where it is required. */
+function packageSource(name: string): string | undefined {
+  const source = current.requirePackage?.(name);
+  if (source === undefined) return undefined;
+  const { code, error } = withoutTypes(source);
+  return error ? `throw new Error(${JSON.stringify(error)})` : code;
 }
 
 const emptyScopes = () => ({
@@ -315,7 +324,7 @@ function newSlot(rt: QuickJSRuntime): Slot {
     });
     fn('__host_package', (name) => {
       try {
-        return JSON.stringify(current.requirePackage?.(name ?? '') ?? null);
+        return JSON.stringify(packageSource(name ?? '') ?? null);
       } catch (e) {
         return JSON.stringify({ __error: (e as Error).message }); // the host failed (a worker: the main thread did not answer); not the same as "no such package"
       }
@@ -393,7 +402,9 @@ const HASHES = new Set(['md5', 'sha1', 'sha256', 'sha512']);
  * hasn't answered, they are sent and the script runs again from the start with the responses, so
  * callbacks run synchronously with real data. Only the last pass's results are kept.
  */
-export async function runScriptInThread(code: string, input: ScriptInput, opts: ScriptOptions = {}): Promise<ScriptOutput> {
+export async function runScriptInThread(source: string, input: ScriptInput, opts: ScriptOptions = {}): Promise<ScriptOutput> {
+  const { code, error } = withoutTypes(source);
+  if (error) return { vars: {}, unset: [], ...emptyScopes(), tests: [], logs: [], request: input.request, error, durationMs: 0 };
   if (opts.signal?.aborted) throw new ApsError('CancelledError', 'The script was cancelled');
   if (!lodashSource && USES_LODASH.test(code)) lodashSource = (await import('./lodash.generated.js')).LODASH_SOURCE;
   const max = opts.maxRequests ?? 20;
@@ -739,7 +750,9 @@ JSON.stringify({ html: String(__html).slice(0, ${maxOut + 1}) });`;
  * a thrown error, a timeout, memory, a result that is too large).
  */
 export function runMetricScriptInThread(code: string, sample: unknown, opts: { timeoutMs?: number; memoryMb?: number; maxOutputBytes?: number; options?: unknown } = {}): Promise<{ value?: unknown; error?: string; logs: string[] }> {
-  return withEngine(() => runMetricScriptNow(code, sample, opts));
+  const plain = withoutTypes(code);
+  if (plain.error) return Promise.resolve({ error: plain.error, logs: [] });
+  return withEngine(() => runMetricScriptNow(plain.code, sample, opts));
 }
 
 async function runMetricScriptNow(code: string, sample: unknown, opts: { timeoutMs?: number; memoryMb?: number; maxOutputBytes?: number; options?: unknown } = {}): Promise<{ value?: unknown; error?: string; logs: string[] }> {

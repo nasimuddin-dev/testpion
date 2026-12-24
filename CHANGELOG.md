@@ -50,6 +50,14 @@
 - **Tests for k6, Playwright and pytest.** A collection exports as test code with its checks (`testpion export … --format k6|playwright|pytest`), and the Code panel writes one request the same way. Secrets are never in the file.
 - **Import from SoapUI, WireMock and Mockoon.** A SoapUI project comes over with its requests, test cases, properties and assertions; the stubs of WireMock and Mockoon become saved examples a mock server answers with.
 - **OpenAPI over several files.** Import the folder (or, in the CLI, the main file) and the files it points at are read with it.
+- **Would these checks notice?** The Tests tab breaks the answer on screen in the ways APIs break and lists what your checks and test scripts would let through, with checks to add. `testpion lint checks <collection>` does it for a collection (`--min 80` for CI).
+- **Your own lint rules for API definitions.** A `.spectral.yaml` in the workspace (an existing Spectral ruleset works) adds rules, turns built-in ones off or changes their level, in the Lint tab, `testpion lint openapi` and for AI agents.
+- **Injection probes in security tests.** Harmless values in parameters and text fields show whether an API handles them as text: no server error, no database error, no expression worked out, no system file.
+- **Team secrets.** A team can keep secret values in git with the workspace, encrypted: one key, entered once on each computer or given to a pipeline as `TESTPION_TEAM_KEY`. In the app under an environment's variables; `testpion secrets team` on the command line.
+- **TypeScript in scripts.** Request, collection and flow scripts, script packages and script metrics may use types; they are left out when the script runs.
+- **TestPion in VS Code.** An extension (a `.vsix` with each release) lists and runs your tests in the Test Explorer, shows failed checks at the test, marks mistakes while you type and switches the environment. It uses the command line, which has `testpion test --list` and `testpion lint tests --stdin` for it and for other editors.
+- **Two more kinds of AI provider.** OpenAI Responses (the API of OpenAI's newest models) and Google Vertex AI (Gemini in your own Google Cloud project, with a service account's key).
+- **Evaluations at half the price.** `testpion eval run <name> --batch` uses the batch APIs of OpenAI and Anthropic: the answers come within 24 hours, most within one, and an interrupted run is picked up by the same command.
 
 ### What behaves differently
 
@@ -103,6 +111,7 @@
 - A STOMP `subscribe` leaves the messages it does not take with the broker.
 - `testpion load --json -` prints to standard output; it wrote a file named `-`.
 - An AI agent cannot export a JMeter plan with credentials in it.
+- `testpion secrets vault set <name> -e <environment> -w <workspace>` works: an option typed after a subcommand (`-w`, `-e`, `--json`) was taken by the command it belongs to (`secrets`, `flow`, `datasets`, `test`) and lost.
 
 ### Runs and scripts
 

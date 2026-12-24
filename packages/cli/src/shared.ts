@@ -197,12 +197,34 @@ export async function withWorkspace<T>(ref: string | undefined, fn: (store: Work
 /** This very CLI as a command line (forward slashes: git runs it with sh), for git hooks and the merge and diff drivers. */
 export const cliSelf = () => `"${process.execPath.split('\\').join('/')}" "${process.argv[1]!.split('\\').join('/')}"`;
 
+/**
+ * A secret for a command: from the environment variable `fromEnv`, else standard input (one line). Never an argument.
+ * `command` is the command as a person types it, for the messages.
+ */
+export async function secretFromInput(fromEnv: string | undefined, command: string): Promise<string> {
+  if (fromEnv) {
+    const value = process.env[fromEnv];
+    if (value === undefined) throw new CliError(`The environment variable ${fromEnv} is not set`, EXIT.CONFIG_ERROR);
+    return value;
+  }
+  const pipe = `printf %s "$TOKEN" | ${command}`;
+  if (process.stdin.isTTY) throw new CliError(`Give the value on standard input (for example \`${pipe}\`) or with --from-env <VARIABLE>: a value typed as an argument would stay in the shell history`, EXIT.CONFIG_ERROR);
+  // a pipe that never sends anything (a script that forgot the value) is not waited for for ever
+  return new Promise<string>((resolve, reject) => {
+    let s = '';
+    const quiet = setTimeout(() => reject(new CliError(`No value came on standard input within 10 seconds: pipe it in (\`${pipe}\`) or use --from-env <VARIABLE>`, EXIT.CONFIG_ERROR)), 10_000);
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', (d) => (clearTimeout(quiet), (s += d)));
+    process.stdin.on('end', () => (clearTimeout(quiet), resolve(s.replace(/\r?\n$/, ''))));
+  }).finally(() => process.stdin.pause());
+}
+
 /** The vault of this computer's app folder (`testpion secrets vault`, storage/vault.ts): the secret store the command line can write to. */
 export const cliVault = () => new VaultSecretStore(process.env.TESTPION_HOME || defaultAppDir());
 
 /**
  * The CLI's secrets: TESTPION_SECRET_* environment variables first (CI decides), then the vault, read only: a run never
- * writes a secret (only `testpion secrets vault` and `git fix-secrets --apply` do), and the vault's key is asked for only when a
+ * writes a secret (only `testpion secrets vault`, `secrets team` and `git fix-secrets --apply` do), and the vault's key is asked for only when a
  * name is in it.
  */
 export const cliSecrets = () => new ChainSecretStore([new EnvSecretStore(), readOnlySecrets(cliVault())]);

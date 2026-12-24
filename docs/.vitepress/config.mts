@@ -85,6 +85,7 @@ const docsSidebar = [
         ],
       },
       { text: 'Terminal', link: '/getting-started/terminal' },
+      { text: 'VS Code', link: '/getting-started/vscode' },
       { text: 'Logs', link: '/getting-started/logs' },
       { text: 'Keep your workspace in git', link: '/getting-started/git' },
       { text: 'Work as a team', link: '/getting-started/team' },

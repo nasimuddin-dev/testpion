@@ -1,6 +1,6 @@
 import type { Command } from 'commander';
 import { scopedSecretName, secretKeys, secretScopeOf, VAULT_PASSPHRASE_ENV } from '@testpion/core';
-import { bold, CliError, cliVault, dim, EXIT, green, JSON_RESULT_OPTION, printJson, red, withWorkspace } from '../shared.js';
+import { bold, CliError, cliVault, dim, EXIT, green, JSON_RESULT_OPTION, printJson, red, secretFromInput, withWorkspace } from '../shared.js';
 
 /**
  * `testpion secrets vault status|list|set|delete`: the secret store the command line can write to (packages/core/src/storage/vault.ts).
@@ -72,21 +72,7 @@ export function registerVaultCommands(program: Command): void {
     .option(...JSON_RESULT_OPTION)
     .action(async (name: string, o: Named & { fromEnv?: string; json?: boolean }) => {
       const key = await nameOf(name, o);
-      let value: string | undefined;
-      if (o.fromEnv) {
-        value = process.env[o.fromEnv];
-        if (value === undefined) throw new CliError(`The environment variable ${o.fromEnv} is not set`, EXIT.CONFIG_ERROR);
-      } else {
-        if (process.stdin.isTTY) throw new CliError('Give the value on standard input (for example `printf %s "$TOKEN" | testpion secrets vault set …`) or with --from-env <VARIABLE>: a value typed as an argument would stay in the shell history', EXIT.CONFIG_ERROR);
-        // a pipe that never sends anything (a script that forgot the value) is not waited for for ever
-        value = await new Promise<string>((resolve, reject) => {
-          let s = '';
-          const quiet = setTimeout(() => reject(new CliError('No value came on standard input within 10 seconds: pipe it in (`printf %s "$TOKEN" | testpion secrets vault set …`) or use --from-env <VARIABLE>', EXIT.CONFIG_ERROR)), 10_000);
-          process.stdin.setEncoding('utf8');
-          process.stdin.on('data', (d) => (clearTimeout(quiet), (s += d)));
-          process.stdin.on('end', () => (clearTimeout(quiet), resolve(s.replace(/\r?\n$/, ''))));
-        }).finally(() => process.stdin.pause());
-      }
+      const value = await secretFromInput(o.fromEnv, 'testpion secrets vault set …');
       if (!value) throw new CliError('The value is empty: nothing was kept (`secrets vault delete` removes a secret)', EXIT.CONFIG_ERROR);
       await cliVault().set(key, value);
       if (o.json) printJson({ name: key, set: true });

@@ -419,6 +419,7 @@ MCP: `tidy_import`. Without a model set up both features return TestPion's own p
 | **Broken authentication** (API2) | the request without credentials, and with an invalid token | 401 or 403 |
 | **Mass assignment** (API3) | a create or update body with privileged fields added (`role: admin`, `isAdmin: true`, `balance` …) | none of them comes back in the response |
 | **Admin functions** (API5) | an admin path or delete called by the lower-privilege user | 401 or 403 |
+| **Injection** (A03 of OWASP's Top 10) | a query parameter, or with write probes a text field of the body, with a stray quote and a sum (`tp'"${7*191191}`); one named like a file gets `../../etc/passwd`; at most three per request | no 5xx, no database error in the response, the sum not worked out, no system file. The values change and destroy nothing |
 
 - You name the variables that hold the two users' credentials (`owner=tokenA,other=tokenB`; names only, never the credentials).
 - Safe by design: only GET, HEAD and OPTIONS requests are probed unless you include write (`--include-write`) or delete probes; the privileged field *names* come from a catalogue (the model picks names, never values); every step is paced (`pace: 250ms`, `--rate`) and at most 40 probes are written; a production environment is refused unless `--allow-production`.

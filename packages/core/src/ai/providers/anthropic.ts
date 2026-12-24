@@ -2,6 +2,7 @@ import type { ProviderConfig } from '../../model/types.js';
 import type { ChatMessage, ChatRequest, ChatResponse, LlmProvider, ToolCall } from '../types.js';
 import { configuredHeaders, doFetch, parseToolCall, postJson, sseEvents, StreamTimer } from '../http.js';
 import type { Redactor } from '../../util/redact.js';
+import { jsonLines, type BatchApi } from '../batch.js';
 
 /** Anthropic Messages API (and compatible gateways). */
 export class AnthropicProvider implements LlmProvider {
@@ -46,8 +47,7 @@ export class AnthropicProvider implements LlmProvider {
     return { system, messages: out };
   }
 
-  async chat(req: ChatRequest): Promise<ChatResponse> {
-    const startedAt = Date.now();
+  private body(req: ChatRequest): Record<string, unknown> {
     const { system, messages } = this.toWire(req.messages);
     let sys = system;
     if (req.responseFormat && req.responseFormat.type !== 'text') {
@@ -62,23 +62,18 @@ export class AnthropicProvider implements LlmProvider {
     if (req.topP !== undefined) body.top_p = req.topP;
     if (req.tools?.length)
       body.tools = req.tools.map((t) => ({ name: t.name, description: t.description ?? '', input_schema: t.inputSchema ?? { type: 'object', properties: {} } }));
+    return body;
+  }
+
+  async chat(req: ChatRequest): Promise<ChatResponse> {
+    const startedAt = Date.now();
+    const body = this.body(req);
     const opts = { signal: req.signal, redactor: this.redactor, provider: this.config.name };
     const timer = new StreamTimer();
 
     if (!req.stream) {
-      const j = (await postJson(this.url('/messages'), body, this.headers(), opts)) as {
-        model?: string;
-        content?: Array<{ type: string; text?: string; id?: string; name?: string; input?: Record<string, unknown> }>;
-        usage?: { input_tokens?: number; output_tokens?: number };
-        stop_reason?: string;
-      };
-      const text = (j.content ?? []).filter((b) => b.type === 'text').map((b) => b.text ?? '').join('');
-      const toolCalls: ToolCall[] = (j.content ?? [])
-        .filter((b) => b.type === 'tool_use')
-        .map((b) => ({ id: b.id!, name: b.name!, arguments: b.input ?? {}, rawArguments: JSON.stringify(b.input ?? {}) }));
-      const inT = j.usage?.input_tokens ?? 0;
-      const outT = j.usage?.output_tokens ?? 0;
-      return { text, toolCalls, usage: { inputTokens: inT, outputTokens: outT, totalTokens: inT + outT }, finishReason: j.stop_reason, model: j.model ?? req.model, timing: timer.result(startedAt), raw: j };
+      const j = await postJson(this.url('/messages'), body, this.headers(), opts);
+      return this.answer(j, req, timer.result(startedAt), j);
     }
 
     body.stream = true;
@@ -125,6 +120,49 @@ export class AnthropicProvider implements LlmProvider {
     }
     const toolCalls: ToolCall[] = [...blocks.values()].filter((b) => b.type === 'tool_use').map((b) => parseToolCall(b.id!, b.name!, b.json));
     return { text, toolCalls, usage: { inputTokens: inT, outputTokens: outT, totalTokens: inT + outT }, finishReason: finish, model, timing: timer.result(startedAt) };
+  }
+
+  /** What a whole answer (not a stream) says. */
+  private answer(raw: unknown, req: ChatRequest, timing: ChatResponse['timing'], keep: unknown): ChatResponse {
+    const j = raw as {
+      model?: string;
+      content?: Array<{ type: string; text?: string; id?: string; name?: string; input?: Record<string, unknown> }>;
+      usage?: { input_tokens?: number; output_tokens?: number };
+      stop_reason?: string;
+    };
+    const text = (j.content ?? []).filter((b) => b.type === 'text').map((b) => b.text ?? '').join('');
+    const toolCalls: ToolCall[] = (j.content ?? [])
+      .filter((b) => b.type === 'tool_use')
+      .map((b) => ({ id: b.id!, name: b.name!, arguments: b.input ?? {}, rawArguments: JSON.stringify(b.input ?? {}) }));
+    const inT = j.usage?.input_tokens ?? 0;
+    const outT = j.usage?.output_tokens ?? 0;
+    return { text, toolCalls, usage: { inputTokens: inT, outputTokens: outT, totalTokens: inT + outT }, finishReason: j.stop_reason, model: j.model ?? req.model, timing, raw: keep };
+  }
+
+  /** The Message Batches API. The answers are read from the configured address, never from the one a reply names. */
+  get batch(): BatchApi {
+    const opts = (signal?: AbortSignal) => ({ signal, redactor: this.redactor, provider: this.config.name });
+    const read = async (path: string, signal?: AbortSignal) => (await doFetch(this.url(path), undefined, this.headers(), { ...opts(signal), method: 'GET' })).text();
+    return {
+      body: (req) => this.body(req),
+      answer: (raw, req, timing, keep) => this.answer(raw, req, timing, keep),
+      submit: async (items, signal) => ((await postJson(this.url('/messages/batches'), { requests: items.map((i) => ({ custom_id: i.id, params: i.body })) }, this.headers(), opts(signal))) as { id: string }).id,
+      status: async (id, signal) => {
+        const b = JSON.parse(await read(`/messages/batches/${encodeURIComponent(id)}`, signal)) as { processing_status: string; request_counts?: { succeeded?: number; errored?: number } };
+        return { ended: b.processing_status === 'ended', done: (b.request_counts?.succeeded ?? 0) + (b.request_counts?.errored ?? 0) };
+      },
+      results: async (id, _files, signal) => {
+        const out: Awaited<ReturnType<BatchApi['results']>> = new Map();
+        for (const l of jsonLines(await read(`/messages/batches/${encodeURIComponent(id)}/results`, signal))) {
+          const r = l as { custom_id: string; result: { type: string; message?: unknown; error?: { message?: string; error?: { message?: string } } } };
+          if (r.result.type === 'succeeded') out.set(r.custom_id, { answer: r.result.message });
+          else if (r.result.type === 'errored') out.set(r.custom_id, { error: r.result.error?.error?.message ?? r.result.error?.message ?? 'no reason was given' });
+          else if (r.result.type === 'canceled') out.set(r.custom_id, { error: 'the batch was cancelled' });
+          // expired: no answer in the 24 hours (a call without a result)
+        }
+        return out;
+      },
+    };
   }
 
   async listModels(signal?: AbortSignal): Promise<string[]> {

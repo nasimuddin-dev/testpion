@@ -25,7 +25,9 @@ loader.config({ monaco });
 // Script editor IntelliSense for the tp script API (Postman-compatible). Scripts run as the body of an async
 // function, so a top-level `return` (TS 1108) and `await` (TS 1308, 1375, 1378) are allowed.
 monaco.typescript.javascriptDefaults.addExtraLib(PM_TYPES, 'file:///testpion/tp.d.ts');
-monaco.typescript.javascriptDefaults.setDiagnosticsOptions({ noSemanticValidation: false, noSyntaxValidation: false, diagnosticCodesToIgnore: [1108, 1308, 1375, 1378] });
+// a script may be TypeScript (its types are left out when it runs): "… can only be used in TypeScript files" is no mistake
+const TYPES_IN_JS = [8002, 8003, 8004, 8005, 8006, 8008, 8009, 8010, 8011, 8013, 8016, 8037];
+monaco.typescript.javascriptDefaults.setDiagnosticsOptions({ noSemanticValidation: false, noSyntaxValidation: false, diagnosticCodesToIgnore: [1108, 1308, 1375, 1378, ...TYPES_IN_JS] });
 monaco.typescript.javascriptDefaults.setCompilerOptions({ target: monaco.typescript.ScriptTarget.ES2020, allowNonTsExtensions: true, checkJs: false, lib: ['es2020'] });
 
 // Bruno's bru / req / res / test globals, only while a script that uses them is open: always

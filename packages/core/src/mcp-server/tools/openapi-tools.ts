@@ -1,5 +1,5 @@
 import { readdirSync } from 'node:fs';
-import { lintOpenApi, OPENAPI_LINT_RULES, type OpenApiLintSeverity } from '../../openapi/lint.js';
+import { lintOpenApi, OPENAPI_LINT_RULES, workspaceLintRules, type OpenApiLintSeverity } from '../../openapi/lint.js';
 import { openApiOutline } from '../../openapi/outline.js';
 import { fuzzCases, runFuzz } from '../../openapi/fuzz.js';
 import { runStatefulFuzz } from '../../openapi/fuzz-stateful.js';
@@ -186,6 +186,7 @@ export function openApiTools(d: { store: WorkspaceStore; readSpecRef(ref: string
         const opts = {
           disable: Array.isArray(a.disable) ? a.disable.map(String) : undefined,
           minSeverity: (['error', 'warning', 'info'].includes(String(a.severity)) ? a.severity : 'info') as OpenApiLintSeverity,
+          ruleset: workspaceLintRules(d.store.root),
         };
         if (a.spec) return lintOpenApi(await d.readSpecRef(String(a.spec)), opts);
         let files: string[] = [];

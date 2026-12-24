@@ -47,6 +47,34 @@ testpion secrets vault delete token -e Staging -w my-workspace
 
 :::
 
+## Team secrets: share values in git, encrypted
+
+::: v-pre
+
+By default each person types a secret value once on each computer. A team can instead keep the values with the workspace: `team-secrets.json` holds them encrypted, is committed like any other file, and opens with one **team key**.
+
+**In the app:** open the environment, click **Share with the team…** under its variables, then **Share and copy the key**. Commit `team-secrets.json`. A teammate who pulls it sees *The team key is not on this computer* in that environment, clicks **Enter the team key…** and has the values. **Team secrets…** lists what is shared: tick or untick a value, copy the key for someone new, or replace it.
+
+**On the command line:**
+
+```bash
+testpion secrets team init -w my-workspace                     # makes the file; prints the key once
+testpion secrets team share -e Staging -w my-workspace         # encrypts the values this computer has
+printf %s "$KEY" | testpion secrets team unlock -w my-workspace  # a teammate, once
+testpion secrets team status -w my-workspace                   # what is shared, and whether it opens here
+testpion secrets team rotate -w my-workspace                   # a new key, when someone leaves
+```
+
+- **In a pipeline** set one masked variable, `TESTPION_TEAM_KEY`, instead of one variable per secret.
+- **The key never goes in git.** Send it through a password manager. Whoever has the key and the repository can read every value in the file, so use separate workspaces for secrets that not everybody may see.
+- **Order.** A `TESTPION_SECRET_*` variable or a value typed on this computer wins over the team's. After you change such a value, share it again (**Update from this computer**).
+- **When someone leaves**, replace the key, and change the values themselves where they are used: that person could read them, and earlier commits still hold them under the old key.
+- Every value is encrypted on its own (AES-256-GCM, bound to its variable's name) and has its own line, so two people sharing different secrets merge without a conflict. The key is 256 random bits, not a passphrase, because everyone who can read the repository could try to guess a passphrase.
+- Renaming a variable keeps its value on your computer only: share it again under the new name. `secrets team remove --left-over` takes out names no variable has any more.
+- A provider's API key, the cookie jar and values set by scripts are never shared.
+
+:::
+
 ## After a clone: secrets to fill in
 
 ::: v-pre

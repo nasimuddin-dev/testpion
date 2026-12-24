@@ -318,7 +318,7 @@ export const OUTPUT_SCHEMAS: Record<string, Record<string, unknown>> = {
     properties: { passed: { type: 'boolean' }, cases: num, counts: { type: 'object' }, regressions: { type: 'array' }, improvements: { type: 'array' } },
     required: ['passed', 'counts', 'regressions'],
   },
-  lint_tests: { type: 'object', properties: { files: num, problems: { type: ['number', 'array'] }, results: { type: 'array' } }, required: ['problems'] },
+  lint_tests: { type: 'object', properties: { files: num, problems: { type: ['number', 'array'] }, results: { type: 'array' }, tried: num, noticed: num, requests: { type: 'array' } } },
   set_request_checks: { type: 'object', properties: { collection: { type: 'string' }, request: { type: 'string' }, checks: { type: 'array' } }, required: ['checks'] },
 };
 

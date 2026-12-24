@@ -34,6 +34,26 @@ export function queryLocations(data: object, path: string): Array<{ parent: obje
   return found.map((f) => ({ parent: f.parent ?? null, key: f.parent === null || f.parent === undefined ? null : Array.isArray(f.parent) ? Number(f.parentProperty) : String(f.parentProperty), value: f.value }));
 }
 
+/**
+ * The path of each match, for rules about a document's places. `keyName`: the expression asks for the names (`$.paths[*]~`),
+ * the value is then the last part of the path. A path that cannot be read, or is refused, throws.
+ */
+export function queryPaths(data: object, path: string): Array<{ path: Array<string | number>; value: unknown; keyName?: boolean }> {
+  const p = normalizePath(path);
+  if (p === '$') return [{ path: [], value: data }];
+  const unsafe = unsafeJsonPathReason(p);
+  if (unsafe) throw new ApsError('ValidationError', `The JSONPath ${p.slice(0, 80)} is refused: ${unsafe}`);
+  const keyName = /~\s*$/.test(p);
+  const lib = jsonPathLib().JSONPath;
+  const found = lib({ path: p.replace(/~\s*$/, ''), json: data, resultType: 'all', wrap: true }) as Array<{ path: string; value: unknown }>;
+  return (found ?? []).map((f) => ({
+    path: lib.toPathArray(f.path).slice(1).map((k: string, i: number, all: string[]) => (/^\d+$/.test(k) && Array.isArray(at(data, all.slice(0, i))) ? Number(k) : k)),
+    value: f.value,
+    ...(keyName ? { keyName } : {}),
+  }));
+}
+const at = (v: unknown, keys: string[]): unknown => keys.reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], v);
+
 /** What can start a regular expression literal in a filter: the character before it (spaces aside), or nothing. */
 const BEFORE_REGEX = '(,=!&|~:?[+-*%<>{;';
 /** String methods that make a regular expression of a text they are given. */

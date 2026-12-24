@@ -49,7 +49,7 @@ const READS = new Set([
   'history list', 'history stats', 'history activity', 'history scores', 'history flaky', 'history results', 'history test', 'history mcp-tools', 'history llm', 'history diff',
   'generate gaps', 'flows', 'flow', 'flow runs', 'flow report', 'ai tasks', 'ai proposals', 'ai usage', 'kinds', 'bundle inspect',
   'rag metrics', 'rag presets', 'rag metric show', 'rag metric list', 'rag metric validate', 'rag compare', 'rag matrix', 'rag label list', 'rag trend', 'rag probes list', 'rag personas', 'rag targets',
-  'item comment list', 'item comment open', 'item owners', 'settings get', 'lint collection', 'lint tests', 'lint openapi', 'openapi diff', 'openapi overlay', 'openapi ops', 'openapi coverage',
+  'item comment list', 'item comment open', 'item owners', 'settings get', 'lint collection', 'lint tests', 'lint checks', 'secrets team status', 'secrets team key', 'lint openapi', 'openapi diff', 'openapi overlay', 'openapi ops', 'openapi coverage',
   'debug show', 'debug exchanges', 'debug snippet', 'debug programs', 'debug diff', 'debug open', 'debug gateway',
 ]);
 
@@ -70,6 +70,17 @@ describe('the CLI contract names every command that writes', () => {
   const program = buildProgram();
   const leaves = leafCommands(program).map((c) => ({ c, path: commandPath(program, c) }));
   const has = (path: string, flag: string) => leaves.find((l) => l.path === path)!.c.options.some((o) => o.long === flag);
+
+  it('an option typed after a subcommand is the subcommand’s, also when its group has the same one; typed before it, it counts too', async () => {
+    const run = (args: string[]) => runCliSync(args, { home: join(tmp.dir, 'groups'), cwd: tmp.dir, env: { TESTPION_VAULT_PASSPHRASE: 'for the test', V: 's3' } });
+    const env = (JSON.parse(run(['env', 'list', '-w', ws, '--json']).out) as { data: Array<{ name: string }> | { environments: Array<{ name: string }> } }).data;
+    const name = (Array.isArray(env) ? env : env.environments)[0]!.name;
+    for (const args of [['secrets', 'vault', 'set', 'token', '-e', name, '-w', ws, '--from-env', 'V'], ['secrets', '-w', ws, 'vault', 'set', 'token', '-e', name, '--from-env', 'V']]) {
+      const r = run(args);
+      expect(r.status, r.err).toBe(0);
+      expect(r.out).toMatch(/Kept scope\.[0-9a-f]+\.env\./);
+    }
+  }, 60_000);
 
   it('every command is a writer of the contract, has a dry run of its own, or is in a list of this test', () => {
     const undecided = leaves.filter(({ c, path }) => !WRITE_COMMANDS.has(path) && !c.options.some((o) => o.long === '--dry-run') && !READS.has(path) && !RUNS.has(path) && !WRITES_OUTSIDE_THE_CONTRACT.has(path)).map((l) => l.path);

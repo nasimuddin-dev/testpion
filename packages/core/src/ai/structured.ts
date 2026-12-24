@@ -72,7 +72,7 @@ const add = (a: TokenUsage, b: TokenUsage): TokenUsage => ({ inputTokens: a.inpu
 export const isTruncated = (finishReason: string | undefined): boolean => !!finishReason && /^(length|max_tokens|max_output_tokens|MAX_TOKENS)$/i.test(finishReason);
 
 /** The provider kinds whose API takes a JSON schema for the answer. */
-const schemaModeOf = (provider: LlmProvider): 'json_schema' | 'prompt' => (['openai-compatible', 'azure-openai', 'ollama', 'gemini'].includes(provider.config.kind) ? 'json_schema' : 'prompt');
+const schemaModeOf = (provider: LlmProvider): 'json_schema' | 'prompt' => (['openai-compatible', 'openai-responses', 'azure-openai', 'ollama', 'gemini', 'vertex'].includes(provider.config.kind) ? 'json_schema' : 'prompt');
 
 /**
  * The JSON value in a model's answer: the whole text, a fenced block, or the first balanced object/array in it.

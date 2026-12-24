@@ -83,6 +83,7 @@ export interface RpcParamTypes {
   'col.addExample': RpcCommonParams & { collectionId: string; requestId: string; name?: string; response: Record<string, unknown>; request?: Record<string, unknown> };
   'col.catalog': RpcCommonParams;
   'col.catalogSave': RpcCommonParams;
+  'col.checkStrength': RpcCommonParams & { request: Record<string, unknown>; checks: unknown[]; testScript?: string; response: Record<string, unknown> };
   'col.convertScripts': RpcCommonParams & { collectionId: string; to: string; dryRun?: boolean };
   'col.delete': RpcCommonParams & { id: string };
   'col.docs': RpcCommonParams & { id?: string; collection?: Record<string, unknown> };
@@ -571,6 +572,13 @@ export interface RpcParamTypes {
   'secrets.allow': RpcCommonParams & { environment: string; refs?: string[] };
   'secrets.refresh': RpcCommonParams;
   'secrets.refs': RpcCommonParams & { environment: string };
+  'secrets.team': RpcCommonParams;
+  'secrets.teamKey': RpcCommonParams;
+  'secrets.teamRotate': RpcCommonParams;
+  'secrets.teamShare': RpcCommonParams & { keys?: string[] };
+  'secrets.teamStart': RpcCommonParams;
+  'secrets.teamUnlock': RpcCommonParams & { key: string };
+  'secrets.teamUnshare': RpcCommonParams & { keys?: string[]; leftOver?: boolean };
   'settings.describeCertificates': RpcCommonParams & { pem: string };
   'settings.export': RpcCommonParams;
   'settings.get': RpcCommonParams;
@@ -677,4 +685,4 @@ export interface RpcParamTypes {
   'wsock.send': RpcCommonParams & { id: string; data: string };
 }
 
-export const RPC_METHOD_COUNT = 660;
+export const RPC_METHOD_COUNT = 668;

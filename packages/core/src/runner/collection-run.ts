@@ -7,7 +7,7 @@ import type { DatasetRecord } from './datasets.js';
 import { namesSetByScripts, scriptsOf, templatedText, templateVariables } from '@testpion/shared';
 
 /** A runnable request in a collection, with its folder path and effective auth. */
-interface CollectionRequestRef {
+export interface CollectionRequestRef {
   id: string;
   name: string;
   /** Folder names from the collection root to the request. */

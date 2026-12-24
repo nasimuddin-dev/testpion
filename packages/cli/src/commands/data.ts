@@ -4,12 +4,23 @@ import { exportMoreFormat, MORE_EXPORT_FORMATS } from './export-more.js';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { Command, Option } from 'commander';
-import { TEST_CODE_FORMATS, type TestCodeFormat, requireScriptTool, convertScriptText, convertCollectionScriptsFrom, WorkspaceManager, formatDuration, ciConfig, ciTargetOfRun, finishedRun, compareEnvironments, environmentMatrix, compareRequestAcrossEnvironments, collectionRequests, type CiProvider, convertCollectionScripts, Redactor, collectionMarkdown, collectionHtml, exportPostmanCollection, exportPostmanEnvironment, collectionToBru, type Environment, diffDefinitions, lintOpenApi, OPENAPI_LINT_RULES, type OpenApiLintSeverity, type OpenApiLintResult, workspaceApiCoverage, apiCoverageMarkdown, securityLint, collectionSecurityFindings, type SecurityFinding, listSpecs, unusedVariables, definedVariableNames, findEnvironment, setEnvironmentVariables, addVariablesToEnvironments, unsetEnvironmentVariables, variableFlow, collectionToOpenApiText, variableUsages, renameVariable, collectionSavedItems, listWorkspaceDatasets, appendDatasetRow, readWorkspaceDataset, workspaceReportHtml, collectionVariableFlow, loadHistory, workspaceStorage, deleteRunsBefore, pruneRuns, retentionOf, listCertificates, workspaceAttention, decodeJwt, describeExpiry, recordCertificate, checkCertificate, splitSnoozed, copyVariableToEnvironment, problemsOwnedBy, problemsOfGroup, duplicateEnvironmentGroup, environmentsOfGroup, environmentRef, collectionOwners, ownedBy, isVariableType, type VariableType, catalogHtml, catalogSite, workspaceCatalog, workspaceSecrets } from '@testpion/core';
+import { TEST_CODE_FORMATS, type TestCodeFormat, requireScriptTool, convertScriptText, convertCollectionScriptsFrom, WorkspaceManager, formatDuration, ciConfig, ciTargetOfRun, finishedRun, compareEnvironments, environmentMatrix, compareRequestAcrossEnvironments, collectionRequests, type CiProvider, convertCollectionScripts, Redactor, collectionMarkdown, collectionHtml, exportPostmanCollection, exportPostmanEnvironment, collectionToBru, type Environment, diffDefinitions, lintOpenApi, lintRulesOf, workspaceLintRules, type LintRuleset, OPENAPI_LINT_RULES, type OpenApiLintSeverity, type OpenApiLintResult, workspaceApiCoverage, apiCoverageMarkdown, securityLint, collectionSecurityFindings, type SecurityFinding, listSpecs, unusedVariables, definedVariableNames, findEnvironment, setEnvironmentVariables, addVariablesToEnvironments, unsetEnvironmentVariables, variableFlow, collectionToOpenApiText, variableUsages, renameVariable, collectionSavedItems, listWorkspaceDatasets, appendDatasetRow, readWorkspaceDataset, workspaceReportHtml, collectionVariableFlow, loadHistory, workspaceStorage, deleteRunsBefore, pruneRuns, retentionOf, listCertificates, workspaceAttention, decodeJwt, describeExpiry, recordCertificate, checkCertificate, splitSnoozed, copyVariableToEnvironment, problemsOwnedBy, problemsOfGroup, duplicateEnvironmentGroup, environmentsOfGroup, environmentRef, collectionOwners, ownedBy, isVariableType, type VariableType, catalogHtml, catalogSite, workspaceCatalog, workspaceSecrets } from '@testpion/core';
 import { EXIT, green, red, yellow, dim, bold, CliError, printJson, respond, findWorkspaceUp, withWorkspace, warnProblems, warnUnknownGroup, cliSecrets, cliContext, requireCollection, requireEnvironment, loadCollectionRef, readDefinition, WORKSPACE_OPTION, groupOptions, JSON_OPTION, JSON_RESULT_OPTION } from '../shared.js';
 import { requireInteractive } from '../contract.js';
 import { addPaging, pagedList, reportPage } from '../paging.js';
 import { runBundleExport, wantsBundleExport } from './bundle.js';
 import { runPackageExport } from './export-package.js';
+
+/** The team's lint rules: the file given, else `.spectral.yaml` of the workspace, else the one beside the document. */
+function lintRulesetFor(file: string | undefined, workspace: string | undefined, spec: string | undefined): LintRuleset | undefined {
+  if (file) {
+    if (!existsSync(file)) throw new CliError(`No such ruleset: ${file}`, EXIT.CONFIG_ERROR);
+    return lintRulesOf(file);
+  }
+  const beside = spec && !/^https?:/i.test(spec) && existsSync(spec) ? (statSync(spec).isDirectory() ? spec : dirname(spec)) : undefined;
+  const root = workspace && existsSync(workspace) ? workspace : findWorkspaceUp(beside ?? process.cwd());
+  return (root ? workspaceLintRules(root) : undefined) ?? (beside ? workspaceLintRules(beside) : undefined);
+}
 
 export function registerDataCommands(program: Command): void {
   program
@@ -131,19 +142,26 @@ export function registerDataCommands(program: Command): void {
     .option('--disable <rules>', 'rules to leave out, comma separated (see --rules)')
     .option('--severity <level>', 'show only this level and worse: error, warning or info', 'info')
     .option('--fail-on <level>', 'exit 1 when a problem of this level or worse is found: error, warning, info or none', 'error')
+    .option('--ruleset <file>', "your own rules, a Spectral ruleset (default: .spectral.yaml in specs/ or the workspace, or beside the first document)")
     .option('--rules', 'list the rules and exit')
     .option(...JSON_RESULT_OPTION)
-    .action(async (refs: string[], o: { workspace?: string; disable?: string; severity: string; failOn: string; rules?: boolean; json?: boolean }) => {
+    .action(async (refs: string[], o: { workspace?: string; disable?: string; severity: string; failOn: string; ruleset?: string; rules?: boolean; json?: boolean }) => {
+      const ruleset = lintRulesetFor(o.ruleset, o.workspace, refs[0]);
       const levels = ['error', 'warning', 'info'];
       if (o.rules) {
-        if (o.json) printJson(OPENAPI_LINT_RULES);
-        else for (const r of OPENAPI_LINT_RULES) console.log(`${r.id.padEnd(28)} ${r.severity.padEnd(8)} ${r.description}`);
+        // the built-in ones at the level they have here, then the team's own
+        const rules = [
+          ...OPENAPI_LINT_RULES.map((r) => ({ ...r, severity: ruleset?.levels[r.id] ?? (ruleset && !ruleset.builtIn ? 'off' : r.severity) })),
+          ...(ruleset?.rules ?? []).map((r) => ({ id: r.id, severity: r.severity, description: r.description ?? r.message ?? '', file: ruleset!.file })),
+        ];
+        if (o.json) printJson(rules);
+        else for (const r of rules) console.log(`${r.id.padEnd(28)} ${r.severity.padEnd(8)} ${r.description}`);
         return;
       }
       if (!levels.includes(o.severity)) throw new CliError(`--severity must be error, warning or info`, EXIT.CONFIG_ERROR);
       if (![...levels, 'none'].includes(o.failOn)) throw new CliError(`--fail-on must be error, warning, info or none`, EXIT.CONFIG_ERROR);
       const disable = (o.disable ?? '').split(',').map((x) => x.trim()).filter(Boolean);
-      const unknown = disable.filter((d) => !OPENAPI_LINT_RULES.some((r) => r.id === d));
+      const unknown = disable.filter((d) => !OPENAPI_LINT_RULES.some((r) => r.id === d) && !ruleset?.rules.some((r) => r.id === d));
       if (unknown.length) throw new CliError(`Unknown rule${unknown.length > 1 ? 's' : ''}: ${unknown.join(', ')} (testpion openapi-lint --rules lists them)`, EXIT.CONFIG_ERROR);
       // a folder stands for its documents
       let files = refs.flatMap((r) => {
@@ -162,7 +180,7 @@ export function registerDataCommands(program: Command): void {
         });
       const results: Array<{ file: string } & OpenApiLintResult> = [];
       for (const ref of files) {
-        results.push({ file: ref, ...lintOpenApi(await readDefinition(ref, o.workspace), { disable, minSeverity: o.severity as OpenApiLintSeverity }) });
+        results.push({ file: ref, ...lintOpenApi(await readDefinition(ref, o.workspace), { disable, minSeverity: o.severity as OpenApiLintSeverity, ruleset }) });
       }
       const worst = (sev: string) => results.some((r) => r.problems.some((p) => levels.indexOf(p.severity) <= levels.indexOf(sev)));
       if (o.json) printJson(results);

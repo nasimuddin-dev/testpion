@@ -2,12 +2,13 @@
 import { editorLanguageOfText } from '../../data-languages';
 import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../store';
-import type { BodyConfig, HttpRequestSpec, KeyValue, SavedExample } from '../../types';
+import type { BodyConfig, HttpRequestSpec, HttpResponseData, KeyValue, SavedExample } from '../../types';
 import { ExamplesPanel } from '../../components/ExamplesPanel';
 import { ScriptsPanel } from '../../components/ScriptsPanel';
 import type { ScriptAiContext } from '../../components/ai/script-ai';
 
 import { AssertionEditor } from '../../components/AssertionEditor';
+import { CheckStrengthPanel, type StrengthAnswer } from '../../components/CheckStrengthPanel';
 import { AuthEditor } from '../../components/AuthEditor';
 import { CodeEditor } from '../../components/CodeEditor';
 import { call } from '../../api';
@@ -27,6 +28,7 @@ export function RequestEditor({
   setParams,
   setExamples,
   scriptAi,
+  response,
   onSend,
   onSave,
 }: {
@@ -40,11 +42,14 @@ export function RequestEditor({
   setExamples(e: SavedExample[]): void;
   /** What the script editor's AI menu knows about this request (RestView builds it). */
   scriptAi?: ScriptAiContext;
+  /** The answer on screen: what the checks are tried on. */
+  response?: HttpResponseData;
 }) {
   const inheritedAuth = useInheritedAuth(tab.collectionId, tab.requestId, tab.request.auth?.type === 'inherit');
   const [sub, setSub] = useState<'params' | 'auth' | 'headers' | 'body' | 'cookies' | 'scripts' | 'tests' | 'examples' | 'docs' | 'settings'>('params');
   const r = tab.request;
   const count = (a?: Array<{ enabled?: boolean }>) => a?.filter((x) => x.enabled !== false).length || undefined;
+  const answer = useMemo(() => answerFor(response, tab.examples), [response, tab.examples]);
   return (
     <div className="h-full flex flex-col min-h-0">
       <Tabs label="Request"
@@ -97,11 +102,32 @@ export function RequestEditor({
         {sub === 'scripts' && <ScriptsPanel pre={tab.preRequestScript ?? ''} post={tab.testScript ?? ''} onPre={(v) => update({ preRequestScript: v })} onPost={(v) => update({ testScript: v })} ai={scriptAi} />}
         {sub === 'docs' && <DocsEditor collectionId={tab.collectionId} value={tab.description ?? ''} onChange={(description) => update({ description })} />}
         {sub === 'examples' && <ExamplesPanel key={tab.id} collectionId={tab.collectionId} requestId={tab.requestId} examples={tab.examples ?? []} onChange={setExamples} onSend={onSend} onSave={onSave} />}
-        {sub === 'tests' && <AssertionEditor checks={tab.assertions} onChange={(assertions) => update({ assertions })} groups={['Response', 'Body']} />}
+        {sub === 'tests' && (
+          <>
+            <AssertionEditor checks={tab.assertions} onChange={(assertions) => update({ assertions })} groups={['Response', 'Body']} />
+            <CheckStrengthPanel
+              request={r}
+              collectionId={tab.collectionId}
+              requestId={tab.requestId}
+              checks={tab.assertions}
+              testScript={tab.testScript}
+              answer={answer}
+              onAdd={(more) => update({ assertions: [...tab.assertions, ...more] })}
+            />
+          </>
+        )}
         {sub === 'settings' && <RequestSettings settings={r.settings ?? {}} onChange={(settings) => setReq({ settings })} />}
       </div>
     </div>
   );
+}
+
+/** The answer the checks are tried on: the one on screen when it is a good one, else a saved example; or why there is none. */
+function answerFor(r: HttpResponseData | undefined, examples: SavedExample[] | undefined): StrengthAnswer | string {
+  if (r && r.status < 400) return r.truncated ? 'This answer is too large to try the checks on' : { status: r.status, headers: r.headers, body: r.bodyPreview, latencyMs: r.durationMs };
+  const e = examples?.find((x) => x.status < 400);
+  if (e) return { status: e.status, headers: e.headers.map((h) => [h.key, h.value]), body: e.body };
+  return r ? 'The answer on screen is an error: the checks are tried on a good one (send again, or save an example)' : 'Send the request first: the checks are tried on a good answer';
 }
 
 /** Pretty-print JSON (keeping {{variables}} intact) or indent XML. */

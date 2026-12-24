@@ -9,9 +9,11 @@ import type { ProviderConfig } from '../model/types.js';
 const HOSTED: Partial<Record<ProviderConfig['kind'], RegExp>> = {
   anthropic: /claude/i,
   gemini: /gemini/i,
+  vertex: /gemini/i,
+  'openai-responses': /gpt-4o|gpt-4\.1|gpt-4-turbo|gpt-[5-9]|^o[134]/i,
   bedrock: /claude|nova-(pro|lite)|pixtral/i,
-  'openai-compatible': /gpt-4o|gpt-4\.1|gpt-4-turbo|gpt-5|^o[134]|vision|pixtral|llava|(^|[-_:])vl([-_:]|$)|gemma-?3|llama-?3\.2-.*(11b|90b)|llama-?4|minicpm-v|qwen.*vl/i,
-  'azure-openai': /gpt-4o|gpt-4\.1|gpt-4-turbo|gpt-5|^o[134]/i,
+  'openai-compatible': /gpt-4o|gpt-4\.1|gpt-4-turbo|gpt-[5-9]|^o[134]|vision|pixtral|llava|(^|[-_:])vl([-_:]|$)|gemma-?3|llama-?3\.2-.*(11b|90b)|llama-?4|minicpm-v|qwen.*vl/i,
+  'azure-openai': /gpt-4o|gpt-4\.1|gpt-4-turbo|gpt-[5-9]|^o[134]/i,
   ollama: /llava|vision|(^|[-_:])vl([-_:]|$)|gemma-?3|minicpm-v|moondream|bakllava|llama-?3\.2-vision|llama-?4|qwen.*vl|pixtral|granite3\.2-vision/i,
 };
 

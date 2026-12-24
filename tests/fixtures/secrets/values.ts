@@ -24,6 +24,7 @@ export const VALUE_FIXTURES: Array<{ id: string; confidence: 'high' | 'medium' |
   { id: 'slack', confidence: 'high', positive: 'xo' + 'xb-' + '1234567890-' + alnum(16), negative: 'xoxz-1234567890abcdef' },
   { id: 'stripe', confidence: 'high', positive: 'sk' + '_live_' + alnum(24), negative: 'sk_demo_' + alnum(24) },
   { id: 'gitlab', confidence: 'high', positive: 'gl' + 'pat-' + alnum(20), negative: 'glpat-short' },
+  { id: 'testpion-team', confidence: 'high', positive: `tpteam_${'Ab3_-'.repeat(8)}xyZ`, negative: 'tpteam_short' },
   { id: 'npm', confidence: 'high', positive: 'np' + 'm_' + alnum(36), negative: 'npm_install_steps' },
   { id: 'huggingface', confidence: 'high', positive: 'h' + 'f_' + alnum(34), negative: 'hf_small' },
   { id: 'sendgrid', confidence: 'high', positive: 'S' + 'G.' + alnum(22) + '.' + alnum(43), negative: 'SG.Short.Value' },

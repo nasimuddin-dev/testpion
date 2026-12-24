@@ -155,7 +155,7 @@ export type McpServerConfig = { id: string; name: string; /** Folder in the serv
 
 /* ------------------------------------------------------------------ ai */
 
-export type ProviderKind = 'openai-compatible' | 'azure-openai' | 'anthropic' | 'gemini' | 'bedrock' | 'ollama' | 'mock';
+export type ProviderKind = 'openai-compatible' | 'openai-responses' | 'azure-openai' | 'anthropic' | 'gemini' | 'vertex' | 'bedrock' | 'ollama' | 'mock';
 
 interface RateLimitConfig {
   requestsPerSecond?: number;

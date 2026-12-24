@@ -95,6 +95,11 @@ export const WRITE_COMMANDS = new Set([
   'git fix-secrets',
   'secrets vault set',
   'secrets vault delete',
+  'secrets team init',
+  'secrets team unlock',
+  'secrets team share',
+  'secrets team remove',
+  'secrets team rotate',
   'git undo',
   'settings set',
   'settings reset',
@@ -152,7 +157,12 @@ export const leafCommands = (program: Command): Command[] => all(program).filter
 export function applyCliContract(program: Command): void {
   const genericDryRun = new Set<string>();
   // a wrong argument anywhere is thrown to main (which answers the envelope with --json), not an exit from commander
-  for (const c of all(program)) c.exitOverride();
+  for (const c of all(program)) {
+    c.exitOverride();
+    // a command that also groups others (`secrets` and `secrets vault set`): what is typed after the subcommand is the subcommand's,
+    // also when both have the option (-w, -e, --json); without this the group takes it and the subcommand runs without it
+    if (c !== program && c.commands.length) c.enablePositionalOptions();
+  }
   for (const c of leafCommands(program)) {
     const path = commandPath(program, c);
     if (STREAMING_COMMANDS.has(path) && !hasOption(c, '--jsonl')) c.option('--jsonl', 'print a JSON line per event as it happens, then the result envelope (for scripts and AI agents)');
@@ -168,6 +178,13 @@ export function applyCliContract(program: Command): void {
   }
   program.hook('preAction', (_cmd, action) => {
     const path = commandPath(program, action);
+    // an option typed before the subcommand (`secrets -w shop vault set token`) counts for the subcommand that has it too
+    for (let p = action.parent; p && p !== program; p = p.parent)
+      for (const opt of action.options) {
+        const name = opt.attributeName();
+        const given = p.options.some((x) => x.long === opt.long) && p.getOptionValueSource(name) === 'cli';
+        if (given && action.getOptionValueSource(name) !== 'cli') action.setOptionValueWithSource(name, p.getOptionValue(name), 'cli');
+      }
     // with the parent's options: `flow report --json` may hand --json to `flow`
     const o = action.optsWithGlobals() as { json?: unknown; jsonl?: unknown; dryRun?: unknown; nonInteractive?: unknown; workspace?: unknown };
     beginCommand(

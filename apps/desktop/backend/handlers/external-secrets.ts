@@ -6,6 +6,7 @@
  */
 import { ApsError, allowReviewed, markTrustReviewed, reviewTrust, areSecretReadsTrusted, forgetHost, forgetSecretReads, trustSummary, forgetTrustedCommands, trustHost, trustSecretReads, trustedHosts, environmentSecretRefs, externalSecrets, isCommandTrusted, prefetchEnvironmentSecrets, secretRefCommand, commandLine, trustCommand } from '@testpion/core';
 import type { Backend, Handlers } from '../backend.js';
+import { teamSecretsHandlers } from './team-secrets.js';
 
 /** References already reported as not allowed in each session (one message each, not one per request; the next user is told too). */
 const toldBySession = new WeakMap<Backend, Set<string>>();
@@ -36,6 +37,8 @@ export function externalSecretsHandlers(be: Backend): Handlers {
     return e;
   };
   return {
+    // values the team shares in git, encrypted (their own module)
+    ...teamSecretsHandlers(be),
     /** An environment's references: the manager, the command that reads them, whether they're allowed and read. */
     'secrets.refs': ({ environment }: { environment: string }) =>
       envOf(environment)

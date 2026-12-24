@@ -58,6 +58,8 @@ import {
   type LoadNumbers,
   startLoadAgent,
   newLoadAgentIdentity,
+  compileUserRegex,
+  outlineTests,
   LOAD_AGENT_PORT,
 } from '@testpion/core';
 import { hasTemplate, loadReportHtml, samplesJsonl, samplesJtl } from '@testpion/shared';
@@ -69,6 +71,25 @@ import { executeScaleRun, isScaleRun, type ScaleCliOptions } from './flow-scale.
 import { accessLogReplay, addLoadExtraOptions, checkLoadExtraOptions, exportLoadJmx, replayOverrides } from './load-extras.js';
 import { type RunCliOptions, executeRun, type CollectionCliOptions, executeCollectionRun, executeSend, resolveSelection, runLimitOptions, runOptions } from '../run.js';
 
+/** `testpion test --list`: the tests there are, without running one. Paths are from the current folder, as for a run; none: the workspace's tests/. */
+const listTests = (paths: string[], o: { workspace?: string; tags?: string; grep?: string }): Promise<void> =>
+  withWorkspace(paths.length ? undefined : o.workspace, async (store) => {
+    const tags = o.tags?.split(',').map((t) => t.trim()).filter(Boolean);
+    const grep = o.grep ? compileUserRegex(o.grep, 'i', 'The --grep pattern') : undefined;
+    const files = (await outlineTests(paths.length ? paths : [store.path('tests')], process.cwd()))
+      .map((f) => ({ ...f, tests: f.tests.filter((t) => (!tags?.length || tags.some((x) => t.tags?.includes(x))) && (!grep || grep.test(t.name) || grep.test(t.id))) }))
+      .filter((f) => f.tests.length || f.error);
+    respond({ files }, () => {
+      for (const f of files) {
+        const shown = relative(process.cwd(), f.file) || f.file;
+        console.log(bold(shown) + (f.error ? red(`  ${f.error}`) : ''));
+        for (const t of f.tests) console.log(`  ${String(t.line).padStart(5)}  ${t.name} ${dim(`(${t.type}${t.dataset ? ', once per row of its dataset' : ''})`)}`);
+      }
+      const n = files.reduce((s, f) => s + f.tests.length, 0);
+      console.log(dim(`${n} test${n === 1 ? '' : 's'} in ${files.length} file${files.length === 1 ? '' : 's'}; nothing was run`));
+    });
+  });
+
 export function registerRunCommands(program: Command): void {
 
   runOptions(program.command('test').description('run tests from files, directories, globs or a *.suite.yaml; one flow file once per data row (--data) or in several environments (--env-matrix)').argument('[paths...]', 'test files/dirs/globs; a Markdown page (guide.md, "docs/**/*.md") runs its ```http blocks'))
@@ -78,8 +99,10 @@ export function registerRunCommands(program: Command): void {
     .option('--data-concurrency <n>', 'with --data: rows run at once (default 1; --bail stops at the first failing row)')
     .option('--env-matrix <names...>', 'one flow file: run it in each of these environments (dev,staging,prod, or -e repeated) and compare step by step')
     .option('--json', 'with --data or --env-matrix: print the rows / the matrix as JSON (for scripts and AI agents)')
+    .option('--list', 'run nothing: list the test files and the tests in each, with the line each one is on (--tags and --grep filter)')
     .option('--allow-skipped', 'with --data or --env-matrix: a run where nothing ran (every step skipped) exits 0 instead of 1')
-    .action(async (paths: string[], o: RunCliOptions & ScaleCliOptions & { watch?: boolean }) => {
+    .action(async (paths: string[], o: RunCliOptions & ScaleCliOptions & { watch?: boolean; list?: boolean }) => {
+      if (o.list) return listTests(paths, o);
       if (isScaleRun(o)) return void (process.exitCode = await executeScaleRun(paths, o));
       process.exitCode = o.watch ? await runWatching(watchTargets(o.workspace, paths), () => executeRun(paths, o)) : await executeRun(paths, o);
     });
@@ -88,8 +111,11 @@ export function registerRunCommands(program: Command): void {
     .description('check test files before running them: unknown test or check types, keys the runner does not read (typos), dependsOn ids nobody defines; exit 1 when there are errors')
     .argument('[paths...]', "test files or folders: any readable path (from the current folder, or absolute), else under the workspace's tests/ (default: all of tests/)")
     .option('-w, --workspace <nameOrPath>', 'workspace name or directory (default: nearest)')
+    .option('--stdin', 'check the text on standard input as the one file named (an editor’s unsaved version of it)')
     .option('--json', 'print the problems as JSON (for scripts and AI agents)')
     .action((paths: string[], o) => {
+      if (o.stdin && paths.length !== 1) throw new CliError('--stdin needs the name of the one file whose text it is', EXIT.CONFIG_ERROR);
+      const typed = o.stdin ? readFileSync(0, 'utf8') : undefined;
       return withWorkspace(o.workspace, (store) => {
         const tests = store.path('tests');
         const files: string[] = [];
@@ -111,7 +137,7 @@ export function registerRunCommands(program: Command): void {
         const shownName = (f: string) => (relativeInside(tests, f) ?? (relative(process.cwd(), f) || f)).split(sep).join('/');
         // webhook paths are checked across the workspace (two flows on one path)
         const webhooks = webhookFlows(tests);
-        const results = files.map((f) => ({ file: shownName(f), problems: lintTestFile(readFileSync(f, 'utf8'), { file: f, suite: isSuiteFile(f), webhooks }) })).filter((x) => x.problems.length);
+        const results = files.map((f) => ({ file: shownName(f), problems: lintTestFile(typed ?? readFileSync(f, 'utf8'), { file: f, suite: isSuiteFile(f), webhooks }) })).filter((x) => x.problems.length);
         const errors = results.reduce((n, x) => n + x.problems.filter((p) => p.severity === 'error').length, 0);
         const total = results.reduce((n, x) => n + x.problems.length, 0);
         if (o.json) printJson({ files: files.length, problems: total, errors, results });

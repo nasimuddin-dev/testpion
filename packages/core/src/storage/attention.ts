@@ -62,7 +62,7 @@ export function secretsAttention(store: WorkspaceStore, secrets: SecretReader): 
       severity: 'medium',
       group: 'Secrets',
       type: 'warning',
-      message: `${name ? `Environment "${name}" has` : 'The globals have'} ${keys.length === 1 ? 'a secret' : `${keys.length} secrets`} with no value on this computer: ${keys.slice(0, 5).join(', ')}${keys.length > 5 ? ' …' : ''}`,
+      message: `${name ? `Environment "${name}" has` : 'The globals have'} ${keys.length === 1 ? 'a secret' : `${keys.length} secrets`} with no value on this computer: ${keys.slice(0, 5).join(', ')}${keys.length > 5 ? ' …' : ''}${miss.teamKey ? `. ${miss.teamKey}` : ''}`,
       ref: env ? { kind: 'environment', environmentId: env.id } : { kind: 'environment', scope: 'globals' },
     });
   }

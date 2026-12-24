@@ -117,6 +117,8 @@ jobs:
         run: |
           mkdir -p out
           cp apps/desktop/release/TestPion-* out/
+          # the VS Code extension is the same file on every system: made once
+          if [ "${{ runner.os }}" = "Linux" ]; then node scripts/pack-vscode.mjs --out out; fi
           # update manifests for in-place updates: latest.yml (Windows installer), latest-linux.yml (AppImage)
           for f in latest.yml latest-linux.yml; do
             [ -f "apps/desktop/release/$f" ] && cp "apps/desktop/release/$f" out/

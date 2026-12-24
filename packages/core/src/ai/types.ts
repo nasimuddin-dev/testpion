@@ -76,6 +76,8 @@ export interface LlmProvider {
   chat(req: ChatRequest): Promise<ChatResponse>;
   embed?(texts: string[], model?: string, signal?: AbortSignal): Promise<number[][]>;
   listModels?(signal?: AbortSignal): Promise<string[]>;
+  /** Set when the provider has a batch API (ai/batch.ts). */
+  readonly batch?: import('./batch.js').BatchApi;
 }
 
 /** Rough token estimate (~4 chars/token) used only when a provider reports no usage. */

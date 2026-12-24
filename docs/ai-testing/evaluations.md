@@ -156,6 +156,20 @@ testpion eval run "Intent classification" --max-cost 2 --yes
 
 `--yes` goes ahead past the question; `--max-cost` sets the cap (`0` for none). A run stopped at its cap exits with an error, so a pipeline never passes on part of the cases. AI agents use `eval_estimate`, and `run_evaluation` takes `max_cost_usd` and `confirm: true`.
 
+### Half the price: run it as a batch {#batch}
+
+OpenAI (also its Responses API) and Anthropic answer calls that can wait at half the price. A big evaluation that runs at night does not need its answers in seconds:
+
+```bash
+testpion eval run "Support intents" --batch
+```
+
+- All cases go out as one batch; the calls of its AI reviewers follow as a second one. Most batches are answered within an hour, at the latest within 24. The command waits.
+- **Interrupted?** Run the same command again within 24 hours: it picks up the answers of the batch that was sent, and nothing is paid twice. What it keeps for that is in `.local/batches` of the workspace, without any text of the calls.
+- The estimate and the cost in the report are the batch prices. The spend cap cannot stop a batch that was sent, so look at the estimate first.
+- Checks of response times say nothing in a batch.
+- Not for evaluations of a bot with sources, and not for other providers: the command says so and sends nothing. An AI reviewer whose provider has no batch API answers live, at its normal price.
+
 ## The result, and Run in CI
 
 Above a run, one chip says how many passed (*17 of 20 passed*) with the cost and the time. **Run in CI…** opens the pipeline dialog with this evaluation chosen: the pipeline runs `testpion eval run "name" --baseline last-good --fail-on-regression --yes` and fails when a case got worse than the **last good run** (the last run of this evaluation that passed; the first run has none and becomes it). The model's key is a CI secret the dialog lists. The same file comes from `testpion ci github --evaluation "name"` or the `ci_config` tool with `evaluation`.

@@ -6,6 +6,9 @@ import type { ChatRequest, ChatResponse, LlmProvider } from './types.js';
 import { OpenAICompatibleProvider } from './providers/openai.js';
 import { AnthropicProvider } from './providers/anthropic.js';
 import { GeminiProvider } from './providers/gemini.js';
+import { OpenAIResponsesProvider } from './providers/openai-responses.js';
+import { VertexProvider } from './providers/vertex.js';
+import { BatchProvider, type BatchOptions } from './batch.js';
 import { BedrockProvider } from './providers/bedrock.js';
 import { MockProvider } from './providers/mock.js';
 import { RateLimiter, Semaphore, withRetry } from '../util/concurrency.js';
@@ -15,6 +18,7 @@ import { globToRegex } from '../util/glob.js';
 import type { VariableScope } from '../vars/variables.js';
 
 export * from './types.js';
+export { BatchProvider, type BatchApi, type BatchOptions } from './batch.js';
 export type { MockRule } from './providers/mock.js';
 
 export { DEFAULT_BASE_URLS, isLocalProvider, staysOnThisComputer, providerNeedsKey, PROVIDER_KINDS, PROVIDER_PRESETS, providerKindLabel } from '@testpion/shared';
@@ -96,7 +100,8 @@ export class ManagedProvider implements LlmProvider {
   }
 }
 
-export function createProvider(config: ProviderConfig, apiKey: string | undefined, redactor?: Redactor): LlmProvider {
+/** `batch`: chats go through the provider's batch API when it has one (ai/batch.ts). */
+export function createProvider(config: ProviderConfig, apiKey: string | undefined, redactor?: Redactor, batch?: BatchOptions): LlmProvider {
   redactor?.addSecret(apiKey);
   let p: LlmProvider;
   switch (config.kind) {
@@ -111,6 +116,12 @@ export function createProvider(config: ProviderConfig, apiKey: string | undefine
     case 'gemini':
       p = new GeminiProvider({ ...config, baseUrl: config.baseUrl || DEFAULT_BASE_URLS.gemini! }, apiKey, redactor);
       break;
+    case 'openai-responses':
+      p = new OpenAIResponsesProvider({ ...config, baseUrl: config.baseUrl || DEFAULT_BASE_URLS['openai-responses']! }, apiKey, redactor);
+      break;
+    case 'vertex':
+      p = new VertexProvider({ ...config, baseUrl: config.baseUrl || DEFAULT_BASE_URLS.vertex! }, apiKey, redactor);
+      break;
     case 'bedrock':
       p = new BedrockProvider({ ...config, baseUrl: config.baseUrl || DEFAULT_BASE_URLS.bedrock! }, apiKey, redactor);
       break;
@@ -120,7 +131,8 @@ export function createProvider(config: ProviderConfig, apiKey: string | undefine
     default:
       throw new ApsError('ConfigurationError', `Unknown provider kind "${(config as ProviderConfig).kind}"`);
   }
-  return new ManagedProvider(p);
+  const managed = new ManagedProvider(p);
+  return batch && p.batch ? new BatchProvider(managed, p.batch, batch) : managed;
 }
 
 /** "No API key for OpenAI", with where to add it: the app's Providers, or the variable the CLI and CI read. */
@@ -150,7 +162,16 @@ export class ProviderRegistry {
     private configs: ProviderConfig[],
     private vars: VariableScope,
     private redactor?: Redactor,
-  ) {}
+    private batch?: BatchOptions,
+  ) {
+    // an estimate reads the configuration: what goes in a batch costs half there too
+    if (batch) this.configs = configs.map((c) => (['openai-compatible', 'openai-responses', 'anthropic'].includes(c.kind) ? { ...c, batched: true } : c));
+  }
+
+  /** The run ended with all its answers: the notes of its batches go. */
+  finishBatches(): void {
+    for (const p of this.cache.values()) if (p instanceof BatchProvider) p.finish();
+  }
 
   list(): ProviderConfig[] {
     return this.configs;
@@ -179,7 +200,7 @@ export class ProviderRegistry {
       // is sent (the provider would answer 401 with a message about Authorization headers)
       if (cfg.apiKey && !key && cfg.kind !== 'mock' && cfg.kind !== 'ollama') throw missingKeyError(cfg);
       // (a local server with a key reference set still gets the error: the reference says a key was meant)
-      p = createProvider(resolved, key, this.redactor);
+      p = createProvider(resolved, key, this.redactor, this.batch);
       this.cache.set(cfg.id, p);
     }
     return p;
@@ -224,7 +245,8 @@ export function estimateCost(pricing: PriceEntry[], provider: ProviderConfig | u
   // prefer the most specific pattern (longest without wildcards)
   const p = candidates.sort((a, b) => b.model.replace(/\*/g, '').length - a.model.replace(/\*/g, '').length)[0];
   if (!p) return {};
-  const cost = (usage.inputTokens * p.inputPerMillion + usage.outputTokens * p.outputPerMillion) / 1_000_000;
+  // a provider's batch API costs half (ai/batch.ts marks its configuration)
+  const cost = ((usage.inputTokens * p.inputPerMillion + usage.outputTokens * p.outputPerMillion) / 1_000_000) * ((provider as { batched?: boolean } | undefined)?.batched ? 0.5 : 1);
   return { cost: Math.round(cost * 1e6) / 1e6, priceVersion: p.version };
 }
 

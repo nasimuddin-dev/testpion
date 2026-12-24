@@ -1,5 +1,6 @@
 import type { Node } from 'acorn';
 import { nodeRequire } from '../../util/lazy-require.js';
+import { withoutTypes } from '../typescript.js';
 
 // acorn (220 KB) loads with the first script converted, not at startup (see util/lazy-require.ts): the CLI and the app start without it
 let acornMod: typeof import('acorn') | undefined;
@@ -29,7 +30,10 @@ export class ScriptParseError extends Error {
   }
 }
 
-export function parseScript(code: string): ParsedScript {
+export function parseScript(source: string): ParsedScript {
+  // (types are replaced by spaces, so the positions are those of the source: an edit is made there)
+  const plain = withoutTypes(source).code;
+  const code = plain.length === source.length ? plain : source;
   try {
     // a script is a function body in the sandbox: top-level await and return are allowed
     const ast = acorn().parse(code, { ecmaVersion: 'latest', sourceType: 'script', allowAwaitOutsideFunction: true, allowReturnOutsideFunction: true, allowHashBang: true }) as N;

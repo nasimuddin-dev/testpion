@@ -237,6 +237,28 @@ specs/clinic.yaml: 12 operations, 2 errors, 1 warning, 3 notes
 
 `--disable` leaves rules out and `--fail-on warning` makes warnings fail the build too. In the app, an API definition's **Lint** tab lists the problems, marks them in the editor as you type, and a click shows the place; **How to fix (AI)** asks the assistant for the changes. Agents use the MCP tool `openapi_lint`.
 
+### Your own rules {#your-own-lint-rules}
+
+A team's style guide goes in `.spectral.yaml` in the workspace (or its `specs/` folder), the file [Spectral](https://github.com/stoplightio/spectral) uses, so an existing one works as it is. The app, the CLI and AI agents all use it; `--ruleset <file>` names another.
+
+```yaml
+extends: spectral:oas          # TestPion's built-in rules; [[spectral:oas, off]] leaves them out
+rules:
+  operation-tags: off          # turn a built-in rule off, or give it a level: error, warn, info
+  paths-kebab-case:
+    description: Paths are kebab case
+    severity: error
+    given: $.paths[*]~         # where: a JSONPath; ~ is the name instead of the value
+    then:
+      function: pattern
+      functionOptions: { match: "^(/[a-z0-9-]+|/{[^}]+})+$" }
+  properties-camel-case:
+    given: $..properties
+    then: { field: "@key", function: casing, functionOptions: { type: camel } }
+```
+
+Functions: `truthy`, `falsy`, `defined`, `undefined`, `pattern`, `casing`, `length`, `enumeration`, `schema`, `xor`, `alphabetical`. Messages may use <span v-pre>`{{property}}`, `{{value}}`, `{{path}}`, `{{error}}` and `{{description}}`</span>. `extends` reads files beside it. Functions written in JavaScript are not run, rulesets behind a link are not fetched, and `overrides` is not read; the result names each as a note (rule `ruleset`). A `$ref` is followed at the place a rule looks at. `testpion lint openapi --rules` lists every rule with its level.
+
 ## Fuzz an API
 
 `testpion fuzz` sends each operation of an OpenAPI document its valid example, then requests that break one rule of the schema at a time: a required field left out, a wrong type, a value outside its enum, range, length or format, a body that isn't JSON, a path or query parameter of the wrong type. What comes back shows the bugs plain tests miss:

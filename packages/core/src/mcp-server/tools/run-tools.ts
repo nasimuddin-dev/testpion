@@ -11,6 +11,7 @@ import { evaluationVariants, variantsSummary } from '../../eval/variants.js';
 import type { TestResult } from '../../model/types.js';
 import { collectionRealtimeTests } from '../../runner/collection-realtime.js';
 import { runCollection } from '../../runner/collection-run.js';
+import { collectionCheckStrength } from '../../runner/collection-check-strength.js';
 import { readDataset, type DatasetRecord } from '../../runner/datasets.js';
 import { dbKindOf } from '../../runner/db-datasets.js';
 import { webhookFlows } from '../../runner/flow-webhook-config.js';
@@ -26,7 +27,7 @@ import { pageArgs } from '../../util/page.js';
 import { planFlowRun } from './flow-graph-tools.js';
 import { str } from '../tool.js';
 import type { Tool } from '../tool.js';
-import { folderSelection } from './server-kit.js';
+import { folderSelection, withEngine } from './server-kit.js';
 import type { ModuleToolDeps } from './deps.js';
 
 /** Running collections, test files and evaluations, and reading runs. */
@@ -78,9 +79,13 @@ export function runTools(d: ModuleToolDeps): Tool[] {
     {
       name: 'lint_tests',
       description:
-        'Check test files for mistakes before running them: unknown test or check types, keys the runner does not read (typos, with the likely key), dependsOn ids nobody defines, methods that are not HTTP methods, tests the loader refuses. Each problem has a severity, a message and a line. Give `paths` (files or folders under tests/) or `content` (the text of one file) to check.',
-      inputSchema: { type: 'object', properties: { paths: { type: 'array', items: { type: 'string' }, description: 'Test files or folders under tests/ (default: all)' }, content: str('The text of one test file to check instead of files') } },
-      run: (a) => {
+        'Check test files for mistakes before running them: unknown test or check types, keys the runner does not read, dependsOn ids nobody defines, tests the loader refuses; each with a severity and a line. Give `paths`, or `content`. With `collection`: which broken answers (a field missing, null, an error page …) the checks of its requests would let through, and checks that would not.',
+      inputSchema: { type: 'object', properties: { paths: { type: 'array', items: { type: 'string' }, description: 'Test files or folders under tests/ (default: all)' }, content: str('The text of one test file'), collection: str('Collection name or id'), environment: str('Environment name') } },
+      run: async (a) => {
+        if (a.collection) {
+          const c = findCollection(a.collection);
+          return withEngine({ store, secrets, settings }, { environment: checkEnvironment(a.environment), collectionId: c.id }, (ctx) => collectionCheckStrength(c, { store, vars: ctx.vars, readFile: ctx.services.readFile }));
+        }
         if (typeof a.content === 'string') return { problems: lintTestFile(a.content) };
         const tests = store.path('tests');
         const files: string[] = [];

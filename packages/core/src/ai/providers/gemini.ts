@@ -14,21 +14,22 @@ type GeminiResponse = {
 export class GeminiProvider implements LlmProvider {
   constructor(
     readonly config: ProviderConfig,
-    private apiKey: string | undefined,
-    private redactor?: Redactor,
+    protected apiKey: string | undefined,
+    protected redactor?: Redactor,
   ) {}
 
-  private headers(): Record<string, string> {
+  protected headers(): Record<string, string> | Promise<Record<string, string>> {
     const h: Record<string, string> = {};
     if (this.apiKey) h['x-goog-api-key'] = this.apiKey;
     for (const [k, v] of configuredHeaders(this.config)) h[k] = v;
     return h;
   }
 
-  private url(model: string, stream: boolean): string {
+  /** The address of a model's method (Vertex AI has its own). */
+  protected modelUrl(model: string, method: string): string {
     const base = this.config.baseUrl.replace(/\/+$/, '');
     const root = /\/v1(beta)?$/.test(base) ? base : `${base}/v1beta`;
-    return `${root}/models/${encodeURIComponent(model)}:${stream ? 'streamGenerateContent?alt=sse' : 'generateContent'}`;
+    return `${root}/models/${encodeURIComponent(model)}:${method}`;
   }
 
   private toWire(messages: ChatMessage[]) {
@@ -82,13 +83,13 @@ export class GeminiProvider implements LlmProvider {
     };
 
     if (!req.stream) {
-      const j = (await postJson(this.url(req.model, false), body, this.headers(), opts)) as GeminiResponse;
+      const j = (await postJson(this.modelUrl(req.model, 'generateContent'), body, await this.headers(), opts)) as GeminiResponse;
       const acc = { text: '', calls: [] as ToolCall[] };
       collect(j, acc);
       return this.result(acc, j.usageMetadata, j.candidates?.[0]?.finishReason, j.modelVersion ?? req.model, timer.result(startedAt), j);
     }
 
-    const res = await doFetch(this.url(req.model, true), body, this.headers(), opts);
+    const res = await doFetch(this.modelUrl(req.model, 'streamGenerateContent?alt=sse'), body, await this.headers(), opts);
     const acc = { text: '', calls: [] as ToolCall[] };
     let usage: GeminiResponse['usageMetadata'];
     let finish: string | undefined;
@@ -121,12 +122,10 @@ export class GeminiProvider implements LlmProvider {
 
   async embed(texts: string[], model?: string, signal?: AbortSignal): Promise<number[][]> {
     const m = model ?? this.config.embeddingModel ?? 'text-embedding-004';
-    const base = this.config.baseUrl.replace(/\/+$/, '');
-    const root = /\/v1(beta)?$/.test(base) ? base : `${base}/v1beta`;
     const j = (await postJson(
-      `${root}/models/${encodeURIComponent(m)}:batchEmbedContents`,
+      this.modelUrl(m, 'batchEmbedContents'),
       { requests: texts.map((t) => ({ model: `models/${m}`, content: { parts: [{ text: t }] } })) },
-      this.headers(),
+      await this.headers(),
       { signal, redactor: this.redactor, provider: this.config.name },
     )) as { embeddings?: Array<{ values: number[] }> };
     return (j.embeddings ?? []).map((e) => e.values);
