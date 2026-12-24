@@ -75,7 +75,7 @@ import {
   trustInstructions,
   type SystemProxySnapshot,
 } from '@testpion/core/desktop';
-import { EXIT, green, red, yellow, dim, bold, cyan, CliError, printJson, withWorkspace, cliSecrets, cliContext, WORKSPACE_OPTION, JSON_RESULT_OPTION, headerOption } from '../shared.js';
+import { EXIT, onStopSignals, green, red, yellow, dim, bold, cyan, CliError, printJson, withWorkspace, cliSecrets, cliContext, WORKSPACE_OPTION, JSON_RESULT_OPTION, headerOption } from '../shared.js';
 import { emitEvent, machine } from '../output.js';
 import { executeMock } from '../run.js';
 
@@ -307,11 +307,10 @@ ${cyan(r.url)}`);
       console.log(bold(`MCP mock "${def.name}": ${server.url}`));
       console.log(dim(`Tools: ${(def.tools ?? []).map((t) => t.name).join(', ') || 'none'}. Press Ctrl+C to stop.`));
       await new Promise<void>((done) => {
-        const stop = () => {
-          process.off('SIGINT', stop);
+        const off = onStopSignals(() => {
+          off();
           void server.close().then(done);
-        };
-        process.on('SIGINT', stop);
+        });
       });
     });
   program
@@ -332,11 +331,10 @@ ${cyan(r.url)}`);
       emitEvent('listening', { url: server.url });
       console.log(dim(`Queries: ${Object.keys(schema.getQueryType()?.getFields() ?? {}).join(', ') || 'none'}. Press Ctrl+C to stop.`));
       await new Promise<void>((done) => {
-        const stop = () => {
-          process.off('SIGINT', stop);
+        const off = onStopSignals(() => {
+          off();
           void server.close().then(done);
-        };
-        process.on('SIGINT', stop);
+        });
       });
     });
   program

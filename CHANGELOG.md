@@ -45,6 +45,7 @@
 - **Consumer contracts (Pact).** A Pact file is a test file: `testpion test pacts/web-orders.json` checks that a provider still answers what its consumer reads, with provider states. *Export ▸ Pact contract* writes one from a collection's saved examples. Files in git, no broker.
 - **Bitbucket Pipelines and CircleCI** in *Run in CI…*, `testpion ci` and `ci_config`.
 - **Results in Xray and TestRail.** A tag such as `xray:SHOP-12`, `requirement:SHOP-3` or `testrail:C123` on a test goes into the JUnit report as the property their importers read.
+- **Load tests against a trend.** `testpion load … --baseline last:5` compares with the median of the last five runs of the same test, so one odd run does not decide.
 
 ### What behaves differently
 
@@ -106,6 +107,8 @@
 - `tp.sendRequest` with a uuid or timestamp in the request sends one request per call; `set` after `unset` ends as written; a script cannot leave altered built-ins behind for the next one.
 - `tp.execution.runRequest` obeys the same host allow-list as `tp.sendRequest`, and scripts that may not read secrets no longer see them through `tp.request`.
 - A dataset link has a time limit (60 s) and a size limit (64 MB).
+- `--baseline last` of a load test no longer takes a run that was stopped halfway.
+- Data runs, the monitor scheduler, the MCP and GraphQL mocks end cleanly on the signal a CI server or `docker stop` sends, not only on Ctrl+C.
 
 ### Security
 

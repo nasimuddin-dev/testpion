@@ -128,11 +128,11 @@ export function loadTools(d: ModuleToolDeps): Tool[] {
           const { series: _series, ...summary } = s;
           const checked = thresholds.length ? evaluateThresholds(thresholds, s) : undefined;
           const targetText = replay ? replay.replay.label : c ? `collection ${c.name}${a.folder ? ` / ${String(a.folder)}` : ''}${flow ? ' (with scripts)' : ''}` : g ? `gRPC ${String(g.target)} ${String(g.method)}` : a.test_file ? `test file ${target.kind === 'flow' ? target.file : ''}` : `GET ${redactor.redactUrl(String(a.url))}`;
-          // plan.baseline: "last" (the latest run of the same test in the load history) or a run id: the same numbers beside these
+          // plan.baseline: "last" (the latest run of the same test in the load history), "last:N" (the median of the last N) or a run id: the same numbers beside these
           let compared: Record<string, unknown> | undefined;
           if (typeof baseline === 'string' && baseline.trim()) {
-            const earlier = baselineFromHistory(loadHistory(store, { limit: 500 }), baseline.trim(), { name: targetText });
-            if (!earlier && baseline.trim() !== 'last') throw new ApsError('ValidationError', `plan.baseline: no run ${baseline.trim()} in the load history (load_history lists them); "last" is the latest run of the same test`);
+            const earlier = baselineFromHistory(loadHistory(store, { limit: 500 }), baseline.trim(), { name: targetText, virtualUsers: cfg.virtualUsers, durationSec: cfg.durationSec });
+            if (!earlier && !/^last(:|$)/.test(baseline.trim())) throw new ApsError('ValidationError', `plan.baseline: no run ${baseline.trim()} in the load history (load_history lists them); "last" is the latest run of the same test`);
             compared = earlier ? { ...compareLoadRuns(loadNumbersOf(earlier), { ...loadNumbersOf(s), virtualUsers: cfg.virtualUsers, durationSec: cfg.durationSec }, tolerance === undefined ? 10 : parseTolerance(tolerance)) } : { note: 'no earlier run of this test to compare with yet' };
           }
           // kept in the workspace's load history like the app's load tests (load_history reads it)

@@ -81,11 +81,38 @@ export function loadNumbersOf(x: unknown): LoadNumbers {
   };
 }
 
-/** The run of the history a new run is compared with: by id, or (`last`) the latest one of the same saved test, else of the same name. */
-export function baselineFromHistory(history: LoadRunRecord[], which: string, of: { savedId?: string; name?: string }): LoadRunRecord | undefined {
-  if (which !== 'last') return history.find((r) => r.id === which);
-  const newestFirst = [...history].sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0));
-  return (of.savedId ? newestFirst.find((r) => r.savedId === of.savedId) : undefined) ?? (of.name ? newestFirst.find((r) => r.name === of.name) : undefined);
+const median = (v: number[]): number => {
+  const s = [...v].sort((a, b) => a - b);
+  const i = s.length >> 1;
+  return s.length % 2 ? s[i]! : (s[i - 1]! + s[i]!) / 2;
+};
+
+/** `last:5` → 5 (the median of the last five runs); undefined for anything else. */
+export function trendRuns(which: string): number | undefined {
+  const m = /^last:(\d+)$/.exec(which.trim());
+  if (!m) return undefined;
+  const n = Number(m[1]);
+  if (n < 2 || n > 50) throw new ApsError('ValidationError', `last:${m[1]} is the median of the last runs: from 2 to 50 of them`);
+  return n;
+}
+
+/**
+ * The run of the history a new run is compared with: by id, `last` (the latest one of the same saved test, else of the same name) or
+ * `last:N`: the median of the last N of them, so that one odd run does not decide, and a build that gets a little slower each time is
+ * seen. The median is of runs with the same users and duration when `of` says them and there are any. A stopped run is no baseline.
+ */
+export function baselineFromHistory(history: LoadRunRecord[], which: string, of: { savedId?: string; name?: string; virtualUsers?: number; durationSec?: number }): LoadRunRecord | undefined {
+  const count = trendRuns(which);
+  if (which !== 'last' && !count) return history.find((r) => r.id === which);
+  const newestFirst = history.filter((r) => !r.stopped).sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0));
+  const saved = of.savedId ? newestFirst.filter((r) => r.savedId === of.savedId) : [];
+  const same = saved.length ? saved : of.name ? newestFirst.filter((r) => r.name === of.name) : [];
+  if (!count || !same.length) return same[0];
+  const alike = same.filter((r) => (of.virtualUsers === undefined || r.virtualUsers === of.virtualUsers) && (of.durationSec === undefined || r.durationSec === of.durationSec));
+  const runs = (alike.length ? alike : same).slice(0, count);
+  if (runs.length === 1) return runs[0];
+  const of1 = (k: 'p50' | 'p95' | 'p99' | 'throughput' | 'errorRate' | 'requests') => median(runs.map((r) => r[k]));
+  return { ...runs[0]!, id: `median of ${runs.length} runs`, startedAt: runs.at(-1)!.startedAt, p50: of1('p50'), p95: of1('p95'), p99: of1('p99'), throughput: round(of1('throughput'), 2), errorRate: of1('errorRate'), requests: of1('requests') };
 }
 
 /**

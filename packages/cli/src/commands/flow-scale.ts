@@ -26,7 +26,7 @@ import {
   type FlowMatrixResult,
   removeScratchDir, expandEnvironmentGroups } from '@testpion/core';
 import { formatMs } from '@testpion/shared';
-import { EXIT, CliError, bold, cliContext, dim, green, openWorkspace, printJson, red, requireEnvironment, withWorkspace, yellow, WORKSPACE_OPTION, subcommand } from '../shared.js';
+import { EXIT, onStopSignals, CliError, bold, cliContext, dim, green, openWorkspace, printJson, red, requireEnvironment, withWorkspace, yellow, WORKSPACE_OPTION, subcommand } from '../shared.js';
 import { cli, emitEvent, machine, noteError, streamData } from '../output.js';
 
 export interface ScaleCliOptions {
@@ -78,7 +78,7 @@ export async function executeScaleRun(paths: string[], o: ScaleCliOptions): Prom
       console.error(yellow('\nCancelling…'));
       ctrl.abort();
     };
-    process.on('SIGINT', onSigint);
+    const offSignals = onStopSignals(onSigint);
     try {
       // a group (a tenant: `group:Acme`, or its name) stands for every environment of it
       const matrix = expandEnvironmentGroups(store, [...(o.envMatrix ?? []).flatMap((e) => e.split(',')), ...(Array.isArray(o.environment) ? o.environment : [])]);
@@ -196,7 +196,7 @@ export async function executeScaleRun(paths: string[], o: ScaleCliOptions): Prom
       }
       return r.failed ? EXIT.TEST_FAILURE : EXIT.SUCCESS;
     } finally {
-      process.off('SIGINT', onSigint);
+      offSignals();
     }
   } finally {
     store.close();

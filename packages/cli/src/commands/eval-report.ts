@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import type { Command } from 'commander';
 import { aiRunDeps, DEFAULT_ROUNDS, formatEstimateUsd, MAX_ROUNDS, optimizable, optimizePlan, optimizePrompt, evalCaseDiff, evalReport, evalReviewQueue, evalTrajectory, evalWhy, diffPromptVersions, listPromptVersions, reviewToDataset, savePromptVersion, setEvaluationBaseline, usePromptVersion, findSavedEvaluation, runAiTask, variantsSummary, WorkspaceManager } from '@testpion/core';
 import { datasetHealth, formatUsd } from '@testpion/shared';
-import { EXIT, bold, dim, green, red, yellow, CliError, printJson, withWorkspace, cliContext, requireEnvironment, WORKSPACE_OPTION } from '../shared.js';
+import { EXIT, onStopSignals, bold, dim, green, red, yellow, CliError, printJson, withWorkspace, cliContext, requireEnvironment, WORKSPACE_OPTION } from '../shared.js';
 import { printPreview } from './ai-print.js';
 
 const noWorkspace = () => new CliError('No workspace found: run inside a workspace or pass -w <nameOrPath>', EXIT.CONFIG_ERROR);
@@ -306,7 +306,7 @@ ${label}`));
         const ctx = cliContext(store, o.environment);
         const ctrl = new AbortController();
         const stop = () => ctrl.abort();
-        process.once('SIGINT', stop);
+        const offSignals = onStopSignals(stop);
         try {
           const plan = optimizePlan(ctx.services, optimizable(store, ref, opts.limit), opts);
           if (o.dryRun) return o.json ? printJson(plan) : console.log(`${plan.summary}${plan.capUsd !== undefined ? ` · stops at ${formatEstimateUsd(plan.capUsd)}` : ''}`);
@@ -334,7 +334,7 @@ ${label}`));
           }
           if (!r.saved && r.rounds.some((x) => x.score.passed < x.score.total)) process.exitCode = EXIT.TEST_FAILURE;
         } finally {
-          process.removeListener('SIGINT', stop);
+          offSignals();
           await ctx.dispose();
         }
       }),

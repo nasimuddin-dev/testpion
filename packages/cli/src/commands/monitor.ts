@@ -35,7 +35,7 @@ import {
   listMonitorDefinitions,
   monitorsStatusByOwner,
 } from '@testpion/core';
-import { EXIT, green, red, yellow, dim, bold, CliError, printJson, respond, withWorkspace, warnUnknownGroup, cliContext, requireCollection, JSON_OPTION } from '../shared.js';
+import { EXIT, onStopSignals, green, red, yellow, dim, bold, CliError, printJson, respond, withWorkspace, warnUnknownGroup, cliContext, requireCollection, JSON_OPTION } from '../shared.js';
 import { addOutputOptions, saveSurface, savedLine } from '../output-save.js';
 import { resolveSelection } from '../run.js';
 import { parseGates } from '@testpion/core';
@@ -406,7 +406,8 @@ export function registerMonitorCommands(program: Command): void {
         scheduler.start();
         await new Promise<void>((resolve) => {
           const keep = setInterval(() => undefined, 60_000);
-          process.once('SIGINT', () => {
+          const off = onStopSignals(() => {
+            off();
             clearInterval(keep);
             scheduler.stop();
             resolve();

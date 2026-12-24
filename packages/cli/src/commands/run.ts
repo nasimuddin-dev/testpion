@@ -50,6 +50,7 @@ import {
   parseLoadAgents,
   loadHistory,
   baselineFromHistory,
+  trendRuns,
   compareLoadRuns,
   loadNumbersOf,
   parseTolerance,
@@ -239,7 +240,7 @@ export function registerRunCommands(program: Command): void {
     .option('--from <results.json>', 'read the results a test wrote with --json instead of running one: prints them, checks --threshold rules again, writes --report')
     .option('--report <file.html>', 'write the report as one HTML page: the verdict, charts over time, the response time distribution, APDEX, a row per request, errors by cause (also with --jtl)')
     .option('--apdex <ms>', 'APDEX: the response time a user is satisfied with (default 500); four times it is tolerated')
-    .option('--baseline <file|last|runId>', 'compare with an earlier run: a results file written with --json, last (the latest run of the same test in the workspace\'s load history) or a run id of that history; prints each number with its change')
+    .option('--baseline <file|last|last:N|runId>', 'compare with an earlier run: a results file written with --json, last (the latest run of the same test in the workspace\'s load history), last:5 (the median of its last five) or a run id of that history; prints each number with its change')
     .option('--tolerance <percent>', 'with --baseline: a change within this much is not a regression (default 10; the error rate may rise one point for each 10)')
     .option('--fail-on-regression', 'with --baseline: exit 1 when p50, p95 or p99 is slower, the throughput lower or the error rate higher than the tolerance allows')
     .option('-t, --threshold <rule...>', 'pass/fail rules for CI, e.g. "p95<500" "errors<1%" "rps>=50" "p99[Get pet]<800" "apdex>=0.85"; exit 1 when one fails')
@@ -276,7 +277,8 @@ export function registerRunCommands(program: Command): void {
       let baseFromFile: LoadNumbers | undefined;
       try {
         if (o.tolerance !== undefined) tolerance = parseTolerance(o.tolerance);
-        if ((o.tolerance !== undefined || o.failOnRegression) && !o.baseline) throw new Error('--tolerance and --fail-on-regression compare with an earlier run: give it with --baseline <file|last|runId>');
+        if ((o.tolerance !== undefined || o.failOnRegression) && !o.baseline) throw new Error('--tolerance and --fail-on-regression compare with an earlier run: give it with --baseline <file|last|last:N|runId>');
+        if (typeof o.baseline === 'string') trendRuns(o.baseline);
         if (typeof o.baseline === 'string' && existsSync(o.baseline)) baseFromFile = loadNumbersOf(JSON.parse(readFileSync(o.baseline, 'utf8')));
       } catch (e) {
         throw new CliError(e instanceof SyntaxError ? `--baseline ${String(o.baseline)} is not a JSON file: ${e.message}` : (e as Error).message, EXIT.CONFIG_ERROR);
@@ -489,14 +491,14 @@ export function registerRunCommands(program: Command): void {
       if (o.baseline) {
         let base = baseFromFile;
         if (!base) {
-          const found = await withWorkspace(o.workspace, (store, ephemeral) => (ephemeral ? undefined : baselineFromHistory(loadHistory(store, { limit: 500 }), String(o.baseline), { savedId: o._savedId as string | undefined, name: (o._savedName as string | undefined) ?? targetText }))).catch(() => undefined);
+          const found = await withWorkspace(o.workspace, (store, ephemeral) => (ephemeral ? undefined : baselineFromHistory(loadHistory(store, { limit: 500 }), String(o.baseline), { savedId: o._savedId as string | undefined, name: (o._savedName as string | undefined) ?? targetText, virtualUsers: shape.virtualUsers, durationSec: shape.durationSec }))).catch(() => undefined);
           if (found) base = loadNumbersOf(found);
-          else if (o.baseline !== 'last') throw new CliError(`--baseline ${String(o.baseline)}: no such file, and no run with this id in the workspace's load history (testpion load history lists them)`, EXIT.CONFIG_ERROR);
+          else if (!/^last(:|$)/.test(String(o.baseline))) throw new CliError(`--baseline ${String(o.baseline)}: no such file, and no run with this id in the workspace's load history (testpion load history lists them)`, EXIT.CONFIG_ERROR);
           else console.log(dim('\nBaseline: no earlier run of this test to compare with yet (this run is the first)'));
         }
         if (base) {
           comparison = compareLoadRuns(base, { ...loadNumbersOf(snap), virtualUsers: shape.virtualUsers, durationSec: shape.durationSec }, tolerance);
-          console.log(bold(`\nAgainst the baseline${comparison.baseline.startedAt ? ` of ${comparison.baseline.startedAt}` : ''} (tolerance ${tolerance}%)`));
+          console.log(bold(`\nAgainst the ${comparison.baseline.id?.startsWith('median') ? `${comparison.baseline.id} since` : 'baseline of'} ${comparison.baseline.startedAt ?? 'the file'} (tolerance ${tolerance}%)`));
           for (const r of comparison.rows) console.log(`  ${r.regressed ? red('✗') : green('✓')} ${r.label.padEnd(20)} ${String(r.base).padStart(9)} → ${String(r.now).padStart(9)}  ${dim(`${r.change > 0 ? '+' : ''}${r.change}${r.unit === '%' ? '%' : ' points'}`)}`);
           for (const n of comparison.notes) console.log(yellow(`  note: ${n}`));
         }

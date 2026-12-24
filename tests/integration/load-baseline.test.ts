@@ -56,6 +56,17 @@ describe('the comparison', () => {
     expect(baselineFromHistory(history, 'a', {})?.id).toBe('a');
     expect(baselineFromHistory(history, 'last', { name: 'GET z' })).toBeUndefined();
   });
+
+  it('last:N is the median of the last runs of the same test and shape; a stopped run is no baseline', () => {
+    const rec = (day: number, p95: number, over = {}) => ({ id: `r${day}`, name: 'GET x', startedAt: `2026-01-0${day}`, p50: 1, p95, p99: p95, throughput: 100 + day, errorRate: 0, requests: 10, virtualUsers: 5, durationSec: 10, ...over }) as unknown as LoadRunRecord;
+    const history = [rec(1, 500), rec(2, 100), rec(3, 104), rec(4, 900), rec(5, 102), rec(6, 1, { stopped: true }), rec(7, 7, { virtualUsers: 50 })];
+    expect(baselineFromHistory(history, 'last:3', { name: 'GET x', virtualUsers: 5, durationSec: 10 })).toMatchObject({ id: 'median of 3 runs', startedAt: '2026-01-03', p95: 104, throughput: 104 });
+    expect(baselineFromHistory(history, 'last:4', { name: 'GET x', virtualUsers: 5, durationSec: 10 })?.p95).toBe(103);
+    expect(baselineFromHistory(history.slice(0, 6), 'last', { name: 'GET x' })?.id).toBe('r5');
+    expect(baselineFromHistory(history.slice(0, 1), 'last:5', { name: 'GET x' })?.id).toBe('r1');
+    expect(baselineFromHistory([], 'last:5', { name: 'GET x' })).toBeUndefined();
+    expect(() => baselineFromHistory(history, 'last:1', { name: 'GET x' })).toThrow(/from 2 to 50/);
+  });
 });
 
 describe('testpion load --baseline', () => {
