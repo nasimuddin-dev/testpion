@@ -36,9 +36,9 @@
 import { randomBytes } from 'node:crypto';
 import { connect as netConnect, type Socket } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
+import { readStepTls, stepTls, type StepTlsKeys } from './step-tls.js';
 import { ApsError } from '../errors.js';
 import { assertUrlAllowed, policyLookup } from '../net/policy.js';
-import { tlsTrustOptions } from '../net/proxy.js';
 import { currentSourceAddress } from '../net/source-address.js';
 import type { CheckResult, TestBase } from '../model/types.js';
 import type { Sampler } from '../runner/samplers.js';
@@ -97,6 +97,7 @@ export interface StompTest extends Omit<TestBase, 'type'> {
   host?: string;
   /** stomps: do not check the certificate (development only). */
   insecure?: boolean;
+  clientCert?: StepTlsKeys['clientCert'];
   send?: StompSend;
   subscribe?: StompSubscribe;
   request?: StompRequest;
@@ -492,7 +493,7 @@ export const stompSampler: SamplerFor<StompTest> = {
       ...(raw.password === undefined && raw.passcode !== undefined && raw.passcode !== null ? { password: String(raw.passcode) } : {}),
       ...text(raw, 'host'),
       ...(raw.host === undefined && raw.vhost !== undefined && raw.vhost !== null ? { host: String(raw.vhost) } : {}),
-      ...(raw.insecure === true ? { insecure: true } : {}),
+      ...readStepTls(raw, where),
       ...(send ? { send } : {}),
       ...(subscribe ? { subscribe } : {}),
       ...(request ? { request } : {}),
@@ -504,6 +505,7 @@ export const stompSampler: SamplerFor<StompTest> = {
     // the password is masked wherever the broker or an error repeats it
     svc.redactor.addSecret(to.password);
     await assertUrlAllowed(new URL(`http://${to.host.includes(':') ? `[${to.host}]` : to.host}:${to.port}`));
+    const tlsWith = stepTls(test, (t) => scope.resolve(t), svc);
     const send = test.send ? scope.resolveDeep(test.send) : undefined;
     const subscribe = test.subscribe ? scope.resolveDeep(test.subscribe) : undefined;
     const request = test.request ? scope.resolveDeep(test.request) : undefined;
@@ -515,7 +517,7 @@ export const stompSampler: SamplerFor<StompTest> = {
     const t0 = performance.now();
     const from = currentSourceAddress(); // under load: this user's own address
     const socket: Socket = to.tls
-      ? tlsConnect({ host: to.host, port: to.port, lookup: policyLookup, ...(from ? { localAddress: from } : {}), servername: tlsServerName(to.host), ...tlsTrustOptions(), rejectUnauthorized: !test.insecure })
+      ? tlsConnect({ host: to.host, port: to.port, lookup: policyLookup, ...(from ? { localAddress: from } : {}), servername: tlsServerName(to.host), ...tlsWith })
       : netConnect({ host: to.host, port: to.port, lookup: policyLookup, ...(from ? { localAddress: from } : {}) });
     socket.setNoDelay(true);
     const client = new StompClient(socket, to.shown);

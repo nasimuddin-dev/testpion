@@ -27,6 +27,25 @@ All of them are written in TestPion itself: nothing to install, no Java, no clie
 
 For a SQL query, a raw TCP exchange or a program on this computer, see [Databases, sockets and programs as steps](./integration-testing.md#databases-sockets-and-programs-as-steps).
 
+## Certificates {#certificates}
+
+Over TLS, every one of these steps (and `tcp`) checks the server's certificate against the public authorities and those of Settings ▸ Certificates. Two keys change that for one step:
+
+```yaml
+  - name: The key is in the cache
+    type: redis
+    url: "rediss://{{cacheHost}}:6380"
+    clientCert:                          # mutual TLS: the certificate this step shows the server
+      certPath: "{{certDir}}/tester.crt"
+      keyPath: "{{certDir}}/tester.key"
+      passphrase: "{{KEY_PASSPHRASE}}"   # when the key has one
+      caPath: certs/company-ca.crt       # the authority to trust, instead of the public ones
+    command: [GET, "order:1"]
+```
+
+- `clientCert` has the certificate and its key, both PEM files. `caPath` can stand alone, for a server whose certificate comes from an authority of your own. A relative path is in the workspace. Keep keys out of git: name their folder with a variable.
+- `insecure: true` skips the check of the server's certificate. Use it for development only.
+
 ## Webhook steps
 
 Payments, exports and approvals often finish later, with a call to an address you gave. Two `webhook` steps test that: one opens the address before the request that needs it, one waits for the call.
@@ -269,7 +288,7 @@ Limits:
   such a schema is refused with a message that says so. Protobuf imports of `google/protobuf/*` (Timestamp, Duration,
   wrappers, Struct, Any …) work.
 - Keys are text: a key written with a schema is not decoded.
-- SASL: `plain`, `scram-sha-256`, `scram-sha-512` (no Kerberos, OAuth bearer or AWS IAM). No client certificates.
+- SASL: `plain`, `scram-sha-256`, `scram-sha-512` (no Kerberos, OAuth bearer or AWS IAM).
 - Reading a topic that does not exist is an error (the topic is not created).
 - The password of `sasl:` and the password or token of `registry:` never appear in results, reports or traces.
 

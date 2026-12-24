@@ -47,10 +47,10 @@
  * sends, deletes or marks changes data: a production environment asks first. The password is never in the results.
  */
 import { connect as netConnect, type Socket } from 'node:net';
-import { connect as tlsConnect } from 'node:tls';
+import { connect as tlsConnect, type ConnectionOptions } from 'node:tls';
+import { readStepTls, stepTls, type StepTlsKeys } from './step-tls.js';
 import { ApsError } from '../errors.js';
 import { assertUrlAllowed, policyLookup } from '../net/policy.js';
-import { tlsTrustOptions } from '../net/proxy.js';
 import { currentSourceAddress } from '../net/source-address.js';
 import type { TestBase } from '../model/types.js';
 import type { Sampler, SamplerResult } from '../runner/samplers.js';
@@ -93,6 +93,7 @@ export interface MailTest extends Omit<TestBase, 'type'> {
   password?: string;
   /** TLS: do not check the certificate (development only). */
   insecure?: boolean;
+  clientCert?: StepTlsKeys['clientCert'];
   /** SMTP: stop when the connection cannot be made secure. */
   requireTls?: boolean;
   /** POP3 and IMAP: switch to TLS (STLS / STARTTLS) before the password is sent. */
@@ -188,7 +189,7 @@ export class MailConn {
   private readonly until: number;
   private readonly onAbort = () => this.fail(new ApsError('CancelledError', 'Cancelled'));
 
-  private constructor(private o: { name: string; host: string; port: number; tls: boolean; insecure: boolean; timeoutMs: number; signal: AbortSignal }) {
+  private constructor(private o: { name: string; host: string; port: number; tls: boolean; tlsWith: ConnectionOptions; timeoutMs: number; signal: AbortSignal }) {
     this.secure = o.tls;
     this.until = performance.now() + o.timeoutMs;
   }
@@ -197,7 +198,7 @@ export class MailConn {
     return this.o.name;
   }
 
-  static async open(o: { name: string; host: string; port: number; tls: boolean; insecure: boolean; timeoutMs: number; signal: AbortSignal }): Promise<MailConn> {
+  static async open(o: { name: string; host: string; port: number; tls: boolean; tlsWith: ConnectionOptions; timeoutMs: number; signal: AbortSignal }): Promise<MailConn> {
     const c = new MailConn(o);
     if (o.signal.aborted) throw new ApsError('CancelledError', 'Cancelled');
     o.signal.addEventListener('abort', c.onAbort, { once: true });
@@ -209,8 +210,7 @@ export class MailConn {
           lookup: policyLookup as never,
           ...(from ? { localAddress: from } : {}),
           servername: tlsServerName(o.host),
-          ...tlsTrustOptions(),
-          rejectUnauthorized: !o.insecure,
+          ...o.tlsWith,
         })
       : netConnect({ host: o.host, port: o.port, lookup: policyLookup as never, ...(from ? { localAddress: from } : {}) });
     try {
@@ -341,7 +341,7 @@ export class MailConn {
       // `host`: what the certificate is checked against when the url has an address (a connection handed to node:tls has
       // no name of its own: the check would be against "localhost")
       await this.ready(
-        tlsConnect({ socket: plain, host: this.o.host, servername: tlsServerName(this.o.host), ...tlsTrustOptions(), rejectUnauthorized: !this.o.insecure }),
+        tlsConnect({ socket: plain, host: this.o.host, servername: tlsServerName(this.o.host), ...this.o.tlsWith }),
         'secureConnect',
         'finish the TLS handshake',
       );
@@ -510,7 +510,8 @@ const sampler = {
       if (typeof raw[k] === 'object') throw config(`${k}: is text ${where}`);
       out[k] = String(raw[k]);
     }
-    for (const k of ['insecure', 'requireTls', 'startTls', 'allowClearPassword'] as const) if (raw[k] === true || raw[k] === 'true') out[k] = true;
+    Object.assign(out, readStepTls({ ...raw, insecure: raw.insecure === true || raw.insecure === 'true' }, where));
+    for (const k of ['requireTls', 'startTls', 'allowClearPassword'] as const) if (raw[k] === true || raw[k] === 'true') out[k] = true;
     if (write) out.write = true;
     if (present(raw.send)) out.send = readSend(raw.send, where);
     if (present(raw.list)) out.list = true;
@@ -613,11 +614,12 @@ const sampler = {
     }
 
     await assertUrlAllowed(hostUrl(at));
+    const tlsWith = stepTls(test, (t) => scope.resolve(t), svc);
     const s = span.child(`${name} ${op}`, 'internal', { attributes: { protocol: at.protocol, operation: op } });
     const t0 = performance.now();
     let conn: MailConn | undefined;
     try {
-      conn = await MailConn.open({ name, host: at.host, port: at.port, tls: at.tls, insecure: !!test.insecure, timeoutMs, signal });
+      conn = await MailConn.open({ name, host: at.host, port: at.port, tls: at.tls, tlsWith, timeoutMs, signal });
       const r = await work(conn);
       const ms = round(performance.now() - t0);
       const text = clean(JSON.stringify(r.body));

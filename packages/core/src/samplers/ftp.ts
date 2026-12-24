@@ -27,10 +27,10 @@
  * `{ code, message }`. put, delete, mkdir and rename change data: a production environment asks first.
  */
 import { connect as netConnect, type Socket } from 'node:net';
-import { connect as tlsConnect, type TLSSocket } from 'node:tls';
+import { connect as tlsConnect, type TLSSocket, type ConnectionOptions } from 'node:tls';
+import { readStepTls, stepTls, type StepTlsKeys } from './step-tls.js';
 import { ApsError } from '../errors.js';
 import { assertUrlAllowed, policyLookup } from '../net/policy.js';
-import { tlsTrustOptions } from '../net/proxy.js';
 import { currentSourceAddress } from '../net/source-address.js';
 import type { CheckResult, TestBase } from '../model/types.js';
 import type { Sampler } from '../runner/samplers.js';
@@ -49,6 +49,7 @@ export interface FtpTest extends Omit<TestBase, 'type'> {
   implicit?: boolean;
   /** TLS: do not check the certificate (development only). */
   insecure?: boolean;
+  clientCert?: StepTlsKeys['clientCert'];
   list?: string;
   get?: string;
   put?: { path: string; content?: string; contentBase64?: string };
@@ -255,13 +256,13 @@ class Conn {
    * connection handed to node:tls has no name of its own: the check would be against "localhost"). `session`: the
    * control connection's, which servers want reused for data.
    */
-  async secure(host: string, insecure: boolean, session?: Buffer): Promise<void> {
+  async secure(host: string, tls: ConnectionOptions, session?: Buffer): Promise<void> {
     // bytes that came in the clear after the server's yes are not the server's: they must not be read as if TLS covered them
     if (this.gather().length) throw new ApsError('ProtocolError', `${this.name} sent more after agreeing to TLS, before TLS began: the connection is not trusted`);
     const plain = this.socket;
     for (const e of ['data', 'end', 'close', 'error']) plain.removeAllListeners(e);
     plain.on('error', () => undefined); // (the TLS socket reports it)
-    this.socket = tlsConnect({ socket: plain, host, servername: tlsServerName(host), ...tlsTrustOptions(), rejectUnauthorized: !insecure, ...(session ? { session } : {}) });
+    this.socket = tlsConnect({ socket: plain, host, servername: tlsServerName(host), ...tls, ...(session ? { session } : {}) });
     this.attach();
     await this.ready('secureConnect');
   }
@@ -384,7 +385,7 @@ export const ftpSampler: Sampler = {
       ...(raw.password !== undefined && raw.password !== null ? { password: String(raw.password) } : {}),
       ...(raw.tls === true || raw.tls === 'true' ? { tls: true } : {}),
       ...(raw.implicit === true || raw.implicit === 'true' ? { implicit: true } : {}),
-      ...(raw.insecure === true ? { insecure: true } : {}),
+      ...readStepTls(raw, where),
       [name]: op,
       ...(maxBytes ? { maxBytes } : {}),
     };
@@ -428,6 +429,7 @@ export const ftpSampler: Sampler = {
     /** The words of the server: they may repeat the password. */
     const said = (s: string) => redact(short ? s.split(short).join('***') : s);
     await assertUrlAllowed(new URL(`http://${hostPort}`));
+    const tlsWith = stepTls(test, (t) => scope.resolve(t), svc);
     if (signal.aborted) throw new ApsError('CancelledError', 'Cancelled');
     const timeoutMs = test.timeoutMs ?? svc.defaultTimeoutMs;
     const s = span.child(`${name} ${kind}`, 'internal', { attributes: { server: name, operation: kind, ...(path ? { path } : {}) } });
@@ -484,7 +486,7 @@ export const ftpSampler: Sampler = {
         const started = r.code < 200;
         if (secure) {
           stage = 'finish the TLS handshake of the data connection';
-          await data.secure(at.host, !!test.insecure, (ctl.socket as TLSSocket).getSession?.());
+          await data.secure(at.host, tlsWith, (ctl.socket as TLSSocket).getSession?.());
         }
         stage = send ? 'take the file' : 'send the data';
         let got: { data: Buffer; over: boolean } = { data: Buffer.alloc(0), over: false };
@@ -514,7 +516,7 @@ export const ftpSampler: Sampler = {
         connectMs = performance.now() - t0;
         if (implicit) {
           stage = 'finish the TLS handshake (implicit TLS)';
-          await ctl.secure(at.host, !!test.insecure);
+          await ctl.secure(at.host, tlsWith);
         }
         stage = 'greet';
         let hello = await ctl.reply();
@@ -527,7 +529,7 @@ export const ftpSampler: Sampler = {
             const auth = await cmd('AUTH TLS');
             if (auth.code !== 234) throw new Refused('TLS (AUTH TLS)', auth);
             stage = 'finish the TLS handshake';
-            await ctl.secure(at.host, !!test.insecure);
+            await ctl.secure(at.host, tlsWith);
           }
           for (const c of ['PBSZ 0', 'PROT P']) {
             const r = await cmd(c, c);

@@ -22,9 +22,9 @@
 import { randomBytes } from 'node:crypto';
 import { connect as netConnect, type Socket } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
+import { readStepTls, stepTls, type StepTlsKeys } from './step-tls.js';
 import { ApsError } from '../errors.js';
 import { assertUrlAllowed, policyLookup } from '../net/policy.js';
-import { tlsTrustOptions } from '../net/proxy.js';
 import { currentSourceAddress } from '../net/source-address.js';
 import type { CheckResult, TestBase } from '../model/types.js';
 import type { Sampler, SamplerResult } from '../runner/samplers.js';
@@ -51,6 +51,7 @@ export type NatsTest = Omit<TestBase, 'type'> & {
   tls?: boolean;
   /** TLS: do not check the certificate (development only). */
   insecure?: boolean;
+  clientCert?: StepTlsKeys['clientCert'];
   /** `jetstream`: a stream must store the message and say so. */
   publish?: NatsOut & { jetstream?: boolean };
   request?: NatsOut;
@@ -224,6 +225,7 @@ async function run(test: NatsTest, scope: VariableScope, svc: ExecServices, span
   svc.redactor.addSecret(to.token);
   const safe = (text: string) => svc.redactor.redactString(text);
   await assertUrlAllowed(new URL(hostUrl(to.host, to.port)));
+  const tlsWith = stepTls(test, (t) => scope.resolve(t), svc);
   const name = `${to.tls ? 'tls' : 'nats'}://${to.host.includes(':') ? `[${to.host}]` : to.host}:${to.port}`;
   const timeoutMs = test.timeoutMs ?? svc.defaultTimeoutMs;
 
@@ -324,7 +326,7 @@ async function run(test: NatsTest, scope: VariableScope, svc: ExecServices, span
       plainSocket.removeAllListeners('close');
       pending = Buffer.alloc(0);
       // (host: what the certificate is checked against; a connection handed to node:tls has no name of its own, and the check would be against "localhost")
-      socket = tlsConnect({ socket: plainSocket, host: to.host, servername: tlsServerName(to.host), ...tlsTrustOptions(), rejectUnauthorized: !test.insecure });
+      socket = tlsConnect({ socket: plainSocket, host: to.host, servername: tlsServerName(to.host), ...tlsWith });
       socket.once('secureConnect', () => inbox.push({ op: 'secure' }));
       listen(socket);
       await next('secure');
@@ -521,7 +523,7 @@ const sampler: NatsSampler = {
     if (has(raw.token)) result.token = String(raw.token);
     if (has(username) && has(raw.token)) throw new ApsError('ConfigurationError', `A nats step signs in with username and password, or with token, not both ${where}`);
     if (raw.tls === true || raw.tls === 'true') result.tls = true;
-    if (raw.insecure === true) result.insecure = true;
+    Object.assign(result, readStepTls(raw, where));
     const subjectOf = (o: Record<string, unknown>, key: string) => {
       if (typeof o.subject !== 'string' || !o.subject.trim()) throw new ApsError('ConfigurationError', `${key}: needs subject: the subject of the message ${where}`);
       if (!/\{\{/.test(o.subject) && !subjectOk(o.subject))

@@ -35,9 +35,9 @@
  */
 import { connect as netConnect, type Socket } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
+import { readStepTls, stepTls, type StepTlsKeys } from './step-tls.js';
 import { ApsError } from '../errors.js';
 import { assertUrlAllowed, policyLookup } from '../net/policy.js';
-import { tlsTrustOptions } from '../net/proxy.js';
 import { currentSourceAddress } from '../net/source-address.js';
 import type { CheckResult, TestBase } from '../model/types.js';
 import type { Sampler } from '../runner/samplers.js';
@@ -125,6 +125,7 @@ export interface AmqpTest extends Omit<TestBase, 'type'> {
   vhost?: string;
   /** amqps: do not check the certificate (development only). */
   insecure?: boolean;
+  clientCert?: StepTlsKeys['clientCert'];
   declare?: {
     queue?: AmqpQueueDeclare;
     exchange?: { name: string; type?: string; durable?: boolean; autoDelete?: boolean; passive?: boolean };
@@ -574,7 +575,7 @@ export const amqpSampler: SamplerFor<AmqpTest> = {
       ...(raw.username === undefined && raw.user !== undefined && raw.user !== null ? { username: String(raw.user) } : {}),
       ...text(raw, 'password'),
       ...text(raw, 'vhost'),
-      ...(raw.insecure === true ? { insecure: true } : {}),
+      ...readStepTls(raw, where),
       ...(declare ? { declare } : {}),
       ...(publish ? { publish } : {}),
       ...(get ? { get } : {}),
@@ -587,6 +588,7 @@ export const amqpSampler: SamplerFor<AmqpTest> = {
     // the password is masked wherever the broker or an error repeats it
     if (to.passwordGiven) svc.redactor.addSecret(to.password);
     await assertUrlAllowed(new URL(`http://${to.host.includes(':') ? `[${to.host}]` : to.host}:${to.port}`));
+    const tlsWith = stepTls(test, (t) => scope.resolve(t), svc);
     const declare = test.declare ? scope.resolveDeep(test.declare) : undefined;
     const publish = test.publish ? scope.resolveDeep(test.publish) : undefined;
     const get = test.get ? scope.resolveDeep(test.get) : undefined;
@@ -599,7 +601,7 @@ export const amqpSampler: SamplerFor<AmqpTest> = {
     const t0 = performance.now();
     const from = currentSourceAddress(); // under load: this user's own address
     const socket: Socket = to.tls
-      ? tlsConnect({ host: to.host, port: to.port, lookup: policyLookup, ...(from ? { localAddress: from } : {}), servername: tlsServerName(to.host), ...tlsTrustOptions(), rejectUnauthorized: !test.insecure })
+      ? tlsConnect({ host: to.host, port: to.port, lookup: policyLookup, ...(from ? { localAddress: from } : {}), servername: tlsServerName(to.host), ...tlsWith })
       : netConnect({ host: to.host, port: to.port, lookup: policyLookup, ...(from ? { localAddress: from } : {}) });
     socket.setNoDelay(true);
     const client = new AmqpClient(socket, to.shown);

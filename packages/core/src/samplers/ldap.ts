@@ -29,10 +29,10 @@
  * server's message, and `ctx.status` is then the code. References to other servers are skipped.
  */
 import { connect as netConnect, type Socket } from 'node:net';
-import { connect as tlsConnect } from 'node:tls';
+import { connect as tlsConnect, type ConnectionOptions } from 'node:tls';
+import { readStepTls, stepTls, type StepTlsKeys } from './step-tls.js';
 import { ApsError } from '../errors.js';
 import { assertUrlAllowed, policyLookup } from '../net/policy.js';
-import { tlsTrustOptions } from '../net/proxy.js';
 import { currentSourceAddress } from '../net/source-address.js';
 import type { CheckResult, TestBase } from '../model/types.js';
 import type { Sampler } from '../runner/samplers.js';
@@ -68,6 +68,7 @@ export interface LdapTest extends Omit<TestBase, 'type'> {
   startTls?: boolean;
   /** TLS: do not check the certificate (development only). */
   insecure?: boolean;
+  clientCert?: StepTlsKeys['clientCert'];
   bind?: { dn: string; password: string };
   search?: LdapSearch;
   compare?: { dn: string; attribute: string; value: LdapValue };
@@ -521,13 +522,13 @@ class Wire {
    * certificate is checked against (a connection handed to node:tls has no name of its own: the check would be against
    * "localhost").
    */
-  async secure(host: string, insecure: boolean): Promise<void> {
+  async secure(host: string, tls: ConnectionOptions): Promise<void> {
     // bytes that came in the clear after the server's yes are not the server's: they must not be read as if TLS covered them
     if (this.buf.length) throw new ApsError('ProtocolError', `${this.name} sent more after agreeing to TLS, before TLS began: the connection is not trusted`);
     const plain = this.socket;
     for (const e of ['data', 'end', 'close', 'error']) plain.removeAllListeners(e);
     plain.on('error', () => undefined); // (the TLS socket reports it)
-    this.socket = tlsConnect({ socket: plain, host, servername: tlsServerName(host), ...tlsTrustOptions(), rejectUnauthorized: !insecure });
+    this.socket = tlsConnect({ socket: plain, host, servername: tlsServerName(host), ...tls });
     this.attach();
     await this.ready('secureConnect');
   }
@@ -651,7 +652,7 @@ export const ldapSampler: Sampler = {
     return {
       url: url.trim(),
       ...(startTls ? { startTls: true } : {}),
-      ...(raw.insecure === true ? { insecure: true } : {}),
+      ...readStepTls(raw, where),
       ...(bind ? { bind } : {}),
       ...(name ? { [name]: readOperation(name, raw[name], where) } : {}),
       ...(write ? { write: true } : {}),
@@ -681,6 +682,7 @@ export const ldapSampler: Sampler = {
     /** The words of the server: they may repeat the password. */
     const said = (s: string) => redact(short ? s.split(short).join('***') : s);
     await assertUrlAllowed(new URL(`http://${hostPort}`));
+    const tlsWith = stepTls(test, (t) => scope.resolve(t), svc);
     if (signal.aborted) throw new ApsError('CancelledError', 'Cancelled');
     const timeoutMs = test.timeoutMs ?? svc.defaultTimeoutMs;
     const kind = request?.kind ?? 'bind';
@@ -694,8 +696,7 @@ export const ldapSampler: Sampler = {
           lookup: policyLookup as never,
           ...(from ? { localAddress: from } : {}),
           servername: tlsServerName(at.host),
-          ...tlsTrustOptions(),
-          rejectUnauthorized: !test.insecure,
+          ...tlsWith,
         })
       : netConnect({ host: at.host, port: at.port, lookup: policyLookup as never, ...(from ? { localAddress: from } : {}) });
     const wire = new Wire(socket, name);
@@ -747,7 +748,7 @@ export const ldapSampler: Sampler = {
             return;
           }
           stage = 'finish the TLS handshake';
-          await wire.secure(at.host, !!test.insecure);
+          await wire.secure(at.host, tlsWith);
         }
         if (bind) {
           stage = 'answer the bind';

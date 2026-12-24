@@ -85,6 +85,9 @@ const COMMON: TestKeyDoc[] = [
 
 const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
 
+/** Of every protocol step that can use TLS (samplers/step-tls.ts). */
+const CLIENT_CERT: TestKeyDoc = { key: 'clientCert', description: 'TLS: the certificate the step shows (mutual TLS) and the authority it trusts: { certPath, keyPath, caPath, passphrase }. Relative paths are in the workspace.', shape: 'map' };
+
 const BY_TYPE: Record<string, TestKeyDoc[]> = {
   http: [
     { key: 'method', description: 'The HTTP method.', values: HTTP_METHODS, shape: 'text' },
@@ -214,6 +217,7 @@ const BY_TYPE: Record<string, TestKeyDoc[]> = {
     { key: 'address', description: 'host:port, tcp://host:port or tls://host:port.', shape: 'text' },
     { key: 'tls', description: 'true for a TLS connection (insecure: true skips the certificate check).', shape: 'boolean' },
     { key: 'insecure', description: 'TLS: do not check the certificate (development only).', shape: 'boolean' },
+    CLIENT_CERT,
     { key: 'send', description: 'Text to send (\\r \\n \\t \\xNN are understood).', shape: 'text' },
     { key: 'sendHex', description: 'Bytes to send as hex pairs (0d0a).', shape: 'text' },
     { key: 'sendBase64', description: 'Bytes to send as base64.', shape: 'text' },
@@ -235,6 +239,7 @@ const BY_TYPE: Record<string, TestKeyDoc[]> = {
     { key: 'db', description: 'The database number (SELECT is sent after the sign-in).', shape: 'number' },
     { key: 'tls', description: 'true for TLS when the address does not say rediss://.', shape: 'boolean' },
     { key: 'insecure', description: 'TLS: do not check the certificate (development only).', shape: 'boolean' },
+    CLIENT_CERT,
     { key: 'command', description: 'One command: a list of words ([SET, key, value]) or one text ("GET key"). The checks see { reply }.', shape: 'list' },
     { key: 'commands', description: 'Several commands sent together (a pipeline). The checks see { replies }.', shape: 'list' },
     { key: 'publish', description: 'Publish a message: { channel, message }.', shape: 'map' },
@@ -247,6 +252,7 @@ const BY_TYPE: Record<string, TestKeyDoc[]> = {
     { key: 'token', description: 'A token instead of user and password.', shape: 'text' },
     { key: 'tls', description: 'true for TLS when the url does not say tls://.', shape: 'boolean' },
     { key: 'insecure', description: 'TLS: do not check the certificate (development only).', shape: 'boolean' },
+    CLIENT_CERT,
     { key: 'publish', description: 'Send a message: { subject, data, headers }. jetstream: true waits until a stream stored it; the checks see { stream, seq }.', shape: 'map' },
     { key: 'request', description: 'Send a message and wait for its one reply: { subject, data, headers }. The checks see { reply }.', shape: 'map' },
     { key: 'subscribe', description: 'Listen on a subject: { subject, queue, messages: 1, forMs }. The checks see { messages }.', shape: 'map' },
@@ -258,6 +264,7 @@ const BY_TYPE: Record<string, TestKeyDoc[]> = {
     { key: 'password', description: 'Instead of the password of the URL.', shape: 'text' },
     { key: 'vhost', description: 'Instead of the path of the URL.', shape: 'text' },
     { key: 'insecure', description: 'TLS: do not check the certificate (development only).', shape: 'boolean' },
+    CLIENT_CERT,
     { key: 'declare', description: 'Made before the operation (or alone): { queue, exchange, bind: { queue, exchange, routingKey } }.', shape: 'map' },
     { key: 'publish', description: 'Publish: { exchange, routingKey, body, properties, confirm, mandatory }.', shape: 'map' },
     { key: 'get', description: 'Read a queue: its name, or { queue, messages: 1, ack: true, forMs }. The checks see { messages }.', shape: 'map' },
@@ -269,6 +276,7 @@ const BY_TYPE: Record<string, TestKeyDoc[]> = {
     { key: 'password', description: 'Instead of the password of the URL.', shape: 'text' },
     { key: 'host', description: "The broker's virtual host (default: the host of the URL).", shape: 'text' },
     { key: 'insecure', description: 'TLS: do not check the certificate (development only).', shape: 'boolean' },
+    CLIENT_CERT,
     { key: 'send', description: 'Send: { destination: /queue/x or /topic/x, body, headers, contentType, receipt, contentLength }.', shape: 'map' },
     { key: 'subscribe', description: 'Read a destination: its name, or { destination, messages: 1, forMs, ack, selector }. The checks see { messages }.', shape: 'map' },
     { key: 'request', description: 'Send and wait for one reply: { destination, body, replyTo, headers }. The checks see { reply }.', shape: 'map' },
@@ -277,6 +285,7 @@ const BY_TYPE: Record<string, TestKeyDoc[]> = {
     { key: 'brokers', description: 'The bootstrap brokers: host:9092 (several with commas) or a list; or url: kafka://… (kafkas:// for TLS).', shape: 'text' },
     { key: 'tls', description: 'true to reach the brokers over TLS.', shape: 'boolean' },
     { key: 'insecure', description: 'TLS: do not check the certificate (development only).', shape: 'boolean' },
+    CLIENT_CERT,
     { key: 'clientId', description: 'The client id sent to the brokers (default testpion).', shape: 'text' },
     { key: 'sasl', description: 'The login: { mechanism: plain | scram-sha-256 | scram-sha-512, username, password }.', shape: 'map' },
     { key: 'registry', description: 'The Schema Registry: { url, username, password } or { url, token }.', shape: 'map' },
@@ -290,6 +299,7 @@ const BY_TYPE: Record<string, TestKeyDoc[]> = {
     { key: 'tls', description: 'true for explicit TLS on an ftp:// URL.', shape: 'boolean' },
     { key: 'implicit', description: 'true for implicit TLS (TLS from the first byte; port 990 when the URL has none). ftps://host:990 is implicit by itself.', shape: 'boolean' },
     { key: 'insecure', description: 'TLS: do not check the certificate (development only).', shape: 'boolean' },
+    CLIENT_CERT,
     { key: 'maxBytes', description: 'The most bytes kept of a file or a listing (default 1048576, at most 16777216).', shape: 'number' },
     { key: 'list', description: 'The folder to list. The checks see { entries }.', shape: 'text' },
     { key: 'get', description: 'The file to read. The checks see { text, bytes }.', shape: 'text' },
@@ -303,6 +313,7 @@ const BY_TYPE: Record<string, TestKeyDoc[]> = {
     { key: 'url', description: 'The directory server: ldap://host[:389] or ldaps://host[:636].', shape: 'text' },
     { key: 'startTls', description: 'true: upgrade an ldap:// connection to TLS before anything else is sent.', shape: 'boolean' },
     { key: 'insecure', description: 'TLS: do not check the certificate (development only).', shape: 'boolean' },
+    CLIENT_CERT,
     { key: 'bind', description: 'Sign in: { dn, password }; without it the session is anonymous.', shape: 'map' },
     { key: 'write', description: 'true: the step may change the directory (needed for add, modify, delete).', shape: 'boolean' },
     { key: 'search', description: 'Search: { base, scope: base | one | sub, filter: "(uid=jo*)", attributes, sizeLimit, timeLimit }. The checks see { entries, count, resultCode }.', shape: 'map' },
@@ -316,6 +327,7 @@ const BY_TYPE: Record<string, TestKeyDoc[]> = {
     { key: 'user', description: 'The user, instead of the one in the URL.', shape: 'text' },
     { key: 'password', description: 'The password, instead of the one in the URL.', shape: 'text' },
     { key: 'insecure', description: 'TLS: do not check the certificate (development only).', shape: 'boolean' },
+    CLIENT_CERT,
     { key: 'requireTls', description: 'SMTP: fail when the connection cannot be made secure.', shape: 'boolean' },
     { key: 'startTls', description: 'POP3 / IMAP: switch to TLS before the password is sent.', shape: 'boolean' },
     { key: 'allowClearPassword', description: 'true: send the password without TLS to a server outside your own network (refused otherwise).', shape: 'boolean' },

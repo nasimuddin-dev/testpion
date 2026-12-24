@@ -14,9 +14,9 @@
  */
 import { connect as netConnect, isIP, type Socket } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
+import { readStepTls, stepTls, type StepTlsKeys } from './step-tls.js';
 import { ApsError } from '../errors.js';
 import { assertUrlAllowed } from '../net/policy.js';
-import { tlsTrustOptions } from '../net/proxy.js';
 import { currentSourceAddress } from '../net/source-address.js';
 import type { TestBase } from '../model/types.js';
 import type { Sampler } from '../runner/samplers.js';
@@ -28,6 +28,7 @@ export interface TcpTest extends TestBase {
   tls?: boolean;
   /** TLS: do not check the certificate (development only). */
   insecure?: boolean;
+  clientCert?: StepTlsKeys['clientCert'];
   send?: string;
   sendHex?: string;
   sendBase64?: string;
@@ -83,7 +84,7 @@ export const tcpSampler: Sampler<TcpTest> = {
     return {
       address: address.trim(),
       ...(raw.tls === true || raw.tls === 'true' ? { tls: true } : {}),
-      ...(raw.insecure === true ? { insecure: true } : {}),
+      ...readStepTls(raw, where),
       ...(raw.send !== undefined && raw.send !== null ? { send: String(raw.send) } : {}),
       ...(raw.sendHex !== undefined ? { sendHex: String(raw.sendHex) } : {}),
       ...(raw.sendBase64 !== undefined ? { sendBase64: String(raw.sendBase64) } : {}),
@@ -96,6 +97,7 @@ export const tcpSampler: Sampler<TcpTest> = {
     if (!where) throw new ApsError('ConfigurationError', `The address of "${test.name}" is not host:port: ${scope.resolve(test.address)}`);
     const secure = where.tls || !!test.tls;
     await assertUrlAllowed(new URL(`http://${where.host.includes(':') ? `[${where.host}]` : where.host}:${where.port}`));
+    const tlsWith = stepTls(test, (t) => scope.resolve(t), svc);
     const out = test.sendHex !== undefined ? Buffer.from(scope.resolve(test.sendHex).replace(/\s+/g, ''), 'hex') : test.sendBase64 !== undefined ? Buffer.from(scope.resolve(test.sendBase64), 'base64') : test.send !== undefined ? Buffer.from(unescape(scope.resolve(test.send)), 'utf8') : Buffer.alloc(0);
     const mark = test.read?.untilHex ? Buffer.from(test.read.untilHex.replace(/\s+/g, ''), 'hex') : test.read?.until !== undefined ? Buffer.from(unescape(test.read.until), 'utf8') : undefined;
     const want = test.read?.bytes;
@@ -113,7 +115,7 @@ export const tcpSampler: Sampler<TcpTest> = {
         let settled = false;
         const from = currentSourceAddress(); // under load: this user's own address
         // (the server name goes with a host name, never with an address: `db`, `feed.de` and `cafe.cc` are names)
-        const socket: Socket = secure ? tlsConnect({ host: where.host, port: where.port, ...(from ? { localAddress: from } : {}), servername: tlsServerName(where.host), ...tlsTrustOptions(), rejectUnauthorized: !test.insecure }) : netConnect({ host: where.host, port: where.port, ...(from ? { localAddress: from } : {}) });
+        const socket: Socket = secure ? tlsConnect({ host: where.host, port: where.port, ...(from ? { localAddress: from } : {}), servername: tlsServerName(where.host), ...tlsWith }) : netConnect({ host: where.host, port: where.port, ...(from ? { localAddress: from } : {}) });
         const finish = (ended: 'mark' | 'bytes' | 'closed' | 'limit', err?: Error) => {
           if (settled) return;
           settled = true;

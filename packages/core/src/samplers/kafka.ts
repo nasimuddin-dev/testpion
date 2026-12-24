@@ -38,6 +38,8 @@
  * steps (under load the virtual users share them).
  */
 import { createHash } from 'node:crypto';
+import type { ConnectionOptions } from 'node:tls';
+import { readStepTls, stepTls, type StepTlsKeys } from './step-tls.js';
 import { ApsError } from '../errors.js';
 import { assertUrlAllowed } from '../net/policy.js';
 import { currentSourceAddress } from '../net/source-address.js';
@@ -88,6 +90,7 @@ export type KafkaTest = Omit<TestBase, 'type'> & {
   tls?: boolean;
   /** TLS: do not check the certificate (development only). */
   insecure?: boolean;
+  clientCert?: StepTlsKeys['clientCert'];
   clientId?: string;
   sasl?: { mechanism: Mechanism; username: string; password: string };
   registry?: { url: string; username?: string; password?: string; token?: string };
@@ -151,6 +154,8 @@ export interface KafkaClientOptions {
   brokers: string[];
   tls: boolean;
   insecure: boolean;
+  /** Everything of TLS (stepTls): the certificate check, the authorities, a certificate of the step's own. */
+  tlsWith?: ConnectionOptions;
   sasl?: { mechanism: Mechanism; username: string; password: string };
   clientId: string;
   timeoutMs: number;
@@ -166,7 +171,7 @@ const realKafkaClient: KafkaClientFactory = async (o) => {
   return new Kafka({
     clientId: o.clientId,
     brokers: o.brokers,
-    ssl: kafkaTls(o.tls, o.insecure),
+    ssl: o.tls && o.tlsWith ? o.tlsWith : kafkaTls(o.tls, o.insecure),
     sasl: o.sasl as never,
     connectionTimeout: Math.min(o.timeoutMs, 10_000),
     requestTimeout: Math.max(o.timeoutMs, 10_000),
@@ -508,7 +513,7 @@ export const kafkaSampler: Sampler = {
     return {
       brokers,
       ...(raw.tls === true || raw.tls === 'true' ? { tls: true } : {}),
-      ...(raw.insecure === true ? { insecure: true } : {}),
+      ...readStepTls(raw, where),
       ...(has(raw.clientId) ? { clientId: String(raw.clientId) } : {}),
       ...(sasl ? { sasl } : {}),
       ...(registry ? { registry } : {}),
@@ -541,7 +546,7 @@ export const kafkaSampler: Sampler = {
       registry = registryFor(r);
     }
     const timeoutMs = test.timeoutMs ?? svc.defaultTimeoutMs;
-    const options: KafkaClientOptions = { brokers, tls, insecure: !!test.insecure, ...(sasl ? { sasl } : {}), clientId: test.clientId ? scope.resolve(test.clientId) : 'testpion', timeoutMs };
+    const options: KafkaClientOptions = { brokers, tls, insecure: !!test.insecure, ...(tls ? { tlsWith: stepTls(test, (t) => scope.resolve(t), svc) } : {}), ...(sasl ? { sasl } : {}), clientId: test.clientId ? scope.resolve(test.clientId) : 'testpion', timeoutMs };
     const shown = `${tls ? 'kafkas' : 'kafka'}://${brokers.join(',')}`;
     const topic = scope.resolve((test.produce ?? test.consume!).topic).trim();
     if (!topic) throw new ApsError('ConfigurationError', `The topic of "${test.name}" is empty after its variables were filled in`);
@@ -588,7 +593,7 @@ export const kafkaSampler: Sampler = {
           schemaId = payload.readUInt32BE(1);
         } else payload = value === null || value === undefined ? null : typeof value === 'string' ? value : JSON.stringify(value);
         const poolKey = createHash('sha256')
-          .update(JSON.stringify([brokers, tls, options.insecure, sasl, options.clientId, currentSourceAddress()]))
+          .update(JSON.stringify([brokers, tls, options.insecure, test.clientCert, sasl, options.clientId, currentSourceAddress()]))
           .digest('hex');
         stage = 'connect';
         const pooled = producerFor(poolKey, options);

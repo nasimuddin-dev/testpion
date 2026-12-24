@@ -25,9 +25,9 @@
  */
 import { connect as netConnect, type Socket } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
+import { readStepTls, stepTls, type StepTlsKeys } from './step-tls.js';
 import { ApsError } from '../errors.js';
 import { assertUrlAllowed, policyLookup } from '../net/policy.js';
-import { tlsTrustOptions } from '../net/proxy.js';
 import { currentSourceAddress } from '../net/source-address.js';
 import type { CheckResult, TestBase } from '../model/types.js';
 import type { Sampler, SamplerResult } from '../runner/samplers.js';
@@ -46,6 +46,7 @@ export type RedisTest = Omit<TestBase, 'type'> & {
   tls?: boolean;
   /** TLS: do not check the certificate (development only). */
   insecure?: boolean;
+  clientCert?: StepTlsKeys['clientCert'];
   /** One command: its name and arguments. */
   command?: string[];
   /** Several commands, sent together. */
@@ -424,6 +425,7 @@ async function run(test: RedisTest, scope: VariableScope, svc: ExecServices, spa
   svc.redactor.addSecret(to.password);
   const safe = (text: string) => svc.redactor.redactString(text);
   await assertUrlAllowed(new URL(hostUrl(to.host, to.port)));
+  const tlsWith = stepTls(test, (t) => scope.resolve(t), svc);
   const name = `${to.tls ? 'rediss' : 'redis'}://${to.host.includes(':') ? `[${to.host}]` : to.host}:${to.port}${to.db ? `/${to.db}` : ''}`;
   const timeoutMs = test.timeoutMs ?? svc.defaultTimeoutMs;
 
@@ -460,7 +462,7 @@ async function run(test: RedisTest, scope: VariableScope, svc: ExecServices, spa
   let unreadable = false;
   const from = currentSourceAddress(); // under load: this user's own address
   const socket: Socket = to.tls
-    ? tlsConnect({ host: to.host, port: to.port, lookup: policyLookup, ...(from ? { localAddress: from } : {}), servername: tlsServerName(to.host), ...tlsTrustOptions(), rejectUnauthorized: !test.insecure })
+    ? tlsConnect({ host: to.host, port: to.port, lookup: policyLookup, ...(from ? { localAddress: from } : {}), servername: tlsServerName(to.host), ...tlsWith })
     : netConnect({ host: to.host, port: to.port, lookup: policyLookup, ...(from ? { localAddress: from } : {}) });
   socket.setNoDelay(true);
   socket.once(to.tls ? 'secureConnect' : 'connect', () => inbox.push(CONNECTED));
@@ -599,7 +601,7 @@ const sampler: RedisSampler = {
       out.db = /^\d+$/.test(db.trim()) ? Number(db) : db;
     }
     if (raw.tls === true || raw.tls === 'true') out.tls = true;
-    if (raw.insecure === true) out.insecure = true;
+    Object.assign(out, readStepTls(raw, where));
     if (has(raw.command)) out.command = commandOf(raw.command, 'command:', where);
     if (has(raw.commands)) {
       if (!Array.isArray(raw.commands) || !raw.commands.length) throw new ApsError('ConfigurationError', `commands: is a list of commands, each a list ([GET, key]) or a text ("GET key") ${where}`);
