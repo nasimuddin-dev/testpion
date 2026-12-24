@@ -9,7 +9,7 @@ import { RunsOverview, type RunRow } from '../components/RunsOverview';
 import { BarChart3, Bookmark, Database, FlaskConical, GitCompareArrows, Grid3x3, History, KeyRound, Play, Save } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useSticky } from '../lib/sticky';
-import { sameData } from '../lib/same-data';
+import { sameData, withKept } from '../lib/same-data';
 import { useIntent, useSaveShortcut } from '../hooks';
 import { call, on } from '../api';
 import { persisted, promptText, toastError, useApp, attempt } from '../store';
@@ -244,7 +244,7 @@ export function EvaluationsView() {
       },
     });
   // the saved item as it opens (the editor's own defaults under it): an older item that lacks a field is not "changed"
-  const dirty = useMemo(() => !!current && !sameData({ ...drafts.defaults, ...current.data, name: current.name }, d), [current, d]);
+  const dirty = useMemo(() => !!current && !sameData({ ...drafts.defaults, ...current.data, name: current.name }, withKept(d, current.data)), [current, d]);
   const openSaved = async (id: string, preview = false) => {
     const it = await saved.find(id);
     if (!it) return undefined;
@@ -254,7 +254,7 @@ export function EvaluationsView() {
   useSaveShortcut('evaluations', () => !tabs.empty && (!current || dirty) && void saveEval());
   const saveEval = async (asNew = false, folder?: string) => {
     if (current && !asNew) {
-      await saved.put({ ...current, name: d.name || current.name, data: d });
+      await saved.put({ ...current, name: d.name || current.name, data: withKept(d, current.data) });
       useApp.getState().toast(`Saved "${d.name || current.name}"`, 'success');
       return;
     }

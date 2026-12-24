@@ -15,3 +15,17 @@ export const sameData = (a: unknown, b: unknown): boolean => canon(a) === canon(
 export function followSaved<T>(local: T, wasSaved: T, nowSaved: T): T {
   return sameData(local, wasSaved) ? nowSaved : local;
 }
+
+/**
+ * An evaluation as an editor has it, with what the engine keeps in the saved one (its prompt versions, its baseline run): both change while
+ * the editor is open and it never edits them, so its own copy is out of date. Saved as it was, the editor would delete them.
+ */
+export function withKept<T extends object>(edited: T, saved: T): T {
+  const out = { ...edited } as Record<string, unknown>;
+  const from = saved as Record<string, unknown>;
+  for (const k of ['promptVersions', 'baselineRun']) {
+    if (from[k] === undefined) delete out[k];
+    else out[k] = from[k];
+  }
+  return out as T;
+}
