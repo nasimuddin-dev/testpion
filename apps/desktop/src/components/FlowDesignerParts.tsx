@@ -113,6 +113,12 @@ const FIELDS: Record<string, Array<[key: string, label: string, kind: 'line' | '
   agent: [['input', 'Task', 'text']],
   // (its actions, `do:`, are a list: edited in the YAML)
   browser: [['url', 'Page address', 'line']],
+  a2a: [
+    ['url', 'Agent address', 'line'],
+    ['message', 'Message', 'text'],
+    ['contextId', 'Conversation', 'line'],
+    ['taskId', 'Task', 'line'],
+  ],
 };
 
 export function StepInspector({
@@ -642,6 +648,14 @@ export const PALETTE: PaletteBlock[] = [
     detail: 'Open an address another system calls back; a second webhook step (url: that address) waits for the call and checks its signature',
     icon: i(Cable),
     step: { name: 'Open a webhook address', type: 'webhook', listen: true, extract: { callbackUrl: '$.url' } },
+  },
+  {
+    type: 'a2a',
+    label: 'A2A agent',
+    group: 'Requests',
+    detail: 'Send a message to an agent that speaks Agent2Agent, and check its answer',
+    icon: i(Bot),
+    step: { name: 'Ask the agent', type: 'a2a', url: '{{agentUrl}}', message: 'What can you do?', extract: { contextId: '$.contextId' } },
   },
   {
     type: 'browser',

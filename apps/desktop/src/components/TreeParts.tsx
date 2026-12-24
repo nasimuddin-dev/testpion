@@ -385,6 +385,7 @@ export const TEST_KINDS: Record<string, [string, string]> = {
   rag: ['RAG', KIND_COLOR.ai],
   agent: ['AGT', KIND_COLOR.agent],
   browser: ['PAGE', 'text-accent'],
+  a2a: ['A2A', 'text-accent'],
   webhook: ['HOOK', KIND_COLOR.websocket],
   command: ['CMD', KIND_COLOR.script],
   delay: ['WAIT', 'text-muted'],

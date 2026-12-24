@@ -31,7 +31,7 @@ const COMMON: TestKeyDoc[] = [
   {
     key: 'type',
     description: 'The kind of test; left out, it is guessed: url → http, query → graphql, proto → grpc, tool → mcp, prompt → llm. wait is a request polled with until:.',
-    values: ['http', 'graphql', 'grpc', 'websocket', 'mcp', 'llm', 'rag', 'agent', 'delay', 'condition', 'script', 'flow', 'log', 'set', 'assert', 'sql', 'tcp', 'command', 'redis', 'nats', 'amqp', 'stomp', 'kafka', 'ftp', 'ldap', 'mail', 'webhook', 'browser', 'wait'],
+    values: ['http', 'graphql', 'grpc', 'websocket', 'mcp', 'llm', 'rag', 'agent', 'delay', 'condition', 'script', 'flow', 'log', 'set', 'assert', 'sql', 'tcp', 'command', 'redis', 'nats', 'amqp', 'stomp', 'kafka', 'ftp', 'ldap', 'mail', 'webhook', 'browser', 'a2a', 'wait'],
     shape: 'text',
   },
   { key: 'description', description: 'Notes for the reader (Markdown).', shape: 'text' },
@@ -336,6 +336,17 @@ const BY_TYPE: Record<string, TestKeyDoc[]> = {
     { key: 'verify', description: 'Check the signature: { scheme: github | stripe | slack | standard | hmac, secret } (hmac: header, algorithm, encoding, prefix).', shape: 'map' },
     { key: 'calls', description: 'How many calls to wait for (default 1; 0 with forMs: none may come).', shape: 'number' },
     { key: 'forMs', description: 'Listen this long and take what came, instead of failing at the time limit.', shape: 'number' },
+  ],
+  a2a: [
+    { key: 'url', description: 'The agent (its card is read from /.well-known/agent-card.json below it), or the address of the card.', shape: 'text' },
+    { key: 'message', description: 'What to say to it. Without message and parts only the card is read: the checks see { agent, card, problems }.', shape: 'text' },
+    { key: 'parts', description: 'Instead of message: a list of { text }, { data }, { url, mediaType } or { raw (base64), mediaType, filename }.', shape: 'list' },
+    { key: 'contextId', description: 'The conversation to go on with (extract: { contextId: $.contextId }).', shape: 'text' },
+    { key: 'taskId', description: 'The task to go on with, when the agent asked something (state input-required).', shape: 'text' },
+    { key: 'state', description: 'How the task must end. Without it failed, rejected, canceled and auth-required fail the step. The checks see { state, text, contextId, taskId, artifacts, message, agent }.', values: ['completed', 'input-required', 'auth-required', 'failed', 'rejected', 'canceled'], shape: 'text' },
+    { key: 'stream', description: 'true: ask for the answer as a stream when the agent offers it.', shape: 'boolean' },
+    { key: 'headers', description: 'Sent with the card request and every call (Authorization).', shape: 'map' },
+    { key: 'trustInterface', description: 'true: send the headers also when the card names an address on another server.', shape: 'boolean' },
   ],
   browser: [
     { key: 'url', description: 'The page to open first (http or https).', shape: 'text' },
@@ -645,7 +656,7 @@ export function lintTestFile(text: string, opts: { file?: string; suite?: boolea
     // an unknown type is one problem, not one per key: the keys are then checked against every type
     const type = typeKnown ? typeOf({ ...defaults, ...it.raw }) : undefined;
     if (!typeKnown) add('error', `Unknown test type "${String(it.raw.type)}": ${[...types].join(', ')}`, typePair);
-    else if (!type) add('warning', 'Which kind of test is this? Add type: http | graphql | grpc | websocket | mcp | llm | rag | agent | delay | condition | script | flow | log | set | assert | sql | tcp | command | redis | nats | amqp | stomp | kafka | ftp | ldap | mail (or a url, query, proto, tool or prompt)', it.node);
+    else if (!type) add('warning', 'Which kind of test is this? Add type: http | graphql | grpc | websocket | mcp | llm | rag | agent | delay | condition | script | flow | log | set | assert | sql | tcp | command | redis | nats | amqp | stomp | kafka | ftp | ldap | mail | webhook | browser | a2a (or a url, query, proto, tool or prompt)', it.node);
     const ok = known([...COMMON, ...(type ? (BY_TYPE[type] ?? []) : Object.values(BY_TYPE).flat())], [...ALIASES['*']!, ...(type ? (ALIASES[type] ?? []) : Object.values(ALIASES).flat())]);
     for (const p of pairs) {
       const k = keyOf(p);

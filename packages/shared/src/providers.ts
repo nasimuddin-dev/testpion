@@ -2,7 +2,7 @@
  * The AI provider kinds, as every part of the app names them: the engine (core), the window (the Providers list,
  * its presets) and the workspace defaults. One table, so a base URL or a label is not kept in three places.
  */
-export type ProviderKind = 'openai-compatible' | 'openai-responses' | 'azure-openai' | 'anthropic' | 'gemini' | 'vertex' | 'bedrock' | 'ollama' | 'mock';
+export type ProviderKind = 'openai-compatible' | 'openai-responses' | 'azure-openai' | 'anthropic' | 'gemini' | 'vertex' | 'bedrock' | 'ollama' | 'a2a' | 'mock';
 
 interface ProviderKindInfo {
   kind: ProviderKind;
@@ -20,6 +20,7 @@ export const PROVIDER_KINDS: readonly ProviderKindInfo[] = [
   { kind: 'vertex', label: 'Google Vertex AI', baseUrl: 'https://us-central1-aiplatform.googleapis.com/v1/projects/YOUR-PROJECT/locations/us-central1' },
   { kind: 'bedrock', label: 'Amazon Bedrock', baseUrl: 'https://bedrock-runtime.us-east-1.amazonaws.com' },
   { kind: 'ollama', label: 'Ollama (local)', baseUrl: 'http://127.0.0.1:11434/v1' },
+  { kind: 'a2a', label: 'A2A agent', baseUrl: 'http://127.0.0.1:9999' },
   { kind: 'mock', label: 'Mock (offline, deterministic)', baseUrl: 'mock://local' },
 ];
 
@@ -50,8 +51,8 @@ export const staysOnThisComputer = (p: ProviderLike): boolean => {
   return host === 'localhost' || host.endsWith('.localhost') || /^127\.\d+\.\d+\.\d+$/.test(host) || host === '::1' || host === '0.0.0.0';
 };
 
-/** Whether a provider must have an API key to be used: the cloud ones; not the offline demo, Ollama or a local server. */
-export const providerNeedsKey = (p: ProviderLike): boolean => p.kind !== 'mock' && p.kind !== 'ollama' && !isLocalProvider(p);
+/** Whether a provider must have an API key to be used: the cloud ones; not the offline demo, Ollama, a local server or an agent (which may need none). */
+export const providerNeedsKey = (p: ProviderLike): boolean => p.kind !== 'mock' && p.kind !== 'ollama' && p.kind !== 'a2a' && !isLocalProvider(p);
 
 /** A provider configuration as the presets make it (the fields every kind shares). */
 interface ProviderPreset {

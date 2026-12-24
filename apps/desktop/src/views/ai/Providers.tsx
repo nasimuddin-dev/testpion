@@ -113,7 +113,7 @@ export function Providers({ providers, onSaved, focus }: { providers: ProviderCo
     try {
       await save();
       const models = await call<string[]>('ai.models', { providerId: p.id, environment: env });
-      useApp.getState().toast(`Connected — ${plural(models.length, 'model')} available`, 'success');
+      useApp.getState().toast(p.kind === 'a2a' ? `Connected to ${models[0]}` : `Connected — ${plural(models.length, 'model')} available`, 'success');
     } catch (e) {
       toastError(e, 'Connection failed');
     } finally {
@@ -211,12 +211,12 @@ export function Providers({ providers, onSaved, focus }: { providers: ProviderCo
                 </Select>
               </Field>
             </div>
-            <Field label="Base URL" hint={{ 'azure-openai': 'Include the deployment path; set the API version below.', vertex: 'Names your Google Cloud project and region; a wrong one answers with 403 or 404.' }[p.kind as string]}>
+            <Field label="Base URL" hint={{ 'azure-openai': 'Include the deployment path; set the API version below.', vertex: 'Names your Google Cloud project and region; a wrong one answers with 403 or 404.', a2a: 'Where the agent runs (its card is read from /.well-known/agent-card.json), or the address of its card.' }[p.kind as string]}>
               <Input className="mono" value={p.baseUrl} onChange={(e) => upd({ baseUrl: e.target.value })} />
             </Field>
             {p.kind !== 'mock' && (
               <Field label="API key" hint={p.hasKey ? 'A key is stored in the OS credential store. Type to replace it.' : 'Stored encrypted in the OS credential store — never in workspace files. You can also reference {{$env.NAME}} in the field below.'}>
-                <Input ref={keyField} type="password" aria-label="API key" placeholder={p.hasKey ? '••••••••••••' : ({ bedrock: 'accessKeyId:secretAccessKey[:sessionToken] or a Bedrock API key', vertex: 'The service account\'s JSON key (the whole file), or an access token' }[p.kind as string] ?? 'sk-…')} value={keys[p.id] ?? ''} onChange={(e) => setKeys({ ...keys, [p.id]: e.target.value })} />
+                <Input ref={keyField} type="password" aria-label="API key" placeholder={p.hasKey ? '••••••••••••' : ({ bedrock: 'accessKeyId:secretAccessKey[:sessionToken] or a Bedrock API key', vertex: 'The service account\'s JSON key (the whole file), or an access token', a2a: 'Only when the agent asks for one' }[p.kind as string] ?? 'sk-…')} value={keys[p.id] ?? ''} onChange={(e) => setKeys({ ...keys, [p.id]: e.target.value })} />
               </Field>
             )}
             {p.kind !== 'mock' && (
@@ -224,6 +224,7 @@ export function Providers({ providers, onSaved, focus }: { providers: ProviderCo
                 <Input className="mono" value={p.apiKey?.includes('$secret') ? '' : p.apiKey ?? ''} onChange={(e) => upd({ apiKey: e.target.value || undefined })} placeholder="{{$env.MY_KEY}}" />
               </Field>
             )}
+            {p.kind !== 'a2a' && (
             <div className="grid grid-cols-2 gap-3">
               <Field label="Default model">
                 <Input className="mono" value={p.defaultModel ?? ''} onChange={(e) => upd({ defaultModel: e.target.value || undefined })} />
@@ -242,6 +243,7 @@ export function Providers({ providers, onSaved, focus }: { providers: ProviderCo
                 </Field>
               )}
             </div>
+            )}
             <div className="font-medium text-sm mt-2">Rate limits</div>
             <div className="grid grid-cols-4 gap-2">
               {(['requestsPerSecond', 'requestsPerMinute', 'tokensPerMinute', 'concurrency'] as const).map((k) => (
@@ -265,7 +267,7 @@ export function Providers({ providers, onSaved, focus }: { providers: ProviderCo
                 onClick: () => void addPreset(x),
                 title: providerNeedsKey(x) ? `Adds ${x.name}; paste its API key, Save, then Test connection` : 'No key, no network: answers from rules, for trying things out',
               })),
-              { label: 'Something else…', icon: <Plus size={12} />, primary: false, onClick: addProvider, title: 'Any OpenAI-compatible server (vLLM, LM Studio, OpenRouter), Azure OpenAI, Google Vertex AI or Amazon Bedrock' },
+              { label: 'Something else…', icon: <Plus size={12} />, primary: false, onClick: addProvider, title: 'Any OpenAI-compatible server (vLLM, LM Studio, OpenRouter), Azure OpenAI, Google Vertex AI, Amazon Bedrock or an A2A agent' },
               // the assistant's Claude key (Settings) shows here in every workspace
               ...(!list.some((x) => (x as { builtIn?: boolean }).builtIn)
                 ? [{ label: "Claude key in Settings…", icon: <Sparkles size={12} />, primary: false, onClick: () => useApp.getState().setView('settings'), title: "Save the assistant's Claude key in Settings: it then appears here in every workspace" }]

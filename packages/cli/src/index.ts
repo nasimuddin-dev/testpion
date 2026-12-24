@@ -23,6 +23,7 @@ import { registerRunCommands } from './commands/run.js';
 import { registerEvaluationCommands } from './commands/evaluations.js';
 import { registerServeCommands } from './commands/serve.js';
 import { registerMockMoreCommands } from './commands/mock-more.js';
+import { registerA2aCommands } from './commands/a2a.js';
 import { registerDebugNotesCommands } from './commands/debug-notes.js';
 import { registerDebugGridCommands } from './commands/debug-grid.js';
 import { registerDebugEnterpriseCommands } from './commands/debug-enterprise.js';
@@ -80,6 +81,7 @@ export function buildProgram(): Command {
   registerEvaluationCommands(program);
   registerServeCommands(program);
   registerMockMoreCommands(program);
+  registerA2aCommands(program);
   registerDebugNotesCommands(program);
   registerDebugGridCommands(program);
   registerDebugEnterpriseCommands(program);

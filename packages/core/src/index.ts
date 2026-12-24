@@ -366,6 +366,7 @@ export * from './mock/mock-server.js';
 export * from './mock/mock-faults.js';
 export * from './mock/grpc-mock.js';
 export * from './mock/ws-mock.js';
+export { A2aClient, type A2aAgent, type A2aResult } from './protocols/a2a/client.js';
 export { asyncApiWsMockText, wsMockOf } from './mock/asyncapi-mock.js';
 export * from './mock/graphql-mock.js';
 export * from './mcp-server/testpion-mcp.js';

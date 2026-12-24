@@ -23,6 +23,7 @@ All of them are written in TestPion itself: nothing to install, no Java, no clie
 | [`ldap`](#ldap-steps) | LDAP v3 | sign in, search, compare; add, modify, delete |
 | [`webhook`](#webhook-steps) | HTTP, as the one that is called | open a callback address, wait for the call, check its signature |
 | [`browser`](#browser-steps) | a page in the installed Chrome or Edge | fill in, click, and read what the page shows |
+| [`a2a`](#a2a-steps) | A2A (Agent2Agent) 1.0 and 0.3 | send a message to an agent, go on in its task, check its card |
 
 For a SQL query, a raw TCP exchange or a program on this computer, see [Databases, sockets and programs as steps](./integration-testing.md#databases-sockets-and-programs-as-steps).
 
@@ -92,6 +93,45 @@ Without `forMs` the step fails at its time limit (`timeoutMs`), and says how man
 Stripe, Slack and Standard Webhooks sign the time as well: a call older than 300 seconds is refused (`toleranceSec`, 0 for any age).
 
 To start a whole flow when something calls it, see `testpion serve flows` in [Integration testing](./integration-testing.md) instead.
+
+## A2A steps
+
+An `a2a` step talks to an agent that speaks [A2A](https://a2a-protocol.org) (Agent2Agent), the protocol agents use to call each other. TestPion reads the agent's card and calls the agent the way the card says: version 1.0 or 0.3, over JSON-RPC or HTTP+JSON.
+
+```yaml
+- id: ask
+  name: Ask for a slot
+  type: a2a
+  url: "{{agentUrl}}"
+  message: I need a visit for Rex
+  state: input-required
+  extract: { contextId: $.contextId, taskId: $.taskId }
+- name: Say which day
+  type: a2a
+  url: "{{agentUrl}}"
+  message: Friday
+  contextId: "{{contextId}}"
+  taskId: "{{taskId}}"
+  dependsOn: [ask]
+  assertions:
+    - { type: contains, expected: Friday }
+```
+
+| Key | Meaning |
+|---|---|
+| `url` | where the agent runs (its card is read from `/.well-known/agent-card.json` below it), or the address of the card |
+| `message` | what to say; or `parts`: a list of `{ text }`, `{ data }`, `{ url, mediaType }`, `{ raw, mediaType }`. Without either only the card is read |
+| `contextId`, `taskId` | the conversation and the task to go on with |
+| `state` | how the task must end: `completed`, `input-required`, `auth-required`, `failed`, `rejected` or `canceled`. Without it, `failed`, `rejected`, `canceled` and `auth-required` fail the step |
+| `stream` | `true` asks for the answer as a stream when the agent offers it |
+| `headers` | sent with the card request and every call |
+| `trustInterface` | the headers are not sent when the card names an address on another server, unless this is `true` |
+
+The checks see `{ state, text, contextId, taskId, artifacts, message, agent }`; the text is what `contains` and the AI checks read. A step without a message sees `{ agent, card, problems }`: `problems` lists what the card lacks, so `{ type: equals, path: $.problems, expected: [] }` checks the card. A task the agent is still working on is asked for every second until it ends or `timeoutMs` is over.
+
+To evaluate an agent (datasets, metrics, simulated users, security tests) or talk to it in **Try a Prompt**, add it as a [provider](/ai-testing/overview#providers) of the kind **A2A agent**. From the terminal: [`testpion a2a`](/cli/reference#a2a).
+
+Agents that offer only gRPC, push notifications and signed cards are not supported.
 
 ## Browser steps
 

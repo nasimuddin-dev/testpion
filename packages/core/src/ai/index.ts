@@ -11,6 +11,7 @@ import { VertexProvider } from './providers/vertex.js';
 import { BatchProvider, type BatchOptions } from './batch.js';
 import { BedrockProvider } from './providers/bedrock.js';
 import { MockProvider } from './providers/mock.js';
+import { A2aProvider } from './providers/a2a.js';
 import { RateLimiter, Semaphore, withRetry } from '../util/concurrency.js';
 import { RETRY_AFTER_MAX_MS } from './http.js';
 import type { Redactor } from '../util/redact.js';
@@ -125,6 +126,9 @@ export function createProvider(config: ProviderConfig, apiKey: string | undefine
     case 'bedrock':
       p = new BedrockProvider({ ...config, baseUrl: config.baseUrl || DEFAULT_BASE_URLS.bedrock! }, apiKey, redactor);
       break;
+    case 'a2a':
+      p = new A2aProvider(config, apiKey, redactor);
+      break;
     case 'mock':
       p = new MockProvider(config);
       break;
@@ -220,7 +224,7 @@ export class ProviderRegistry {
 
   resolveModel(ref: ModelRef): { provider: LlmProvider; model: string } {
     const provider = this.get(ref.provider);
-    const model = ref.name || provider.config.defaultModel;
+    const model = ref.name || provider.config.defaultModel || (provider.config.kind === 'a2a' ? 'agent' : undefined);
     if (!model) throw new ApsError('ConfigurationError', `No model name given for provider "${provider.config.name}"`, { suggestions: ['Set `model.name` in the test or a default model on the provider.'] });
     return { provider, model };
   }

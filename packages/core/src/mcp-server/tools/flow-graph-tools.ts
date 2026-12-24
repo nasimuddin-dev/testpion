@@ -84,7 +84,7 @@ export function flowGraphTools({ store }: { store: WorkspaceStore }): Tool[] {
             // the block shapes are in the tool's description: said once
             description: 'As in a test file: { name, type, method, url, … }, or a block as above (delay ms: 0 to 600000).',
             properties: {
-              type: { type: 'string', enum: ['http', 'graphql', 'grpc', 'websocket', 'mcp', 'llm', 'rag', 'agent', 'delay', 'condition', 'script', 'flow', 'log', 'set', 'assert', 'sql', 'tcp', 'command', 'redis', 'nats', 'amqp', 'stomp', 'kafka', 'ftp', 'ldap', 'mail', 'webhook', 'browser', 'wait', 'rabbitmq', 'jms', 'valkey', 'ftps', 'email', 'jdbc', 'exec'] },
+              type: { type: 'string', enum: ['http', 'graphql', 'grpc', 'websocket', 'mcp', 'llm', 'rag', 'agent', 'delay', 'condition', 'script', 'flow', 'log', 'set', 'assert', 'sql', 'tcp', 'command', 'redis', 'nats', 'amqp', 'stomp', 'kafka', 'ftp', 'ldap', 'mail', 'webhook', 'browser', 'a2a', 'wait', 'rabbitmq', 'jms', 'valkey', 'ftps', 'email', 'jdbc', 'exec'] },
               if: str("Runs only when true (status == 200 && $.role == 'admin'); for type condition, the condition"),
               when: { type: 'boolean', description: 'Its branch of the condition' },
               repeat: { type: 'integer', minimum: 0, maximum: 10000, description: 'Run this many times ({{$index}} = 0, 1, …)' },

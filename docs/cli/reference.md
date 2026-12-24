@@ -173,6 +173,8 @@ testpion mcp --server <name> --selection-cases | --select --models <provider/mod
 testpion ws <url> [-m msg] [-e event=json]    Talk to a WebSocket or Socket.IO server and print the replies
 testpion mqtt <url> [-s topic] [-p topic=msg] Subscribe and publish on an MQTT broker and print what arrives
 testpion kafka <brokers> [-r topic] [-p topic=value] Read and produce Kafka topics and print what arrives
+testpion a2a card <url>        The card of an agent that speaks A2A (Agent2Agent), and what is wrong with it
+testpion a2a send <url> <message>   A message to that agent, and its answer
 testpion grpc <target> [method] [-p protos]   Call a gRPC method, or list the methods (.proto files or server reflection)
 testpion report <results.jsonl>              Re-generate reports
 ```
@@ -766,6 +768,28 @@ testpion grpc grpcs://api.example.com vet.v1.PetService/ListPets -p pets.proto -
 | `--web`, `--connect` | gRPC-Web, or the Connect protocol, over plain HTTP. Needs `--proto`; the target may be an `http(s)://` URL with a path. |
 | `--timeout <ms>` | Deadline (default 30000). |
 | `--json` | Print the result as JSON, for scripts and AI agents. |
+
+## `a2a`
+
+Talks to an agent that speaks [A2A](https://a2a-protocol.org) (Agent2Agent), version 1.0 or 0.3, over JSON-RPC or HTTP+JSON. In test files it is the [`a2a` step](/test-runner/protocol-steps#a2a-steps).
+
+```bash
+testpion a2a card http://localhost:9999 --strict        # exit code 1 when something is wrong with the card
+testpion a2a send http://localhost:9999 "I need a visit for Rex"
+testpion a2a send http://localhost:9999 "Friday" --context <id> --task <id>
+```
+
+| Option | Description |
+|---|---|
+| `-H, --header <header...>` | A header for the card and every call. |
+| `--trust-interface` | Send the headers also when the card names an address on another server. |
+| `--timeout <ms>` | How long to wait for the agent (default 120000). |
+| `--strict` | `a2a card`: exit with 1 when the card has problems. |
+| `--context <id>`, `--task <id>` | `a2a send`: go on with a conversation, or with a task that asked something. |
+| `--no-stream` | `a2a send`: do not ask for a stream. |
+| `--json` | Machine-readable output. |
+
+The exit code of `a2a send` is 1 when the task failed, was rejected or canceled, or waits for a sign-in.
 
 ## `docs`
 
