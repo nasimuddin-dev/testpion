@@ -28,7 +28,7 @@ const FILE_ITEM: Capabilities = {
   ci: { na: 'CI runs collections and test files' },
   'test-file': { na: 'test files are created from requests, collections and calls' },
   flow: { na: 'integration flows are generated from collections and folders' },
-  ai: { planned: '0.61' },
+  ai: true,
   export: { planned: '0.58' },
   // (a request is imported as a copied command or a request file; the others of this base have no import of their own yet)
   import: { planned: '0.58' },
@@ -59,7 +59,7 @@ const RECORD: Capabilities = {
   ci: { na: NA_RECORD },
   'test-file': { na: NA_RECORD },
   flow: { na: NA_RECORD },
-  ai: { planned: '0.61' },
+  ai: true,
   export: { na: 'records export as reports (HAR, HTML, JUnit), not bundles' },
   import: { na: 'records are made by running, never imported' },
   uses: { na: NA_RECORD },
@@ -782,6 +782,7 @@ const KINDS: readonly ItemKindInfo[] = [
       open: { na: 'compared by the check that recorded it' },
       link: { na: 'compared by the check that recorded it' },
       search: { na: 'compared by the check that recorded it' },
+      ai: { na: 'compared by the check that recorded it' },
       versioned: { na: 'kept out of git by decision (G-1)' },
     },
   },
@@ -842,7 +843,7 @@ const KINDS: readonly ItemKindInfo[] = [
     watch: 'none',
     git: { merge: 'none', ignored: true },
     // the selected exchanges are deleted from the Debugger grid (Delete), the whole session with Clear
-    capabilities: { ...RECORD, delete: true, search: { na: 'filtered in the Debugger grid' } },
+    capabilities: { ...RECORD, delete: true, search: { na: 'filtered in the Debugger grid' }, ai: { na: 'the Debugger explains the call that is open (it is in no workspace)' } },
     deletes: { mode: 'confirm', reason: 'a captured exchange cannot be put back (save the session first to keep it)' },
   },
   {
@@ -862,6 +863,7 @@ const KINDS: readonly ItemKindInfo[] = [
       link: { na: 'opened from its review dialog' },
       delete: { na: 'proposals expire' },
       search: { na: 'opened from its review dialog' },
+      ai: { na: 'an answer of the AI, reviewed in its own dialog' },
     },
   },
   {

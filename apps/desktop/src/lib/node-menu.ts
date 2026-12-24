@@ -17,7 +17,7 @@ export type { Act, ActionDef, ActionId, NodeKind, NodeMenuCtx } from './node-men
  */
 
 /** No menu has more items than this (a submenu counts as one): longer menus fold into submenus (Copy as ▸, New request ▸). */
-export const MAX_MENU_ITEMS = 18;
+export const MAX_MENU_ITEMS = 19;
 
 /** The text of a label key (a key the vocabulary lacks is a compile error). */
 const text = (key: MenuLabelKey): string => LABEL[key];

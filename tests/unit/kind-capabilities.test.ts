@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { cpSync, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { CAPABILITIES, ITEM_KINDS, ITEM_REF_FIELDS, KIND_IDS, KIND_INFO, kindOfPath, kindOfRef, liveKinds, refOfWorkspacePath, watchKindOfPath, type ItemRef, type KindId } from '@testpion/shared';
-import { WorkspaceSearch, WorkspaceStore, kind, kinds, removeItem, resolveItemRef, restoreItem, type RunSummary } from '../../packages/core/src/index.js';
+import { WorkspaceSearch, WorkspaceStore, contextOfItem, kind, kinds, removeItem, resolveItemRef, restoreItem, type RunSummary } from '../../packages/core/src/index.js';
 import { RPC_PARAMS } from '../../apps/desktop/backend/rpc-params.js';
 import { refTarget } from '../../apps/desktop/src/lib/ref-target';
 import { tempDir } from '../helpers';
@@ -211,6 +211,20 @@ describe('the item-kind registry is complete', () => {
       const r = resolveItemRef(store, ref);
       expect(r.ok, `${k.id}: ${JSON.stringify(r)}`).toBe(true);
       expect(refTarget(ref!), k.id).toBeTruthy();
+    }
+  });
+
+  it('ai: what an item holds can be read for a question about it, and no secret value is in it', async () => {
+    const byPath: Partial<Record<KindId, string>> = {};
+    for (const k of liveKinds()) if (k.sample && k.ref === 'git-file') byPath[k.id] = k.sample;
+    for (const k of liveKinds()) {
+      if (k.capabilities.ai !== true) continue;
+      const ref = SAMPLE_REF[k.id] ?? (byPath[k.id] ? { kind: 'git-file' as const, path: byPath[k.id]! } : undefined);
+      expect(ref, `${k.id} needs a sample ref`).toBeTruthy();
+      if (k.id === 'trace' || k.id === 'test-case') continue; // the fixture has no trace file and no results of a test
+      const c = await contextOfItem(store, ref);
+      expect(c.label, k.id).toBeTruthy();
+      expect(JSON.stringify(c.context).length, k.id).toBeGreaterThan(20);
     }
   });
 

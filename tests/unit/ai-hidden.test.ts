@@ -180,6 +180,7 @@ const ENTRY_POINTS: Record<string, Gate> = {
   'components/Shell.tsx': 'hook',
   'components/TestHistory.tsx': 'component',
   'components/ProblemList.tsx': 'items',
+  'components/TreeParts.tsx': 'menu',
   'components/QuickOpen.tsx': 'store',
   'components/ai/AiAction.tsx': 'store',
   'components/ai/AskSearchButton.tsx': 'hook',

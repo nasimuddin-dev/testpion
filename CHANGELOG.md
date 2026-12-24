@@ -58,6 +58,7 @@
 - **TestPion in VS Code.** An extension (a `.vsix` with each release) lists and runs your tests in the Test Explorer, shows failed checks at the test, marks mistakes while you type and switches the environment. It uses the command line, which has `testpion test --list` and `testpion lint tests --stdin` for it and for other editors.
 - **Two more kinds of AI provider.** OpenAI Responses (the API of OpenAI's newest models) and Google Vertex AI (Gemini in your own Google Cloud project, with a service account's key).
 - **Evaluations at half the price.** `testpion eval run <name> --batch` uses the batch APIs of OpenAI and Anthropic: the answers come within 24 hours, most within one, and an interrupted run is picked up by the same command.
+- **Ask AI about anything.** The menu of every item (an environment, a dataset, a monitor, an MCP server, a trace, a saved capture and the rest) has **Ask AI about this…**: what it is, what it does and what looks wrong in it, or your own question. Secret values are left out, and you see what will be sent first. In a terminal: `testpion ai run explain-item --item <kind>:<id>`. (`environment:<id>` now names that environment in every command; the id was dropped before.)
 
 ### What behaves differently
 

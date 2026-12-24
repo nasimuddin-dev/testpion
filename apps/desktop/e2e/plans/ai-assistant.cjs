@@ -213,6 +213,7 @@ const steps = [
   ['menu-item-waits-for-send-with-the-estimate', `(async () => {
     await __t.requests(); await __t.expand('HTTP basics'); await __t.expand('Requests & responses');
     const shown = await __t.menu('Custom headers');
+    const sub = await __t.waitFor(() => [...document.querySelectorAll('[role=menuitem]')].find((m) => m.textContent.trim() === 'AI'), 3000); if (sub) await __t.real.click(sub); await __t.sleep(300);
     const item = [...document.querySelectorAll('[role=menuitem]')].find((m) => /^Suggest checks with AI/.test(m.textContent.trim()));
     if (!item) return 'NO ITEM: ' + shown;
     await __t.real.click(item);

@@ -15,6 +15,7 @@ import { runResults } from '../runner/run-results.js';
 import { finishedRun } from '../runner/result-source.js';
 import { listComments } from '../storage/comments.js';
 import type { StoredResponse } from './verify.js';
+import { itemContent } from './item-content.js';
 
 interface ItemContext {
   /** A short name of the item ("Orders / Create order"). */
@@ -31,7 +32,7 @@ interface ItemContext {
 /** A request body's text, whatever its type (none, json, text, form …). */
 const bodyText = (b: unknown): unknown => (b && typeof b === 'object' && 'content' in b ? (b as { content?: unknown }).content : undefined);
 
-const SUPPORTED = 'request, folder, collection, history, run (with or without resultId; run:last is the newest finished run), test, flow, spec';
+const SUPPORTED = 'request, folder, collection, history, run (with or without resultId; run:last is the newest finished run), test, flow, spec, and any stored item (environment, dataset, mcp-server, provider, monitor, saved:<library>:<id>, git-file:<path>, trace, capture)';
 const MAX_FILE = 512 * 1024;
 
 function findNode(items: CollectionNode[], id: string, path: string[] = []): { node: CollectionNode; path: string[] } | undefined {
@@ -183,7 +184,16 @@ async function contextOfItemOnly(store: WorkspaceStore, value: unknown): Promise
       const text = readText(store.safePath(ref.path));
       return { label: ref.path, context: { file: ref.path, document: text } };
     }
-    default:
+    case 'test-case': {
+      // its results across runs, as "Why is this flaky?" reads them (loaded when asked: flaky.ts brings the run evidence with it)
+      const { prepareFlaky } = await import('./flaky.js');
+      const { label, context } = await prepareFlaky(store, ref, { privacy: 'full' });
+      return { label, context };
+    }
+    default: {
+      const c = itemContent(store, ref);
+      if (c) return c;
       throw new ApsError('ValidationError', `An AI task cannot read a ${ref.kind} yet`, { suggestions: [`Kinds it reads: ${SUPPORTED}; or pass the context yourself (--context, MCP context).`] });
+    }
   }
 }

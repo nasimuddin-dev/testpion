@@ -517,6 +517,15 @@ export const AI_TASKS: readonly AiTaskDef[] = [
     context: 'script (the code), phase, error and logs (when it failed), the request and response it runs on',
     sectionBudgets: { script: 4000 },
   }),
+  T('explain-item', {
+    version: 1,
+    title: 'Ask about an item',
+    description: 'What an item of the workspace is and does and what looks wrong in it, or the answer to a question about it: any stored item, its secret values left out.',
+    tier: 'small',
+    output: md,
+    context: 'kind, name, content (or what the item is made of)',
+    sectionBudgets: { content: 8000 },
+  }),
   T('tidy-import', {
     version: 1,
     title: 'Tidy this import',

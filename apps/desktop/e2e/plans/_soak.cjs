@@ -602,6 +602,7 @@ const cycle = (c) => {
        let triage = 'no row';
        if (row) {
          await __t.real.rightClick(row);
+         { const sub = await __t.waitFor(() => [...document.querySelectorAll('[role=menuitem]')].find((m) => m.textContent.trim() === 'AI'), 3000); if (sub) await __t.real.click(sub); }
          const it = await menuItem('Explain and fix failures with AI…');
          if (it) {
            await __t.real.click(it);

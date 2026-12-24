@@ -45,6 +45,7 @@ export const LABEL = {
   suggestChecks: 'Suggest checks with AI…',
   whyFlaky: 'Why is this flaky?',
   askAi: 'Ask AI',
+  askAiAbout: 'Ask AI about this…',
   /** The submenu of a node's AI items (a node with one AI item shows it flat). */
   aiActions: 'AI',
   writeScriptAi: 'Write a script with AI…',

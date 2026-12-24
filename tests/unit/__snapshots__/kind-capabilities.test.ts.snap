@@ -3,6 +3,7 @@
 exports[`the item-kind registry is complete > every capability is declared; a na says why (the reasons are reviewed in the snapshot) 1`] = `
 {
   "baseline": {
+    "ai": "compared by the check that recorded it",
     "ci": "a record of something that happened: it is kept or cleared, not edited",
     "container": "a record holds nothing to expand",
     "delete": "records are cleared from their own view (Delete asks there)",
@@ -156,6 +157,7 @@ exports[`the item-kind registry is complete > every capability is declared; a na
     "test-file": "test files are created from requests, collections and calls",
   },
   "exchange": {
+    "ai": "the Debugger explains the call that is open (it is in no workspace)",
     "ci": "a record of something that happened: it is kept or cleared, not edited",
     "container": "a record holds nothing to expand",
     "duplicate": "a record of something that happened: it is kept or cleared, not edited",
@@ -345,6 +347,7 @@ exports[`the item-kind registry is complete > every capability is declared; a na
     "run": "nothing to run: it is used by what runs",
   },
   "proposal": {
+    "ai": "an answer of the AI, reviewed in its own dialog",
     "ci": "a record of something that happened: it is kept or cleared, not edited",
     "container": "a record holds nothing to expand",
     "delete": "proposals expire",

@@ -225,6 +225,8 @@ export function parseItemRef(text: string): ItemRef | undefined {
   if (!fields) return undefined;
   const required = fields.filter((f) => !f.endsWith('?'));
   const rest = t.slice(at + 1);
+  // an environment has no required id (the globals have none either): its text names the environment
+  if (!required.length) return tailRef(kind, fields[0]!, rest);
   // the last required id takes the rest (a path or a URL may hold ':')
   const values: string[] = [];
   let tail = rest;
@@ -242,6 +244,8 @@ export function parseItemRef(text: string): ItemRef | undefined {
   values.push(tail);
   return toItemRef(Object.fromEntries([['kind', kind], ...required.map((f, i) => [f, values[i]])]));
 }
+
+const tailRef = (kind: ItemKind, field: string, text: string): ItemRef | undefined => (text.trim() ? toItemRef({ kind, [field.replace(/\?$/, '')]: text.trim() }) : undefined);
 
 /** The ref of a library item (a monitor's is a monitor ref). */
 export const savedItemRef = (library: string, itemId: string): ItemRef => (library === 'monitors' ? { kind: 'monitor', monitorId: itemId } : { kind: 'saved', library, itemId });

@@ -49,6 +49,7 @@ export type MenuLabelKey =
   | 'suggestChecks'
   | 'whyFlaky'
   | 'askAi'
+  | 'askAiAbout'
   | 'aiActions'
   | 'writeScriptAi'
   | 'fixScriptAi'

@@ -1,3 +1,4 @@
+import { startAi } from './ai/AiAction';
 import { ChevronDown, ChevronRight, Folder, FolderInput, FolderPlus, MoreHorizontal, Plus } from 'lucide-react';
 import { memo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { promptText, useApp } from '../store';
@@ -413,5 +414,6 @@ export function withRefDefaults(c: NodeMenuCtx, kind: NodeKind): NodeMenuCtx {
   const link = ref && !c.on.copyLink ? { copyLink: () => copyText(itemRefUrl(ref), 'the link') } : {};
   const git = ref ? gitActions(kind, c) : undefined;
   const uses = ref && !c.on.uses ? { uses: () => useApp.getState().set({ usesOf: ref }) } : {};
-  return { ...c, ...(git ? { repo: c.repo ?? git.repo, disabled: { ...git.disabled, ...c.disabled } } : {}), on: { ...transfer, ...link, ...uses, ...git?.on, ...c.on } };
+  const ask = ref && !c.on.askItem ? { askItem: () => startAi({ task: 'explain-item', title: 'Ask about this item', context: {}, item: ref }) } : {};
+  return { ...c, ...(git ? { repo: c.repo ?? git.repo, disabled: { ...git.disabled, ...c.disabled } } : {}), on: { ...transfer, ...link, ...uses, ...ask, ...git?.on, ...c.on } };
 }

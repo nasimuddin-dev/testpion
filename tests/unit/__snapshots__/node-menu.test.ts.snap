@@ -14,6 +14,9 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
       "Export…",
     ],
     [
+      "Ask AI about this…",
+    ],
+    [
       "Delete…",
     ],
   ],
@@ -77,6 +80,7 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
     ],
     [
       "Uses and used by…",
+      "Ask AI about this…",
       "Use in a test",
     ],
     [
@@ -92,6 +96,9 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
     ],
   ],
   "debugger-rules": [
+    [
+      "Ask AI about this…",
+    ],
     [
       "Git",
     ],
@@ -117,6 +124,7 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
     ],
     [
       "Uses and used by…",
+      "Ask AI about this…",
     ],
     [
       "Git",
@@ -147,6 +155,7 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
       "Monitor on a schedule…",
       "Run in CI…",
       "Uses and used by…",
+      "Ask AI about this…",
     ],
     [
       "Git",
@@ -193,6 +202,7 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
     [
       "Monitor on a schedule…",
       "Run in CI…",
+      "Ask AI about this…",
     ],
     [
       "Git",
@@ -443,6 +453,7 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
     [
       "Save as test…",
       "Uses and used by…",
+      "Ask AI about this…",
     ],
     [
       "Git",
@@ -467,6 +478,7 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
     ],
     [
       "Save as test…",
+      "Ask AI about this…",
     ],
     [
       "Delete…",
@@ -486,6 +498,7 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
     ],
     [
       "Uses and used by…",
+      "Ask AI about this…",
     ],
     [
       "Git",
@@ -505,6 +518,7 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
     ],
     [
       "Uses and used by…",
+      "Ask AI about this…",
     ],
     [
       "Git",
@@ -526,6 +540,7 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
     ],
     [
       "Uses and used by…",
+      "Ask AI about this…",
       "Settings…",
     ],
     [
@@ -549,6 +564,7 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
     ],
     [
       "Uses and used by…",
+      "Ask AI about this…",
     ],
     [
       "Delete…",
@@ -579,6 +595,7 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
     ],
     [
       "Uses and used by…",
+      "Ask AI about this…",
     ],
     [
       "Git",
@@ -603,6 +620,7 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
     ],
     [
       "Uses and used by…",
+      "Ask AI about this…",
     ],
     [
       "Git",
@@ -623,6 +641,7 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
     ],
     [
       "Uses and used by…",
+      "Ask AI about this…",
     ],
     [
       "Git",
@@ -638,6 +657,7 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
     ],
     [
       "Uses and used by…",
+      "Ask AI about this…",
       "Settings…",
     ],
     [
@@ -660,6 +680,7 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
     ],
     [
       "Uses and used by…",
+      "Ask AI about this…",
     ],
     [
       "Git",
@@ -687,7 +708,7 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
       "Monitor on a schedule…",
       "Save as test…",
       "Uses and used by…",
-      "Suggest checks with AI…",
+      "AI ▸",
     ],
     [
       "Git",
@@ -718,8 +739,8 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
     ],
     [
       "Run in CI…",
+      "AI ▸",
       "Create issue…",
-      "Explain and fix failures with AI…",
     ],
     [
       "Delete…",
@@ -731,6 +752,7 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
     ],
     [
       "Uses and used by…",
+      "Ask AI about this…",
     ],
     [
       "Git",
@@ -981,6 +1003,7 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
     [
       "Monitor on a schedule…",
       "Run in CI…",
+      "Ask AI about this…",
       "Expose as MCP tool…",
     ],
     [
@@ -1003,7 +1026,7 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
       "Copy link",
     ],
     [
-      "Why is this flaky?",
+      "AI ▸",
     ],
   ],
   "trace": [
@@ -1013,6 +1036,9 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
     ],
     [
       "Copy link",
+    ],
+    [
+      "Ask AI about this…",
     ],
   ],
   "variable": [
@@ -1031,6 +1057,9 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
       "Copy link",
     ],
     [
+      "Ask AI about this…",
+    ],
+    [
       "Git",
     ],
   ],
@@ -1047,6 +1076,7 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
     [
       "Save as test…",
       "Uses and used by…",
+      "Ask AI about this…",
     ],
     [
       "Git",
