@@ -2,9 +2,11 @@ import { WebSocketSession } from '../websocket/websocket.js';
 import { ApsError } from '../../errors.js';
 import type { KeyValue } from '../../model/types.js';
 import type { CookieJar } from '../../cookies/cookie-jar.js';
+import { executeHttp } from '../http/client.js';
+import { shortId } from '../../util/ids.js';
 
 /**
- * GraphQL subscriptions over WebSocket. Both protocols in use are offered and the server picks one:
+ * GraphQL subscriptions over WebSocket, or over server-sent events (`transport: 'sse'`, below). Over WebSocket both protocols in use are offered and the server picks one:
  * `graphql-transport-ws` (the graphql-ws library: connection_init → subscribe → next / error / complete)
  * and the older `graphql-ws` (subscriptions-transport-ws: connection_init → start → data / error / complete).
  */
@@ -28,7 +30,7 @@ export interface GraphQLSubscription {
  * Subscribe, collect up to `maxEvents` `next` payloads (or until `timeoutMs` / completion), then stop.
  * For the CLI and AI agents, which need a result rather than a stream.
  */
-export async function collectSubscriptionEvents(opts: Omit<Parameters<typeof startGraphQLSubscription>[0], 'onEvent'> & { maxEvents?: number; durationMs?: number; signal?: AbortSignal }): Promise<{ protocol: string; events: unknown[]; errors: unknown[]; completed: boolean }> {
+export async function collectSubscriptionEvents(opts: Omit<SubscribeOptions, 'onEvent'> & { maxEvents?: number; durationMs?: number; signal?: AbortSignal }): Promise<{ protocol: string; events: unknown[]; errors: unknown[]; completed: boolean }> {
   const events: unknown[] = [];
   const errors: unknown[] = [];
   let completed = false;
@@ -61,7 +63,7 @@ export function subscriptionUrl(endpoint: string): string {
   return endpoint.replace(/^http(s?):\/\//i, 'ws$1://');
 }
 
-export async function startGraphQLSubscription(opts: {
+export interface SubscribeOptions {
   url: string;
   query: string;
   variables?: Record<string, unknown>;
@@ -72,7 +74,79 @@ export async function startGraphQLSubscription(opts: {
   cookieJar?: CookieJar;
   onEvent: (e: SubscriptionEvent) => void;
   timeoutMs?: number;
-}): Promise<GraphQLSubscription> {
+  /** `sse`: one POST answered with an event stream (graphql-sse, distinct connections); default WebSocket. */
+  transport?: 'sse';
+}
+
+/** wss://host/graphql → https://host/graphql; http URLs are kept. */
+const eventStreamUrl = (endpoint: string): string => endpoint.replace(/^ws(s?):\/\//i, 'http$1://');
+
+/** A subscription over server-sent events: the request stays open, each result is a `next` event, `complete` ends it. */
+async function startEventStream(opts: SubscribeOptions): Promise<GraphQLSubscription> {
+  const emit = (e: Omit<SubscriptionEvent, 'time'>) => opts.onEvent({ ...e, time: Date.now() });
+  const ctrl = new AbortController();
+  let connected!: () => void;
+  let refused!: (e: unknown) => void;
+  const open = new Promise<void>((res, rej) => ((connected = res), (refused = rej)));
+  let streaming = false;
+  let completed = false;
+  const json = (s: string): unknown => {
+    try {
+      return JSON.parse(s);
+    } catch {
+      return s;
+    }
+  };
+  const done = executeHttp(
+    {
+      method: 'POST',
+      url: eventStreamUrl(opts.url),
+      headers: [...(opts.headers ?? []).filter((h) => h.key.toLowerCase() !== 'accept'), { key: 'accept', value: 'text/event-stream' }],
+      auth: { type: 'none' },
+      body: { type: 'json', content: JSON.stringify({ query: opts.query, variables: opts.variables ?? {}, ...(opts.operationName ? { operationName: opts.operationName } : {}) }) },
+    },
+    {
+      signal: ctrl.signal,
+      cookieJar: opts.cookieJar,
+      timeoutMs: opts.timeoutMs ?? 15_000,
+      onResponseStart: (status, headers) => {
+        streaming = status < 300 && /^text\/event-stream/i.test(headers.get('content-type') ?? '');
+        if (!streaming) return;
+        emit({ type: 'status', message: 'Connected (server-sent events)' });
+        emit({ type: 'status', message: 'Subscribed' });
+        connected();
+      },
+      onSseEvent: (e) => {
+        if (completed) return;
+        if (e.event === 'next') emit({ type: 'next', data: json(e.data) });
+        else if (e.event === 'complete') {
+          completed = true;
+          emit({ type: 'complete', message: 'The server completed the subscription' });
+          ctrl.abort();
+        }
+      },
+    },
+  ).then(
+    ({ response }) => {
+      if (!streaming) {
+        const errors = (response.json as { errors?: Array<{ message?: string }> } | undefined)?.errors;
+        const why = errors?.map((x) => x.message).join('; ') || `HTTP ${response.status}, ${response.contentType || 'no content type'}`;
+        refused(new ApsError(response.status === 401 || response.status === 403 ? 'AuthenticationError' : 'ProtocolError', `The server did not open an event stream: ${why}`, { suggestions: ['The endpoint may take subscriptions over WebSocket only: choose WebSocket as the transport.'] }));
+      }
+      emit({ type: 'status', message: 'Connection closed' });
+    },
+    (e: unknown) => {
+      refused(e);
+      if (streaming && !ctrl.signal.aborted) emit({ type: 'error', data: [{ message: (e as Error).message }], message: (e as Error).message });
+      emit({ type: 'status', message: 'Connection closed' });
+    },
+  );
+  await open;
+  return { id: shortId('gql-sse-'), protocol: 'graphql-sse', stop: () => ctrl.abort(), done };
+}
+
+export async function startGraphQLSubscription(opts: SubscribeOptions): Promise<GraphQLSubscription> {
+  if (opts.transport === 'sse') return startEventStream(opts);
   const session = new WebSocketSession(subscriptionUrl(opts.url), { protocols: ['graphql-transport-ws', 'graphql-ws'], headers: opts.headers, cookieJar: opts.cookieJar });
   const emit = (e: Omit<SubscriptionEvent, 'time'>) => opts.onEvent({ ...e, time: Date.now() });
   const opId = '1';

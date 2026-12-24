@@ -211,7 +211,7 @@ export function requestsHandlers(be: Backend): Handlers {
     'gql.buildOperation': ({ sdl, field, depth, requiredArgsOnly }: { sdl: string; field: string; depth?: number; requiredArgsOnly?: boolean }) =>
       buildGraphQLOperation(schemaFromSdl(sdl), field, { depth, includeOptionalArgs: !requiredArgsOnly }),
     /**
-     * Start a GraphQL subscription over WebSocket (graphql-transport-ws or graphql-ws). Events arrive as
+     * Start a GraphQL subscription over WebSocket (graphql-transport-ws or graphql-ws) or server-sent events. Events arrive as
      * `gql.subscription` { id, event }. The request's auth is sent as a handshake header.
      */
     'gql.subscribe': async (p: { request: GraphQLRequestSpec; environment?: string; operationName?: string; connectionParams?: string; collectionId?: string }) => {
@@ -236,6 +236,8 @@ export function requestsHandlers(be: Backend): Handlers {
         }
       }
       let subId = '';
+      // events can come before the subscription has its id: they are sent with it, in order
+      const early: unknown[] = [];
       const sub = await startGraphQLSubscription({
         url: spec.endpoint,
         query: spec.query,
@@ -244,9 +246,15 @@ export function requestsHandlers(be: Backend): Handlers {
         headers: [...headers].map(([key, value]) => ({ key, value, enabled: true })),
         connectionParams,
         cookieJar: ctx.services.cookieJar,
-        onEvent: (event) => be.host.emit('gql.subscription', { id: subId, event: ctx.redactor.redact(event) }),
+        transport: spec.subscriptionTransport,
+        onEvent: (e) => {
+          const event = ctx.redactor.redact(e);
+          if (subId) be.host.emit('gql.subscription', { id: subId, event });
+          else early.push(event);
+        },
       });
       subId = sub.id;
+      for (const event of early) be.host.emit('gql.subscription', { id: subId, event });
       be.gqlSubs.set(sub.id, sub);
       void sub.done.finally(() => be.gqlSubs.delete(sub.id));
       return { id: sub.id, protocol: sub.protocol };

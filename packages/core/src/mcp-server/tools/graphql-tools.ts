@@ -39,7 +39,7 @@ export function graphqlTools(d: ModuleToolDeps): Tool[] {
     {
       name: 'graphql_subscribe',
       write: true,
-      description: 'Run a GraphQL subscription over WebSocket (graphql-transport-ws or graphql-ws) and return the events received: up to maxEvents (default 10) or durationSec (default 15, max 60), whichever first. Environment {{variables}} resolve.',
+      description: 'Run a GraphQL subscription over WebSocket, or server-sent events with sse: true, and return the events received: up to maxEvents (default 10) or durationSec (default 15, max 60), whichever first. Environment {{variables}} resolve.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -47,6 +47,7 @@ export function graphqlTools(d: ModuleToolDeps): Tool[] {
           query: str('The subscription document'),
           variables: { type: 'object', description: 'Variables' },
           environment: str('Environment name'),
+          sse: { type: 'boolean' },
           maxEvents: { type: 'number' },
           durationSec: { type: 'number' },
         },
@@ -56,6 +57,7 @@ export function graphqlTools(d: ModuleToolDeps): Tool[] {
         return withEngine({ store, secrets, settings }, { environment: checkEnvironment(a.environment) }, async (ctx) => {
           const r = await collectSubscriptionEvents({
             url: ctx.vars.resolve(String(a.endpoint)),
+            ...(a.sse === true ? { transport: 'sse' as const } : {}),
             query: String(a.query),
             variables: a.variables && typeof a.variables === 'object' ? ctx.vars.resolveDeep(a.variables as Record<string, unknown>) : undefined,
             maxEvents: Math.min(100, Number(a.maxEvents) || 10),

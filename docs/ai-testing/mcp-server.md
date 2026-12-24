@@ -254,7 +254,7 @@ Not sure which tool? **`search_tools`** takes what you want to do ("capture traf
 | `search_workspace` | Find items by name or content (Quick Open): requests, collections, test files, environments and variables, monitors, history, traces, runs …; each hit has a `ref`. |
 | `save_test` | Save as a YAML test file under `tests/`, with its checks: a saved request (`collection` + `request`), or any item by its `ref` (a folder or a whole collection becomes one file with a test per request, a saved gRPC call or connection, a History entry). Returns `path`, `tests` and the file's `ref`. |
 | `graphql_operation` | Build a valid, ready-to-run operation for a root field of a GraphQL endpoint (introspected): variables with placeholder values and a selection of fields, so agents don't guess field names. |
-| `graphql_subscribe` | Run a GraphQL subscription over WebSocket and return the events received (up to a count or 60 seconds). |
+| `graphql_subscribe` | Run a GraphQL subscription over WebSocket (or server-sent events with `sse: true`) and return the events received (up to a count or 60 seconds). |
 | `security_review` | Security findings in a collection's requests (typed-in secrets, secrets in URLs, plain http, turned-off TLS checks). |
 | `collection_openapi` | An OpenAPI 3.1 document (YAML) describing a collection's HTTP requests, examples and auth. |
 | `unused_variables` | Variables of the environments and the workspace that nothing reads, to clean up (check one with `variable_usages` first). |

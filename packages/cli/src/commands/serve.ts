@@ -188,16 +188,17 @@ ${cyan(r.url)}`);
     });
   program
     .command('graphql-subscribe')
-    .description('run a GraphQL subscription over WebSocket (graphql-transport-ws or graphql-ws) and print the events')
+    .description('run a GraphQL subscription over WebSocket (graphql-transport-ws or graphql-ws), or over server-sent events with --sse, and print the events')
     .argument('<endpoint>', 'GraphQL endpoint (http(s):// is turned into ws(s)://)')
     .requiredOption('-q, --query <query>', 'the subscription document')
     .option('--variables <json>', 'variables as JSON')
     .option('-H, --header <header...>', 'handshake headers "Name: value"')
     .option('--connection-params <json>', 'connection_init payload as JSON')
+    .option('--sse', 'over server-sent events (graphql-sse: one POST answered with an event stream) instead of WebSocket')
     .option('-n, --max <n>', 'stop after this many events', '10')
     .option('--duration <sec>', 'stop after this many seconds', '30')
     .option('--json', 'print { protocol, events, errors, completed } as JSON')
-    .action(async (endpoint: string, o: { query: string; variables?: string; header?: string[]; connectionParams?: string; max: string; duration: string; json?: boolean }) => {
+    .action(async (endpoint: string, o: { query: string; variables?: string; header?: string[]; connectionParams?: string; sse?: boolean; max: string; duration: string; json?: boolean }) => {
       const parseJson = (s: string | undefined, what: string) => {
         if (!s) return undefined;
         try {
@@ -207,7 +208,7 @@ ${cyan(r.url)}`);
         }
       };
       const headers = (o.header ?? []).map((h) => ({ ...headerOption(h), enabled: true }));
-      const r = await collectSubscriptionEvents({ url: endpoint, query: o.query, variables: parseJson(o.variables, '--variables'), connectionParams: parseJson(o.connectionParams, '--connection-params'), headers, maxEvents: Number(o.max) || 10, durationMs: (Number(o.duration) || 30) * 1000 });
+      const r = await collectSubscriptionEvents({ url: endpoint, ...(o.sse ? { transport: 'sse' as const } : {}), query: o.query, variables: parseJson(o.variables, '--variables'), connectionParams: parseJson(o.connectionParams, '--connection-params'), headers, maxEvents: Number(o.max) || 10, durationMs: (Number(o.duration) || 30) * 1000 });
       if (o.json) printJson(r);
       else {
         for (const e of r.events) console.log(JSON.stringify(e));

@@ -1,6 +1,6 @@
 ---
 title: "GraphQL subscriptions"
-description: "Run GraphQL subscriptions over WebSocket (graphql-transport-ws and graphql-ws) and watch the events arrive."
+description: "Run GraphQL subscriptions over WebSocket (graphql-transport-ws and graphql-ws) or server-sent events (graphql-sse) and watch the events arrive."
 ---
 
 ::: v-pre
@@ -16,6 +16,7 @@ subscription OnPatientUpdated($id: ID!) {
 ```
 
 - **Protocols:** both in use are offered and the server picks one: `graphql-transport-ws` (the graphql-ws library, used by Apollo Server 4, GraphQL Yoga, Hasura …) and the older `graphql-ws` (subscriptions-transport-ws). The one in use is shown above the events.
+- **Server-sent events:** for a server that uses graphql-sse, choose **Server-sent events** in the **Connection** tab. The subscription is then one `POST` answered with an event stream, with the headers and auth of the request (graphql-sse's *distinct connections* mode; its single connection mode is not supported). In a test file: `subscriptionTransport: sse`.
 - **Auth:** the Auth tab and Headers are sent with the WebSocket handshake. For servers that read credentials from the first message instead, put them in the **Connection** tab: it's the `connection_init` payload, e.g. `{ "authorization": "Bearer {{token}}" }`.
 - Variables and `{{variables}}` work as for queries. Secret values are masked in the event list.
 - **Save the events:** the down arrow on the events' bar saves every event kept as JSON Lines or JSON ([Save and export results](/getting-started/save-and-export-results)).
@@ -58,6 +59,8 @@ From the terminal, and for AI agents:
 testpion graphql-subscribe https://api.example.com/graphql -q 'subscription { patientUpdated { id name } }' --max 5 --duration 30 --json
 ```
 
-The MCP tool `graphql_subscribe` returns the events received within a limit (at most 60 seconds).
+Add `--sse` for a server that uses server-sent events.
+
+The MCP tool `graphql_subscribe` returns the events received within a limit (at most 60 seconds); `sse: true` uses server-sent events.
 
 :::

@@ -557,7 +557,7 @@ async function runHttp(test: HttpTest, scope: VariableScope, svc: ExecServices, 
 }
 
 /**
- * A subscription in a test file or a collection run: subscribe over WebSocket (graphql-transport-ws or graphql-ws),
+ * A subscription in a test file or a collection run: subscribe over WebSocket (graphql-transport-ws or graphql-ws) or server-sent events,
  * collect `events` events (default 1) or listen `waitMs` at most, then stop. The body looks like a query's: the first
  * event's `data` and `errors`, plus every event in `events`, so `$.data.x` checks work the same.
  */
@@ -572,7 +572,8 @@ async function runGraphQLSubscription(test: GraphQLTest, r: { endpoint: string; 
   try {
     if (signal.aborted) throw new ApsError('CancelledError', 'The run was stopped');
     const out = await collectSubscriptionEvents({
-      url: subscriptionUrl(r.endpoint),
+      url: test.subscriptionTransport === 'sse' ? r.endpoint : subscriptionUrl(r.endpoint),
+      transport: test.subscriptionTransport,
       query: r.query,
       variables: vars,
       operationName: r.operationName,
@@ -591,7 +592,7 @@ async function runGraphQLSubscription(test: GraphQLTest, r: { endpoint: string; 
     s.end({ status: errors.length || !events.length ? 'error' : 'ok', output: summarizeValue(svc.redactor, body, 16_000) });
     return {
       // no event at all fails the default check (graphql-no-errors) with the reason
-      ctx: { testType: 'graphql', status: 101, headers: [], body, text: JSON.stringify(body), latencyMs, graphqlErrors: errors.length ? errors : events.length ? undefined : [{ message: `No subscription event arrived within ${wait} ms` }] },
+      ctx: { testType: 'graphql', status: test.subscriptionTransport === 'sse' ? 200 : 101, headers: [], body, text: JSON.stringify(body), latencyMs, graphqlErrors: errors.length ? errors : events.length ? undefined : [{ message: `No subscription event arrived within ${wait} ms` }] },
       partial: { input: summarize(r.query, 1000), output: summarizeValue(svc.redactor, body) },
     };
   } catch (e) {
@@ -613,7 +614,7 @@ async function runGraphQL(test: GraphQLTest, scope: VariableScope, svc: ExecServ
     if (out.response.connection?.certificate) svc.onCertificate?.(out.prepared.url, out.response.connection.certificate);
     if (deprecationOf(out.response.headers)) svc.onDeprecation?.('POST', out.prepared.url, out.response.headers);
     timingSpans(s, out.response.timeline);
-    s.setAttributes({ endpoint: svc.redactor.redactUrl(r.endpoint), status: out.response.status, operationType: out.operationType, errors: out.errors?.length ?? 0 });
+    s.setAttributes({ endpoint: svc.redactor.redactUrl(r.endpoint), status: out.response.status, operationType: out.operationType, errors: out.errors?.length ?? 0, ...(out.incremental ? { parts: out.incremental.parts.length } : {}) });
     s.end({ status: out.errors?.length || out.response.status >= 400 ? 'error' : 'ok', output: summarizeValue(svc.redactor, out.response.json ?? out.response.bodyPreview, 16_000) });
     return {
       ctx: {

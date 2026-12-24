@@ -30,7 +30,7 @@ import { JsonTree, RawView } from '../components/JsonView';
 import { JsonTable, tableRowsOf } from '../components/JsonTable';
 import { CheckList, ErrorPanel } from '../components/Results';
 import { VarInput } from '../components/VarInput';
-import { Badge, Bar, Button, cx, Empty, FilterInput, IconButton, SECTION_LABEL, SectionTitle, Select, Split, statusTone, Tabs, Toggle, Tooltip, VirtualList } from '../components/ui';
+import { Badge, Bar, Button, cx, Empty, EmptyNote, FilterInput, IconButton, SECTION_LABEL, SectionTitle, Segmented, Select, Split, statusTone, Tabs, Toggle, Tooltip, VirtualList } from '../components/ui';
 import { ResponseSplit } from '../components/ResponseSplit';
 import { saveAsTestFile, saveAsTestMenuItem } from '../lib/save-test';
 import { currentCollectionTree, refreshCollections, useCollectionTree } from '../lib/collections-store';
@@ -68,6 +68,8 @@ interface Draft {
   operationName?: string;
   /** Automatic persisted queries (APQ): the query's hash first, the query once the server asks for it. */
   persistedQueries?: boolean;
+  /** Subscriptions over server-sent events (graphql-sse) instead of WebSocket. */
+  subscriptionTransport?: 'sse';
   collectionId?: string;
   requestId?: string;
   name: string;
@@ -80,8 +82,8 @@ interface Draft {
 }
 
 /** A saved GraphQL request's fields, compared to tell unsaved edits and a change on disk apart. */
-function gqlSnapshot(x: Pick<Draft, 'endpoint' | 'query' | 'variables' | 'headers' | 'auth' | 'operationName' | 'assertions' | 'preRequestScript' | 'testScript' | 'persistedQueries'>): string {
-  return JSON.stringify([x.endpoint, x.query, x.variables, x.headers ?? [], x.auth ?? null, x.operationName ?? null, x.assertions ?? [], x.preRequestScript || null, x.testScript || null, !!x.persistedQueries]);
+function gqlSnapshot(x: Pick<Draft, 'endpoint' | 'query' | 'variables' | 'headers' | 'auth' | 'operationName' | 'assertions' | 'preRequestScript' | 'testScript' | 'persistedQueries' | 'subscriptionTransport'>): string {
+  return JSON.stringify([x.endpoint, x.query, x.variables, x.headers ?? [], x.auth ?? null, x.operationName ?? null, x.assertions ?? [], x.preRequestScript || null, x.testScript || null, !!x.persistedQueries, ...(x.subscriptionTransport ? [x.subscriptionTransport] : [])]);
 }
 
 interface SubEvent {
@@ -105,7 +107,7 @@ query GetPatient($id: ID!) {
 /** GraphQL variables as editor text: saved requests may keep them as a JSON object. */
 /** A saved request as this editor's fields (opening it, or taking the version on disk), with its snapshot as the base. */
 function draftOf(collectionId: string, n: SavedGraphQLRequest): Partial<Draft> {
-  const f = { endpoint: n.request.endpoint, query: n.request.query, variables: variablesText(n.request.variables), headers: n.request.headers ?? [], auth: n.request.auth, assertions: n.assertions ?? [], collectionId, requestId: n.id, name: n.name, operationName: n.request.operationName, persistedQueries: n.request.persistedQueries, preRequestScript: n.preRequestScript, testScript: n.testScript };
+  const f = { endpoint: n.request.endpoint, query: n.request.query, variables: variablesText(n.request.variables), headers: n.request.headers ?? [], auth: n.request.auth, assertions: n.assertions ?? [], collectionId, requestId: n.id, name: n.name, operationName: n.request.operationName, persistedQueries: n.request.persistedQueries, subscriptionTransport: n.request.subscriptionTransport, preRequestScript: n.preRequestScript, testScript: n.testScript };
   return { ...f, base: gqlSnapshot(f) };
 }
 
@@ -151,13 +153,13 @@ export function GraphQLView() {
     }
   };
   const [running, setRunning] = useState<string>();
-  const [result, setResult] = useState<{ response?: HttpResponseData; errors?: unknown[]; checks?: CheckResult[]; error?: NormalizedError; operationType?: string; persisted?: 'hit' | 'registered' | 'unsupported'; scriptLogs?: Array<{ phase: string; message: string }> }>();
+  const [result, setResult] = useState<{ response?: HttpResponseData; errors?: unknown[]; checks?: CheckResult[]; error?: NormalizedError; operationType?: string; persisted?: 'hit' | 'registered' | 'unsupported'; incremental?: { parts: Array<{ atMs: number; payload: unknown }>; partsDropped?: number; incomplete?: boolean }; scriptLogs?: Array<{ phase: string; message: string }> }>();
   const [sub, setSub] = useState<'variables' | 'headers' | 'auth' | 'scripts' | 'tests' | 'connection'>('variables');
   // a running subscription and its events
   const [subscription, setSubscription] = useState<{ id: string; protocol: string }>();
   const [events, setEvents] = useState<SubEvent[]>();
   const [eventSel, setEventSel] = useState<number>();
-  const [resTab, setResTab] = useState<'response' | 'table' | 'raw' | 'tests'>('response');
+  const [resTab, setResTab] = useState<'response' | 'table' | 'raw' | 'parts' | 'tests'>('response');
   const env = useApp((s) => s.environment);
   // "Ask the assistant" includes the operation and its latest result (secrets are hidden by the backend)
   useAssistantContext(
@@ -277,31 +279,42 @@ export function GraphQLView() {
   useEffect(
     () =>
       on<{ id: string; event: SubEvent }>('gql.subscription', (p) => {
-        if (p.id !== subscriptionRef.current) return;
-        const event = { ...p.event, seq: ++eventSeq.current };
-        setEvents((xs) => (xs && xs.length < MAX_SUB_EVENTS ? [...xs, event] : [...(xs ?? []), event].slice(-MAX_SUB_EVENTS)));
-        if (p.event.type === 'complete' || (p.event.type === 'status' && p.event.message === 'Connection closed')) setSubscription(undefined);
+        if (earlyEvents.current) earlyEvents.current.push(p);
+        else if (p.id === subscriptionRef.current) takeEvent(p.event);
       }),
     [],
   );
   const subscriptionRef = useRef<string | undefined>(undefined);
   subscriptionRef.current = subscription?.id;
   const eventSeq = useRef(0);
+  /** While the reply with the subscription's id is awaited: every event that comes, as the first ones may be ours. */
+  const earlyEvents = useRef<Array<{ id: string; event: SubEvent }>>(undefined);
+  const takeEvent = (e: SubEvent) => {
+    const event = { ...e, seq: ++eventSeq.current };
+    setEvents((xs) => (xs && xs.length < MAX_SUB_EVENTS ? [...xs, event] : [...(xs ?? []), event].slice(-MAX_SUB_EVENTS)));
+    if (e.type === 'complete' || (e.type === 'status' && e.message === 'Connection closed')) setSubscription(undefined);
+  };
   const selectedEvent = useMemo(() => (eventSel === undefined ? undefined : events?.find((e) => e.seq === eventSel)), [events, eventSel]);
   const subscribe = async () => {
     setEvents([]);
     setEventSel(undefined);
     setResult(undefined);
+    earlyEvents.current = [];
     try {
       const r = await call<{ id: string; protocol: string }>('gql.subscribe', {
-        request: { endpoint: d.endpoint, query: d.query, variables: d.variables, headers: d.headers, auth: d.auth },
+        request: { endpoint: d.endpoint, query: d.query, variables: d.variables, headers: d.headers, auth: d.auth, subscriptionTransport: d.subscriptionTransport },
         environment: env,
         collectionId: d.collectionId,
         operationName: d.operationName && operations.some((o) => o.name === d.operationName) ? d.operationName : undefined,
         connectionParams: d.connectionParams,
       });
+      const early = earlyEvents.current;
+      earlyEvents.current = undefined;
+      subscriptionRef.current = r.id;
       setSubscription(r);
+      for (const x of early) if (x.id === r.id) takeEvent(x.event);
     } catch (e) {
+      earlyEvents.current = undefined;
       setEvents(undefined);
       setResult({ error: asError(e) });
     }
@@ -318,7 +331,7 @@ export function GraphQLView() {
       const opName = d.operationName && operations.some((o) => o.name === d.operationName) ? d.operationName : operations.length > 1 ? operations[0]?.name : undefined;
       const r = await call('gql.send', {
         id,
-        request: { endpoint: d.endpoint, query: d.query, variables: d.variables, operationName: opName, headers: d.headers, auth: d.auth?.type === 'inherit' ? undefined : d.auth, ...(d.persistedQueries ? { persistedQueries: true } : {}) },
+        request: { endpoint: d.endpoint, query: d.query, variables: d.variables, operationName: opName, headers: d.headers, auth: d.auth?.type === 'inherit' ? undefined : d.auth, ...(d.persistedQueries ? { persistedQueries: true } : {}), ...(d.subscriptionTransport ? { subscriptionTransport: d.subscriptionTransport } : {}) },
         environment: env,
         collectionId: d.collectionId,
         requestId: d.requestId,
@@ -329,6 +342,7 @@ export function GraphQLView() {
         testScript: d.testScript,
       });
       setResult(rehydrateResponse(r));
+      if (!r.incremental) setResTab((t) => (t === 'parts' ? 'response' : t));
       if (r.checks?.some((c: CheckResult) => !c.passed)) setResTab('tests');
     } catch (e) {
       setResult({ error: asError(e) });
@@ -399,7 +413,7 @@ export function GraphQLView() {
       kind: 'graphql',
       id: d.requestId ?? uid('gql-'),
       name,
-      request: { endpoint: d.endpoint, query: d.query, variables: d.variables, headers: d.headers, auth: d.auth, operationName: d.operationName, ...(d.persistedQueries ? { persistedQueries: true } : {}) },
+      request: { endpoint: d.endpoint, query: d.query, variables: d.variables, headers: d.headers, auth: d.auth, operationName: d.operationName, ...(d.persistedQueries ? { persistedQueries: true } : {}), ...(d.subscriptionTransport ? { subscriptionTransport: d.subscriptionTransport } : {}) },
       assertions: d.assertions,
       preRequestScript: d.preRequestScript || undefined,
       testScript: d.testScript || undefined,
@@ -429,7 +443,7 @@ export function GraphQLView() {
       // never saved without the variables as if there were none: the file would run another query
       return useApp.getState().toast(`The variables are not valid JSON (${asError(e).message}): fix them, then save the test file`, 'error');
     }
-    void saveAsTestFile(d.name || selectedOp?.name || 'GraphQL query', { kind: 'graphql', endpoint: d.endpoint, query: d.query, variables, operationName: operations.length > 1 ? selectedOp?.name : undefined, headers: d.headers, auth: d.auth, ...(d.persistedQueries ? { persistedQueries: true } : {}) }, d.assertions);
+    void saveAsTestFile(d.name || selectedOp?.name || 'GraphQL query', { kind: 'graphql', endpoint: d.endpoint, query: d.query, variables, operationName: operations.length > 1 ? selectedOp?.name : undefined, headers: d.headers, auth: d.auth, ...(d.persistedQueries ? { persistedQueries: true } : {}), ...(d.subscriptionTransport ? { subscriptionTransport: d.subscriptionTransport } : {}) }, d.assertions);
   };
   const renameTabTo = (name: string) => setD((x) => ({ ...x, name }));
   // a request never saved is unsaved once it differs from what a new tab starts with: closing its tab asks
@@ -440,7 +454,7 @@ export function GraphQLView() {
       {/* narrow windows: the secondary buttons show icons only (their tooltips name them), so the endpoint keeps its room */}
       <RequestBreadcrumb collectionId={d.collectionId} requestId={d.requestId} name={tabTitle(d.name, NEW_TAB_TITLE.graphql)} dirty={dirty} onSave={() => void save()} actions={() => (d.requestId && d.collectionId ? openRequestMenu('request', { kind: 'request', collectionId: d.collectionId, requestId: d.requestId }, { name: d.name, rename: renameTabTo, saveAsTest: saveTest }) : [saveAsTestMenuItem(saveTest)])} />
       <div className="@container flex items-center gap-2 p-2 border-b border-line shrink-0">
-        <Badge tone="accent">{isSubscription ? 'WS' : 'POST'}</Badge>
+        <Badge tone="accent">{isSubscription ? (d.subscriptionTransport === 'sse' ? 'SSE' : 'WS') : 'POST'}</Badge>
         <VarInput ariaLabel="GraphQL endpoint" className="flex-1 min-w-40 h-8" value={d.endpoint} onChange={(endpoint) => set({ endpoint })} placeholder="https://api.example.com/graphql" />
         <Button icon={<RefreshCw size={13} className={introspecting ? 'spin' : ''} />} onClick={introspectNow} disabled={introspecting} reason="Still introspecting" title="Introspect the schema (autocomplete, validation, schema explorer)">
           <span className="hidden @[52rem]:inline">Introspect</span>
@@ -472,7 +486,7 @@ export function GraphQLView() {
             Stop
           </Button>
         ) : (
-          <Button variant="primary" icon={isSubscription ? <Radio size={13} /> : <Play size={13} />} onClick={run} title={isSubscription ? 'Subscribe over WebSocket (Ctrl+Enter)' : 'Run (Ctrl+Enter)'}>
+          <Button variant="primary" icon={isSubscription ? <Radio size={13} /> : <Play size={13} />} onClick={run} title={isSubscription ? `Subscribe over ${d.subscriptionTransport === 'sse' ? 'server-sent events' : 'WebSocket'} (Ctrl+Enter)` : 'Run (Ctrl+Enter)'}>
             {isSubscription ? 'Subscribe' : 'Run'}
           </Button>
         )}
@@ -539,10 +553,16 @@ export function GraphQLView() {
                       {sub === 'auth' && <GraphQLAuth collectionId={d.collectionId} requestId={d.requestId} auth={d.auth} onChange={(auth) => set({ auth })} />}
                       {sub === 'connection' && (
                         <div className="h-full flex flex-col">
+                          <div className="flex items-center gap-2 px-2 py-1.5 border-b border-line text-xs">
+                            <span className="text-muted">Transport</span>
+                            <Segmented label="Subscription transport" value={d.subscriptionTransport ?? 'websocket'} options={[{ value: 'websocket', label: 'WebSocket' }, { value: 'sse', label: 'Server-sent events', title: 'graphql-sse: one POST answered with an event stream' }]} onChange={(v) => set({ subscriptionTransport: v === 'sse' ? 'sse' : undefined })} />
+                          </div>
+                          {d.subscriptionTransport === 'sse' ? <p className="p-2 text-xs text-muted">One POST answered with an event stream (graphql-sse). The Auth tab and Headers are sent with it.</p> : <>
                           <p className="px-2 py-1.5 text-xs text-muted border-b border-line">Data of <span className="mono">connection_init</span> (JSON), for servers that read auth there, e.g. {'{ "authorization": "Bearer {{token}}" }'}. The Auth tab is also sent as a handshake header.</p>
                           <div className="flex-1 min-h-0">
                             <CodeEditor language="json" value={d.connectionParams ?? ''} onChange={(connectionParams) => set({ connectionParams })} minimal />
                           </div>
+                          </>}
                         </div>
                       )}
                       {sub === 'scripts' && <ScriptsPanel pre={d.preRequestScript ?? ''} post={d.testScript ?? ''} onPre={(v) => set({ preRequestScript: v })} onPost={(v) => set({ testScript: v })} />}
@@ -593,6 +613,11 @@ export function GraphQLView() {
                     <Badge tone={statusTone(result.response.status)}>{result.response.status}</Badge>
                     <span className="text-muted">{formatMs(result.response.durationMs)}</span>
                     {!!result.errors?.length && <Badge tone="bad">{result.errors.length} GraphQL error(s)</Badge>}
+                    {result.incremental && (
+                      <Badge tone={result.incremental.incomplete ? 'warn' : 'default'} title={result.incremental.incomplete ? 'The connection ended before the last part arrived' : 'The server answered in parts (@defer, @stream): Response shows them put together'} data-gql-parts={result.incremental.parts.length}>
+                        {plural(result.incremental.parts.length, 'part')}
+                      </Badge>
+                    )}
                     {result.persisted && (
                       <Badge
                         tone={result.persisted === 'unsupported' ? 'warn' : 'default'}
@@ -610,12 +635,24 @@ export function GraphQLView() {
                       { id: 'response', label: 'Response' },
                       ...(tableRowsOf(result.response.json) ? [{ id: 'table' as const, label: 'Table' }] : []),
                       { id: 'raw', label: 'Raw' },
+                      ...(result.incremental ? [{ id: 'parts' as const, label: 'Parts', badge: result.incremental.parts.length }] : []),
                       { id: 'tests', label: 'Tests', badge: result.checks?.length },
                     ]}
                     right={responseSpec && <OutputActions spec={responseSpec} />}
                   />
                   <div className="flex-1 min-h-0" data-output="graphql.response">
                     {resTab === 'response' && (result.response.json !== undefined ? <JsonTree data={result.response.json} onAssert={(a) => (set({ assertions: [...d.assertions, a as never] }), useApp.getState().toast(`Added a check on ${a.path} (Tests tab)`, 'success'))} onSaveVariable={(v) => void saveResponseVariable(v, env, d.testScript).then((testScript) => testScript !== undefined && set({ testScript }))} /> : <RawView text={result.response.bodyPreview} />)}
+                    {resTab === 'parts' && (
+                      <div className="h-full overflow-auto">
+                        {(result.incremental?.parts ?? []).map((p, i) => (
+                          <section key={i} className="border-b border-line/60" aria-label={`Part ${i + 1}`}>
+                            <SectionTitle>{`Part ${i + 1} · after ${formatMs(p.atMs)}`}</SectionTitle>
+                            <JsonTree data={p.payload} />
+                          </section>
+                        ))}
+                        {!!result.incremental?.partsDropped && <EmptyNote inset>{plural(result.incremental.partsDropped, 'later part')} not kept; Response has their data.</EmptyNote>}
+                      </div>
+                    )}
                     {resTab === 'raw' && <RawView text={result.response.bodyPreview} />}
                     {resTab === 'table' && (() => {
                       const t = tableRowsOf(result.response.json);

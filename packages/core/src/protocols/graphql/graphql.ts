@@ -8,6 +8,7 @@ const gql = (): typeof import('graphql') => (graphqlMod ??= typeof require === '
 import type { GraphQLRequestSpec, HttpRequestSpec, HttpResponseData } from '../../model/types.js';
 import { ApsError } from '../../errors.js';
 import { executeHttp, type HttpExecOptions, type PreparedRequest } from '../http/client.js';
+import { ACCEPT_INCREMENTAL, asksForParts, IncrementalReader, type IncrementalAnswer } from './incremental.js';
 
 export interface GraphQLResult {
   response: HttpResponseData;
@@ -17,6 +18,8 @@ export interface GraphQLResult {
   operationType?: 'query' | 'mutation' | 'subscription';
   /** With persistedQueries: the server knew the hash (hit), was sent the query to keep (registered), or does not do APQ (unsupported). */
   persisted?: 'hit' | 'registered' | 'unsupported';
+  /** A query with @defer or @stream answered in parts: the parts as they came (`response` holds them put together). */
+  incremental?: IncrementalAnswer;
 }
 
 /** An error of an APQ answer: the server does not know the hash yet, or does not do persisted queries. */
@@ -34,7 +37,7 @@ const notRun = (json: unknown) => {
 function toHttp(spec: GraphQLRequestSpec, body: unknown): HttpRequestSpec {
   const headers = [...(spec.headers ?? [])];
   if (!headers.some((h) => h.key.toLowerCase() === 'accept' && h.enabled !== false))
-    headers.push({ key: 'accept', value: 'application/graphql-response+json, application/json' });
+    headers.push({ key: 'accept', value: asksForParts(spec.query) ? ACCEPT_INCREMENTAL : 'application/graphql-response+json, application/json' });
   return {
     method: 'POST',
     url: spec.endpoint,
@@ -67,13 +70,22 @@ export function detectOperation(query: string, operationName?: string): { type?:
 }
 
 /** `send`: how a request goes out (the runner passes one that refuses redirects a run may not follow). */
-export async function executeGraphQL(spec: GraphQLRequestSpec, opts: HttpExecOptions = {}, send: typeof executeHttp = executeHttp): Promise<GraphQLResult> {
+export async function executeGraphQL(spec: GraphQLRequestSpec, given: HttpExecOptions = {}, send0: typeof executeHttp = executeHttp): Promise<GraphQLResult> {
   const variables = parseVariables(spec.variables);
   const op = detectOperation(spec.query, spec.operationName);
   if (op.type === 'subscription')
     throw new ApsError('ConfigurationError', 'A subscription runs over WebSocket, not as one HTTP request', {
       suggestions: ['In the app, Subscribe in the GraphQL editor; in a test file or a collection run it is subscribed to by itself (events: and wait: set how long).', 'From the terminal: testpion graphql-subscribe <endpoint>.'],
     });
+  const parts = asksForParts(spec.query) ? new IncrementalReader() : undefined;
+  const opts: HttpExecOptions = parts
+    ? {
+        ...given,
+        onResponseStart: (status, headers) => (parts.head(headers.get('content-type') ?? ''), given.onResponseStart?.(status, headers)),
+        onChunk: (c) => (parts.chunk(c), given.onChunk?.(c)),
+      }
+    : given;
+  const send: typeof executeHttp = (r, o) => (parts?.start(), send0(r, o));
   const body: Record<string, unknown> = { query: spec.query };
   if (variables) body.variables = variables;
   if (spec.operationName) body.operationName = spec.operationName;
@@ -100,8 +112,11 @@ export async function executeGraphQL(spec: GraphQLRequestSpec, opts: HttpExecOpt
     }
   }
   const { response, prepared } = sent;
+  const incremental = parts?.finish(response);
   const json = response.json as { data?: unknown; errors?: GraphQLResult['errors'] } | undefined;
-  return { response, prepared, data: json?.data, errors: json?.errors, operationType: op.type, ...(persisted ? { persisted } : {}) };
+  // (an answer cut short is no answer: what is missing would look like fields the server left out)
+  const errors = incremental?.incomplete ? [...(json?.errors ?? []), { message: 'The connection ended before the last part of the answer arrived' }] : json?.errors;
+  return { response, prepared, data: json?.data, errors, ...(incremental ? { incremental } : {}), operationType: op.type, ...(persisted ? { persisted } : {}) };
 }
 
 export async function introspect(spec: Omit<GraphQLRequestSpec, 'query'>, opts: HttpExecOptions = {}): Promise<{ schema: GraphQLSchema; sdl: string; introspection: IntrospectionQuery }> {
