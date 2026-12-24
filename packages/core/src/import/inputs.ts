@@ -6,6 +6,8 @@ import { looksLikePostmanV3 } from './postman-versions.js';
 import { yaakFilesToExport } from './yaak-import.js';
 import { parseYaml } from '../util/lazy-yaml.js';
 import { isZip, readZip } from './zip.js';
+import { isWireMock } from './mock-tools-import.js';
+import { joinSpecFiles, refersToFiles } from './spec-files.js';
 import { ApsError } from '../errors.js';
 import { IMPORT_FILE_EXTENSIONS } from '@testpion/shared';
 
@@ -159,9 +161,53 @@ export function expandImportFiles(files: RawImportFile[], opts: { folderName?: s
     inputs.push({ name, text, source: root || opts.folderName || name, fileCount: list.length });
   }
 
+  // WireMock: a folder with mappings/ (and __files/ with the answers) is one set of stubs
+  const taken = new Set<string>();
+  const wireMockDirs = new Set(flat.filter((f) => rootOf(f.path) === undefined).flatMap((f) => /^(.*?)(^|\/)mappings\/.+\.json$/i.exec(f.path)?.slice(1, 2) ?? []));
+  for (const dir of wireMockDirs) {
+    const at = dir ? `${dir}/` : '';
+    const mappings: unknown[] = [];
+    for (const f of flat) {
+      if (!f.path.startsWith(`${at}mappings/`) || ext(f.path) !== 'json') continue;
+      try {
+        const d = JSON.parse(toText(f.data)) as Record<string, unknown>;
+        if (!d || !isWireMock(d)) continue;
+        mappings.push(...(Array.isArray(d.mappings) ? d.mappings : [d]));
+        taken.add(f.path);
+      } catch {
+        /* said below: not a format TestPion imports */
+      }
+    }
+    if (!mappings.length) continue;
+    const stubs = taken.size;
+    const files: Record<string, string> = {};
+    for (const f of flat)
+      if (f.path.startsWith(`${at}__files/`)) {
+        taken.add(f.path);
+        const binary = typeof f.data !== 'string' && f.data.subarray(0, 8192).includes(0);
+        if (binary || f.data.length > MAX_FILE) skipped.push({ path: f.path, why: binary ? 'a binary file' : 'larger than 50 MB' });
+        else files[f.path.slice(at.length + '__files/'.length)] = toText(f.data);
+      }
+    inputs.push({ name: (dir ? base(dir) : opts.folderName) ?? 'WireMock', text: handOffJson({ mappings, __files: files }), source: dir || opts.folderName || 'mappings', fileCount: stubs + Object.keys(files).length });
+  }
+
+  // an OpenAPI description over several files: the files it points at become a part of it
+  const joined = new Map<string, { text: string; count: number }>();
+  const byPath = new Map(flat.filter((f) => /\.(ya?ml|json)$/i.test(f.path) && f.data.length <= MAX_FILE).map((f) => [f.path, f] as const));
+  for (const f of byPath.values()) {
+    if (rootOf(f.path) !== undefined || taken.has(f.path)) continue;
+    const text = toText(f.data);
+    if (!refersToFiles(text) || !/["']?(openapi|swagger)["']?\s*:/.test(text) || !['openapi', 'swagger'].includes(detectFormat(text))) continue;
+    const r = joinSpecFiles(f.path, (p) => (byPath.has(p) ? toText(byPath.get(p)!.data) : undefined));
+    if (!r.used.length) continue;
+    joined.set(f.path, { text: r.text, count: r.used.length + 1 });
+    // (a file that describes an API of its own is imported as one too)
+    for (const p of r.used) if (!/^\s*["']?paths["']?\s*:/m.test(toText(byPath.get(p)!.data))) taken.add(p);
+  }
+
   // every other file on its own
   for (const f of flat) {
-    if (rootOf(f.path) !== undefined) continue;
+    if (rootOf(f.path) !== undefined || taken.has(f.path)) continue;
     const name = base(f.path);
     const e = ext(f.path);
     if (name.startsWith('.') && name !== '.env' && !name.startsWith('.env.')) {
@@ -180,7 +226,7 @@ export function expandImportFiles(files: RawImportFile[], opts: { folderName?: s
       skipped.push({ path: f.path, why: 'a binary file' });
       continue;
     }
-    let text = toText(f.data);
+    let text = joined.get(f.path)?.text ?? toText(f.data);
     if (!text.trim()) {
       skipped.push({ path: f.path, why: 'empty' });
       continue;
@@ -200,7 +246,7 @@ export function expandImportFiles(files: RawImportFile[], opts: { folderName?: s
       skipped.push({ path: f.path, why: 'not a format TestPion imports' });
       continue;
     }
-    inputs.push({ name: stem(f.path), text, source: f.path, fileCount: 1 });
+    inputs.push({ name: stem(f.path), text, source: f.path, fileCount: joined.get(f.path)?.count ?? 1 });
   }
   return { inputs, skipped };
 }

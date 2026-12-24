@@ -48,6 +48,8 @@
 - **Load tests against a trend.** `testpion load … --baseline last:5` compares with the median of the last five runs of the same test, so one odd run does not decide.
 - **Could it be chance?** Comparing two versions or runs of an evaluation says whether the difference is larger than chance explains.
 - **Tests for k6, Playwright and pytest.** A collection exports as test code with its checks (`testpion export … --format k6|playwright|pytest`), and the Code panel writes one request the same way. Secrets are never in the file.
+- **Import from SoapUI, WireMock and Mockoon.** A SoapUI project comes over with its requests, test cases, properties and assertions; the stubs of WireMock and Mockoon become saved examples a mock server answers with.
+- **OpenAPI over several files.** Import the folder (or, in the CLI, the main file) and the files it points at are read with it.
 
 ### What behaves differently
 

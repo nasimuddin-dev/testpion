@@ -91,6 +91,8 @@ From the terminal, `testpion replace "Master Collections" "http://localhost:5002
 - Insomnia exports (the v4 JSON export and v5 YAML files). Environments come over too: the base environment is merged into each sub-environment. From a v4 export, gRPC requests (with their `.proto` files) and WebSocket requests come over as the collection's gRPC calls and connections.
 - Bruno collections: the collection folder itself (**Choose folder…**, the folder with `bruno.json` and the `.bru` files you keep in git), a single `.bru` request file, or a JSON export (*Export collection*). See [Bruno](#bruno) below.
 - Hoppscotch collections and environments (JSON), Thunder Client, Yaak, HTTPie and Apidog exports. A link to a public GitHub or GitLab repository or folder imports its files. Importing the same source again updates the collection it made (replace / new / skip per item).
+- SoapUI projects, WireMock stubs and Mockoon mocks. See [SoapUI, WireMock and Mockoon](#soapui-wiremock-mockoon) below.
+- An OpenAPI description over several files (`$ref: './schemas/order.yaml'`): import its folder, or in the command line the main file. It is kept as one file in `specs/`. Links are not fetched, and nothing above the folder is read.
 - WSDL 1.1 and 2.0 documents of SOAP services (a file, or a `?wsdl` link). See [SOAP](#soap-wsdl) below.
 - AsyncAPI 2 and 3 documents of event-driven APIs (Kafka, MQTT, WebSocket, Socket.IO). See [AsyncAPI](#asyncapi) below.
 - `.http` / `.rest` files of VS Code's REST Client and the JetBrains HTTP Client. See [.http files](#http-files) below.
@@ -108,6 +110,12 @@ If a Postman collection's scripts use something TestPion's script sandbox doesn'
 A Postman import keeps collection-level and request scripts, path variables, OAuth 2.0 settings, GraphQL bodies (as GraphQL requests), descriptions and saved responses.
 
 **Scripts come over as `tp.*`.** Postman's `pm.*` (and Insomnia's `insomnia.*`) in collection, folder and request scripts is rewritten to TestPion's `tp.*`; text in strings and comments is left alone. The import says how many scripts were converted, and lists any it left as they were (a script that declares its own `pm` variable, for example): those still run, because `pm.*` works as an alias of `tp.*`. For a collection you also keep using in Postman, tick **Keep pm.\* in scripts (for collections you also use in Postman)** in the Import dialog (`testpion import --keep-pm`, `keep_pm: true` for the MCP tool `import_definition`). Exporting to Postman turns `tp.*` back into `pm.*`, so a round trip gives the original scripts.
+
+### SoapUI, WireMock and Mockoon {#soapui-wiremock-mockoon}
+
+**SoapUI and ReadyAPI** (the project's `.xml` file; a composite project is not read): a folder for each interface with its SOAP and REST requests, and a folder for each test suite and test case with its request steps in order. Properties become variables (`${#Project#user}` is `{{user}}`; when two have the same name, the second is called after its owner), the address of each interface is one variable, and request headers and basic sign-in come along. Assertions become checks: status codes, contains, response time, SOAP response, SOAP fault, XPath, JSONPath. Groovy scripts, property transfers, delays, data sources, schema compliance and mock services do not; the report names each.
+
+**WireMock** (the folder with `mappings/` and `__files/`, one stub, or an export of them) and **Mockoon** (the environment's `.json` file): each method and path is a request and each answer a saved example of it, so a [mock server](/api-testing/mock-servers) started from the collection answers as they did, choosing by path, query and body. Mockoon's CRUD routes need **Stateful** (`--stateful`). Templates in an answer stay as text; delays, faults, scenarios, and rules on headers are listed in the report.
 
 ### SOAP (WSDL)
 

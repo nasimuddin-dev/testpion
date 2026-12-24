@@ -1,7 +1,30 @@
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
-import { basename, join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { ApsError } from '../errors.js';
 import type { RawImportFile } from './inputs.js';
+import { referredFile, refersToFiles, refsOf } from './spec-files.js';
+
+/** A file, and with an OpenAPI description the files it points at: YAML and JSON files of its own folder and the folders in it, never above it. */
+function withReferredFiles(path: string): RawImportFile[] {
+  const name = basename(path);
+  const files: RawImportFile[] = [{ path: name, data: readFileSync(path) }];
+  if (!/\.(ya?ml|json)$/i.test(name)) return files;
+  const seen = new Set([name]);
+  for (let i = 0; i < files.length && files.length < 2000; i++) {
+    const text = String(files[i]!.data);
+    if (!refersToFiles(text) || (i === 0 && !/["']?(openapi|swagger)["']?\s*:/.test(text))) continue;
+    for (const ref of refsOf(text)) {
+      const at = referredFile(ref, files[i]!.path);
+      if (!at || seen.has(at)) continue;
+      seen.add(at);
+      const file = join(dirname(path), ...at.split('/'));
+      const st = lstatSync(file, { throwIfNoEntry: false });
+      // (a link could lead out of the folder)
+      if (st?.isFile() && st.size <= 50 * 1024 * 1024) files.push({ path: at, data: readFileSync(file) });
+    }
+  }
+  return files;
+}
 
 /**
  * A file or a folder on disk as the files an import reads (inputs.ts turns them into what the importers take). A folder
@@ -11,7 +34,7 @@ import type { RawImportFile } from './inputs.js';
 export function readImportPath(path: string): { files: RawImportFile[]; folderName?: string } {
   const st = lstatSync(path);
   if (st.isSymbolicLink()) throw new ApsError('ValidationError', `${path} is a symbolic link: import the file or folder it points at`, { suggestions: [] });
-  if (st.isFile()) return { files: [{ path: basename(path), data: readFileSync(path) }] };
+  if (st.isFile()) return { files: withReferredFiles(path) };
   if (!st.isDirectory()) throw new ApsError('ValidationError', `${path} is not a file or a folder`, { suggestions: [] });
   const files: RawImportFile[] = [];
   let total = 0;

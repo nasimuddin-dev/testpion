@@ -18,6 +18,8 @@ import { parseThunder } from './thunder-import.js';
 import { parseYaak } from './yaak-import.js';
 import { parseHttpie } from './httpie-import.js';
 import { parseJmx } from './jmx-import.js';
+import { parseSoapUi } from './soapui-import.js';
+import { parseMockoon, parseWireMock } from './mock-tools-import.js';
 import { parseApidog } from './apidog-import.js';
 import { parsePostmanV1, parsePostmanV3 } from './postman-versions.js';
 import { Findings, newDocument, type ImportDocument } from './model.js';
@@ -81,6 +83,12 @@ function parseImport(textIn: string, opts: { name?: string } = {}): ImportDocume
     }
     case 'jmeter':
       return parseJmx(text);
+    case 'soapui':
+      return parseSoapUi(text);
+    case 'wiremock':
+      return parseWireMock(text);
+    case 'mockoon':
+      return parseMockoon(text);
     case 'wsdl':
       return newDocument(format, text, { tool: 'WSDL', collections: [importWsdl(text).collection] });
     case 'http-file': {
@@ -126,7 +134,7 @@ function parseImport(textIn: string, opts: { name?: string } = {}): ImportDocume
         }
       }
       throw new ApsError('ValidationError', `Unrecognised import format (${format})`, {
-        suggestions: ['Supported: OpenAPI 3 / Swagger 2 (JSON or YAML), Postman v2.1 collections & environments, Insomnia (v4 export, v5 YAML), Bruno collections (folder, .bru file or export, OpenCollection YAML), Hoppscotch collections, Thunder Client, Yaak, HTTPie and Apidog exports, Postman collections v1 and v3, JMeter test plans (.jmx), WSDL 1.1 and 2.0 (SOAP), AsyncAPI 2 and 3 (Kafka, MQTT, WebSocket), .http / .rest files (REST Client, JetBrains), .env files, HAR, GraphQL schemas (SDL), TestPion collections and workspace exports, Arazzo 1.0 workflows (as flow files).'],
+        suggestions: ['Supported: OpenAPI 3 / Swagger 2 (JSON or YAML), Postman v2.1 collections & environments, Insomnia (v4 export, v5 YAML), Bruno collections (folder, .bru file or export, OpenCollection YAML), Hoppscotch collections, Thunder Client, Yaak, HTTPie and Apidog exports, SoapUI projects, WireMock and Mockoon mocks, Postman collections v1 and v3, JMeter test plans (.jmx), WSDL 1.1 and 2.0 (SOAP), AsyncAPI 2 and 3 (Kafka, MQTT, WebSocket), .http / .rest files (REST Client, JetBrains), .env files, HAR, GraphQL schemas (SDL), TestPion collections and workspace exports, Arazzo 1.0 workflows (as flow files).'],
       });
     }
   }

@@ -84,7 +84,7 @@ export function importOpenApi(text: string): { collection: Collection; environme
     if (target && typeof target === 'object' && Object.keys(target).length) return target;
     if (!lost.has(`${where}|${ref}`)) {
       lost.add(`${where}|${ref}`);
-      notes.push(`"${where}": the ${what} ${ref} ${ref.startsWith('#') ? 'points at nothing in the document' : 'points outside the document (another file or a link is not read)'} and was not imported`);
+      notes.push(`"${where}": the ${what} ${ref} ${ref.startsWith('#') ? 'points at nothing in the document' : 'points outside the document (a link is not read; another file is when you import the folder that holds both)'} and was not imported`);
     }
     return undefined;
   };

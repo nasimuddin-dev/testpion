@@ -5,6 +5,8 @@ import type { ImportFormat } from '@testpion/shared';
 import { looksLikeBru } from './bru.js';
 import { isWsdl } from './wsdl.js';
 import { isJmx } from './jmx-import.js';
+import { isSoapUi } from './soapui-import.js';
+import { isMockoon, isWireMock } from './mock-tools-import.js';
 import { detectOtherTool } from './other-tools.js';
 import { isDotenv } from './dotenv.js';
 import { isAsyncApi } from './asyncapi.js';
@@ -22,6 +24,7 @@ import { isPostmanV1, isPostmanV3Bundle } from './postman-versions.js';
 export function detectFormat(text: string): ImportFormat | 'unknown' {
   const t = text.trim();
   if (isJmx(t)) return 'jmeter';
+  if (isSoapUi(t)) return 'soapui';
   if (isWsdl(t)) return 'wsdl';
   // an .http / .rest file (VS Code REST Client, JetBrains HTTP Client)
   if (isHttpFile(t)) return 'http-file';
@@ -49,6 +52,9 @@ export function detectFormat(text: string): ImportFormat | 'unknown' {
   if (isApidog(d)) return 'apidog';
   if (isThunder(d)) return 'thunder';
   if (isPostmanV1(d)) return 'postman-v1';
+  // the stubs of a mock server
+  if (isMockoon(d)) return 'mockoon';
+  if (isWireMock(d)) return 'wiremock';
   const other = detectOtherTool(d);
   if (other) return other;
   if (isAsyncApi(d)) return 'asyncapi';
