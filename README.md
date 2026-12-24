@@ -171,7 +171,7 @@ Bump `version` in `package.json` and `apps/desktop/package.json`, add a `CHANGEL
 ## Roadmap
 
 - Signed installers (Windows Authenticode, macOS Developer ID with notarization)
-- Optional cloud execution, team workspaces and scheduling (SRS Phase 9)
+- Optional teams and permissions; content stays in git and everything runs locally
 
 See the [roadmap](https://nasimuddin-dev.github.io/testpion/roadmap) for what has shipped.
 

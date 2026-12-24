@@ -497,6 +497,7 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
       "Export…",
     ],
     [
+      "Run in CI…",
       "Uses and used by…",
       "Ask AI about this…",
     ],
@@ -567,6 +568,9 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
       "Ask AI about this…",
     ],
     [
+      "Git",
+    ],
+    [
       "Delete…",
     ],
   ],
@@ -619,6 +623,7 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
       "Export…",
     ],
     [
+      "Save as test…",
       "Uses and used by…",
       "Ask AI about this…",
     ],
@@ -848,6 +853,9 @@ exports[`node menus > a shape per kind (any change to a menu shows here) 1`] = `
     ],
     [
       "Export…",
+    ],
+    [
+      "Run in CI…",
     ],
   ],
   "section:monitor": [

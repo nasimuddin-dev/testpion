@@ -42,6 +42,10 @@ export interface CiTarget {
   ragEvaluation?: string;
   /** Run a saved prompt evaluation (`testpion eval run NAME --baseline last-good --fail-on-regression`): fails when a case got worse than the last good run; the model's key is a CI secret (AU-17). */
   evaluation?: string;
+  /** Run a saved load test (`testpion load --saved NAME`): its pass/fail rules decide (without rules, more than 5% errors fails); a report, the results and JUnit are kept. */
+  loadTest?: string;
+  /** With a load test: its target may be another host than the pipeline's own machine (`--allow-remote`; only a system you are authorised to test). */
+  allowRemote?: boolean;
   /** With a RAG evaluation: a metric preset replacing its metrics, the judge (provider/model), gates ("faithfulness=0.8"), a baseline run, the most the judge may cost. */
   ragPreset?: string;
   ragJudge?: string;
@@ -124,18 +128,20 @@ export function ciCommand(o: CiConfigOptions, cli = 'testpion'): string {
   if (!o.trustScripts) return command;
   // the flag goes right after the sending command: `testpion run --trust-scripts -w …`
   const esc = cli.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return command.replace(new RegExp(`(${esc} (?:rag run|run-collection|run|test))\\b`), '$1 --trust-scripts');
+  return command.replace(new RegExp(`(${esc} (?:rag run|run-collection|run|test|load))\\b`), '$1 --trust-scripts');
 }
 
 function ciCommandBase(o: CiConfigOptions, cli: string): string {
   const ws = o.workspaceDir?.trim() || '.';
   const env = o.environment ? ` -e ${q(o.environment)}` : '';
   const out = ' -r console junit html -o test-results';
-  if ([o.suite, o.collection, o.tests?.length, o.ragEvaluation, o.evaluation].filter(Boolean).length > 1) throw new ApsError('ValidationError', 'Choose one of a suite, a collection, test paths or an evaluation', { suggestions: [] });
+  if ([o.suite, o.collection, o.tests?.length, o.ragEvaluation, o.evaluation, o.loadTest].filter(Boolean).length > 1) throw new ApsError('ValidationError', 'Choose one of a suite, a collection, test paths, an evaluation or a load test', { suggestions: [] });
   if (o.evaluation) return `${cli} eval run ${q(o.evaluation)} -w ${q(ws)}${env} --baseline last-good --fail-on-regression --yes -r console junit html -o test-results`;
   if (o.ragEvaluation)
     return `${cli} rag run ${q(o.ragEvaluation)} -w ${q(ws)}${env}${o.ragPreset ? ` --preset ${q(o.ragPreset)}` : ''}${o.ragJudge ? ` --judge ${q(o.ragJudge)}` : ''}${(o.ragMin ?? []).map((m) => ` --min ${q(m)}`).join('')}${o.ragBaseline ? ` --baseline ${q(o.ragBaseline)}` : ''}${o.ragMaxCost !== undefined ? ` --max-cost ${o.ragMaxCost}` : ''}${o.ragCompat ? ` --compat ${q(o.ragCompat)}` : ''}${o.ragRepeatTarget ? ` --repeat-target ${Math.round(o.ragRepeatTarget)}` : ''}${o.ragSample ? ` --limit ${Math.round(o.ragSample)} --rotate` : ''}${o.ragRegression ? ` --baseline-results previous/results.jsonl${o.ragMaxDrop !== undefined ? ` --max-regression ${o.ragMaxDrop}` : ''}` : ''} -o test-results --junit test-results/junit.xml --html test-results/report.html${o.ragComment ? ' --markdown test-results/rag-metrics.md' : ''}`;
   const prod = o.allowProduction ? ' --allow-production' : '';
+  if (o.allowRemote && !o.loadTest) throw new ApsError('ValidationError', 'allowRemote is for a load test: other runs may call any host', { suggestions: [] });
+  if (o.loadTest) return `mkdir -p test-results && ${cli} load --saved ${q(o.loadTest)} -w ${q(ws)}${env}${o.allowRemote ? ' --allow-remote' : ''}${prod} --report test-results/load.html --junit test-results/junit.xml --json test-results/load.json`;
   const flowOptions = o.data !== undefined || !!o.envMatrix?.length || !!o.timelineHtml;
   if (flowOptions && (o.suite || o.collection || o.tests?.length !== 1)) throw new ApsError('ValidationError', 'Data, an environment matrix and a timeline run one flow file: give exactly one test file', { suggestions: [] });
   if (o.data !== undefined && o.envMatrix?.length) throw new ApsError('ValidationError', 'Choose data rows or an environment matrix, not both', { suggestions: [] });
@@ -187,15 +193,23 @@ export function ciConfig(store: WorkspaceStore, o: CiConfigOptions): CiConfig {
       throw new ApsError('ValidationError', (e as Error).message === 'rag' ? `"${o.evaluation}" is an evaluation of a bot with sources: use ragEvaluation (testpion rag run)` : `No saved evaluation "${o.evaluation}"`, { suggestions: [] });
     }
   }
+  if (o.loadTest) {
+    const ref = o.loadTest.toLowerCase();
+    const saved = store.getLibrary<{ kind?: string }>('load-tests').items.find((i) => i.id === o.loadTest || i.name.toLowerCase() === ref);
+    if (!saved) throw new ApsError('ValidationError', `No saved load test "${o.loadTest}"`, { suggestions: [] });
+    // what the command line refuses is said here, not by the first pipeline that fails
+    if (saved.data.kind === 'llm') throw new ApsError('ValidationError', `"${saved.name}" load-tests a model, which runs in the app only`, { suggestions: ['Pick a load test of a URL, a collection, a gRPC call or a flow.'] });
+    if (saved.data.kind === 'accessLog') throw new ApsError('ValidationError', `"${saved.name}" replays an access log: in a pipeline give the log with testpion load --access-log <file> --base-url <url>`, { suggestions: [] });
+  }
   const version = o.version ?? ENGINE_VERSION;
   const tag = version.startsWith('v') ? version : `v${version}`;
-  const secrets = ciSecrets(store, o.environment, { providers: !o.collection });
+  const secrets = ciSecrets(store, o.environment, { providers: !o.collection && !o.loadTest });
   const command = ciCommand(o, 'node "$TESTPION_CLI"');
   // forward slashes: the same path works in bash, PowerShell and cmd
   const localCommand = ciCommand({ ...o, workspaceDir: store.root.replace(/\\/g, '/') }, 'testpion');
   const install = `git clone --depth 1 --branch ${tag} ${REPO} "$TESTPION_HOME_DIR" && cd "$TESTPION_HOME_DIR" && npm ci --no-audit --no-fund && npm run build -w @testpion/shared -w @testpion/core -w @testpion/cli`;
   const files = (o.tests ?? []).map((t) => t.replace(/\\/g, '/').replace(/^tests\//, '')).filter((t) => t && t !== '.');
-  const name = o.evaluation ? `evaluation ${o.evaluation}` : o.ragEvaluation ? `RAG evaluation ${o.ragEvaluation}` : o.suite ? `suite ${o.suite}` : o.collection ? `collection ${o.collection}` : files.length ? `tests ${files.slice(0, 3).join(', ')}${files.length > 3 ? ` and ${files.length - 3} more` : ''}` : 'tests';
+  const name = o.loadTest ? `load test ${o.loadTest}` : o.evaluation ? `evaluation ${o.evaluation}` : o.ragEvaluation ? `RAG evaluation ${o.ragEvaluation}` : o.suite ? `suite ${o.suite}` : o.collection ? `collection ${o.collection}` : files.length ? `tests ${files.slice(0, 3).join(', ')}${files.length > 3 ? ` and ${files.length - 3} more` : ''}` : 'tests';
   // integration tests: start the system under test, wait until it answers, then run; it is stopped when the job ends
   const start = o.start?.trim() ? `(${o.start.trim()}) &` : undefined;
   const wait = o.waitFor?.trim() ? `node "$TESTPION_CLI" wait-for ${q(o.waitFor.trim())} --timeout ${Math.max(5, Math.round(o.waitSeconds ?? 90))}` : undefined;

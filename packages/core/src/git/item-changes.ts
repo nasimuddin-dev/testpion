@@ -299,5 +299,6 @@ const DESCRIBE: Partial<Record<KindId, Describe>> = {
   flow: doc('test', (file) => file.replace(/^tests\//, '')),
   'script-package': doc('script-package', (file, id) => id ?? basename(file)),
   'mcp-mock': doc('mcp-mock', (file) => basename(file).replace(/\.mcp-mock\.yaml$/, '')),
+  metric: doc('metric', (file, id) => id ?? basename(file)),
   proto: doc('proto', (file, id) => id ?? basename(file)),
 };

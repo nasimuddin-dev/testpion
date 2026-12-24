@@ -17,6 +17,7 @@ The file is plain YAML under git, so a metric is reviewed, branched and merged l
   its own examples before showing it, and says when the draft does not agree with them. Nothing is written until you accept.
 * **The terminal**: `testpion rag metric new <id> --kind rule`, `new <id> --from-description "…"` (the AI drafts it), `list`, `validate <id> --examples`,
   `rag metric test <id> --sample file.json`, `export` and `import` (copy a metric to another workspace), and `rag metric example <id> --run <run> --result <id>` (add a labelled sample as an example).
+* **Git keeps its versions.** In a workspace that is a git repository a metric's row shows when it changed, and its ⋯ has **Git** (history, stage, discard), like a request or a test.
 * **A bundle carries it.** *Export…* of a metric (or of the whole workspace) puts `metrics/<id>.yaml` in the bundle and *Import…* brings it back with the usual choices when the id exists: the file must be a metric of its own id and kind. A script metric and a judge metric are listed in the import's *Review* (nothing runs and nothing is sent on import).
 * **An agent**: the MCP tools `rag_list_custom_metrics`, `rag_validate_metric` (checks a file and runs its examples; with `run_examples`
   this spends the judge for a judged kind, so it asks to confirm) and `rag_save_custom_metric` (replacing an existing file asks for confirmation).

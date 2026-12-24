@@ -457,6 +457,7 @@ const KINDS: readonly ItemKindInfo[] = [
       duplicate: { na: 'managed from its gRPC call' },
       move: { na: 'managed from its gRPC call' },
       delete: { na: 'managed from its gRPC call' },
+      trash: { na: 'nothing in TestPion deletes it: remove the file from protos/' },
       versioned: true,
       search: { na: 'found through its gRPC call' },
     },
@@ -542,6 +543,7 @@ const KINDS: readonly ItemKindInfo[] = [
       duplicate: { na: 'managed from its MCP server' },
       move: { na: 'managed from its MCP server' },
       delete: { na: 'managed from its MCP server' },
+      trash: { na: 'nothing in TestPion deletes it: remove the file from mocks/' },
       versioned: true,
       search: { na: 'found through its MCP server' },
     },
@@ -580,7 +582,7 @@ const KINDS: readonly ItemKindInfo[] = [
     git: { merge: 'by-id' },
     listed: true,
     sample: 'library/ai-prompts.json',
-    capabilities: { ...LIBRARY_ITEM, 'test-file': { planned: '0.61' } },
+    capabilities: { ...LIBRARY_ITEM, 'test-file': true },
     deletes: LIBRARY_DELETE,
   },
   {
@@ -599,7 +601,7 @@ const KINDS: readonly ItemKindInfo[] = [
     git: { merge: 'by-id' },
     listed: true,
     sample: 'library/load-tests.json',
-    capabilities: { ...LIBRARY_ITEM, run: true, ci: { planned: '0.61' } },
+    capabilities: { ...LIBRARY_ITEM, run: true, ci: true },
     deletes: LIBRARY_DELETE,
   },
   {
@@ -679,17 +681,12 @@ const KINDS: readonly ItemKindInfo[] = [
     pathId: 'stem',
     sample: 'metrics/politeness.yaml',
     // a custom RAG metric (AI Lab ▸ RAG ▸ Metrics, `testpion rag metric`, the rag_*_custom_metric tools): a file the metric editor, the CLI and the
-    // MCP tools write; a bundle carries it (and `rag metric export` / `import` copy one); what is not built says when it will be
+    // MCP tools write; a bundle carries it (and `rag metric export` / `import` copy one); git keeps its versions
     capabilities: {
       ...FILE_ITEM,
       export: true,
       import: true,
-      versioned: { planned: '0.61' },
-      // the git operations of an item come with its versioning
-      'git-history': { planned: '0.61' },
-      'git-discard': { planned: '0.61' },
-      'git-stage': { planned: '0.61' },
-      'secret-scan': { planned: '0.61' },
+      versioned: true,
       open: { na: 'edited in AI Lab ▸ RAG ▸ Metrics, where the metrics are listed' },
       link: { na: 'used by name (custom/<id>) in evaluations, presets and formulas' },
       rename: { na: 'the file name is the metric id that evaluations name: make it again under another id (New) and delete the old file' },

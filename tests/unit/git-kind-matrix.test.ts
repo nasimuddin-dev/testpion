@@ -77,6 +77,7 @@ describe('every versioned kind, in a scripted repository', () => {
         'script-package',
         'mcp-server',
         'mcp-mock',
+        'metric',
         'provider',
         'prompt',
         'load-test',

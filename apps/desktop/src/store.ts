@@ -58,6 +58,8 @@ export interface CiRequest {
   evaluation?: string;
   /** A saved evaluation of a bot with sources: the pipeline runs `testpion rag run` (its metrics, gates and a report). */
   ragEvaluation?: string;
+  /** A saved load test (its row ▸ Run in CI): the pipeline runs `testpion load --saved`. */
+  loadTest?: string;
   suite?: string;
   collection?: string;
   folders?: string[];

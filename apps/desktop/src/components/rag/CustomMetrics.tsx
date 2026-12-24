@@ -95,6 +95,7 @@ export function CustomMetricsList({ selected, onSelect, onNew }: { selected?: st
             onOpen={() => onSelect(m.id)}
             attrs={{ 'data-rag-metric-row': m.id }}
             className="pl-2"
+            git={{ kind: 'git-file', path: `metrics/${m.id}.yaml` }}
             ctx={() => ({ name: m.name, on: { edit: () => onSelect(m.id), delete: () => void deleteMetric(m.id) } })}
           >
             <span className="flex-1 min-w-0">

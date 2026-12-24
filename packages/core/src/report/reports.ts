@@ -17,7 +17,7 @@ export const REPORT_FILES: Record<ReportFormat, string> = { json: 'report.json',
 
 const MAX_DETAILED = 5000;
 
-function xml(s: unknown): string {
+export function xmlText(s: unknown): string {
   return String(s ?? '')
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
     .replace(/&/g, '&amp;')
@@ -25,7 +25,7 @@ function xml(s: unknown): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 }
-const html = xml;
+const html = xmlText;
 
 function md(s: unknown, n = 120): string {
   const t = String(s ?? '').replace(/\r?\n/g, ' ').replace(/\|/g, '\\|');
@@ -81,24 +81,24 @@ export async function writeJUnitReport(path: string, summary: RunSummary, result
   await writeAll(path, async (w) => {
     await w('<?xml version="1.0" encoding="UTF-8"?>\n');
     await w(
-      `<testsuites name="${xml(summary.name)}" tests="${summary.total}" failures="${summary.failed}" errors="${summary.errors}" skipped="${summary.skipped}" time="${(summary.durationMs / 1000).toFixed(3)}">\n`,
+      `<testsuites name="${xmlText(summary.name)}" tests="${summary.total}" failures="${summary.failed}" errors="${summary.errors}" skipped="${summary.skipped}" time="${(summary.durationMs / 1000).toFixed(3)}">\n`,
     );
     await w(
-      `  <testsuite name="${xml(summary.name)}" tests="${summary.total}" failures="${summary.failed}" errors="${summary.errors}" skipped="${summary.skipped}" time="${(summary.durationMs / 1000).toFixed(3)}" timestamp="${xml(summary.startedAt)}">\n`,
+      `  <testsuite name="${xmlText(summary.name)}" tests="${summary.total}" failures="${summary.failed}" errors="${summary.errors}" skipped="${summary.skipped}" time="${(summary.durationMs / 1000).toFixed(3)}" timestamp="${xmlText(summary.startedAt)}">\n`,
     );
     for await (const r of results) {
-      await w(`    <testcase name="${xml(r.name)}" classname="${xml(r.file ?? r.type)}" time="${(r.durationMs / 1000).toFixed(3)}">\n`);
+      await w(`    <testcase name="${xmlText(r.name)}" classname="${xmlText(r.file ?? r.type)}" time="${(r.durationMs / 1000).toFixed(3)}">\n`);
       const linked = caseLinks(r.tags);
-      if (linked.length) await w(`      <properties>${linked.map(([k, v]) => `<property name="${k}" value="${xml(v)}"/>`).join('')}</properties>\n`);
-      if (r.status === 'failed') await w(`      <failure message="${xml(r.checks.filter((c) => !c.passed).map((c) => c.message).join('; ').slice(0, 500))}">${xml(failureText(r))}</failure>\n`);
-      else if (r.status === 'error') await w(`      <error message="${xml(r.error?.message ?? 'error')}" type="${xml(r.error?.kind ?? 'Error')}">${xml(failureText(r))}</error>\n`);
-      else if (r.status === 'skipped') await w(`      <skipped message="${xml(r.metadata?.reason ?? '')}"/>\n`);
+      if (linked.length) await w(`      <properties>${linked.map(([k, v]) => `<property name="${k}" value="${xmlText(v)}"/>`).join('')}</properties>\n`);
+      if (r.status === 'failed') await w(`      <failure message="${xmlText(r.checks.filter((c) => !c.passed).map((c) => c.message).join('; ').slice(0, 500))}">${xmlText(failureText(r))}</failure>\n`);
+      else if (r.status === 'error') await w(`      <error message="${xmlText(r.error?.message ?? 'error')}" type="${xmlText(r.error?.kind ?? 'Error')}">${xmlText(failureText(r))}</error>\n`);
+      else if (r.status === 'skipped') await w(`      <skipped message="${xmlText(r.metadata?.reason ?? '')}"/>\n`);
       const props: string[] = [];
       if (r.model) props.push(`model=${r.model}`);
       if (r.latencyMs !== undefined) props.push(`latencyMs=${r.latencyMs}`);
       if (r.tokens) props.push(`tokens=${r.tokens.totalTokens}`);
       if (r.costUsd !== undefined) props.push(`costUsd=${r.costUsd}`);
-      if (props.length) await w(`      <system-out>${xml(props.join('\n'))}</system-out>\n`);
+      if (props.length) await w(`      <system-out>${xmlText(props.join('\n'))}</system-out>\n`);
       await w('    </testcase>\n');
     }
     await w('  </testsuite>\n</testsuites>\n');

@@ -277,6 +277,7 @@ exports[`the item-kind registry is complete > every capability is declared; a na
     "run": "nothing to run: it is used by what runs",
     "search": "found through its MCP server",
     "test-file": "test files are created from requests, collections and calls",
+    "trash": "nothing in TestPion deletes it: remove the file from mocks/",
   },
   "mcp-server": {
     "ci": "CI runs collections and test files",
@@ -390,6 +391,7 @@ exports[`the item-kind registry is complete > every capability is declared; a na
     "run": "nothing to run: it is used by what runs",
     "search": "found through its gRPC call",
     "test-file": "test files are created from requests, collections and calls",
+    "trash": "nothing in TestPion deletes it: remove the file from protos/",
   },
   "provider": {
     "ci": "CI runs collections and test files",

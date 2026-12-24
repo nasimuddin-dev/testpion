@@ -139,6 +139,11 @@ export function testFileOfInput(store: WorkspaceStore, input: SaveTestInput): { 
         // a connection's test checks that something came back (a run of the collection only checks it connects)
         return one({ test: { ...t, name, assertions: (t.assertions as unknown[])?.length ? t.assertions : [{ type: 'length', path: '$.received', min: 1 }] }, folder: 'websocket' }, name);
       }
+      if (ref.library === 'ai-prompts') {
+        const item = libraryItem<SavedPromptData>(store, 'ai-prompts', ref.itemId);
+        const name = input.name?.trim() || item.name;
+        return one(testObjectFromRequest(name, promptSource(item.data), item.data.evaluators), name);
+      }
       throw new ApsError('ValidationError', `A saved ${ref.library} item can't be saved as a test`, { suggestions: [] });
     }
     case 'history': {
@@ -179,6 +184,38 @@ export function testFileOfInput(store: WorkspaceStore, input: SaveTestInput): { 
     default:
       throw new ApsError('ValidationError', `A ${ref.kind} can't be saved as a test`, { suggestions: [] });
   }
+}
+
+/** A saved prompt (library/ai-prompts.json) as the Playground writes it. */
+interface SavedPromptData {
+  provider?: string;
+  model?: string;
+  temperature?: number;
+  topP?: number;
+  maxTokens?: number;
+  seed?: number;
+  system?: string;
+  prompt?: string;
+  input?: Record<string, unknown>;
+  format?: 'text' | 'json' | 'schema';
+  schema?: string;
+  expected?: string;
+  evaluators?: CheckConfig[];
+}
+
+/** The prompt as the Playground's own Save as test sends it: its model, inputs, structured output and what is expected. */
+function promptSource(d: SavedPromptData): TestSource {
+  const schema = d.format && d.format !== 'text' && d.format !== 'json' ? safeJson(d.schema) : undefined;
+  const responseFormat = !d.format || d.format === 'text' ? undefined : schema ? { type: 'json_schema', name: 'output', schema } : { type: 'json' };
+  return {
+    kind: 'llm',
+    model: { provider: d.provider ?? '', name: d.model || undefined, temperature: d.temperature, topP: d.topP, maxTokens: d.maxTokens, seed: d.seed },
+    system: d.system || undefined,
+    prompt: d.prompt ?? '',
+    input: d.input,
+    responseFormat,
+    expected: d.expected?.trim() ? (safeJson(d.expected) ?? d.expected) : undefined,
+  };
 }
 
 function safeJson(text: unknown): unknown {

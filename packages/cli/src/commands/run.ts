@@ -9,6 +9,7 @@ import {
   WorkspaceManager,
   applyLoadHookVars,
   collectionLoadTarget,
+  loadJunitXml,
   collectionScriptScenario,
   parseScenario,
   runLoadObserved,
@@ -264,6 +265,7 @@ export function registerRunCommands(program: Command): void {
     .option('--sample-every <n>', 'the sample log: besides the first 100 failures, keep one request in n with what was sent and what came back (secrets masked)')
     .option('--samples <file>', 'write the sample log: JSON Lines, or the columns of a JMeter results file when the name ends in .jtl or .csv')
     .option('--from <results.json>', 'read the results a test wrote with --json instead of running one: prints them, checks --threshold rules again, writes --report')
+    .option('--junit <file.xml>', 'write the verdict as JUnit for a CI server: a test case per --threshold rule (without rules, one for the error rate), and one for a baseline regression')
     .option('--report <file.html>', 'write the report as one HTML page: the verdict, charts over time, the response time distribution, APDEX, a row per request, errors by cause (also with --jtl)')
     .option('--apdex <ms>', 'APDEX: the response time a user is satisfied with (default 500); four times it is tolerated')
     .option('--baseline <file|last|last:N|runId>', 'compare with an earlier run: a results file written with --json, last (the latest run of the same test in the workspace\'s load history), last:5 (the median of its last five) or a run id of that history; prints each number with its change')
@@ -543,6 +545,8 @@ export function registerRunCommands(program: Command): void {
             generatedAt: new Date().toISOString(),
           }),
         );
+      const failure = cancelled ? 'The load test was stopped before its end' : o.failOnRegression && comparison?.regressed ? 'Worse than the baseline' : undefined;
+      if (o.junit) writeFileSync(String(o.junit), loadJunitXml({ name: (o._savedName as string | undefined) ?? 'Load test', snapshot: snap, startedAt, durationSec: shape.durationSec, thresholds: checked, failure }));
       if (o.samples) writeFileSync(String(o.samples), /\.(jtl|csv)$/i.test(String(o.samples)) ? samplesJtl(snap.samples ?? [], startedAt) : samplesJsonl(snap.samples ?? []));
       const results = { environment: o.environment ?? null, startedAt, source: targetText, ...snap, virtualUsers: shape.virtualUsers, durationSec: shape.durationSec, ...(checked ? { thresholds: checked } : {}), ...(comparison ? { baseline: comparison } : {}) };
       if (typeof o.json === 'string') writeFileSync(o.json, JSON.stringify(results, null, 2));

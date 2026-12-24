@@ -53,7 +53,7 @@ export function CiDialog() {
   const environments = useApp(selectEnvironments);
   const [provider, setProvider] = usePersisted<Provider>('aps.ci.provider', 'github', { parse: (v) => (v as Provider) || undefined, text: true });
   const [target, setTarget] = useState<string>(
-    req.evaluation ? `evaluation:${req.evaluation}` : req.ragEvaluation ? `rag:${req.ragEvaluation}` : req.collection ? `collection:${req.collection}` : req.suite ? `suite:${req.suite}` : req.tests?.length === 1 ? `file:${req.tests[0]}` : req.tests?.length ? 'selected' : 'tests',
+    req.loadTest ? `load:${req.loadTest}` : req.evaluation ? `evaluation:${req.evaluation}` : req.ragEvaluation ? `rag:${req.ragEvaluation}` : req.collection ? `collection:${req.collection}` : req.suite ? `suite:${req.suite}` : req.tests?.length === 1 ? `file:${req.tests[0]}` : req.tests?.length ? 'selected' : 'tests',
   );
   const [environment, setEnvironment] = useState(req.environment ?? useApp.getState().environment ?? '');
   // one flow file: how the pipeline runs it (once, per data row, in several environments), and what it keeps
@@ -69,6 +69,9 @@ export function CiDialog() {
   const evaluations = useLibrary<{ type?: string }>('evaluations');
   const ragEvaluations = evaluations.lib.items.filter((i) => i.data.type === 'rag');
   const promptEvaluations = evaluations.lib.items.filter((i) => i.data.type !== 'rag');
+  // a saved load test: its target may be another host only when asked (--allow-remote)
+  const loadTests = useLibrary<{ kind?: string }>('load-tests').lib.items.filter((i) => i.data.kind !== 'llm' && i.data.kind !== 'accessLog');
+  const [allowRemote, setAllowRemote] = useState(false);
   const [rag, setRag] = useState({ preset: '', min: '', baseline: '', maxCost: '', compat: '', repeatTarget: '', comment: true, nightly: false, cron: '0 3 * * *', sample: '', regression: true, maxDrop: '' });
   useEffect(() => void call<Array<{ path: string }>>('datasets.list').then((d) => setDatasets(d.map((x) => x.path)), () => setDatasets([])), []);
   const shellCapable = useShellCapable();
@@ -94,7 +97,9 @@ export function CiDialog() {
       // any target: data-changing requests may go to a production environment only when asked
       ...(allowProduction && production ? { allowProduction: true } : {}),
       ...(trustScripts ? { trustScripts: true } : {}),
-      ...(kind === 'evaluation'
+      ...(kind === 'load'
+        ? { loadTest: value, ...(allowRemote ? { allowRemote: true } : {}) }
+        : kind === 'evaluation'
         ? { evaluation: value }
         : kind === 'rag'
         ? {
@@ -131,7 +136,7 @@ export function CiDialog() {
       (e) => (setCfg(undefined), setError(asError(e).message)),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [provider, target, environment, workspaceDir, openapi, flowRun, dataFile, matrix.join(','), allowProduction, trustScripts, timeline, JSON.stringify(rag)]);
+  }, [provider, target, environment, workspaceDir, openapi, flowRun, dataFile, matrix.join(','), allowProduction, trustScripts, allowRemote, timeline, JSON.stringify(rag)]);
 
   const copy = () => (cfg ? copyText(cfg.content, 'the pipeline file') : undefined);
   const save = async () => {
@@ -193,6 +198,15 @@ export function CiDialog() {
                   ))}
                 </optgroup>
               )}
+              {(loadTests.length > 0 || req.loadTest) && (
+                <optgroup label="Load tests">
+                  {[...new Set([...(req.loadTest ? [req.loadTest] : []), ...loadTests.map((i) => i.name)])].map((n) => (
+                    <option key={n} value={`load:${n}`}>
+                      Load test: {n}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
               {suites.length > 0 && (
                 <optgroup label="Suites">
                   {suites.map((s) => (
@@ -224,6 +238,12 @@ export function CiDialog() {
             <Input className="mono" value={openapi} onChange={(e) => setOpenapi(e.target.value)} placeholder="openapi.yaml" />
           </Field>
         </div>
+        {target.startsWith('load:') && (
+          <div className="flex flex-col gap-2 rounded-lg border border-line p-3 text-sm" data-ci-load-options>
+            <p className="text-xs text-muted">The pipeline runs this saved load test. Its pass/fail rules decide; without rules it fails above 5% errors. The report (load.html), JUnit and the results are kept.</p>
+            <Toggle className="text-xs" checked={allowRemote} onChange={setAllowRemote} label="The target is on another host, and I may load test it" data-ci-load-remote="" />
+          </div>
+        )}
         {target.startsWith('evaluation:') && (
           <p className="text-xs text-muted" data-ci-evaluation-note>
             The pipeline runs this evaluation and fails when a case got worse than the last good run (the last run that passed; the first run has none). It stops at the cap of the evaluation (default $1.00 for a paid model), and the model&apos;s key is a CI secret, listed below.

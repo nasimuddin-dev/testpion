@@ -492,6 +492,8 @@ testpion load http://127.0.0.1:4010/health --vus 20 --duration 30   --threshold 
 testpion load --collection "Veterinary API" -w . --threshold "p99[Get patient]<800" --json load.json
 ```
 
+`--junit load.xml` writes the verdict for a CI server: a test case per rule. For a pipeline that runs a saved load test, right-click it and choose **Run in CI…** ([CI/CD](/test-runner/ci-cd#generate-a-pipeline)).
+
 | Rule | Meaning |
 |---|---|
 | `p50`, `p90`, `p95`, `p99`, `avg`, `min`, `max` `< 500` | Latency in ms (`1s` works too). |

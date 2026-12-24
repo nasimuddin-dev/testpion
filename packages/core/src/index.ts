@@ -349,6 +349,7 @@ export * from './load/jtl.js';
 export * from './load/samples.js';
 export * from './util/extractors.js';
 export * from './load/thresholds.js';
+export * from './load/junit.js';
 export * from './load/history.js';
 export * from './load/baseline.js';
 export * from './load/flow-load.js';

@@ -119,6 +119,24 @@ describe('CI pipeline generation', () => {
     expect(ciConfig(store, { provider: 'circleci', ...nightly }).content).toContain('0 3 * * *');
   });
 
+  it('a saved load test: its report, JUnit and results are kept; another host only when asked', () => {
+    const item = (id: string, name: string, kind: string) => ({ id, name, data: { kind, url: 'http://127.0.0.1:3000' } });
+    store.saveLibrary('load-tests', { schemaVersion: '1.0', folders: [], items: [item('l1', 'Pets load', 'http'), item('l2', 'Model load', 'llm'), item('l3', 'Replay', 'accessLog')] } as never);
+    for (const provider of ['github', 'gitlab', 'azure', 'jenkins', 'bitbucket', 'circleci'] as CiProvider[]) {
+      const c = ciConfig(store, { provider, loadTest: 'pets load', trustScripts: true });
+      expect(c.command, provider).toContain('load --trust-scripts --saved "pets load"');
+      expect(c.content, provider).toContain('--junit test-results/junit.xml');
+      expect(c.command).not.toContain('--allow-remote');
+      if (provider !== 'jenkins') expect(() => parseYaml(c.content)).not.toThrow();
+    }
+    expect(ciConfig(store, { provider: 'github', loadTest: 'l1', allowRemote: true }).command).toContain(' --allow-remote ');
+    expect(() => ciConfig(store, { provider: 'github', loadTest: 'nope' })).toThrow(/No saved load test "nope"/);
+    expect(() => ciConfig(store, { provider: 'github', loadTest: 'l2' })).toThrow(/runs in the app only/);
+    expect(() => ciConfig(store, { provider: 'github', loadTest: 'l3' })).toThrow(/access log/);
+    expect(() => ciConfig(store, { provider: 'github', loadTest: 'l1', suite: 'regression' })).toThrow(/one of/i);
+    expect(() => ciConfig(store, { provider: 'github', suite: 'regression', allowRemote: true })).toThrow(/load test/);
+  });
+
   it('rejects unknown providers, suites, collections and environments', () => {
     expect(() => ciConfig(store, { provider: 'travis' as CiProvider })).toThrow(/github, gitlab, azure, jenkins, bitbucket, circleci/);
     expect(() => ciConfig(store, { provider: 'github', suite: 'nope' })).toThrow(/No suite "nope"/);

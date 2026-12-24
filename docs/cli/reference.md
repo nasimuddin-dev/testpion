@@ -1399,6 +1399,7 @@ testpion monitor start -w my-workspace          # keep running them until Ctrl+C
 testpion ci github -w . --suite regression -e Staging -o .github/workflows/testpion.yml
 testpion ci gitlab -w api-tests --collection "My API" --folder Smoke --workspace-dir api-tests
 testpion ci github -w . --run last -o .github/workflows/testpion.yml   # what the latest run ran (files and filter, or collection and folders), in its environment
+testpion ci github -w . --load-test "Pets load" -e Staging --allow-remote   # a saved load test: its rules decide
 testpion ci jenkins -w . --tests rest graphql --json
 ```
 

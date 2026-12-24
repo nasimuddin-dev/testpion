@@ -131,6 +131,30 @@ describe('one Save as test for every kind of item', () => {
     expect((await load(w.path))[0]).toMatchObject({ type: 'websocket' });
   });
 
+  it('a saved prompt: its model, inputs, structured output, what is expected and its evaluators', async () => {
+    const data = {
+      provider: 'demo',
+      model: 'small',
+      temperature: 0,
+      system: 'Be brief',
+      prompt: 'Classify {{message}}',
+      input: { message: 'cancel' },
+      format: 'schema',
+      schema: '{"type":"object","required":["category"]}',
+      expected: '{"category":"cancel"}',
+      evaluators: [{ type: 'json-schema' }],
+    };
+    store.saveLibrary('ai-prompts', { schemaVersion: '1.0', folders: [], items: [{ id: 'p-1', name: 'Classify', data }, { id: 'p-2', name: 'Plain', data: { provider: 'demo', prompt: 'Hi', format: 'text', expected: '' } }] } as never);
+    const p = saveTest(store, { ref: { kind: 'saved', library: 'ai-prompts', itemId: 'p-1' } });
+    expect(read(p.path)).toMatchObject({ name: 'Classify', prompt: 'Classify {{message}}', system: 'Be brief', input: { message: 'cancel' }, expected: { category: 'cancel' }, evaluators: [{ type: 'json-schema' }] });
+    expect(JSON.stringify(read(p.path))).toContain('"json_schema"');
+    expect((await load(p.path))[0]).toMatchObject({ type: 'llm' });
+    const plain = read(saveTest(store, { ref: { kind: 'saved', library: 'ai-prompts', itemId: 'p-2' } }).path);
+    expect(plain).toMatchObject({ prompt: 'Hi' });
+    expect(plain.responseFormat).toBeUndefined();
+    expect(plain.expected).toBeUndefined();
+  });
+
   it('a History entry: the saved request it came from when it is still there, else what was sent', () => {
     expect(read(saveTest(store, { ref: { kind: 'history', historyId: 'h-saved' } }).path).request.url).toBe('{{baseUrl}}/patients');
     expect(read(saveTest(store, { ref: { kind: 'history', historyId: 'h-adhoc' } }).path)).toMatchObject({ type: 'graphql', query: '{ who }', variables: { a: 1 } });

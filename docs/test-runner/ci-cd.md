@@ -45,6 +45,7 @@ TestPion writes the pipeline file for you, like Postman's *Run in CI*. It works 
 - **In the app:** choose **Run in CI…** in the ⋯ menu at the top of the **Tests** list, right-click a collection and choose **Run in CI…**, or use the command palette (**Run in CI (GitHub Actions, GitLab, Azure, Jenkins, Bitbucket, CircleCI)…**). Choose the CI system, what to run, the environment, and where the workspace folder is in your repository. **Try it here first** shows the same run as a command on this computer, with **Copy** and **Run in terminal**. Then **Copy** the file or **Save** it.
 - **From a run:** a run's ⋯ (the results header in **Tests** or the Collection runner) has **Run in CI…**, the dialog preselected with what the run ran (its test files with their name and tag filter, or its collection and the folders and requests it picked) and its environment, and **Copy CLI command**, the `testpion` command that runs it again from a terminal. The command palette has both for the last run (**Run last run in CI…**, **Copy CLI command of last run**). From a terminal: `testpion ci github -w . --run <runId|last>`; agents: `ci_config` with `runId`.
 - **From a flow:** in the flow designer, **Deploy** ▸ **CI** ▸ **Set up…** opens the dialog for that one file. Under **Run the flow** pick **once**, **once per data row** (the file's own `data:` or a dataset) or **in several environments**, and tick **Keep the run as an HTML timeline** to keep `test-results/timeline.html`, also when the run fails. See [Run a flow at scale](/test-runner/integration-testing#run-a-flow-at-scale).
+- **From a saved load test:** right-click it in **Load** and choose **Run in CI…**. The pipeline runs `testpion load --saved`: its pass/fail rules decide (without rules, more than 5% errors fails), and `test-results` keeps an HTML report, JUnit and the numbers. Tick **The target is on another host, and I may load test it** when it is not started in the pipeline itself.
 - **From the terminal:** `testpion ci <github|gitlab|azure|jenkins|bitbucket|circleci>`
 
   ```bash
@@ -54,6 +55,7 @@ TestPion writes the pipeline file for you, like Postman's *Run in CI*. It works 
   testpion ci github -w . --tests rest/checkout.yaml --data datasets/users.csv -e Staging --timeline-html
   testpion ci github -w . --tests rest/checkout.yaml --env-matrix Development Staging
   testpion ci github -w . --tests rest/checkout.yaml --env-matrix group:Acme   # every environment of a tenant group
+  testpion ci github -w . --load-test "Pets load" -e Staging --allow-remote   # a saved load test, on every push
   testpion ci azure -w . --json          # .data: { provider, path, content, secrets, command, localCommand }
   testpion ci github -w . --suite regression --openapi api/openapi.yaml   # also check the spec on pull requests
   ```

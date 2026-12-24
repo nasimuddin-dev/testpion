@@ -301,6 +301,11 @@ export function LoadView() {
   const saved = useLibrary<Draft>('load-tests');
   const savedId = tabs.active.savedId;
   const current = saved.lib.items.find((i) => i.id === savedId);
+  /** Run in CI: the dialog opens with this load test picked. */
+  const openCi = (itemId: string) => {
+    const it = saved.lib.items.find((i) => i.id === itemId);
+    if (it) useApp.getState().set({ ci: { loadTest: it.name } });
+  };
   /** The open load test's ⋯ (its breadcrumb): its menu as its row in the list has it (lib/node-menu.ts): rename, duplicate, Delete… with Undo (its tab closes). */
   const currentMenu = (c: NonNullable<typeof current>) =>
     openItemMenu('load-test', {
@@ -312,6 +317,7 @@ export function LoadView() {
           if (name && name !== c.name) await saved.ops.renameItem(c.id, name);
         },
         duplicate: () => void saved.ops.duplicateItem?.(c.id),
+        ci: () => openCi(c.id),
         delete: () =>
           void deleteWithUndo({
             kind: 'load-test',
@@ -545,7 +551,7 @@ export function LoadView() {
                 onOpen={(savedItem) => void openSaved(savedItem)}
                 onAdd={(folder) => void saveLoad(true, folder)}
                 ops={saved.ops}
-                itemActions={(savedItem) => ({ on: { run: () => void openSaved(savedItem, true) }, disabled: id ? { run: 'A load test is running: stop it first' } : {} })}
+                itemActions={(savedItem) => ({ on: { run: () => void openSaved(savedItem, true), ci: () => openCi(savedItem) }, disabled: id ? { run: 'A load test is running: stop it first' } : {} })}
                 items={saved.lib.items.map((i) => {
                   const target = i.data.kind === 'http' ? `${i.data.method} ${i.data.url}` : i.data.kind;
                   return {

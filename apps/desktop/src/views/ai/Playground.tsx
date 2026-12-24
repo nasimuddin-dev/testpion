@@ -216,6 +216,7 @@ export function Playground({ providers, onSetUp }: { providers: ProviderConfig[]
               onSelect={(id) => void openSaved(id, true)}
               onOpen={(id) => void openSaved(id)}
               onAdd={(folder) => void savePrompt(true, folder)}
+              itemActions={(id) => ({ on: { testFile: () => void saveAsTestShared({ ref: { kind: 'saved', library: 'ai-prompts', itemId: id }, name: saved.lib.items.find((i) => i.id === id)?.name }) } })}
               ops={saved.ops}
               items={saved.lib.items.map((i) => ({ id: i.id, name: i.name, folder: i.folder, subtitle: `${i.data.model || i.data.provider}`, icon: <Sparkles size={12} className="text-muted" /> }))}
               empty={

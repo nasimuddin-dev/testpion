@@ -10,6 +10,7 @@ Plans change with feedback. Vote or comment on [GitHub issues](https://github.co
 ## Next
 
 - **Signed installers:** Windows Authenticode, and macOS Developer ID with notarization (macOS in-place updates need it).
+- **The CLI on npm:** `npx testpion` without a clone. The package is built and tested with every release; it is not published yet.
 
 ## Shipped
 
@@ -26,9 +27,8 @@ Everything below is in the app today; the [changelog](/changelog) has the detail
 - **AI:** an AI Lab with model comparison, evaluations for LLMs, RAG and agents (with a matrix of runs against a baseline), an assistant in the request builder, AI that writes verified checks, tp tests and integration flows from a collection, explains and fixes failed runs and finds out why a test is flaky, as proposals you review (with what is sent shown first, Local only and cost caps), `testpion mcp-server` for AI agents, AGENTS.md from the live workspace, and one JSON envelope for every CLI `--json`.
 - **AI testing:** simulated users (a persona and a goal), red teaming (attackers that adapt, instructions planted in MCP tool results, a SARIF report with OWASP LLM Top 10 categories), a check of an MCP server (conformance, drift since you approved it, which tool each model picks) and test data from OpenTelemetry traces.
 - **OpenTelemetry export** of traces (OTLP/HTTP) from the app, the CLI and MCP.
-- **The CLI on npm:** `npx testpion` or `npm install -g testpion`, no clone needed.
 - **Updates** inside the app (Windows installer and Linux AppImage; other builds are pointed to the download page).
 
-## Optional cloud features (not in the local-first core)
+## Optional team features (not in the local-first core)
 
-Team workspaces, cloud execution, centralised reports, SSO and role-based access. These will always be optional; the desktop app and CLI will keep working fully offline.
+Teams and who may do what in a shared workspace. Your collections, tests and results stay in your own git repository and on your computer, and everything keeps running there: there is no cloud execution and no central store of reports. It will always be optional; the desktop app and CLI keep working fully offline.

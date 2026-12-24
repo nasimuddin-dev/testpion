@@ -811,6 +811,8 @@ export function registerDataCommands(program: Command): void {
     .option('--tests <paths...>', 'test files or folders under tests/ (default: all)')
     .option('--rag-evaluation <name>', 'run a saved RAG evaluation (`testpion rag run`) with its metrics and gates; the judge model\'s key is a CI secret')
     .option('--evaluation <name>', 'run a saved prompt evaluation (`testpion eval run NAME --baseline last-good --fail-on-regression`): the pipeline fails when a case got worse than the last good run; the model key is a CI secret')
+    .option('--load-test <name>', 'run a saved load test (`testpion load --saved NAME`): its pass/fail rules decide; an HTML report, JUnit and the results are kept')
+    .option('--allow-remote', 'with --load-test: its target may be another host (adds --allow-remote; only a system you are authorised to test)')
     .option('--rag-preset <id>', 'with --rag-evaluation: a metric preset replacing its metrics')
     .option('--rag-judge <provider/model>', 'with --rag-evaluation: the judge')
     .option('--rag-min <metric=value...>', 'with --rag-evaluation: gates, e.g. faithfulness=0.8 (the mean must reach it)')
@@ -849,6 +851,8 @@ export function registerDataCommands(program: Command): void {
           folders: o.folder,
           tests: o.tests,
           ...(o.evaluation ? { evaluation: String(o.evaluation) } : {}),
+          ...(o.loadTest ? { loadTest: String(o.loadTest) } : {}),
+          ...(o.allowRemote ? { allowRemote: true } : {}),
           ...(o.ragEvaluation ? { ragEvaluation: o.ragEvaluation, ragPreset: o.ragPreset, ragJudge: o.ragJudge, ragMin: o.ragMin, ragBaseline: o.ragBaseline, ragMaxCost: o.ragMaxCost !== undefined ? Number(o.ragMaxCost) : undefined, ragCompat: o.ragCompat, ragRepeatTarget: o.ragRepeatTarget ? Number(o.ragRepeatTarget) : undefined, ragComment: o.ragComment, ragNightly: o.ragNightly, ragSample: o.ragSample ? Number(o.ragSample) : undefined, ragRegression: o.ragRegression, ragMaxDrop: o.ragMaxDrop ? Number(o.ragMaxDrop) : undefined } : {}),
           ...fromRun?.target,
           data: o.data === true ? '' : o.data,
