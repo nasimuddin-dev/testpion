@@ -400,6 +400,11 @@ const SUITE_KEYS: TestKeyDoc[] = [
   { key: 'name', description: "The suite's name.", shape: 'text' },
   { key: 'description', description: 'What it covers.', shape: 'text' },
   { key: 'tests', description: 'Test files or folders under tests/, in order.', shape: 'list' },
+  { key: 'setup', description: 'Test files that run first, one after the other; when one fails, the tests are skipped.', shape: 'list' },
+  { key: 'teardown', description: 'Test files that run last, whatever happened.', shape: 'list' },
+  { key: 'requires', description: 'What must be up before the run starts: a list of URLs and host:port addresses, or { targets: [...], wait: 60s }.', shape: 'list' },
+  { key: 'maxDuration', description: 'The longest the whole run may take (90s, 10m): then it is stopped and fails.', shape: 'text' },
+  { key: 'timeoutMs', description: 'The time limit of each test, in milliseconds.', shape: 'number' },
   { key: 'concurrency', description: 'How many tests run at once.', shape: 'number' },
   { key: 'retries', description: 'Retries per failing test.', shape: 'number' },
   { key: 'environment', description: 'The environment the suite runs with.', shape: 'text' },
@@ -549,7 +554,7 @@ export function lintTestFile(text: string, opts: { file?: string; suite?: boolea
 
   if (opts.suite) {
     const ok = known(SUITE_KEYS);
-    for (const p of root.items) if (!ok.has(keyOf(p))) add('warning', `"${keyOf(p)}" is not a suite key (name, description, tests, concurrency, retries, environment, tags, expose)`, p);
+    for (const p of root.items) if (!ok.has(keyOf(p))) add('warning', `"${keyOf(p)}" is not a suite key (name, description, tests, setup, teardown, requires, maxDuration, timeoutMs, concurrency, retries, environment, tags, expose)`, p);
     return out;
   }
 

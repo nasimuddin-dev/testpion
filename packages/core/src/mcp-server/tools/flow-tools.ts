@@ -6,6 +6,7 @@
  * list_flows lists them. Agents see new or changed flows after they reconnect (the tools are read at server start).
  */
 import { dirname, join } from 'node:path';
+import { suiteRunOptions } from '../../runner/run-limits.js';
 import type { AppSettings, TestCase, TestResult } from '../../model/types.js';
 import { ApsError } from '../../errors.js';
 import { createEngineContext } from '../../engine.js';
@@ -87,7 +88,7 @@ export async function runFlow(deps: FlowToolDeps, flow: ExposedFlow, args: Recor
       services: ctx.services,
       concurrency: suite?.concurrency ?? 1,
       ...(suite?.retries !== undefined ? { retries: suite.retries } : {}),
-      ...(suite?.timeoutMs !== undefined ? { timeoutMs: suite.timeoutMs } : {}),
+      ...(suite ? await suiteRunOptions(suite) : {}),
       resultsFile: join(outDir, 'results.jsonl'),
       traceMode: 'none',
       environment,

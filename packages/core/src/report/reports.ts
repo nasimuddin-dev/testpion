@@ -100,7 +100,8 @@ function summaryLines(s: RunSummary): Array<[string, string]> {
   if (s.tokens.totalTokens) rows.push(['Tokens (in / out / total)', `${s.tokens.inputTokens} / ${s.tokens.outputTokens} / ${s.tokens.totalTokens}`]);
   if (s.costUsd) rows.push(['Estimated cost', `${formatUsd(s.costUsd)} (estimate from configured prices)`]);
   if (s.environment) rows.push(['Environment', s.environment]);
-  if (s.cancelled) rows.push(['Cancelled', 'yes']);
+  if (s.overTime) rows.push(['Stopped', `took longer than ${formatDuration(s.overTime.limitMs)}${s.overTime.running.length ? ` (running: ${s.overTime.running.join(', ')})` : ''}`]);
+  else if (s.cancelled) rows.push(['Cancelled', 'yes']);
   return rows;
 }
 

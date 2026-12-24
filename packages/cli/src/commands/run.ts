@@ -66,7 +66,7 @@ import { addOutputOptions } from '../output-save.js';
 import { runWatching, watchTargets } from '../watch.js';
 import { executeScaleRun, isScaleRun, type ScaleCliOptions } from './flow-scale.js';
 import { accessLogReplay, addLoadExtraOptions, checkLoadExtraOptions, exportLoadJmx, replayOverrides } from './load-extras.js';
-import { type RunCliOptions, executeRun, type CollectionCliOptions, executeCollectionRun, executeSend, resolveSelection, runOptions } from '../run.js';
+import { type RunCliOptions, executeRun, type CollectionCliOptions, executeCollectionRun, executeSend, resolveSelection, runLimitOptions, runOptions } from '../run.js';
 
 export function registerRunCommands(program: Command): void {
 
@@ -132,50 +132,52 @@ export function registerRunCommands(program: Command): void {
     const paths = file && !o.suite ? [file] : [];
     process.exitCode = o.watch ? await runWatching(watchTargets(o.workspace, paths), () => executeRun(paths, o)) : await executeRun(paths, o);
   });
-  program
-    .command('run-collection')
-    .description(
-      'run a collection like Postman\'s Collection Runner / Newman: requests in order, tp.* scripts, iterations and data files\n' +
-        '<collection> is a collection name or id in the workspace, or a TestPion / Postman v2.1 collection or OpenAPI file or link',
-    )
-    .argument('<collection>', 'collection name or id, a file, or an http(s) link')
-    .option(...WORKSPACE_OPTION)
-    .option('-e, --environment <nameOrFile>', 'environment name, or a Postman environment file')
-    .option('-d, --iteration-data <file>', 'CSV, JSON or JSONL data file, a SQLite database, or a PostgreSQL / MySQL database (postgres://…, mysql://…, or env:NAME for a variable holding the URL) with --iteration-query: one row per iteration (tp.iterationData, {{column}})')
-    .option('--iteration-query <sql>', 'with a database as --iteration-data: the SELECT whose rows are the iterations (read-only)')
-    .option('-n, --iteration-count <n>', 'number of iterations (default: data rows, or 1)')
-    .option('--delay-request <ms>', 'pause between requests')
-    .option('--folder <nameOrId...>', 'only run these folders or requests (repeatable)')
-    .option('--method <methods...>', 'only requests with these methods, e.g. --method GET for a smoke run that changes nothing (GRAPHQL for GraphQL requests)')
-    .option('--bail', 'stop after the first failure')
-    .option('--timeout <ms>', 'per-request timeout in ms')
-    .option('--cookie-jar <file>', 'start with the cookies in this JSON file (TestPion or Newman cookie jar)')
-    .option('--export-cookie-jar <file>', 'write the cookie jar to this JSON file after the run')
-    .option('-g, --globals <file>', 'Postman globals file')
-    .option('--env-var <key=value>', 'set an environment variable (repeatable)', collectVar)
-    .option('--global-var <key=value>', 'set a global variable (repeatable)', collectVar)
-    .option('--export-environment <file>', 'write the environment after the run, with values scripts set (secret values left empty)')
-    .option('--export-globals <file>', 'write the globals after the run')
-    .option('-k, --insecure', 'do not verify TLS certificates (development servers only)')
-    .option('--suppress-exit-code', 'exit 0 even when tests fail')
-    .addOption(new Option('--timeout-request <ms>', 'same as --timeout (Newman)').hideHelp())
-    .addOption(new Option('--reporters <formats...>', 'same as --reporter (Newman)').hideHelp())
-    .option('--reporter-junit-export <file>', 'also write the JUnit report to this file')
-    .addOption(new Option('-r, --reporter <formats...>', 'reporters: console, junit, json, html, markdown, and sarif (report.sarif for code scanning: every failed check, safety checks with their OWASP LLM Top 10 category; not written unless named)').default(['console', 'junit', 'json', 'html', 'markdown']))
-    .option('-o, --out <dir>', 'output directory for results and reports')
-    .option('--var <key=value>', 'runtime variable (repeatable)', collectVar)
-    .option('--baseline <name>', 'compare results against a saved baseline')
-    .option('--save-baseline <name>', 'save this run as a baseline')
-    .option('--fail-on-regression', 'exit 1 when the baseline comparison finds regressions')
-    .addOption(new Option('--trace <mode>', 'persist traces').choices(['all', 'failures', 'none']).default('failures'))
-    .option('-v, --verbose', 'show passing checks')
-    .option('-q, --quiet', 'only print the summary exit code')
-    .option('--log-level <level>', 'ERROR | WARN | INFO | DEBUG | TRACE (secrets are always redacted)')
-    .option('--watch', 'run again whenever the collection, an environment or the data file changes (until Ctrl+C)')
-    .option('--rerun-failed [runId]', 'only the requests that failed in a run of this collection (default: the last run)')
-    .option('--triage', 'after a failed run: group the failures by likely cause and, with an AI model set up, explain them with verified fixes (triage.md, a "Triage (AI)" report section); never changes the exit code')
-    .option('--otlp <url>', 'send the traces to an OpenTelemetry collector (OTLP/HTTP); default: OTEL_EXPORTER_OTLP_ENDPOINT')
-    .option('--otlp-header <key:value...>', 'headers for the collector (also OTEL_EXPORTER_OTLP_HEADERS)')
+  runLimitOptions(
+    program
+      .command('run-collection')
+      .description(
+        'run a collection like Postman\'s Collection Runner / Newman: requests in order, tp.* scripts, iterations and data files\n' +
+          '<collection> is a collection name or id in the workspace, or a TestPion / Postman v2.1 collection or OpenAPI file or link',
+      )
+      .argument('<collection>', 'collection name or id, a file, or an http(s) link')
+      .option(...WORKSPACE_OPTION)
+      .option('-e, --environment <nameOrFile>', 'environment name, or a Postman environment file')
+      .option('-d, --iteration-data <file>', 'CSV, JSON or JSONL data file, a SQLite database, or a PostgreSQL / MySQL database (postgres://…, mysql://…, or env:NAME for a variable holding the URL) with --iteration-query: one row per iteration (tp.iterationData, {{column}})')
+      .option('--iteration-query <sql>', 'with a database as --iteration-data: the SELECT whose rows are the iterations (read-only)')
+      .option('-n, --iteration-count <n>', 'number of iterations (default: data rows, or 1)')
+      .option('--delay-request <ms>', 'pause between requests')
+      .option('--folder <nameOrId...>', 'only run these folders or requests (repeatable)')
+      .option('--method <methods...>', 'only requests with these methods, e.g. --method GET for a smoke run that changes nothing (GRAPHQL for GraphQL requests)')
+      .option('--bail', 'stop after the first failure')
+      .option('--timeout <ms>', 'per-request timeout in ms')
+      .option('--cookie-jar <file>', 'start with the cookies in this JSON file (TestPion or Newman cookie jar)')
+      .option('--export-cookie-jar <file>', 'write the cookie jar to this JSON file after the run')
+      .option('-g, --globals <file>', 'Postman globals file')
+      .option('--env-var <key=value>', 'set an environment variable (repeatable)', collectVar)
+      .option('--global-var <key=value>', 'set a global variable (repeatable)', collectVar)
+      .option('--export-environment <file>', 'write the environment after the run, with values scripts set (secret values left empty)')
+      .option('--export-globals <file>', 'write the globals after the run')
+      .option('-k, --insecure', 'do not verify TLS certificates (development servers only)')
+      .option('--suppress-exit-code', 'exit 0 even when tests fail')
+      .addOption(new Option('--timeout-request <ms>', 'same as --timeout (Newman)').hideHelp())
+      .addOption(new Option('--reporters <formats...>', 'same as --reporter (Newman)').hideHelp())
+      .option('--reporter-junit-export <file>', 'also write the JUnit report to this file')
+      .addOption(new Option('-r, --reporter <formats...>', 'reporters: console, junit, json, html, markdown, and sarif (report.sarif for code scanning: every failed check, safety checks with their OWASP LLM Top 10 category; not written unless named)').default(['console', 'junit', 'json', 'html', 'markdown']))
+      .option('-o, --out <dir>', 'output directory for results and reports')
+      .option('--var <key=value>', 'runtime variable (repeatable)', collectVar)
+      .option('--baseline <name>', 'compare results against a saved baseline')
+      .option('--save-baseline <name>', 'save this run as a baseline')
+      .option('--fail-on-regression', 'exit 1 when the baseline comparison finds regressions')
+      .addOption(new Option('--trace <mode>', 'persist traces').choices(['all', 'failures', 'none']).default('failures'))
+      .option('-v, --verbose', 'show passing checks')
+      .option('-q, --quiet', 'only print the summary exit code')
+      .option('--log-level <level>', 'ERROR | WARN | INFO | DEBUG | TRACE (secrets are always redacted)')
+      .option('--watch', 'run again whenever the collection, an environment or the data file changes (until Ctrl+C)')
+      .option('--rerun-failed [runId]', 'only the requests that failed in a run of this collection (default: the last run)')
+      .option('--triage', 'after a failed run: group the failures by likely cause and, with an AI model set up, explain them with verified fixes (triage.md, a "Triage (AI)" report section); never changes the exit code')
+      .option('--otlp <url>', 'send the traces to an OpenTelemetry collector (OTLP/HTTP); default: OTEL_EXPORTER_OTLP_ENDPOINT')
+      .option('--otlp-header <key:value...>', 'headers for the collector (also OTEL_EXPORTER_OTLP_HEADERS)'),
+  )
     .action(async (ref: string, o: CollectionCliOptions & { watch?: boolean }) => {
       const dataFile = o.iterationData && !/^https?:/i.test(o.iterationData) ? [o.iterationData] : [];
       process.exitCode = o.watch ? await runWatching(watchTargets(o.workspace, [ref, ...dataFile]), () => executeCollectionRun(ref, o)) : await executeCollectionRun(ref, o);

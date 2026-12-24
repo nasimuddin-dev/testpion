@@ -27,7 +27,13 @@ teardown: [rest/cleanup.yaml]
 concurrency: 8
 retries: 1
 environment: Staging
+maxDuration: 15m
+requires:
+  targets: ["{{baseUrl}}/health", "localhost:5432"]
+  wait: 60s
 ```
+
+`maxDuration` is the longest the whole run may take; then it is stopped, its clean-up runs, and it fails with the steps that were running. `requires` names what must be up before the first test: a URL that answers with a status below 500, or a `host:port` that accepts a connection. When something is not up (after `wait`, if you give it one), the run does not start and says what is missing. On the command line, `--max-duration`, `--require` and `--require-wait` do the same for any run.
 
 ## Writing test files in the app
 
@@ -98,7 +104,7 @@ Requests use `{{baseUrl}}` and the auth variables an import uses (`{{accessToken
 - **Parallel group:** `parallel: lookups` on steps puts them in a group whose steps may run at the same time. **Steps run concurrently by default** when nothing orders them: a run has `--concurrency` workers (default 4, the CLI's `-c`, a suite's `concurrency:`) and every step that waits for nothing, or whose `dependsOn` are done, takes a free one. That default is unchanged; `dependsOn` is how a flow says "after". A parallel group is the explicit way to say "together": its steps share one worker slot, so they run side by side even with `--concurrency 1`, in a sub-flow (which runs one step at a time) and when the other steps are busy; `dependsOn` still applies inside and outside the group. A debugged run (breakpoints) still goes one step at a time. A finally step cannot be in a group.
 - **Set variable:** `- { name: Keep the order, type: set, set: { orderId: "{{id}}", label: "order {{id}}" }, scope: environment }` writes values (templates resolved; `"{{count}}"` alone keeps its type) with no request. `scope` is `run` (the default: this run's variables), `environment`, `collection` or `global`. Scoped values are written exactly as a script's `tp.environment.set` / `tp.collectionVariables.set` / `tp.globals.set` writes them: in the app they become the scope's **current values** on this computer (a value whose name looks secret, a secret environment variable or a value that holds a known secret is stored as a secret, never as plain text); the CLI keeps them for the run (write them out with `testpion run --export-environment` as for scripts). The run scope overrides the others (an extracted `token` hides an environment `token`), as in Postman. Results show the names and the values with secrets masked.
 - **Assert:** `- { name: Order is paid, type: assert, dependsOn: [order], assertions: [ { type: status, expected: 200 }, { type: equals, path: $.state, expected: paid } ] }` runs only checks, with no request: on the previous step's response (the last step it waits for, else the one that finished last), or with `subject: variables` on the variables (`path: $.orderId` reads `{{orderId}}`). Any check type works; with no response before it, it is an error that says so.
-- Results are appended to `results.jsonl` as they finish, which also acts as a checkpoint: `--resume <runId>` continues an interrupted run.
+- Results are appended to `results.jsonl` as they finish, which also acts as a checkpoint: `--resume <runId>` continues an interrupted run with the variables, responses and branches of the steps that are done (secrets are not in the results: give them again with `--var`).
 - Only aggregates (counts, percentiles, tokens, cost, mean scores) are kept in memory, so runs with a million tests are fine.
 
 ## Reports

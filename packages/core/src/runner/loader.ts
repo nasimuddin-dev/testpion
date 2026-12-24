@@ -8,6 +8,7 @@ import { agentCaseChecks, type RagTarget } from '@testpion/shared';
 import { docsOf, listOf } from '../eval/rag/lists.js';
 import { turnsOf } from '../eval/rag/record.js';
 import { ApsError } from '../errors.js';
+import { parseRequires, runDurationMs } from './run-limits.js';
 import { slugify } from '../util/ids.js';
 import { globToRegex } from '../util/glob.js';
 import { readDataset, type DatasetSource } from './datasets.js';
@@ -507,6 +508,12 @@ export async function* expandDataset(template: Record<string, unknown>, file: st
   }
 }
 
+function suiteLimits(d: Record<string, unknown>, path: string): Pick<SuiteConfig, 'maxDurationMs' | 'requires'> {
+  const maxDurationMs = runDurationMs(d.maxDuration, `maxDuration: in ${path}`);
+  const requires = parseRequires(d.requires, path);
+  return { ...(maxDurationMs ? { maxDurationMs } : {}), ...(requires ? { requires } : {}) };
+}
+
 export async function loadSuite(path: string): Promise<SuiteConfig> {
   const d = (await parseFile(path)) as Record<string, unknown>;
   if (!d || !Array.isArray(d.tests)) throw new ApsError('ConfigurationError', `Suite ${path} must contain a \`tests\` list of paths`);
@@ -519,6 +526,7 @@ export async function loadSuite(path: string): Promise<SuiteConfig> {
     concurrency: d.concurrency as number | undefined,
     retries: d.retries as number | undefined,
     timeoutMs: (d.timeoutMs ?? d.timeout_ms) as number | undefined,
+    ...suiteLimits(d, path),
     environment: d.environment as string | undefined,
     tags: d.tags as string[] | undefined,
     file: path,

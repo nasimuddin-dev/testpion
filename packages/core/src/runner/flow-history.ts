@@ -16,7 +16,8 @@ import { readResultsFile } from './runner.js';
 import { readRunSummary } from './run-records.js';
 import type { StepResponse } from './flow-blocks.js';
 import { flowRunStatus, type FlowRunStatus } from './flow-data-run.js';
-import { PIN_BODY_LIMIT, isPartialValue, type PinnedResponse, type RunSeed } from './debug-hooks.js';
+import { PIN_BODY_LIMIT, type PinnedResponse, type RunSeed } from './debug-hooks.js';
+import { SeedCollector, responseOfResult, type RunMemory } from './run-seed.js';
 import { sha1Hex } from '../util/hash.js';
 
 /** One run of a flow, as its history lists it. */
@@ -142,42 +143,14 @@ export async function flowRunResults(store: WorkspaceStore, file: string, runId:
   return { file: rel, runId, results };
 }
 
-/** A step's response as an earlier run recorded it: the status, and the output (JSON when it parses). */
-function responseOfResult(r: TestResult): StepResponse | undefined {
-  const status = (r.metadata as { status?: unknown } | undefined)?.status;
-  if (typeof status !== 'number' && r.output === undefined) return undefined;
-  let body: unknown = r.output;
-  try {
-    body = r.output !== undefined ? JSON.parse(r.output) : undefined;
-  } catch {
-    /* text */
-  }
-  return { ...(typeof status === 'number' ? { status } : {}), body, text: r.output };
-}
-
-/** In-memory data of a recent run (the app keeps the last few): each step's variables and response as they were, unredacted. */
-type RunMemory = (runId: string) => Map<string, { vars?: Record<string, unknown>; response?: StepResponse }> | undefined;
-
 /**
  * The seed of a run that starts after `before` steps of an earlier run: their variables (the last recorded set;
  * redacted or cut values are left to the environment), responses, conditions and branches not taken.
  */
 function seedFromResults(results: TestResult[], before: Set<string>, memory?: ReturnType<RunMemory>): RunSeed {
-  const vars: Record<string, unknown> = {};
-  const responses: Record<string, StepResponse> = {};
-  const conditions: Record<string, boolean> = {};
-  const branchSkipped: string[] = [];
-  for (const r of results) {
-    if (!before.has(r.id)) continue;
-    const kept = memory?.get(r.id);
-    for (const [k, v] of Object.entries(kept?.vars ?? r.variables ?? {})) if (!isPartialValue(v)) vars[k] = v;
-    const resp = kept?.response ?? responseOfResult(r);
-    if (resp) responses[r.id] = resp;
-    if (r.type === 'condition' && r.status === 'passed' && typeof r.metadata?.condition === 'boolean') conditions[r.id] = r.metadata.condition;
-    const reason = String(r.metadata?.reason ?? '');
-    if (r.status === 'skipped' && /branch|^if: .* is false$/.test(reason)) branchSkipped.push(r.id);
-  }
-  return { vars, responses, conditions, branchSkipped };
+  const seed = new SeedCollector();
+  for (const r of results) if (before.has(r.id)) seed.add(r, memory?.get(r.id));
+  return seed.seed();
 }
 
 /** What a partial run of a flow runs and starts from. */

@@ -7,6 +7,7 @@
 export const SCHEMA_VERSION = '1.0';
 
 export type { KeyValue } from '@testpion/shared';
+import type { RunOverTime, SuiteLimits } from './run-limit-types.js';
 import type { KeyValue, RagJudgeSetup, RagTarget } from '@testpion/shared';
 import type { AssertTest, ConditionTest, DelayTest, FlowTest, ForEachSpec, LogTest, ScriptTest, SetTest, UntilSpec } from './flow-types.js';
 // the flow blocks' types (a flow's own steps: delay, condition, script, sub-flow, log, set, assert) live in flow-types.ts
@@ -431,7 +432,7 @@ export interface AgentTest extends TestBase {
 
 export type TestCase = HttpTest | GraphQLTest | GrpcTest | WebSocketTest | McpTest | LlmTest | RagTest | AgentTest | DelayTest | ConditionTest | ScriptTest | FlowTest | LogTest | SetTest | AssertTest | import('../samplers/sql.js').SqlTest | import('../samplers/tcp.js').TcpTest | import('../samplers/command.js').CommandTest | import('../samplers/redis.js').RedisTest | import('../samplers/nats.js').NatsTest | import('../samplers/amqp.js').AmqpTest | import('../samplers/stomp.js').StompTest | import('../samplers/kafka.js').KafkaTest | import('../samplers/ftp.js').FtpTest | import('../samplers/ldap.js').LdapTest | import('../samplers/mail.js').MailTest;
 
-export interface SuiteConfig {
+export interface SuiteConfig extends SuiteLimits {
   name: string;
   description?: string;
   /** Paths or globs (relative to suite file) of test files/directories. */
@@ -511,7 +512,7 @@ export interface LatencyStats {
   p99: number;
 }
 
-export interface RunSummary {
+export interface RunSummary extends RunOverTime {
   runId: string;
   name: string;
   startedAt: string;

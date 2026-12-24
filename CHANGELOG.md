@@ -30,6 +30,9 @@
 - **Repair.** `testpion doctor` now checks whether the workspace files are whole: files that do not read, conflict marks, ids used twice, items in a folder or collection that is gone. `doctor --fix`, **Repair files…** in Problems and the MCP tool `workspace_check` repair what has one right answer, and can be undone.
 - **Sign in to remote MCP servers.** A server that asks for a sign-in (OAuth) is offered it at Connect: its page opens in the browser, and the token is kept in this computer's secret store and renewed. `testpion mcp --server <name> --sign-in` does it from a terminal; a client id and secret signs a pipeline in without a person.
 - **Webhooks in a flow.** A `webhook` step opens an address on this computer for another system to call (`listen: true`), and a second one waits for the call, picks the one that matches, reads its fields and checks its signature (GitHub, Stripe, Slack, Standard Webhooks, or a header of your own). See [Webhook steps](/test-runner/protocol-steps#webhook-steps).
+- **A time limit for a whole run.** `--max-duration 10m` (or `maxDuration: 10m` in a suite) stops a run that takes longer, runs its clean-up steps, says which step was running and fails.
+- **A check before the run.** `--require <url or host:port>` (or `requires:` in a suite) does not start the run until what it needs answers, with `--require-wait 60s` to give it time to come up; what is not up is named once, instead of every test failing.
+- **`--resume` goes on where the run stopped.** The variables, responses and branches of the steps done before are taken over, clean-up steps run again, and steps that waited for the interrupted one run instead of staying skipped. Secrets are never stored in results: they are named, to be given with `--var`.
 - **Redirects.** The Timeline of a response lists each redirect that was followed, with its status and time; so do `testpion send --json` / `-i` and `send_request`.
 - **Maximum response size** in a request's settings (`settings.maxResponseBytes`) stops a longer download and fails the request.
 
@@ -75,6 +78,7 @@
 
 ### Smaller fixes
 
+- A suite run in the app or by an AI agent runs its `setup:` and `teardown:` files and keeps its `timeoutMs`, as on the command line; `lint-tests` knows these keys.
 - `testpion mcp --server` and the agent tools that use a saved MCP server fill in its `{{variables}}`, as the app does.
 - AWS signatures are right for paths with characters such as `(`, `!` or `:`, and for paths with an empty segment.
 - Near the cost limit of a judge, the next call waits for the ones in flight, so the limit is passed by one call at most.

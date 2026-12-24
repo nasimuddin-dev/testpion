@@ -198,7 +198,7 @@ export function RunPanel({ runId, expectedTotal, onRerunFailed, focusName }: { r
             </Button>
           </>
         ) : (
-          <Badge tone={s && s.failed + s.errors === 0 && !s.cancelled ? 'ok' : 'bad'}>{s?.cancelled ? 'cancelled' : s && s.failed + s.errors === 0 ? 'passed' : 'failed'}</Badge>
+          <Badge tone={s && s.failed + s.errors === 0 && !s.cancelled ? 'ok' : 'bad'}>{s?.overTime ? 'took too long' : s?.cancelled ? 'cancelled' : s && s.failed + s.errors === 0 ? 'passed' : 'failed'}</Badge>
         )}
         <span className="flex items-center gap-1.5 flex-wrap text-sm tabular-nums">
           <Badge tone="ok">{s?.passed ?? progress.passed} passed</Badge>

@@ -268,7 +268,10 @@ The commands that already write files: `test`, `run-collection` and `eval run` (
 | `-o, --out` | Output directory (default `runs/<runId>` in the workspace, or `./testpion-results/<runId>` outside one). |
 | `-t, --tags`, `-g, --grep` | Filter tests. |
 | `--bail` | Stop after the first failure. |
-| `--resume <runId>` | Continue an interrupted run. |
+| `--resume <runId>` | Continue an interrupted run: the tests that have a result are not run again, and the variables, responses and branches of their steps are taken over. Secrets are not stored in results, so give those with `--var`. |
+| `--max-duration <time>` | The longest the whole run may take (`90s`, `10m`, `1h`). Then it is stopped, its `finally` and teardown steps run, the steps that were running are named, and the exit code is 3. Also for `run-collection`. |
+| `--require <target>` | Do not start until this answers: a URL (a status below 500) or `host:port` (repeatable; `{{variables}}` work). Also for `run-collection`. |
+| `--require-wait <time>` | With `--require`: keep trying this long. Default: one try. |
 | `--var k=v` | Runtime variable (repeatable). |
 | `--baseline`, `--save-baseline`, `--fail-on-regression` | Regression testing. |
 | `--trace all\|failures\|none` | Trace persistence. |

@@ -26,6 +26,9 @@ import {
   type MockFaults,
   type MockServer,
   loadSuite,
+  suiteRunOptions,
+  runDurationMs,
+  type RunRequirements,
   runTests,
   runCollection,
   readDataset,
@@ -33,7 +36,6 @@ import {
   shortId,
   streamTests,
   recordRun,
-  loadTestsFromFile,
   listTestFiles,
   shardFiles,
   parseShard,
@@ -47,7 +49,6 @@ import {
   type Environment,
   type DatasetRecord,
   type RunEvent,
-  type TestCase,
   type TestResult,
   type Trace,
   type Redactor,
@@ -101,6 +102,11 @@ export interface RunCliOptions {
   grep?: string;
   bail?: boolean;
   resume?: string;
+  /** The longest the whole run may take: 90s, 10m. */
+  maxDuration?: string;
+  /** What must be up before the run starts. */
+  require?: string[];
+  requireWait?: string;
   var?: Record<string, string>;
   baseline?: string;
   saveBaseline?: string;
@@ -125,6 +131,14 @@ export interface RunCliOptions {
   seedRun?: string;
 }
 
+/** `--max-duration`, `--require` and `--require-wait`, read before anything is opened. */
+function runLimits(o: Pick<RunCliOptions, 'maxDuration' | 'require' | 'requireWait'>): { maxDurationMs?: number; requires?: RunRequirements } {
+  const maxDurationMs = runDurationMs(o.maxDuration, '--max-duration');
+  const waitMs = runDurationMs(o.requireWait, '--require-wait');
+  if (waitMs && !o.require?.length) throw new CliError('--require-wait goes with --require <url or host:port>: what to wait for', EXIT.CONFIG_ERROR);
+  return { ...(maxDurationMs ? { maxDurationMs } : {}), ...(o.require?.length ? { requires: { targets: o.require, ...(waitMs ? { waitMs } : {}) } } : {}) };
+}
+
 /** `--baseline <name>` names a saved baseline: said before the run, not as a missing file after it. */
 function requireBaseline(store: WorkspaceStore, name: string | undefined): void {
   if (!name) return;
@@ -139,6 +153,7 @@ export async function executeRun(paths: string[], given: RunCliOptions, label?: 
   // what was typed is checked before anything is opened or run: a reporter that does not exist, a number that is not one
   const o: RunCliOptions = { ...given, reporter: reporterNames(given.reporter) };
   const typed = { concurrency: numberOption(o.concurrency, '--concurrency', 1), retries: numberOption(o.retries, '--retries'), timeout: numberOption(o.timeout, '--timeout', 1) };
+  const limits = runLimits(o);
   if (Array.isArray(o.environment)) throw new CliError('-e was given more than once: to run a flow in several environments, give one flow file to testpion test (an environment matrix)', EXIT.CONFIG_ERROR);
   const firstPath = paths[0] ? resolve(paths[0]) : undefined;
   const { store, ephemeral } = openWorkspace(o.workspace, firstPath && existsSync(firstPath) ? dirname(firstPath) : undefined, new WorkspaceManager());
@@ -173,12 +188,6 @@ export async function executeRun(paths: string[], given: RunCliOptions, label?: 
   const outDir = o.out ? resolve(o.out) : ephemeral ? resolve('testpion-results', runId) : store.runDir(runId);
   const resultsFile = join(outDir, 'results.jsonl');
   if (o.resume && !existsSync(resultsFile)) throw new CliError(`Cannot resume: ${resultsFile} does not exist`, EXIT.CONFIG_ERROR);
-
-  const loadList = async (list?: string[]) => {
-    const out: TestCase[] = [];
-    for (const p of list ?? []) for await (const t of loadTestsFromFile(isAbsolute(p) ? p : resolve(cwd, p))) out.push(t);
-    return out;
-  };
 
   const name = label ?? suite?.name ?? (paths.length ? paths.map((p) => relative(process.cwd(), resolve(p)) || '.').join(', ') : store.workspace.name);
   if (!o.quiet) {
@@ -256,8 +265,13 @@ export async function executeRun(paths: string[], given: RunCliOptions, label?: 
       name,
       runId,
       tests: streamTests(chosen ?? patterns, cwd, { tags: o.tags?.split(',').map((t) => t.trim()).filter(Boolean), grep: o.grep, ...(rerun ? { ids: rerun.ids } : {}) }),
-      setup: await loadList(suite?.setup),
-      teardown: await loadList(suite?.teardown),
+      ...(suite ? await suiteRunOptions(suite) : {}),
+      ...limits,
+      onResumed: (r) => {
+        if (o.quiet) return;
+        console.log(dim(`Resuming: ${r.done} done before, ${r.variables} variable${r.variables === 1 ? '' : 's'} taken over`));
+        if (r.lost.length) console.log(yellow(`Not recorded, so not taken over (secrets are never stored in results): ${r.lost.slice(0, 10).join(', ')}. Give them with --var, or run from the start.`));
+      },
       concurrency,
       retries: typed.retries ?? numberOption(suite?.retries, "the suite's retries") ?? 0,
       timeoutMs: typed.timeout ?? suite?.timeoutMs,
@@ -284,6 +298,9 @@ export async function executeRun(paths: string[], given: RunCliOptions, label?: 
 
   return finishRun({ store, ephemeral, summary, outDir, resultsFile, o, rerun: `testpion test ${paths.join(' ')} --resume ${runId}` });
 }
+
+const overTimeText = (t: NonNullable<RunSummary['overTime']>) =>
+  `The run took longer than ${formatDuration(t.limitMs)} and was stopped${t.running.length ? ` while running: ${t.running.join(', ')}` : ''}. The tests that had not finished have no result.`;
 
 /** Write reports, compare baselines, print the summary and work out the exit code (shared by test/run/run-collection). */
 export async function finishRun(a: {
@@ -330,18 +347,19 @@ export async function finishRun(a: {
   if (!o.quiet) {
     const ok = summary.failed + summary.errors === 0;
     console.log(
-      `\n${ok ? green(bold('PASSED')) : red(bold('FAILED'))}  ${summary.passed} passed, ${summary.failed} failed, ${summary.errors} errors, ${summary.skipped} skipped · ${formatDuration(summary.durationMs)}`,
+      `\n${!ok ? red(bold('FAILED')) : summary.overTime ? red(bold('STOPPED')) : summary.cancelled ? yellow(bold('CANCELLED')) : green(bold('PASSED'))}  ${summary.passed} passed, ${summary.failed} failed, ${summary.errors} errors, ${summary.skipped} skipped · ${formatDuration(summary.durationMs)}`,
     );
     if (summary.latency.count) console.log(dim(`latency p50 ${summary.latency.p50}ms · p95 ${summary.latency.p95}ms · p99 ${summary.latency.p99}ms`));
     if (summary.tokens.totalTokens) console.log(dim(`tokens ${summary.tokens.inputTokens} in / ${summary.tokens.outputTokens} out${summary.costUsd ? ` · est. cost ${formatUsd(summary.costUsd)}` : ''}`));
     for (const [k, v] of Object.entries(summary.scores)) console.log(dim(`score ${k}: ${v.mean} (${v.count})`));
     for (const [f, p] of Object.entries(paths2)) console.log(dim(`${f} report: ${p}`));
-    if (summary.cancelled && a.rerun) console.log(yellow(`Run cancelled. Resume with: ${a.rerun}`));
+    if (summary.overTime) console.log(red(overTimeText(summary.overTime)));
+    if (summary.cancelled && a.rerun) console.log(yellow(`${summary.overTime ? 'Go on' : 'Run cancelled. Resume'} with: ${a.rerun}`));
   }
   store.close();
   if (ephemeral) removeScratchDir(ephemeral);
   if (summary.cancelled) {
-    noteError(new CliError('The run was cancelled', EXIT.EXECUTION_ERROR));
+    noteError(new CliError(summary.overTime ? overTimeText(summary.overTime) : 'The run was cancelled', EXIT.EXECUTION_ERROR));
     return EXIT.EXECUTION_ERROR;
   }
   if (summary.total === 0) {
@@ -352,7 +370,7 @@ export async function finishRun(a: {
   return summary.failed + summary.errors > 0 || (o.failOnRegression && regressionFailed) ? EXIT.TEST_FAILURE : EXIT.SUCCESS;
 }
 
-export interface CollectionCliOptions extends Pick<RunCliOptions, 'workspace' | 'environment' | 'bail' | 'timeout' | 'reporter' | 'out' | 'var' | 'baseline' | 'saveBaseline' | 'failOnRegression' | 'trace' | 'verbose' | 'quiet' | 'logLevel' | 'otlp' | 'otlpHeader' | 'rerunFailed' | 'triage'> {
+export interface CollectionCliOptions extends Pick<RunCliOptions, 'workspace' | 'environment' | 'maxDuration' | 'require' | 'requireWait' | 'bail' | 'timeout' | 'reporter' | 'out' | 'var' | 'baseline' | 'saveBaseline' | 'failOnRegression' | 'trace' | 'verbose' | 'quiet' | 'logLevel' | 'otlp' | 'otlpHeader' | 'rerunFailed' | 'triage'> {
   iterationData?: string;
   iterationQuery?: string;
   iterationCount?: string;
@@ -408,6 +426,7 @@ export async function executeCollectionRun(ref: string, o: CollectionCliOptions)
   const reporterList = reporterNames(o.reporters?.length ? o.reporters : o.reporter);
   const timeoutMs = numberOption(o.timeout ?? o.timeoutRequest, '--timeout', 1);
   const delayMs = numberOption(o.delayRequest, '--delay-request');
+  const limits = runLimits(o);
   const fromUrl = /^https?:\/\//i.test(ref);
   const fromFile = fromUrl || (existsSync(ref) && statSync(ref).isFile());
   // a collection file never touches the user's workspace: it runs in an ephemeral one unless -w is given
@@ -517,6 +536,7 @@ export async function executeCollectionRun(ref: string, o: CollectionCliOptions)
       delayMs: delayMs || undefined,
       timeoutMs,
       bail: o.bail,
+      ...limits,
       services: ctx.services,
       signal: ctrl.signal,
       resultsFile,
@@ -791,8 +811,15 @@ function collectEnvironment(v: string, prev: string | string[] | undefined): str
   return prev === undefined ? v : [...[prev].flat(), v];
 }
 
+/** The options that hold for a run as a whole, the same for tests and collections. */
+export const runLimitOptions = (cmd: Command): Command =>
+  cmd
+    .option('--max-duration <time>', 'the longest the whole run may take (90s, 10m, 1h): then it is stopped, its clean-up steps run, and the exit code is not 0')
+    .option('--require <target>', 'do not start until this answers: a URL (a status below 500) or host:port (repeatable; {{variables}} work)', (v: string, prev: string[] = []) => [...prev, v])
+    .option('--require-wait <time>', 'with --require: keep trying this long (default: one try)');
+
 export function runOptions(cmd: Command): Command {
-  return cmd
+  return runLimitOptions(cmd)
     .option('-w, --workspace <nameOrPath>', 'workspace name or directory (default: nearest workspace.json)')
     .option('-e, --environment <name>', 'environment to use (testpion test <flow file>: repeat it to run the flow in each, an environment matrix)', collectEnvironment)
     .option('-c, --concurrency <n>', 'parallel workers')

@@ -14,6 +14,9 @@ import type { ExecServices } from './execute.js';
 import { evaluateCondition, type StepResponse } from './flow-blocks.js';
 import { executeStep } from './execute-step.js';
 import { endAndClose } from '../storage/fsutil.js';
+import { checkRequirements } from './run-limits.js';
+import type { RunRequirements } from '../model/run-limit-types.js';
+import { SeedCollector } from './run-seed.js';
 import { VariableTracker, type PauseBefore, type PinnedResponse, type RunSeed } from './debug-hooks.js';
 
 export type RunEvent =
@@ -58,6 +61,12 @@ export interface RunOptions {
   /** Persist a whole batch without blocking: replaces `onTrace` + `traceBatch` (files written off the main thread, rows in small transactions). */
   onTraceBatch?: (batch: Array<{ trace: Trace; result: TestResult }>) => Promise<void>;
   onEvent?: (e: RunEvent) => void;
+  /** The longest the run may take: then it is stopped like a cancelled one (its finally and teardown steps still run) and says what was running. */
+  maxDurationMs?: number;
+  /** What must be up before the first test; when it is not, runTests throws and nothing has run. */
+  requires?: RunRequirements;
+  /** With `resume`: what was taken over from the interrupted run. `lost`: variables whose value was not recorded (secrets). */
+  onResumed?(info: { done: number; variables: number; lost: string[] }): void;
   environment?: string;
   bail?: boolean;
   runId?: string;
@@ -193,6 +202,7 @@ export async function readResultsFile(path: string, o: { contains?: string } = {
  * Results are streamed to listeners and to disk; only aggregates are kept in memory.
  */
 export async function runTests(opts: RunOptions): Promise<RunSummary> {
+  if (opts.requires) await checkRequirements(opts.requires, opts.services, opts.signal);
   const runId = opts.runId ?? shortId('run-');
   const startedAt = new Date().toISOString();
   const agg = new RunAggregator();
@@ -233,17 +243,29 @@ export async function runTests(opts: RunOptions): Promise<RunSummary> {
     }
   };
   let running = 0;
+  /** The steps being run now, and what the run was stopped at when it took longer than it may. */
+  const inHand = new Set<string>(); // bounded: the run's concurrency
+  let overTime: RunSummary['overTime'];
   const progress = () => emit({ type: 'progress', runId, completed: agg.total, passed: agg.passed, failed: agg.failed, skipped: agg.skipped, errors: agg.errors, running });
 
   // resume support: results file doubles as checkpoint
+  let resumed: RunSeed | undefined;
   const done = new Set<string>();
   const statusById = new Map<string, TestStatus>();
   if (opts.resultsFile && opts.resume) {
+    const seed = new SeedCollector(100);
     for await (const r of await readResultsFile(opts.resultsFile)) {
+      seed.add(r);
+      if (r.metadata?.finally === true) continue; // cleaned up when it stopped: what the rest of the run makes is cleaned up again
       done.add(r.id);
       statusById.set(r.id, r.status);
       if (r.metadata?.setup !== true) agg.add(r);
     }
+    resumed = seed.seed();
+    // the run goes on with the values its steps had set (a value given for this run wins)
+    const given = opts.services.vars.scopeValues('runtime');
+    for (const [k, v] of Object.entries(resumed.vars ?? {})) if (!(k in given)) opts.services.vars.set(k, v, 'runtime');
+    opts.onResumed?.({ done: done.size, variables: Object.keys(resumed.vars ?? {}).length, lost: seed.lost.filter((k) => opts.services.vars.get(k) === undefined) });
   }
   let out: WriteStream | undefined;
   /**
@@ -393,9 +415,11 @@ export async function runTests(opts: RunOptions): Promise<RunSummary> {
     lastResponse = r;
     while (responses.size > 100 || (responseCharsTotal > 4_000_000 && responses.size > 1)) forgetResponse(responses.keys().next().value!);
   };
-  for (const [id, r] of Object.entries(opts.seed?.responses ?? {})) remember(id, r);
-  for (const [id, c] of Object.entries(opts.seed?.conditions ?? {})) conditionById.set(id, c);
-  for (const id of opts.seed?.branchSkipped ?? []) branchSkipped.add(id);
+  for (const seed of [resumed, opts.seed]) {
+    for (const [id, r] of Object.entries(seed?.responses ?? {})) remember(id, r);
+    for (const [id, c] of Object.entries(seed?.conditions ?? {})) conditionById.set(id, c);
+    for (const id of seed?.branchSkipped ?? []) branchSkipped.add(id);
+  }
   /** The response a step's if: reads: of the last step it waits for that has one, else the latest of the run. */
   const prevFor = (t: TestCase): StepResponse | undefined => {
     for (const d of [...(t.dependsOn ?? [])].reverse()) if (responses.has(d)) return responses.get(d);
@@ -550,6 +574,8 @@ export async function runTests(opts: RunOptions): Promise<RunSummary> {
   /** Steps in flight that only wait for the steps they depend on, and how many of them the source's backpressure leaves out. */
   let waitingForSteps = 0;
   let waitingAllowance = 0;
+  /** Steps a stopped run cut off before they had a result. */
+  const interrupted = new Set<string>(); // bounded: the steps in flight when the run stops
   const exec = async (t: TestCase, sig: AbortSignal = signal) => {
     const id = t.id ?? t.name;
     if (t.skip) return record(skippedResult(t, 'marked skip'));
@@ -567,6 +593,11 @@ export async function runTests(opts: RunOptions): Promise<RunSummary> {
         statuses = await Promise.all(t.dependsOn.map((d) => (statusById.has(d) ? statusById.get(d)! : dep(d).promise)));
       } finally {
         if (waits) waitingForSteps--;
+      }
+      // it waits for a step the stop cut off: like that one it has no result, so a resumed run runs both
+      if (t.dependsOn.some((d) => interrupted.has(d))) {
+        interrupted.add(id);
+        return settle(id, 'skipped');
       }
       const all = t.dependsOn.map((d, i) => [d, statuses[i]] as const);
       const late = t.dependsOn.filter((d) => finallyIds.has(d));
@@ -616,6 +647,7 @@ export async function runTests(opts: RunOptions): Promise<RunSummary> {
           throw new ApsError('CancelledError', 'Run stopped at a breakpoint');
         }
       }
+      inHand.add(t.name);
       const { result, trace, response } = await runOne(t, sig);
       if (response) remember(id, response);
       const raw = tracker.raw();
@@ -634,8 +666,12 @@ export async function runTests(opts: RunOptions): Promise<RunSummary> {
       if (!isAbortError(e)) {
         const err = normalizeError(e);
         await record({ ...skippedResult(t, 'internal error'), status: 'error', error: err });
-      } else settle(id, 'skipped');
+      } else {
+        interrupted.add(id);
+        settle(id, 'skipped');
+      }
     } finally {
+      if (!overTime) inHand.delete(t.name);
       unlock?.();
       if (counted) running--;
       release?.();
@@ -643,6 +679,13 @@ export async function runTests(opts: RunOptions): Promise<RunSummary> {
   };
 
   let cancelled = false;
+  const deadline = opts.maxDurationMs
+    ? setTimeout(() => {
+        if (signal.aborted) return;
+        overTime = { limitMs: opts.maxDurationMs!, running: [...inHand].slice(0, 10) };
+        ctrl.abort();
+      }, opts.maxDurationMs)
+    : undefined;
   const inflight = new Set<Promise<void>>();
   // added right before the try whose finally removes it: a finished run is never kept alive by the caller's signal
   if (opts.signal?.aborted) ctrl.abort();
@@ -733,8 +776,9 @@ export async function runTests(opts: RunOptions): Promise<RunSummary> {
     // the finally steps run whatever happened: after their file's other steps, also when the run failed, bailed or was stopped
     for (const f of [...finallyByFile.keys()]) flushFinally(f);
     await Promise.allSettled(inflight);
+    clearTimeout(deadline);
     await Promise.allSettled(finallyRuns);
-    cancelled = signal.aborted && (stopped || (opts.signal?.aborted ?? false));
+    cancelled = signal.aborted && (stopped || !!overTime || (opts.signal?.aborted ?? false));
     // teardown always runs (not cancellable by bail, but honours user cancellation): its own signal, which only the
     // caller's cancel ends (the run's own is already aborted after a bail, and a step under it would be skipped)
     const down = new AbortController();
@@ -759,7 +803,7 @@ export async function runTests(opts: RunOptions): Promise<RunSummary> {
       suggestions: ['Check that the folder is writable and the disk has space.'],
     });
 
-  const summary = agg.summary({
+  const base = agg.summary({
     runId,
     name: opts.name,
     startedAt,
@@ -775,6 +819,7 @@ export async function runTests(opts: RunOptions): Promise<RunSummary> {
       pricingVersions: [...new Set(opts.services.pricing.map((p) => p.version))],
     },
   });
+  const summary: RunSummary = overTime ? { ...base, overTime } : base;
   emit({ type: 'run-end', runId, summary });
   return summary;
 }

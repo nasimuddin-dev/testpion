@@ -1,9 +1,10 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { cronProblem, describeCron, environmentLabel, environmentRef, environmentsOfGroup, matchEnvironment, nextCronTime, parseCron, timeZoneProblem } from '@testpion/shared';
+import { suiteRunOptions } from './run-limits.js';
 import { ownershipOf } from '../git/owners.js';
 import { atomicWrite } from '../storage/fsutil.js';
 import { appendBoundedLine } from '../util/jsonl-append.js';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { LibraryItem, RunSummary } from '../model/types.js';
 import type { ExecServices } from './execute.js';
 import { ApsError } from '../errors.js';
@@ -791,22 +792,14 @@ async function runMonitorTestFile(o: ExecuteMonitorOptions, runId: string): Prom
   mkdirSync(dir, { recursive: true });
   const environment = monitor.environment ?? suite?.environment;
   if (!monitor.environment && environment) await prefetchEnvironmentSecrets(store, environment, o.secretReads).catch(() => undefined);
-  // a suite's setup and teardown files run here as they do under `testpion test`
-  const listed = async (files?: string[]) => {
-    const out = [];
-    for (const f of files ?? []) for await (const t of loadTestsFromFile(isAbsolute(f) ? f : resolve(dirname(abs), f))) out.push(t);
-    return out;
-  };
   const ctx = o.context({ environment });
   try {
     return await runTests({
       name: `${MONITOR_RUN_PREFIX}${monitor.name}`,
       runId,
       tests: suite ? streamTests(suite.tests, dirname(abs), suite.tags?.length ? { tags: suite.tags } : undefined) : loadTestsFromFile(abs),
-      ...(suite?.setup?.length ? { setup: await listed(suite.setup) } : {}),
-      ...(suite?.teardown?.length ? { teardown: await listed(suite.teardown) } : {}),
+      ...(suite ? await suiteRunOptions(suite) : {}),
       concurrency: suite?.concurrency ?? 1,
-      ...(suite?.timeoutMs !== undefined ? { timeoutMs: suite.timeoutMs } : {}),
       ...(suite?.retries !== undefined ? { retries: suite.retries } : {}),
       services: ctx.services,
       signal: o.signal,
