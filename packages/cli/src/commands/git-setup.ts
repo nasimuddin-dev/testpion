@@ -22,6 +22,7 @@ import {
   shareSessionBundle,
   textconvFile,
   trackByReference,
+  fetchReferences,
   trackWithLfs,
   unshareSession,
   writeCodeowners,
@@ -95,8 +96,10 @@ export function registerGitSetupCommands(git: Command): void {
     wsOpt(
       git
         .command('large')
-        .description('big files: list those over the size policy (5 MB warn, 50 MB offer LFS or a reference, 100 MB refused in a commit), --check the .ref files, or --track one')
+        .description('big files: list those over the size policy (5 MB warn, 50 MB offer LFS or a reference, 100 MB refused in a commit), --check the .ref files, --fetch their data, or --track one')
         .option('--check', 'check every <file>.ref against the data on this computer (exit 1 when one is missing or different)')
+        .option('--fetch [file]', 'download the data of the .ref files that is missing here, from their source (a web address), checked against size and checksum; exit 1 when one could not be had')
+        .option('--replace', 'with --fetch: also download over data that differs from its reference')
         .option('--track <file>', 'track this file: with --lfs (Git LFS) or --reference (a .ref file with its checksum; the data is git-ignored)')
         .option('--lfs', 'with --track: Git LFS')
         .option('--reference', 'with --track: by reference')
@@ -111,6 +114,15 @@ export function registerGitSetupCommands(git: Command): void {
           for (const c of r) console.log(`${c.state === 'ok' ? green('ok') : red(c.state.padEnd(9))} ${c.message}`);
         });
         if (r.some((c) => c.state !== 'ok')) process.exitCode = EXIT.TEST_FAILURE;
+        return;
+      }
+      if (o.fetch) {
+        const r = await fetchReferences(s.root, { file: typeof o.fetch === 'string' ? o.fetch : undefined, replace: !!o.replace, dryRun: !!o.dryRun });
+        out(o.json, r, () => {
+          if (!r.length) console.log(dim('No reference files (*.ref).'));
+          for (const c of r) console.log(`${c.state === 'failed' ? red(c.state.padEnd(10)) : c.state === 'kept' ? yellow(c.state.padEnd(10)) : green(c.state.padEnd(10))} ${c.message}`);
+        });
+        if (r.some((c) => c.state === 'failed' || c.state === 'kept')) process.exitCode = EXIT.TEST_FAILURE;
         return;
       }
       if (o.track) {

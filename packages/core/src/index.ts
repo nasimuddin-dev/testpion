@@ -406,6 +406,7 @@ export * from './git/staged-secrets.js';
 export * from './git/folder-library.js';
 export * from './git/textconv.js';
 export * from './git/large-files.js';
+export * from './git/reference-fetch.js';
 export * from './git/codeowners.js';
 export * from './git/secrets-allow.js';
 export * from './git/staged-fix.js';

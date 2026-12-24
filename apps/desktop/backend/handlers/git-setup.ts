@@ -2,6 +2,7 @@
 import {
   allowSecret,
   checkReferences,
+  fetchReferences,
   disallowSecret,
   findLargeFiles,
   fixGitSetup,
@@ -43,7 +44,13 @@ export function gitSetupHandlers(be: Backend): Handlers {
     /** Files over the size policy (warn 5 MB, offer LFS or a reference at 50 MB, refused in a commit at 100 MB). */
     'git.large': () => findLargeFiles(ws()),
     /** Every `.ref` file against the data on this computer. */
-    'git.largeCheck': () => checkReferences(ws()),
+    'git.largeCheck': ({ quick }: { quick?: boolean } = {}) => checkReferences(ws(), { quick }),
+    /** Download the data a `.ref` file stands for from its source (a web address), checked against its checksum. */
+    'git.largeFetch': async ({ file, replace }: { file: string; replace?: boolean }) => {
+      const [r] = await fetchReferences(ws(), { file, replace });
+      if (r?.state === 'downloaded') be.host.emit('data.changed', { method: 'git', kinds: ['datasets'], paths: [r.file] });
+      return r;
+    },
     /** Take a big file out of plain git: Git LFS, or by reference (`dryRun`: the plan only). */
     'git.largeTrack': ({ file, mode, source, dryRun }: { file: string; mode: 'lfs' | 'reference'; source?: string; dryRun?: boolean }) => {
       if (mode !== 'lfs' && mode !== 'reference') throw new ApsError('ValidationError', 'mode is "lfs" or "reference"');

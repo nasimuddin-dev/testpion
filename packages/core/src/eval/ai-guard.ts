@@ -13,6 +13,7 @@
  *
  * The offline mock provider is "on this computer": it works without any setting.
  */
+import { sha256Hex } from '../util/hash.js';
 import { staysOnThisComputer } from '@testpion/shared';
 import { ApsError } from '../errors.js';
 import { aiLocalOnly, aiPrivacyOf, assertLocalAllowed, type AiSettingsSource } from '../ai/ai-settings.js';
@@ -89,6 +90,20 @@ export function noteAiCall(guard: AiGuard | undefined, c: { task: string; provid
 const roughTokens = (texts: readonly string[]) => Math.ceil(texts.reduce((n, t) => n + t.length, 0) / 4);
 
 /**
+ * Vectors already asked for while the program runs, by model and text: the same reference answer or passage is compared by
+ * several metrics and again in the next run. In memory only (vectors tell about their text), the oldest leave first.
+ */
+const embedded = new Map<string, number[]>(); // cache: vectors by provider settings, model and text hash
+const MAX_EMBEDDED = 5_000;
+function remember(key: string, vector: number[]): void {
+  embedded.delete(key);
+  embedded.set(key, vector);
+  if (embedded.size > MAX_EMBEDDED) embedded.delete(embedded.keys().next().value!);
+}
+/** For tests. */
+export const forgetEmbeddings = (): void => embedded.clear();
+
+/**
  * The one way a check embeds text: the provider is checked against the AI settings, the texts are redacted, the call is in
  * the ledger. Throws an ApsError that says what to change. `embedder` names the model for the result.
  */
@@ -110,13 +125,28 @@ export async function guardedEmbed(o: {
   if (!p.embed) throw new ApsError('ConfigurationError', `The provider ${p.config.name} cannot embed text`, { suggestions: ['Name a provider that embeds (a local Ollama model, for one).'] });
   const embedder = `${p.config.name}${o.model ? `/${o.model}` : ''}`;
   const texts = o.texts.map((t) => outboundText(o.guard, t));
+  // (the redacted text is what a vector is of, and the settings say which server answered)
+  const base = sha256Hex(JSON.stringify([p.config, o.model]));
+  const keys = texts.map((t) => `${base}:${sha256Hex(t)}`);
+  const ask = [...new Map(keys.map((k, i) => [k, texts[i]!])).entries()].filter(([k]) => !embedded.has(k));
+  const known = new Map(keys.flatMap((k) => (embedded.has(k) ? [[k, embedded.get(k)!] as const] : [])));
+  for (const [k, v] of known) remember(k, v);
+  if (!ask.length) return { vectors: keys.map((k) => known.get(k)!), embedder };
   const t0 = Date.now();
   try {
-    const vectors = await p.embed(texts, o.model, o.signal);
-    if (!Array.isArray(vectors) || vectors.length !== texts.length)
-      throw new ApsError('ProtocolError', `The embedding model ${embedder} returned ${Array.isArray(vectors) ? vectors.length : 'no'} vectors for ${texts.length} texts`);
-    noteAiCall(o.guard, { task: o.task, provider: p.config.name, model: o.model ?? '', ms: Date.now() - t0, outcome: 'ok', inputTokens: roughTokens(texts) });
-    return { vectors, embedder };
+    const vectors = await p.embed(
+      ask.map(([, t]) => t),
+      o.model,
+      o.signal,
+    );
+    if (!Array.isArray(vectors) || vectors.length !== ask.length)
+      throw new ApsError('ProtocolError', `The embedding model ${embedder} returned ${Array.isArray(vectors) ? vectors.length : 'no'} vectors for ${ask.length} texts`);
+    noteAiCall(o.guard, { task: o.task, provider: p.config.name, model: o.model ?? '', ms: Date.now() - t0, outcome: 'ok', inputTokens: roughTokens(ask.map(([, t]) => t)) });
+    ask.forEach(([k], i) => {
+      known.set(k, vectors[i]!);
+      remember(k, vectors[i]!);
+    });
+    return { vectors: keys.map((k) => known.get(k)!), embedder };
   } catch (e) {
     noteAiCall(o.guard, { task: o.task, provider: p.config.name, model: o.model ?? '', ms: Date.now() - t0, outcome: 'error' });
     throw e;

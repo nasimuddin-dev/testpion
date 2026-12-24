@@ -289,7 +289,8 @@ export interface RpcParamTypes {
   'git.itemStage': RpcCommonParams & { ref?: unknown; itemId?: string; file?: string; unstage?: boolean; dryRun?: boolean };
   'git.itemVersions': RpcCommonParams & { ref?: unknown; itemId?: string; file?: string; limit?: number; saves?: boolean };
   'git.large': RpcCommonParams;
-  'git.largeCheck': RpcCommonParams;
+  'git.largeCheck': RpcCommonParams & { quick?: boolean };
+  'git.largeFetch': RpcCommonParams & { file: string; replace?: boolean };
   'git.largeTrack': RpcCommonParams & { file: string; mode: string; source?: string; dryRun?: boolean };
   'git.lastChange': RpcCommonParams & { ref?: unknown; itemId?: string; file?: string };
   'git.log': RpcCommonParams & { path?: string; limit?: number };
@@ -694,4 +695,4 @@ export interface RpcParamTypes {
   'wsock.send': RpcCommonParams & { id: string; data: string };
 }
 
-export const RPC_METHOD_COUNT = 677;
+export const RPC_METHOD_COUNT = 678;

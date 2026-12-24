@@ -1,9 +1,9 @@
-import { Database, FileArchive } from 'lucide-react';
+import { Database, Download, FileArchive } from 'lucide-react';
 import { useCallback, useState } from 'react';
-import type { LargeFile, LargeResult } from '@testpion/core';
+import type { LargeFile, LargeResult, ReferenceCheck, ReferenceFetch } from '@testpion/core';
 import { call } from '../api';
 import { useGitVersion, useWhenShown } from '../lib/git';
-import { confirmAction, promptText, toastError } from '../store';
+import { confirmAction, promptText, toastError, useApp } from '../store';
 import { plural } from '../lib/format';
 import { toastWithUndo } from '../lib/git-items';
 import { Button, Callout } from './ui';
@@ -19,13 +19,31 @@ const mb = (n: number) => `${(n / 1048576).toFixed(n >= 10485760 ? 0 : 1)} MB`;
 export function GitLargeFiles({ afterChange }: { afterChange(): void }) {
   const [files, setFiles] = useState<LargeFile[]>([]);
   const [busy, setBusy] = useState<string>();
-  const load = useCallback(() => void call<LargeFile[]>('git.large').then(setFiles, () => setFiles([])), []);
+  // data kept out of git (a .ref file) that this computer does not have
+  const [missing, setMissing] = useState<ReferenceCheck[]>([]);
+  const load = useCallback(() => {
+    void call<LargeFile[]>('git.large').then(setFiles, () => setFiles([]));
+    void call<ReferenceCheck[]>('git.largeCheck', { quick: true }).then((r) => setMissing(r.filter((c) => c.state === 'missing')), () => setMissing([]));
+  }, []);
   // a file that grew or arrived (a run wrote data, another editor, a pull) changes git's state: read again when it changed,
   // while the Git view is on screen (lib/git's shared read settles saves and edits outside the app)
   useWhenShown(String(useGitVersion()), load);
   const offer = files.filter((f) => f.level !== 'warn');
   const warn = files.filter((f) => f.level === 'warn');
-  if (!offer.length && !warn.length) return null;
+  if (!offer.length && !warn.length && !missing.length) return null;
+
+  const get = async (c: ReferenceCheck) => {
+    setBusy(c.file);
+    try {
+      const r = await call<ReferenceFetch>('git.largeFetch', { file: c.file });
+      useApp.getState().toast(r.message, r.state === 'failed' ? 'error' : 'success');
+      load();
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setBusy(undefined);
+    }
+  };
 
   const track = async (f: LargeFile, mode: 'lfs' | 'reference') => {
     setBusy(f.file + mode);
@@ -95,6 +113,36 @@ export function GitLargeFiles({ afterChange }: { afterChange(): void }) {
                 </span>
               </li>
             ))}
+          </ul>
+        </Callout>
+      )}
+      {missing.length > 0 && (
+        <Callout block role="status" data-large-missing="">
+          <div className="font-medium">{plural(missing.length, 'data file')} kept out of git {missing.length === 1 ? 'is' : 'are'} not on this computer</div>
+          <ul className="rounded-md border border-line bg-panel" aria-label="Missing data files">
+            {missing.map((c) => {
+              const web = /^https?:\/\//i.test(c.expected?.source ?? '');
+              return (
+                <li key={c.file} className="flex flex-wrap items-center gap-2 px-2 py-1 text-xs border-b border-line last:border-b-0" data-large-missing-file={c.file}>
+                  <FileArchive size={13} className="text-muted shrink-0" />
+                  <span className="font-mono truncate">{c.file}</span>
+                  {c.expected && <span className="text-muted shrink-0">{mb(c.expected.bytes)}</span>}
+                  <span className="text-muted truncate">{c.expected?.source ?? 'its reference does not say where it is kept'}</span>
+                  <Button
+                    size="sm"
+                    className="ml-auto"
+                    icon={<Download size={12} />}
+                    loading={busy === c.file}
+                    disabled={!web}
+                    reason={c.expected?.source ? 'It is not kept at a web address: get it from there yourself' : 'Its reference does not say where it is kept'}
+                    title="Download it from there; it is checked against the checksum in the repository"
+                    onClick={() => void get(c)}
+                  >
+                    Download
+                  </Button>
+                </li>
+              );
+            })}
           </ul>
         </Callout>
       )}

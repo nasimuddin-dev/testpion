@@ -243,7 +243,7 @@ export async function trackByReference(ws: string, file: string, o: { source?: s
   return { ...plan, applied: true, undoId: undo.id, reference: ref };
 }
 
-interface ReferenceCheck {
+export interface ReferenceCheck {
   /** The reference file. */
   ref: string;
   /** The data file it stands for. */
@@ -254,8 +254,8 @@ interface ReferenceCheck {
   message: string;
 }
 
-/** Every `*.ref` of the document folders against the data on this computer: present and matching, missing, or different. */
-export async function checkReferences(ws: string): Promise<ReferenceCheck[]> {
+/** Every `*.ref` of the document folders against the data on this computer: present and matching, missing, or different. `quick`: sizes only (a file of the right size counts as ok; nothing is read through). */
+export async function checkReferences(ws: string, o: { quick?: boolean } = {}): Promise<ReferenceCheck[]> {
   const refs: Array<{ file: string; bytes: number }> = [];
   for (const d of RAW_DIRS()) walk(join(ws, d), ws, refs, 0);
   const out: ReferenceCheck[] = [];
@@ -278,6 +278,10 @@ export async function checkReferences(ws: string): Promise<ReferenceCheck[]> {
     const size = statSync(abs).size;
     if (size !== ref.bytes) {
       out.push({ ref: r.file, file, state: 'different', expected, actual: { bytes: size }, message: `${file} has ${size} bytes; the reference says ${ref.bytes}` });
+      continue;
+    }
+    if (o.quick) {
+      out.push({ ref: r.file, file, state: 'ok', expected, actual: { bytes: size }, message: `${file} has the size its reference says` });
       continue;
     }
     const sum = await sha256File(abs);
