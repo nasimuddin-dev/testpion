@@ -10,7 +10,16 @@ import { netFetch } from '../../net/proxy.js';
 import { assertHeaderMetadata, GRPC_STATUS, grpcWebFrame, type GrpcWebCall, messageJson } from './grpc-web.js';
 
 /** What a server that gave no Connect error means by its HTTP status. */
-const FROM_HTTP: Record<number, string> = { 400: 'INTERNAL', 401: 'UNAUTHENTICATED', 403: 'PERMISSION_DENIED', 404: 'UNIMPLEMENTED', 429: 'UNAVAILABLE', 502: 'UNAVAILABLE', 503: 'UNAVAILABLE', 504: 'UNAVAILABLE' };
+const FROM_HTTP: Record<number, string> = {
+  400: 'INTERNAL',
+  401: 'UNAUTHENTICATED',
+  403: 'PERMISSION_DENIED',
+  404: 'UNIMPLEMENTED',
+  429: 'UNAVAILABLE',
+  502: 'UNAVAILABLE',
+  503: 'UNAVAILABLE',
+  504: 'UNAVAILABLE',
+};
 
 const MAX_ANSWER_BYTES = 64 * 1024 * 1024;
 

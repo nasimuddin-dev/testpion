@@ -52,6 +52,27 @@ const steps = [
      return 'summary: ' + summary + ' | url: ' + /^ws:\\/\\/127\\.0\\.0\\.1:\\d+$/.test(url ?? '') + ' | running: ' + running + ' | answered ping: ' + !!log + ' | stopped: ' + stopped;`,
   ),
   step(
+    'the-websocket-mock-from-an-asyncapi-document',
+    `const doc = ['asyncapi: 2.6.0', 'info: { title: Chat, version: "1" }', 'servers: { s: { url: "chat.example.com", protocol: ws } }', 'channels:', '  chat:', '    publish: { message: { name: say, payload: { type: string, example: hello } } }', '    subscribe: { message: { name: heard, payload: { type: string, example: welcome } } }'].join(String.fromCharCode(10));
+     await window.aps.invoke('col.import', { text: doc, fileName: 'chat.asyncapi.yaml' });
+     const specs = (await window.aps.invoke('openapi.specs', { includeAsync: true })).filter((s) => /asyncapi/.test(s));
+     const open = await __t.waitFor(() => [...document.querySelectorAll('main [data-ws-mock-open]')].find((b) => b.offsetParent), 6000); if (!open) return 'NO MOCK BUTTON';
+     open.click();
+     const sel = await __t.waitFor(() => document.querySelector('[role=dialog] [data-ws-mock-from]'), 6000); if (!sel) return 'NO CHOICE, specs: ' + specs.join(',');
+     const select = sel.matches('select') ? sel : sel.querySelector('select');
+     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, specs[0]); select.dispatchEvent(new Event('change', { bubbles: true }));
+     const summary = await __t.waitFor(() => { const t = document.querySelector('[role=dialog] [data-ws-mock-summary]')?.textContent ?? ''; return /path/.test(t) ? t.trim() : null; }, 6000);
+     const dialog = document.querySelector('[role=dialog] [data-ws-mock]').closest('[role=dialog]');
+     [...dialog.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Start')?.click();
+     const url = await __t.waitFor(() => dialog.querySelector('[data-ws-mock-url]')?.textContent.trim(), 8000);
+     const c = await window.aps.invoke('wsock.connect', { url: url + '/chat' });
+     const log = await __t.waitFor(() => { const t = dialog.querySelector('[data-ws-mock-log]')?.textContent ?? ''; return /welcome/.test(t) ? t : null; }, 6000);
+     await window.aps.invoke('wsock.close', { id: c.id }).catch(() => undefined);
+     [...dialog.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Stop')?.click(); await __t.sleep(600);
+     await __t.esc();
+     return 'summary: ' + summary + ' | welcomed: ' + !!log;`,
+  ),
+  step(
     'the-grpc-mock',
     `const m = await window.aps.invoke('mock.grpc.start', { protos: [{ name: 'vet.proto', text: '${PROTO}' }] });
      const running = (await window.aps.invoke('app.running', {})).filter((i) => i.kind === 'grpc-mock').map((i) => i.label + ' ' + (i.detail === m.address)).join(',');
@@ -71,5 +92,6 @@ module.exports = withExpect(steps, {
   'the-overlay-tab-applies-the-sample': /^actions: updated 1,nothing \| description added: true \| can save: true \| nothing written: true$/,
   'the-fuzz-tab-has-sequences': /^requests \/ delete toggle: true \| sequences \/ delete toggle: false \| remote refused: true$/,
   'the-websocket-mock-dialog': /^summary: 3 rules, 1 on connect, a push every 5000 ms, the rest echoed \| url: true \| running: WebSocket mock \| answered ping: true \| stopped: true$/,
+  'the-websocket-mock-from-an-asyncapi-document': /^summary: 1 path: \/chat \| welcomed: true$/,
   'the-grpc-mock': /^methods: vet\.v1\.Pets\/GetPet \| running: gRPC mock true \| echoed the id: true \| button: Mock on · 127\.0\.0\.1:PORT \| stopped: true$/,
 });

@@ -6,14 +6,15 @@ const xmlParser = (): typeof import('fast-xml-parser') => (fxp ??= typeof requir
 /** Load the XML parser now (lazy-warm.ts: before a capture needs it). */
 export const warmXmlParser = (): void => void xmlParser();
 import { ApsError } from '../errors.js';
-import type { Collection, CollectionFolder, KeyValue, SavedHttpRequest } from '../model/types.js';
+import type { Collection, CollectionFolder, KeyValue, SavedExample, SavedHttpRequest } from '../model/types.js';
 import { SCHEMA_VERSION } from '../model/types.js';
 import { shortId, slugify } from '../util/ids.js';
 
 /**
  * WSDL 1.1 and 2.0 → a collection of SOAP requests, like Postman's WSDL import: a folder per SOAP port
  * or endpoint (SOAP 1.1 and 1.2), a POST per operation with its SOAP action and a sample envelope built
- * from the XML Schema in <types> (imported schemas when bundled with bundleWsdl).
+ * from the XML Schema in <types> (imported schemas when bundled with bundleWsdl). Each request has two examples, the answer the
+ * operation describes and a fault: the mock server (mock/mock-server.ts) answers with them.
  */
 
 type X = Record<string, any>;
@@ -185,9 +186,25 @@ export function importWsdl(text: string): { collection: Collection } {
   };
 
   /** A POST with the SOAP envelope (namespaces used by the body declared on it) and the version's headers. */
-  const soapRequest = (name: string, version: 11 | 12, action: string, body: string[], urlVar: string, description?: string): SavedHttpRequest => {
+  const envelopeOf = (version: 11 | 12, body: string[], header = true): string => {
     const decls = [...nsPrefix.entries()].map(([ns, p]) => ` xmlns:${p}="${ns}"`).join('');
-    const envelope = [`<soap:Envelope xmlns:soap="${ENVELOPE[version]}"${decls}>`, '  <soap:Header/>', '  <soap:Body>', ...body, '  </soap:Body>', '</soap:Envelope>'].join('\n');
+    return [`<soap:Envelope xmlns:soap="${ENVELOPE[version]}"${decls}>`, ...(header ? ['  <soap:Header/>'] : []), '  <soap:Body>', ...body, '  </soap:Body>', '</soap:Envelope>'].join('\n');
+  };
+  /** What the operation answers: its output (undefined: one-way, no answer) and a fault. */
+  const answers = (version: 11 | 12, output: (() => string[]) | undefined): SavedExample[] => {
+    const headers = [{ key: 'Content-Type', value: version === 12 ? 'application/soap+xml; charset=utf-8' : 'text/xml; charset=utf-8', enabled: true }];
+    nsPrefix.clear();
+    const body = output?.();
+    const ok: SavedExample = body ? { id: shortId('ex-'), name: 'Answer', status: 200, headers, body: envelopeOf(version, body, false) } : { id: shortId('ex-'), name: 'Accepted', status: 202, headers: [], body: '' };
+    nsPrefix.clear();
+    const fault =
+      version === 12
+        ? ['    <soap:Fault>', '      <soap:Code><soap:Value>soap:Receiver</soap:Value></soap:Code>', '      <soap:Reason><soap:Text xml:lang="en">The operation failed</soap:Text></soap:Reason>', '    </soap:Fault>']
+        : ['    <soap:Fault>', '      <faultcode>soap:Server</faultcode>', '      <faultstring>The operation failed</faultstring>', '    </soap:Fault>'];
+    return [ok, { id: shortId('ex-'), name: 'Fault', status: 500, headers, body: envelopeOf(version, fault, false) }];
+  };
+  const soapRequest = (name: string, version: 11 | 12, action: string, body: string[], urlVar: string, output: (() => string[]) | undefined, description?: string): SavedHttpRequest => {
+    const envelope = envelopeOf(version, body);
     const headers: KeyValue[] =
       version === 12
         ? [{ key: 'Content-Type', value: `application/soap+xml; charset=utf-8${action ? `; action="${action}"` : ''}`, enabled: true }]
@@ -202,6 +219,7 @@ export function importWsdl(text: string): { collection: Collection } {
       ...(description ? { description } : {}),
       request: { method: 'POST', url: `{{${urlVar}}}`, params: [], headers, body: { type: 'xml', content: envelope }, auth: { type: 'inherit' } },
       assertions: [{ type: 'status', expected: 200 }],
+      examples: answers(version, output),
     } as SavedHttpRequest;
   };
 
@@ -248,13 +266,17 @@ export function importWsdl(text: string): { collection: Collection } {
         for (const op of opsOf(iface)) {
           const name = String(op['@name']);
           const input = kids(op, 'input')[0];
-          const elName = String(input?.['@element'] ?? '#none');
+          const bodyOf = (side: X | undefined) => {
+            const elName = String(side?.['@element'] ?? '#none');
+            const el = elName.startsWith('#') ? undefined : elements.get(local(elName));
+            return el ? elementXml(el.node, el.schema, '    ', 0, new Set(), true) : [];
+          };
           nsPrefix.clear();
-          const el = elName.startsWith('#') ? undefined : elements.get(local(elName));
-          const body = el ? elementXml(el.node, el.schema, '    ', 0, new Set(), true) : [];
+          const body = bodyOf(input);
+          const output = kids(op, 'output')[0];
           // the binding's wsoap:action, else the interface input's wsam:Action
           const action = actions.get(name) || String(attrNs(input, 'Action') ?? '');
-          requests.push(soapRequest(name, version, action, body, urlVar, docOf(op)));
+          requests.push(soapRequest(name, version, action, body, urlVar, output && (() => bodyOf(output)), docOf(op)));
         }
         if (requests.length) items.push({ kind: 'folder', id: shortId('fld-'), name: `${service['@name']} · ${endpoint['@name']}${version === 12 ? ' (SOAP 1.2)' : ''}`, items: requests });
       }
@@ -283,14 +305,15 @@ export function importWsdl(text: string): { collection: Collection } {
         const action = String(soapOp?.['@soapAction'] ?? '');
         const style = String(soapOp?.['@style'] ?? soapBinding['@style'] ?? 'document');
         const op = ops.get(name);
-        const parts = messages.get(local(kids(op, 'input')[0]?.['@message'])) ?? [];
-        nsPrefix.clear();
-        let body: string[];
+        /** The body of the operation's input or output. */
+        const bodyOf = (side: 'input' | 'output'): string[] => {
+        const parts = messages.get(local(kids(op, side)[0]?.['@message'])) ?? [];
         if (style === 'rpc') {
-          const ns = String(kids(kids(bop, 'input')[0], 'body')[0]?.['@namespace'] ?? targetNs);
+          const ns = String(kids(kids(bop, side)[0], 'body')[0]?.['@namespace'] ?? kids(kids(bop, 'input')[0], 'body')[0]?.['@namespace'] ?? targetNs);
           const p = prefixFor(ns);
-          body = [
-            `    <${p}:${name}>`,
+          const wrapper = side === 'input' ? name : `${name}Response`;
+          return [
+            `    <${p}:${wrapper}>`,
             ...parts.flatMap((part) => {
               const el = part['@element'] ? elements.get(local(part['@element'])) : undefined;
               if (el) return elementXml(el.node, el.schema, '      ', 0, new Set(), true);
@@ -301,15 +324,16 @@ export function importWsdl(text: string): { collection: Collection } {
               }
               return [`      <${part['@name']}>${placeholder(String(part['@type'] ?? 'string'))}</${part['@name']}>`];
             }),
-            `    </${p}:${name}>`,
+            `    </${p}:${wrapper}>`,
           ];
-        } else {
-          body = parts.flatMap((part) => {
-            const el = part['@element'] ? elements.get(local(part['@element'])) : undefined;
-            return el ? elementXml(el.node, el.schema, '    ', 0, new Set(), true) : [];
-          });
         }
-        requests.push(soapRequest(name, version, action, body, urlVar, docOf(op)));
+        return parts.flatMap((part) => {
+          const el = part['@element'] ? elements.get(local(part['@element'])) : undefined;
+          return el ? elementXml(el.node, el.schema, '    ', 0, new Set(), true) : [];
+        });
+        };
+        nsPrefix.clear();
+        requests.push(soapRequest(name, version, action, bodyOf('input'), urlVar, kids(op, 'output').length ? () => bodyOf('output') : undefined, docOf(op)));
       }
       if (requests.length) items.push({ kind: 'folder', id: shortId('fld-'), name: `${service['@name']} · ${port['@name']}${version === 12 ? ' (SOAP 1.2)' : ''}`, items: requests });
     }

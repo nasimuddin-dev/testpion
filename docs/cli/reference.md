@@ -602,6 +602,7 @@ Serves the [saved examples](/api-testing/collections#examples) of a collection o
 ```bash
 testpion mock "Veterinary API" -p 4545
 testpion mock api.postman_collection.json      # Postman saved responses work too
+testpion mock service.wsdl                     # a SOAP service: every operation answers
 ```
 
 | Option | Description |
@@ -642,6 +643,7 @@ Serves a WebSocket conversation on `127.0.0.1` from a mock definition until you 
 
 ```bash
 testpion mock ws mocks/chat.ws-mock.yaml -p 8090
+testpion mock ws chat.asyncapi.yaml            # the WebSocket channels of an AsyncAPI document
 testpion mock ws --echo
 ```
 
@@ -649,6 +651,7 @@ testpion mock ws --echo
 |---|---|
 | `-p, --port <port>` | Port to listen on (default: any free port; the URL is printed). |
 | `--echo` | Send back every message no rule answers (also without a file). |
+| `--print` | Print the definition made from an AsyncAPI document instead of serving it. |
 | `-q, --quiet`, `--json` | No message log; or machine-readable lines (the URL first). |
 
 ## `mock-mcp`

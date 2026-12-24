@@ -732,7 +732,7 @@ export async function executeMock(ref: string, o: { workspace?: string; port?: s
   }
   if (!mock.routes.length) console.log(yellow(`"${collection.name}" has no saved examples yet: every request will get a 404.`));
   console.log(bold(`Mock server for ${collection.name}: ${mock.url}${mock.state ? ' (stateful)' : ''}`));
-  for (const r of mock.routes) console.log(dim(`  ${r.method.padEnd(7)} ${r.path} → ${r.example.status} ${r.example.name}`));
+  for (const r of mock.routes) console.log(dim(`  ${r.method.padEnd(7)} ${r.path}${r.soap ? ` ${r.requestName} (SOAP 1.${r.soap.version - 10})` : ''} → ${r.example.status} ${r.example.name}`));
   if (faults) console.log(yellow(`Faults: ${describeMockFaults(faults)}`));
   console.log(dim('Press Ctrl+C to stop.'));
   // --json: the address, as the first line (a script or an agent needs it while the server runs)

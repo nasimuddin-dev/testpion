@@ -11,9 +11,11 @@ import { dirname, posix } from 'node:path';
 import {
   ApsError,
   applyOverlay,
+  asyncApiWsMockText,
   atomicWriteAsync,
   loadWsMock,
   parseMockFaults,
+  specFileToRead,
   startGrpcMockServer,
   startWsMockServer,
   type GrpcMockServer,
@@ -168,8 +170,10 @@ export function extraMockHandlers(be: Backend): Handlers {
     /** A definition checked without starting anything: what the dialog shows while it is typed. */
     'mock.ws.check': ({ text }: { text: string }) => {
       const def = loadWsMock(text);
-      return { name: def.name, rules: def.rules?.length ?? 0, onConnect: def.onConnect?.length ?? 0, every: def.every?.ms, echo: !!def.echo };
+      return { name: def.name, rules: def.rules?.length ?? 0, onConnect: def.onConnect?.length ?? 0, every: def.every?.ms, echo: !!def.echo, ...(def.paths ? { paths: Object.keys(def.paths) } : {}) };
     },
+    /** A definition made from an AsyncAPI document of the workspace: its WebSocket channels, each at its path. Nothing is written. */
+    'mock.ws.fromAsyncApi': ({ path }: { path: string }) => ({ text: asyncApiWsMockText(readFileSync(specFileToRead(be.ws, path), 'utf8')) }),
     /** Start the mock from this definition (saved to mocks/websocket.ws-mock.yaml, so it travels with the workspace). A running one is replaced. */
     'mock.ws.start': async ({ text, port }: { text: string; port?: number }) => {
       const def = loadWsMock(text);

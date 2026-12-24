@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { apdexRating } from '@testpion/shared';
 import {
+  bundleWsdl,
+  isWsdl,
   ApsError,
   ChainSecretStore,
   EnvSecretStore,
@@ -260,9 +262,13 @@ export function requireEnvironment(store: WorkspaceStore, ref: string, opts: { h
 const readImportText = (text: string): ImportAnyResult => legacyResult(importDocument(text).document);
 
 export function readImport<K extends 'collection' | 'environment'>(file: string, want: K): NonNullable<ImportAnyResult[K]> {
+  return importedAs(file, readFileSync, want);
+}
+
+function importedAs<K extends 'collection' | 'environment'>(file: string, read: (file: string, enc: 'utf8') => string, want: K): NonNullable<ImportAnyResult[K]> {
   let r: ImportAnyResult;
   try {
-    r = readImportText(readFileSync(file, 'utf8'));
+    r = readImportText(read(file, 'utf8'));
   } catch (e) {
     throw new CliError(`Could not read ${want} file ${file}: ${(e as Error).message}`, EXIT.CONFIG_ERROR);
   }
@@ -284,7 +290,14 @@ export async function loadCollectionRef(ref: string, workspace: string | undefin
     if (!r.collection) throw new CliError(`${ref} is not a collection or API definition (detected: ${r.format})`, EXIT.CONFIG_ERROR);
     return r.collection;
   }
-  if (existsSync(ref) && statSync(ref).isFile()) return readImport(resolve(ref), 'collection');
+  if (existsSync(ref) && statSync(ref).isFile()) {
+    // a WSDL's schemas and WSDLs beside it (schemaLocation="types.xsd") belong to it
+    const file = resolve(ref);
+    if (!/\.(wsdl|xml)$/i.test(file)) return readImport(file, 'collection');
+    const text = readFileSync(file, 'utf8');
+    const whole = isWsdl(text) ? await bundleWsdl(text, file, async (loc) => (existsSync(loc) ? readFileSync(loc, 'utf8') : undefined)) : text;
+    return importedAs(file, () => whole, 'collection');
+  }
   return withWorkspace(workspace, (store) => requireCollection(store, ref, { loadable: true, hint: '(or pass a collection file)' }));
 }
 

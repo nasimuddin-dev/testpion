@@ -3,9 +3,9 @@ import { useEffect, useRef, useState } from 'react';
 import { call, on } from '../api';
 import { copyQuietly } from '../lib/clipboard';
 import { plural } from '../lib/format';
-import { toastError, useApp } from '../store';
+import { confirmAction, toastError, useApp } from '../store';
 import { CodeEditor } from './CodeEditor';
-import { Badge, Button, Input, Modal } from './ui';
+import { Badge, Button, Input, Modal, Select } from './ui';
 
 interface WsMockStatus {
   url: string;
@@ -24,7 +24,9 @@ export function WsMockDialog({ onClose, onUse }: { onClose(): void; onUse(url: s
   const [path, setPath] = useState('');
   const [status, setStatus] = useState<WsMockStatus | null>(null);
   const [problem, setProblem] = useState<string>();
-  const [summary, setSummary] = useState<{ rules: number; onConnect: number; every?: number; echo: boolean }>();
+  const [summary, setSummary] = useState<{ rules: number; onConnect: number; every?: number; echo: boolean; paths?: string[] }>();
+  /** AsyncAPI documents of the workspace a definition can be made from. */
+  const [documents, setDocuments] = useState<string[]>([]);
   const [push, setPush] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -45,6 +47,7 @@ export function WsMockDialog({ onClose, onUse }: { onClose(): void; onUse(url: s
     const a = asking.current;
     a.gone = false;
     void call<{ text: string; path: string }>('mock.ws.read').then((r) => a.gone || (setText(r.text), setSaved(r.text), setPath(r.path)), toastError);
+    void call<string[]>('openapi.specs', { includeAsync: true }).then((l) => a.gone || setDocuments(l.filter((p) => /(^|\/)specs\/asyncapi\//.test(p))), () => undefined);
     refresh();
     const off = on('mock.ws.event', refresh);
     return () => {
@@ -59,7 +62,7 @@ export function WsMockDialog({ onClose, onUse }: { onClose(): void; onUse(url: s
     let stale = false;
     const t = setTimeout(
       () =>
-        void call<{ rules: number; onConnect: number; every?: number; echo: boolean }>('mock.ws.check', { text }).then(
+        void call<{ rules: number; onConnect: number; every?: number; echo: boolean; paths?: string[] }>('mock.ws.check', { text }).then(
           (r) => stale || (setSummary(r), setProblem(undefined)),
           (e: { message?: string }) => stale || (setSummary(undefined), setProblem(e?.message ?? 'The definition cannot be read')),
         ),
@@ -71,6 +74,10 @@ export function WsMockDialog({ onClose, onUse }: { onClose(): void; onUse(url: s
     };
   }, [text]);
 
+  const fromDocument = async (doc: string) => {
+    if (text !== saved && !(await confirmAction({ title: 'Replace the definition?', message: 'What you changed here has not been saved. The definition made from the document takes its place.', confirmLabel: 'Replace', danger: true }))) return;
+    await call<{ text: string }>('mock.ws.fromAsyncApi', { path: doc }).then((r) => setText(r.text), (e) => toastError(e, "Couldn't make a mock from this document"));
+  };
   const start = async () => {
     setBusy(true);
     try {
@@ -122,13 +129,24 @@ export function WsMockDialog({ onClose, onUse }: { onClose(): void; onUse(url: s
           A server on this computer that plays a conversation: what it sends when a client connects, what it answers to which message, and a push on a timer. Start saves the definition as{' '}
           <span className="mono">{path}</span>.
         </p>
+        {documents.length > 0 && (
+          <Select value="" onChange={(e) => void fromDocument(e.target.value)} aria-label="Start from an AsyncAPI document" data-ws-mock-from>
+            <option value="">Start from an AsyncAPI document…</option>
+            {documents.map((d) => (
+              <option key={d} value={d}>
+                {d.split('/').pop()}
+              </option>
+            ))}
+          </Select>
+        )}
         <div className="h-72 border border-line rounded overflow-hidden">{text !== undefined && <CodeEditor language="yaml" path="ws-mock-definition" value={text} onChange={setText} />}</div>
         <div className="flex items-center gap-2 text-sm min-h-6 flex-wrap" data-ws-mock-summary>
           {problem ? (
             <span className="text-bad">{problem}</span>
           ) : summary ? (
             <span className="text-muted">
-              {plural(summary.rules, 'rule')}
+              {summary.paths ? `${plural(summary.paths.length, 'path')}: ${summary.paths.join(', ')}${summary.rules ? '; elsewhere ' : ''}` : ''}
+              {summary.paths && !summary.rules ? '' : plural(summary.rules, 'rule')}
               {summary.onConnect ? `, ${summary.onConnect} on connect` : ''}
               {summary.every ? `, a push every ${summary.every} ms` : ''}
               {summary.echo ? ', the rest echoed' : ''}

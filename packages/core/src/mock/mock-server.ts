@@ -23,7 +23,28 @@ export interface MockRoute {
   requestId: string;
   requestName: string;
   example: SavedExample;
+  /** A SOAP request: its operation (every operation of a service has the same address). */
+  soap?: SoapCall;
 }
+
+/** What tells one SOAP call from another: the element in the envelope's body, the action, the SOAP version. */
+export interface SoapCall {
+  element?: string;
+  action?: string;
+  version: 11 | 12;
+}
+
+/** The SOAP call in a request, or undefined when its body is no envelope. */
+export function soapCallOf(body: string | undefined, header: (name: string) => string | undefined): SoapCall | undefined {
+  if (!body || !/^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<(?:[\w.-]+:)?Envelope[\s>]/.test(body)) return undefined;
+  const inBody = body.split(/<(?:[\w.-]+:)?Body(?:\s[^>]*)?>/)[1]?.replace(/<!--[\s\S]*?-->/g, '');
+  const element = /^\s*<(?:[\w.-]+:)?([\w.-]+)/.exec(inBody ?? '')?.[1];
+  const action = (header('soapaction') ?? /\baction=("[^"]*"|[^;\s]+)/i.exec(header('content-type') ?? '')?.[1])?.trim().replace(/^"|"$/g, '');
+  return { ...(element ? { element } : {}), ...(action ? { action } : {}), version: body.includes('http://www.w3.org/2003/05/soap-envelope') ? 12 : 11 };
+}
+
+/** Whether two SOAP calls are of the same operation: what both say must agree. */
+const sameSoapCall = (a: SoapCall, b: SoapCall) => (!a.element || !b.element || a.element === b.element) && (!a.action || !b.action || a.action === b.action);
 
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
 
@@ -62,6 +83,8 @@ export function collectMockRoutes(collection: Collection): MockRoute[] {
 
 function route(n: SavedHttpRequest, ex: SavedExample): MockRoute {
   const { path, query } = mockPathOf(ex.request?.url ?? n.request.url);
+  const sent = n.request.body && 'content' in n.request.body ? String(n.request.body.content ?? '') : undefined;
+  const soap = soapCallOf(ex.request?.body ?? sent, (name) => (ex.request?.headers ?? n.request.headers ?? []).find((h) => h.enabled !== false && h.key.toLowerCase() === name)?.value);
   return {
     method: (ex.request?.method ?? n.request.method ?? 'GET').toUpperCase(),
     path,
@@ -71,6 +94,7 @@ function route(n: SavedHttpRequest, ex: SavedExample): MockRoute {
     requestId: n.id,
     requestName: n.name,
     example: ex,
+    ...(soap ? { soap } : {}),
   };
 }
 
@@ -122,11 +146,18 @@ function pick(routes: MockRoute[], req: Parameters<typeof matchMockRoute>[1], lo
     .split(',')
     .map((x) => x.trim().toLowerCase())
     .filter(Boolean);
+  const soap = soapCallOf(req.body, h);
   let best: { r: MockRoute; score: number } | undefined;
   for (const r of routes) {
     if (r.method !== method && !(method === 'HEAD' && r.method === 'GET')) continue;
     let score = pathScore(r.path, req.path, loose);
+    // (an imported WSDL keeps the service's whole address in {{baseUrl}}: its operations are found at any path)
+    if (score < 0 && r.soap && soap && r.path === '/') score = 0;
     if (score < 0) continue;
+    if (r.soap && soap) {
+      if (!sameSoapCall(r.soap, soap)) continue;
+      if (r.soap.version === soap.version) score += 2;
+    }
     if (wantName !== undefined) {
       if (r.example.name.toLowerCase() !== wantName.toLowerCase()) continue;
     } else if (wantCode !== undefined) {
@@ -158,6 +189,8 @@ export interface MockServerOptions {
     path: string;
     status: number;
     example?: string;
+    /** The saved request whose example answered. */
+    requestId?: string;
     request?: string;
     forwarded?: boolean;
     /** What came in and went out (the Debugger's Incoming tab): the query string, the headers, the bodies, the time. */
@@ -284,7 +317,9 @@ export async function startMockServer(collection: Collection, opts: MockServerOp
   const host = opts.host ?? '127.0.0.1';
   if (!LOCAL_HOSTS.has(host)) throw new ApsError('ConfigurationError', `The mock server only listens on localhost, not ${host}`);
   let routes = collectMockRoutes(collection);
-  const state = opts.stateful ? new MockState(routes) : undefined;
+  // (a SOAP call is always a POST: it creates nothing)
+  const kept = (list: MockRoute[]) => list.filter((r) => !r.soap);
+  const state = opts.stateful ? new MockState(kept(routes)) : undefined;
 
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     // DNS rebinding: a page on another name that resolves to this computer sends its own Host header
@@ -328,14 +363,14 @@ export async function startMockServer(collection: Collection, opts: MockServerOp
       return;
     }
     // a stateful resource answers from what was created and changed (the examples seed it); the rest goes to the examples
-    const kept = state?.handle(req.method ?? 'GET', u.pathname, body);
-    if (kept) {
+    const stored = state?.handle(req.method ?? 'GET', u.pathname, body);
+    if (stored) {
       if (opts.delayMs) await new Promise((ok) => setTimeout(ok, opts.delayMs));
-      const headers = { ...cors, ...kept.headers, ...(kept.body !== undefined ? { 'content-length': String(Buffer.byteLength(kept.body)) } : {}) };
-      res.writeHead(kept.status, headers);
-      const sent = req.method === 'HEAD' ? undefined : kept.body;
+      const headers = { ...cors, ...stored.headers, ...(stored.body !== undefined ? { 'content-length': String(Buffer.byteLength(stored.body)) } : {}) };
+      res.writeHead(stored.status, headers);
+      const sent = req.method === 'HEAD' ? undefined : stored.body;
       res.end(sent);
-      opts.onRequest?.({ ...seen, status: kept.status, example: 'state', responseHeaders: headers, ...(sent ? { responseBody: sent } : {}), ms: Date.now() - t0 });
+      opts.onRequest?.({ ...seen, status: stored.status, example: 'state', responseHeaders: headers, ...(sent ? { responseBody: sent } : {}), ms: Date.now() - t0 });
       return;
     }
     const r = matchMockRoute(routes, { method: req.method ?? 'GET', path: u.pathname, query, headers: req.headers, body });
@@ -353,6 +388,19 @@ export async function startMockServer(collection: Collection, opts: MockServerOp
         res.end(JSON.stringify({ error: 'fallback_failed', message: (e as Error).message, fallback: opts.fallbackUrl }));
         opts.onRequest?.({ ...seen, status: 502, forwarded: true, ms: Date.now() - t0 });
       }
+      return;
+    }
+    const call = r ? undefined : soapCallOf(body, (name) => flatHeaders[name]);
+    if (call && routes.some((x) => x.soap)) {
+      // a SOAP client reads a fault, not a JSON error
+      const why = `No saved example answers the SOAP operation ${call.element ?? call.action ?? ''} at ${u.pathname}. There are: ${[...new Set(routes.filter((x) => x.soap).map((x) => x.requestName))].join(', ')}`.replace(/[<>&]/g, ' ');
+      const v12 = call.version === 12;
+      const fault = v12 ? `<soap:Code><soap:Value>soap:Sender</soap:Value></soap:Code><soap:Reason><soap:Text xml:lang="en">${why}</soap:Text></soap:Reason>` : `<faultcode>soap:Client</faultcode><faultstring>${why}</faultstring>`;
+      const sent = `<soap:Envelope xmlns:soap="${v12 ? 'http://www.w3.org/2003/05/soap-envelope' : 'http://schemas.xmlsoap.org/soap/envelope/'}"><soap:Body><soap:Fault>${fault}</soap:Fault></soap:Body></soap:Envelope>`;
+      const headers = { ...cors, 'content-type': v12 ? 'application/soap+xml; charset=utf-8' : 'text/xml; charset=utf-8', 'x-mock-match': 'none' };
+      res.writeHead(500, headers);
+      res.end(sent);
+      opts.onRequest?.({ ...seen, status: 500, responseHeaders: headers, responseBody: sent, ms: Date.now() - t0 });
       return;
     }
     if (!r) {
@@ -375,7 +423,7 @@ export async function startMockServer(collection: Collection, opts: MockServerOp
     res.writeHead(r.example.status, r.example.statusText || undefined, headers);
     const sent = req.method === 'HEAD' ? undefined : fillDynamic(r.example.body);
     res.end(sent);
-    opts.onRequest?.({ ...seen, status: r.example.status, example: r.example.name, request: r.requestName, responseHeaders: headers, ...(sent ? { responseBody: sent } : {}), ms: Date.now() - t0 });
+    opts.onRequest?.({ ...seen, status: r.example.status, example: r.example.name, request: r.requestName, requestId: r.requestId, responseHeaders: headers, ...(sent ? { responseBody: sent } : {}), ms: Date.now() - t0 });
   };
 
   const server: Server = createServer((req, res) => {
@@ -400,7 +448,7 @@ export async function startMockServer(collection: Collection, opts: MockServerOp
     },
     update(c) {
       routes = collectMockRoutes(c);
-      state?.learn(routes);
+      state?.learn(kept(routes));
     },
     ...(state ? { state: { snapshot: () => state.snapshot(), reset: () => state.reset() } } : {}),
     close: () =>

@@ -366,6 +366,7 @@ export * from './mock/mock-server.js';
 export * from './mock/mock-faults.js';
 export * from './mock/grpc-mock.js';
 export * from './mock/ws-mock.js';
+export { asyncApiWsMockText, wsMockOf } from './mock/asyncapi-mock.js';
 export * from './mock/graphql-mock.js';
 export * from './mcp-server/testpion-mcp.js';
 export { MINIMAL_TOOLS } from './mcp-server/tools/search-tools.js';

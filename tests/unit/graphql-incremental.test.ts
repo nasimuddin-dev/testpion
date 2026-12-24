@@ -74,7 +74,11 @@ describe('GraphQL answers in parts (@defer, @stream)', () => {
     expect(last.accept).not.toMatch(/multipart/);
   });
   it('checks of a test read the whole answer', async () => {
-    const s = await runTests({ name: 'x', tests: [{ type: 'graphql', id: 'a', name: 'a', endpoint: `${url}/defer`, query: Q, assertions: [{ type: 'equals', path: '$.data.pet.name', expected: 'Bél' }] } as never], services: fakeServices() });
+    const s = await runTests({
+      name: 'x',
+      tests: [{ type: 'graphql', id: 'a', name: 'a', endpoint: `${url}/defer`, query: Q, assertions: [{ type: 'equals', path: '$.data.pet.name', expected: 'Bél' }] } as never],
+      services: fakeServices(),
+    });
     expect(s.passed).toBe(1);
   });
   it('reads both formats: places by path, and places announced as pending', () => {
@@ -86,14 +90,34 @@ describe('GraphQL answers in parts (@defer, @stream)', () => {
     ]);
     expect(old).toEqual({ answer: { data: { list: [1, 2, 3], more: true }, errors: [{ message: 'e1' }] }, complete: true });
     const now = mergeParts([
-      { data: { pet: { visits: [{ id: 1 }] } }, pending: [{ id: '0', path: ['pet'] }, { id: '1', path: ['pet', 'visits'] }], hasNext: true },
-      { incremental: [{ id: '0', data: { name: 'Bo' } }, { id: '1', items: [{ id: 2 }] }, { id: '0', subPath: ['visits', 0], data: { on: 'Monday' } }], completed: [{ id: '0' }], hasNext: true },
+      {
+        data: { pet: { visits: [{ id: 1 }] } },
+        pending: [
+          { id: '0', path: ['pet'] },
+          { id: '1', path: ['pet', 'visits'] },
+        ],
+        hasNext: true,
+      },
+      {
+        incremental: [
+          { id: '0', data: { name: 'Bo' } },
+          { id: '1', items: [{ id: 2 }] },
+          { id: '0', subPath: ['visits', 0], data: { on: 'Monday' } },
+        ],
+        completed: [{ id: '0' }],
+        hasNext: true,
+      },
       { completed: [{ id: '1', errors: [{ message: 'stopped' }] }], hasNext: false },
     ]);
     expect(now.answer).toEqual({ data: { pet: { name: 'Bo', visits: [{ id: 1, on: 'Monday' }, { id: 2 }] } }, errors: [{ message: 'stopped' }] });
   });
   it('a hostile part changes nothing outside the answer', () => {
-    mergeParts([{ data: { a: {} }, hasNext: true }, JSON.parse('{"incremental":[{"path":["__proto__"],"data":{"polluted":1}},{"path":["a","constructor","prototype"],"data":{"polluted":1}},{"path":["a"],"data":{"__proto__":{"polluted":1}}}],"hasNext":false}')]);
+    mergeParts([
+      { data: { a: {} }, hasNext: true },
+      JSON.parse(
+        '{"incremental":[{"path":["__proto__"],"data":{"polluted":1}},{"path":["a","constructor","prototype"],"data":{"polluted":1}},{"path":["a"],"data":{"__proto__":{"polluted":1}}}],"hasNext":false}',
+      ),
+    ]);
     expect(({} as { polluted?: number }).polluted).toBeUndefined();
   });
 });
@@ -114,7 +138,23 @@ describe('GraphQL subscriptions over server-sent events', () => {
     await expect(collectSubscriptionEvents({ url: `${url}/refuse`, transport: 'sse', query: 'subscription { tick }' })).rejects.toThrow(/did not open an event stream: no such field/);
   });
   it('runs as a step of a test file', async () => {
-    const s = await runTests({ name: 'x', tests: [{ type: 'graphql', id: 'a', name: 'a', endpoint: `${url}/sse`, query: 'subscription { tick }', graphqlVariables: { who: 'x' }, subscriptionTransport: 'sse', events: 2, assertions: [{ type: 'equals', path: '$.count', expected: 2 }] } as never], services: fakeServices() });
+    const s = await runTests({
+      name: 'x',
+      tests: [
+        {
+          type: 'graphql',
+          id: 'a',
+          name: 'a',
+          endpoint: `${url}/sse`,
+          query: 'subscription { tick }',
+          graphqlVariables: { who: 'x' },
+          subscriptionTransport: 'sse',
+          events: 2,
+          assertions: [{ type: 'equals', path: '$.count', expected: 2 }],
+        } as never,
+      ],
+      services: fakeServices(),
+    });
     expect(s.passed).toBe(1);
   });
 });

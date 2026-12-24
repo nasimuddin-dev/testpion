@@ -44,7 +44,11 @@ beforeAll(async () => {
         if (req.url!.startsWith('/page')) return void res.writeHead(200, { 'content-type': 'text/html' }).end('<h1>hi</h1>');
         const { name } = T('SayRequest').decode(body) as unknown as { name: string };
         if (name === 'nobody') return error(404, { code: 'not_found', message: 'no such person', details: [{ type: 'google.rpc.RetryInfo', value: 'CgIIPA', debug: { retryDelay: '30s' } }] });
-        const reply = Buffer.from(T('SayReply').encode({ text: `hello ${name}`, big: '9007199254740993' }).finish());
+        const reply = Buffer.from(
+          T('SayReply')
+            .encode({ text: `hello ${name}`, big: '9007199254740993' })
+            .finish(),
+        );
         // compressed as HTTP does it
         return void res.writeHead(200, { 'content-type': 'application/proto', 'content-encoding': 'gzip', 'x-region': 'eu', 'trailer-cost': '7' }).end(gzipSync(reply));
       }
@@ -100,11 +104,32 @@ describe('Connect protocol', () => {
   it('Stop and the deadline keep what came', async () => {
     const ctrl = new AbortController();
     let n = 0;
-    expect(await send('Count', { upTo: 99 }, {}, { signal: ctrl.signal, onMessage: () => void (++n === 2 && ctrl.abort()) })).toMatchObject({ codeName: 'CANCELLED', streamStopped: true, messages: [{}, {}] });
+    expect(await send('Count', { upTo: 99 }, {}, { signal: ctrl.signal, onMessage: () => void (++n === 2 && ctrl.abort()) })).toMatchObject({
+      codeName: 'CANCELLED',
+      streamStopped: true,
+      messages: [{}, {}],
+    });
     expect(await send('Count', { upTo: 99 }, { timeoutMs: 400 })).toMatchObject({ codeName: 'DEADLINE_EXCEEDED', messages: [{}, {}] });
   });
   it('runs as a test, and "save as test" keeps the protocol', async () => {
-    const s = await runTests({ name: 'x', tests: [{ type: 'grpc', id: 'a', name: 'a', target: base, connect: true, method: 'hi.Hello/Say', message: { name: 'x' }, protos: [], protoFiles: PROTO, assertions: [{ type: 'equals', path: '$.text', expected: 'hello x' }] } as never], services: fakeServices() });
+    const s = await runTests({
+      name: 'x',
+      tests: [
+        {
+          type: 'grpc',
+          id: 'a',
+          name: 'a',
+          target: base,
+          connect: true,
+          method: 'hi.Hello/Say',
+          message: { name: 'x' },
+          protos: [],
+          protoFiles: PROTO,
+          assertions: [{ type: 'equals', path: '$.text', expected: 'hello x' }],
+        } as never,
+      ],
+      services: fakeServices(),
+    });
     expect(s.passed).toBe(1);
     expect(testFromRequest('t', { kind: 'grpc', target: base, method: 'hi.Hello/Say', connect: true }).yaml).toMatch(/connect: true/);
     expect(testFromRequest('t', { kind: 'grpc', target: base, method: 'hi.Hello/Say', web: true }).yaml).toMatch(/web: true/);

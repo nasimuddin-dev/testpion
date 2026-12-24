@@ -57,7 +57,7 @@ describe('the definition', () => {
 
   it('says what is wrong', () => {
     expect(() => loadWsMock('- a')).toThrow(/A WebSocket mock is an object/);
-    expect(() => loadWsMock('routes: []')).toThrow(/has no "routes": its fields are name, onConnect, rules, every, echo and origins/);
+    expect(() => loadWsMock('routes: []')).toThrow(/has no "routes": its fields are name, onConnect, rules, every, echo, paths, origins/);
     expect(() => loadWsMock('rules: [{ when: { startsWith: a }, reply: b }]')).toThrow(/Rule 1: `when` is one of \{ equals \}, \{ contains \}, \{ matches \}, \{ json \}, not "startsWith"/);
     expect(() => loadWsMock('rules: [{ when: { contains: a } }]')).toThrow(/Rule 1 does nothing/);
     expect(() => loadWsMock('rules: [{ when: { matches: "(a+)+$" }, reply: b }]')).toThrow(/Rule 1: the pattern is refused/);

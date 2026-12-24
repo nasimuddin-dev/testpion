@@ -433,6 +433,7 @@ export interface RpcParamTypes {
   'mock.stop': RpcCommonParams;
   'mock.ws.broadcast': RpcCommonParams & { text: string };
   'mock.ws.check': RpcCommonParams & { text: string };
+  'mock.ws.fromAsyncApi': RpcCommonParams & { path: string };
   'mock.ws.read': RpcCommonParams;
   'mock.ws.start': RpcCommonParams & { text: string; port?: number };
   'mock.ws.status': RpcCommonParams;
@@ -692,4 +693,4 @@ export interface RpcParamTypes {
   'wsock.send': RpcCommonParams & { id: string; data: string };
 }
 
-export const RPC_METHOD_COUNT = 675;
+export const RPC_METHOD_COUNT = 676;

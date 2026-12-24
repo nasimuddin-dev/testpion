@@ -353,6 +353,7 @@ export const RPC_PARAMS: Record<string, ParamSpec> = {
   'mock.ws.status': {},
   'mock.ws.start': { text: 's', port: 'n?' },
   'mock.ws.check': { text: 's' },
+  'mock.ws.fromAsyncApi': { path: 'wp' },
   'mock.ws.broadcast': { text: 's' },
   'openapi.overlay.read': { path: 'wp' },
   'openapi.overlay.apply': { path: 'wp', overlay: 's', strict: 'b?', saveOverlay: 'b?', saveAs: 's?', overwrite: 'b?' },

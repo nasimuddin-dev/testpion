@@ -123,7 +123,8 @@ A WSDL 1.1 or 2.0 document becomes a collection of SOAP requests, one folder per
 
 - the right headers: `Content-Type: text/xml` and `SOAPAction` for SOAP 1.1, `Content-Type: application/soap+xml; action=…` for SOAP 1.2;
 - a sample envelope built from the XML Schema in the WSDL's `<types>`: every element of the input message with a placeholder value (`?` for text, `0` for numbers, `false`, the first value of an enumeration, dates), including the fields of base types (`extension`), with document/literal and RPC styles;
-- a status 200 check (a SOAP Fault comes back as 500 in SOAP 1.1).
+- a status 200 check (a SOAP Fault comes back as 500 in SOAP 1.1);
+- two examples, the answer the WSDL describes and a fault, so the collection can be [mocked](/api-testing/mock-servers#soap-services) straight away.
 
 Replace the placeholders and send. The response is XML: `xml2Json(tp.response.text())` turns it into an object for tests. Schemas and WSDLs it imports (`xsd:import`, `xsd:include`, `wsdl:import`, like the `?xsd=xsd0` and `?wsdl=wsdl0` documents of JAX-WS and WCF services) are fetched from the same site for a link, or read from next to the file for a file.
 

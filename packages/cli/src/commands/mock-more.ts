@@ -1,7 +1,7 @@
 /** More mock servers: a gRPC service from its .proto files (`mock grpc`), a WebSocket conversation from a definition (`mock ws`). */
 import { readFileSync } from 'node:fs';
 import type { Command } from 'commander';
-import { ApsError, describeMockFaults, loadWsMock, parseMockFaults, startGrpcMockServer, startWsMockServer } from '@testpion/core';
+import { ApsError, asyncApiWsMockText, describeMockFaults, parseMockFaults, startGrpcMockServer, startWsMockServer, wsMockOf } from '@testpion/core';
 import { EXIT, green, red, yellow, dim, bold, cyan, CliError, printJson } from '../shared.js';
 import { emitEvent } from '../output.js';
 
@@ -136,15 +136,17 @@ export function registerMockMoreCommands(program: Command): void {
 
   program
     .command('mock-ws')
-    .description('serve a WebSocket conversation from a mock definition (*.ws-mock.yaml: onConnect, rules with when/reply, every, echo), on localhost until Ctrl+C')
-    .argument('[file]', 'mock definition (YAML or JSON); without one, with --echo: every message comes back')
+    .description('serve a WebSocket conversation from a mock definition (*.ws-mock.yaml: onConnect, rules with when/reply, every, echo) or an AsyncAPI document (its WebSocket channels), on localhost until Ctrl+C')
+    .argument('[file]', 'mock definition or AsyncAPI document (YAML or JSON); without one, with --echo: every message comes back')
     .option('-p, --port <port>', 'port to listen on (default: any free port)')
     .option('--echo', 'send back every message no rule answers (also without a file)')
+    .option('--print', 'print the mock definition made from an AsyncAPI document instead of serving it (to keep and change)')
     .option('-q, --quiet', 'do not log messages')
     .option('--json', 'machine-readable output: the address first, then one line per event')
-    .action(async (file: string | undefined, o: { port?: string; echo?: boolean; quiet?: boolean; json?: boolean }) => {
+    .action(async (file: string | undefined, o: { port?: string; echo?: boolean; print?: boolean; quiet?: boolean; json?: boolean }) => {
       if (!file && !o.echo) throw new CliError('Give a mock definition (*.ws-mock.yaml), or --echo for a server that sends every message back', EXIT.CONFIG_ERROR);
       const port = portOf(o.port);
+      if (o.print && !file) throw new CliError('--print needs the AsyncAPI document', EXIT.CONFIG_ERROR);
       const server = await (async () => {
         try {
           let text = '';
@@ -155,7 +157,13 @@ export function registerMockMoreCommands(program: Command): void {
               throw new CliError(`Cannot read ${file}: ${(e as Error).message}`, EXIT.CONFIG_ERROR);
             }
           }
-          const def = file ? loadWsMock(text) : {};
+          if (o.print) {
+            const made = asyncApiWsMockText(text);
+            if (o.json) printJson({ definition: made });
+            else process.stdout.write(made);
+            return undefined;
+          }
+          const def = file ? wsMockOf(text) : {};
           if (o.echo) def.echo = true;
           return {
             def,
@@ -175,10 +183,13 @@ export function registerMockMoreCommands(program: Command): void {
           return asConfigError(e);
         }
       })();
+      if (!server) return;
       const { mock, def } = server;
-      if (o.json) emitEvent('listening', { url: mock.url, rules: def.rules?.length ?? 0 });
+      const paths = Object.keys(def.paths ?? {});
+      if (o.json) emitEvent('listening', { url: mock.url, rules: def.rules?.length ?? 0, ...(paths.length ? { paths } : {}) });
       else {
         console.log(bold(`WebSocket mock${def.name ? ` "${def.name}"` : ''}: ${mock.url}`));
+        for (const p of paths) console.log(dim(`  ${p}`));
         console.log(
           dim(
             `${def.rules?.length ?? 0} rules${def.onConnect?.length ? `, ${def.onConnect.length} on connect` : ''}${def.every ? `, a push every ${def.every.ms} ms` : ''}${def.echo ? ', the rest echoed' : ''}. Press Ctrl+C to stop.`,

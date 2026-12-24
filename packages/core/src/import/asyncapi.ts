@@ -79,6 +79,36 @@ interface Message {
   payload: unknown;
   key?: unknown;
   headers?: Record<string, unknown>;
+  /** Fields that always have this value (`const`, or an enum of one): what tells this message from the others. */
+  fixed?: Record<string, unknown>;
+  /** Where the payload holds the id that ties an answer to its question: ['requestId']. */
+  correlation?: string[];
+}
+
+/** A channel: what this application sends (a test client reads it) and receives (a test client sends it). */
+interface Channel {
+  id: string;
+  address: string;
+  serverNames: string[];
+  send: Message[];
+  read: Message[];
+  /** 3.0: which messages the application answers, and with what. */
+  replies: Array<{ to: Message[]; with: Message[] }>;
+  tags: string[];
+  description?: string;
+}
+
+/** The fixed top-level fields of a payload schema. */
+function fixedFields(schema0: unknown, doc: Json, depth = 0): Record<string, unknown> {
+  const schema = deref(doc, schema0) as Json | undefined;
+  if (!schema || typeof schema !== 'object' || depth > 4) return {};
+  const out: Record<string, unknown> = Object.assign({}, ...(Array.isArray(schema.allOf) ? schema.allOf.map((s: unknown) => fixedFields(s, doc, depth + 1)) : []));
+  for (const [k, p0] of Object.entries((schema.properties as Json) ?? {})) {
+    const p = deref(doc, p0) as Json;
+    if (p?.const !== undefined) out[k] = p.const;
+    else if (Array.isArray(p?.enum) && p.enum.length === 1) out[k] = p.enum[0];
+  }
+  return out;
 }
 
 function messagesOf(doc: Json, list: unknown[]): Message[] {
@@ -90,11 +120,14 @@ function messagesOf(doc: Json, list: unknown[]): Message[] {
       const payload = ex?.payload !== undefined ? ex.payload : sample(m.payload, doc);
       const headers = ex?.headers ?? (m.headers ? (sample(m.headers, doc) as Record<string, unknown>) : undefined);
       const keySchema = m.bindings?.kafka?.key;
+      const at = /^\$message\.payload#\/(.+)$/.exec(String((deref(doc, m.correlationId) as Json | undefined)?.location ?? ''))?.[1];
       return {
         name: String(m.title ?? m.name ?? m.messageId ?? ex?.name ?? `Message ${i + 1}`),
         payload,
         headers: headers && typeof headers === 'object' ? headers : undefined,
         key: keySchema ? sample(keySchema, doc) : undefined,
+        fixed: fixedFields(m.payload, doc),
+        ...(at ? { correlation: at.split('/') } : {}),
       };
     })
     .filter((m): m is Message => !!m);
@@ -102,7 +135,8 @@ function messagesOf(doc: Json, list: unknown[]): Message[] {
 
 const text = (v: unknown) => (v === undefined || v === null ? '' : typeof v === 'string' ? v : JSON.stringify(v, null, 2));
 
-export function importAsyncApi(input: string): AsyncApiImport {
+/** The servers and channels of a document, 2.x and 3.0 alike. */
+export function readAsyncApi(input: string) {
   const t = input.trim();
   let doc: Json;
   try {
@@ -149,15 +183,6 @@ export function importAsyncApi(input: string): AsyncApiImport {
   const firstServer = [...servers.values()][0];
 
   // channels with what this application sends (we read) and receives (we send)
-  interface Channel {
-    id: string;
-    address: string;
-    serverNames: string[];
-    send: Message[];
-    read: Message[];
-    tags: string[];
-    description?: string;
-  }
   const channels: Channel[] = [];
   if (v3) {
     for (const [id, c0] of Object.entries((doc.channels as Json) ?? {})) {
@@ -169,7 +194,7 @@ export function importAsyncApi(input: string): AsyncApiImport {
             .pop()!,
         )
         .filter(Boolean);
-      channels.push({ id, address: String(c.address ?? id), serverNames, send: [], read: [], tags: [], description: c.description ?? c.summary });
+      channels.push({ id, address: String(c.address ?? id), serverNames, send: [], read: [], replies: [], tags: [], description: c.description ?? c.summary });
     }
     for (const op0 of Object.values((doc.operations as Json) ?? {})) {
       const op = deref(doc, op0) as Json;
@@ -182,12 +207,17 @@ export function importAsyncApi(input: string): AsyncApiImport {
       // the application sends: a test client reads; the application receives: a test client sends
       if (op.action === 'send') ch.read.push(...msgs);
       else ch.send.push(...msgs);
+      if (op.action !== 'send' && op.reply) {
+        const reply = deref(doc, op.reply) as Json;
+        const list = Array.isArray(reply.messages) && reply.messages.length ? reply.messages : Object.values((deref(doc, reply.channel) as Json | undefined)?.messages ?? {});
+        ch.replies.push({ to: msgs, with: messagesOf(doc, list) });
+      }
       ch.tags.push(...((op.tags as Json[]) ?? []).map((x) => String(x?.name ?? '')).filter(Boolean));
     }
   } else {
     for (const [address, c0] of Object.entries((doc.channels as Json) ?? {})) {
       const c = deref(doc, c0) as Json;
-      const ch: Channel = { id: address, address, serverNames: (c.servers as string[]) ?? [], send: [], read: [], tags: [], description: c.description };
+      const ch: Channel = { id: address, address, serverNames: (c.servers as string[]) ?? [], send: [], read: [], replies: [], tags: [], description: c.description };
       // 2.x: publish = others send to the application (a test client sends); subscribe = the application sends
       for (const [kind, op] of [
         ['publish', c.publish],
@@ -204,6 +234,14 @@ export function importAsyncApi(input: string): AsyncApiImport {
     }
   }
 
+  return { doc, name, servers, firstServer, envVars, channels };
+}
+
+/** What a server's protocol is here (undefined: one TestPion does not speak). */
+export const asyncApiMode = (protocol: string): Mode | undefined => MODE[protocol];
+
+export function importAsyncApi(input: string): AsyncApiImport {
+  const { doc, name, servers, firstServer, envVars, channels } = readAsyncApi(input);
   const skipped: string[] = [];
   const items: LibraryItem[] = [];
   for (const ch of channels) {

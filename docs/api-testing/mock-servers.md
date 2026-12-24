@@ -28,6 +28,17 @@ testpion mock "Veterinary API" -p 4545
 
 A Postman collection file with saved responses works too: `testpion mock api.postman_collection.json`.
 
+### SOAP services
+
+An imported WSDL can be mocked straight away: each operation has two examples, the answer the WSDL describes (its elements with placeholder values) and a **Fault** with status 500. Edit them like any example. The CLI takes the file or the link itself:
+
+```bash
+testpion mock service.wsdl -p 4545
+testpion mock "http://127.0.0.1:4010/soap/patients?wsdl"
+```
+
+The operations of a SOAP service share one address, so the mock tells them apart by the first element in the envelope's body and by the action (`SOAPAction`, or `action` in the content type in SOAP 1.2). SOAP 1.1 and 1.2 callers each get the answer in their version, at any path. Ask for the fault with `x-mock-response-code: 500`. An operation without an example is answered with a SOAP fault that lists the ones there are.
+
 ### From an OpenAPI document
 
 Importing an OpenAPI or Swagger document gives every request an example for each documented response (up to five, success first), taken from the document's `example`, its first named example, or a sample built from the schema. So an imported API can be mocked straight away, and the CLI can mock a document from a file or a link without importing it:
@@ -140,6 +151,9 @@ rules:                            # the first rule whose `when` matches a messag
     close: { code: 1000, reason: done }
 every: { ms: 1000, send: '{"type":"tick","at":{{$timestamp}}}' }   # pushed to every client
 echo: true                        # a message no rule matches comes back as it was sent
+paths:                            # other conversations by the path a client connects to
+  '/rooms/{id}':
+    onConnect: ['{"type":"joined"}']
 origins: [https://app.example]    # web pages allowed to connect (pages of this computer always are; ["*"] = any)
 ```
 
@@ -158,7 +172,25 @@ testpion mock ws --echo            # no file: every message comes back
 | `rules[].close` | Close the connection after the reply (`true`, or `{ code, reason }`): for testing a client's reconnect. |
 | `every` | `{ ms, send }`: a message pushed to every client on a timer (a ticker, a heartbeat). |
 | `echo` | Send back what no rule answers. |
+| `paths` | A conversation for each path, with its own `onConnect`, `rules`, `every` and `echo`; `{name}` stands for any one segment. A client on another path has the conversation outside `paths`, or is refused (404) when there is none. |
 
-In a reply, `{{message}}` is the message received, `{{json.field}}` a field of it when it is JSON (`{{json.user.id}}`), and [dynamic variables](/api-testing/environments#built-in-variables) such as `{{$guid}}` and `{{$timestamp}}` get a fresh value each time. The mock accepts any path and grants the subprotocol the client asks for, answers pings, and listens on this computer only.
+In a reply, `{{message}}` is the message received, `{{json.field}}` a field of it when it is JSON (`{{json.user.id}}`), and [dynamic variables](/api-testing/environments#built-in-variables) such as `{{$guid}}` and `{{$timestamp}}` get a fresh value each time. Without `paths` the mock accepts any path. It grants the subprotocol the client asks for, answers pings, and listens on this computer only.
+
+### From an AsyncAPI document
+
+The WebSocket channels of an [AsyncAPI](https://www.asyncapi.com) 2.x or 3.0 document become a mock, each at its path:
+
+```bash
+testpion mock ws specs/chat.asyncapi.yaml -p 8090
+testpion mock ws specs/chat.asyncapi.yaml --print > mocks/chat.ws-mock.yaml   # keep the definition and change it
+```
+
+In the app, **Mock** in a WebSocket request has **Start from an AsyncAPI document…** when the workspace has one.
+
+- What the application sends is sent to a client when it connects, and its first message again every 5 seconds.
+- What a client sends is answered with the `reply` the document names (3.0), otherwise with the first message the application sends on that channel. Messages are told apart by the fields with a fixed value (`const`). When both messages have a `correlationId` in the payload, the answer carries the id of the question.
+- The values come from the document's examples, or are made from its schemas.
+
+Channels of other protocols (Kafka, MQTT) are left out: start a broker on your computer for those.
 
 :::

@@ -22,6 +22,7 @@ interface MockHit {
   path: string;
   status: number;
   example?: string;
+  requestId?: string;
   forwarded?: boolean;
   time: string;
 }
@@ -89,8 +90,8 @@ export function MockPanel({ collectionId, onOpenRequest, onShowRequests }: { col
     });
   };
   const routes = info.routes;
-  // hits per route (by method and example served), and how requests were answered
-  const hitsOf = (r: (typeof routes)[number]) => hits.filter((h) => h.method === r.method && h.example === r.example).length;
+  // hits per route (by request and example served), and how requests were answered
+  const hitsOf = (r: (typeof routes)[number]) => hits.filter((h) => h.requestId === r.requestId && h.example === r.example).length;
   const faulted = hits.filter((h) => h.example === 'fault').length;
   const served = hits.filter((h) => h.example).length - faulted;
   const forwarded = hits.filter((h) => !h.example && h.forwarded).length;
