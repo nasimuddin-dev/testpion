@@ -14,6 +14,8 @@ export interface SharedSources {
   specs: string[];
   /** As every command takes them: ../platform-shared/datasets/users.csv */
   datasets?: string[];
+  /** Saved AI prompts (AI Quality ▸ Try a Prompt). */
+  prompts?: Array<{ name: string; from: string }>;
   /** Entries that came with a pull: not read on this computer until allowed. */
   waiting?: Array<{ path: string; kinds: string[] }>;
 }
@@ -94,7 +96,7 @@ export function SharedSourcesDialog({ onClose, onChanged }: { onClose(): void; o
     <Modal title={LABEL.sharedFromWorkspace.replace(/…$/, '')} onClose={onClose} width={560} footer={<Button onClick={onClose}>Close</Button>}>
       <div className="grid gap-3 text-sm" data-shared-sources="">
         <p className="text-muted">
-          A team with a repository of its own can use the environments and API definitions another workspace keeps (a sibling checkout or a git submodule), without copying them.
+          A team with a repository of its own can use the environments, API definitions, datasets and saved AI prompts another workspace keeps (a sibling checkout or a git submodule), without copying them.
           They are listed after this workspace&apos;s own, marked <b>shared</b>, and changed where they live. Secret values stay on each computer.
         </p>
         {state?.shared.length ? (
@@ -104,7 +106,7 @@ export function SharedSourcesDialog({ onClose, onChanged }: { onClose(): void; o
               const envs = state.environments.filter((e) => base.endsWith(e.from));
               const specs = (state.specs ?? []).filter((p) => p.startsWith(`${base}/specs/`)).map((p) => p.replace(/^.*\//, ''));
               const datasets = (state.datasets ?? []).filter((p) => p.startsWith(`${base}/datasets/`)).map((p) => p.replace(/^.*\//, ''));
-              const gives = [...envs.map((e) => e.name), ...specs, ...datasets];
+              const gives = [...envs.map((e) => e.name), ...specs, ...datasets, ...(s.kinds.includes('prompts') ? (state.prompts ?? []).filter((p) => base.endsWith(p.from)).map((p) => p.name) : [])];
               return (
                 <div key={s.path} className="flex items-center gap-2 rounded-md border border-line px-2 py-1.5" data-shared-source={s.path}>
                   <span className="mono truncate">{s.path}</span>

@@ -3,7 +3,7 @@ import { memo, useMemo, useRef, useState, type DragEvent, type ReactNode, type R
 import { KIND_INFO, savedItemRef, toItemRef, type ItemRef, type KindId } from '@testpion/shared';
 import { deleteWithUndo, keepsTrash, putBack } from '../lib/undo-delete';
 import { TrashDialog } from './TrashDialog';
-import { Button, cx, FilterInput } from './ui';
+import { Button, cx, FilterInput, SharedBadge } from './ui';
 import { closeTabsFor } from './EditorTabs';
 import { emptyFolderText, askFolderName, CLOSED_ICON, CountPill, focusRow, FOLDER_ICON, moveToFolderItem, OPEN_ICON, treeKeys } from './TreeParts';
 import { TreeRowShell } from './TreeRowShell';
@@ -24,6 +24,8 @@ export interface FolderListItem {
   subtitle?: ReactNode;
   icon?: ReactNode;
   badge?: ReactNode;
+  /** Read from another workspace's folder (its name): listed after the list's own, changed there. Its row has no git mark, comments or drag. */
+  shared?: string;
   /**
    * Items with the same parent are parts of one thing (a monitor's tenants, one per environment of its group): they are
    * drawn under one row of it, folded until opened, whose menu is what the parts share (their first one's menu, named
@@ -89,6 +91,7 @@ export function FolderList({
   onAdd,
   addLabel,
   addDisabled,
+  createMore,
   ops,
   itemActions,
   parentActions,
@@ -111,6 +114,8 @@ export function FolderList({
   addLabel: string;
   /** Why an item cannot be added now: the New items are shown disabled, with this as the reason. */
   addDisabled?: string;
+  /** More of the header's New items (Shared from another workspace…). */
+  createMore?: NodeMenuCtx['create'];
   ops: FolderListOps;
   /** The kind's own actions for an item (Run, Pause …): handlers by action id, and why one can't run now. */
   itemActions?(id: string): Pick<NodeMenuCtx, 'on' | 'disabled'>;
@@ -162,12 +167,16 @@ export function FolderList({
   const setAll = (to: boolean) => setOpened((o) => ({ ...o, ...Object.fromEntries(allFolders.map((f) => [f, to])) }));
   /** The list's header (and its blank area): new item, new folder, expand or collapse every folder. */
   const headerCtx = (): NodeMenuCtx => ({
-    create: [{ label: addLabel, icon: <Plus size={14} />, disabled: !!addDisabled, reason: addDisabled, onSelect: () => onAdd() }],
+    create: [{ label: addLabel, icon: <Plus size={14} />, disabled: !!addDisabled, reason: addDisabled, onSelect: () => onAdd() }, ...(createMore ?? [])],
     on: { newFolder: () => void newFolder(), expandAll: () => setAll(true), collapseAll: () => setAll(false), ...(keepsTrash(kind) ? { recentlyDeleted: () => setTrashOpen(true) } : {}) },
   });
   const itemCtx = (it: FolderListItem): NodeMenuCtx => {
     const own = itemActions?.(it.id);
     const ref = refOf(it.id);
+    if (it.shared) {
+      const why = `Shared from ${it.shared}: change it there, or Duplicate it into this workspace to change a copy`;
+      return { name: it.name, on: { open: () => (onOpen ?? onSelect)(it.id), ...own?.on }, disabled: { rename: why, move: why, delete: why, ...own?.disabled } };
+    }
     return {
       ref,
       name: it.name,
@@ -378,9 +387,9 @@ const FolderListRow = memo(function FolderListRow({ it, nodeId, active, renaming
       onClick={() => !renaming && h().onSelect(it.id)}
       onOpen={() => !renaming && (h().onOpen ?? h().onSelect)(it.id)}
       ctx={() => h().itemCtx(it)}
-      drag={[h().refOf(it.id)]}
-      git={h().refOf(it.id)}
-      mark={<CommentMark to={h().refOf(it.id)} />}
+      drag={it.shared ? undefined : [h().refOf(it.id)]}
+      git={it.shared ? undefined : h().refOf(it.id)}
+      mark={it.shared ? undefined : <CommentMark to={h().refOf(it.id)} />}
       rename={renaming ? { value: it.name, done: (name) => h().finishRename(it.id, name) } : undefined}
       className={depth > 1 ? 'pl-14' : 'pl-9'}
     >
@@ -388,7 +397,7 @@ const FolderListRow = memo(function FolderListRow({ it, nodeId, active, renaming
         <span className="flex items-center gap-2">
           {it.icon && <span className="shrink-0 grid place-items-center w-3.5">{it.icon}</span>}
           <span className="truncate">{it.name}</span>
-          {it.badge && <span className="ml-auto shrink-0">{it.badge}</span>}
+          {(it.badge || it.shared) && <span className="ml-auto shrink-0">{it.badge ?? <SharedBadge from={it.shared!} />}</span>}
         </span>
         {it.subtitle && <span className={cx('block text-xs text-muted truncate', !!it.icon && 'pl-[1.375rem]')}>{it.subtitle}</span>}
       </span>

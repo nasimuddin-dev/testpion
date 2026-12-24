@@ -372,6 +372,7 @@ export const RPC_PARAMS: Record<string, ParamSpec> = {
   'ws.shareAdd': { path: 'p?', kinds: 'sa?', waiting: 'b?' },
   'ws.shareAllow': { path: 'p?' },
   'ws.shareWaiting': {},
+  'ws.sharedPrompts': {},
   'ws.shareRemove': { path: 'p' },
   'monitor.pause': { id: 's', minutes: 'n?', until: 's?', reason: 's?' },
   'monitor.resume': { id: 's' },

@@ -1,6 +1,6 @@
 /** Managing workspaces. */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { resolve, sep } from 'node:path';
+import { basename, resolve, sep } from 'node:path';
 import { Command } from 'commander';
 import {
   WorkspaceManager,
@@ -25,6 +25,8 @@ import {
   readConventions,
   checkedSource,
   SHAREABLE_KINDS,
+  shareableIn,
+  sharedPrompts,
   sharedSpecs,
   samePath,
   slugify,
@@ -90,7 +92,7 @@ export function registerWorkspaceCommands(program: Command): void {
         if (o.add) {
           let source;
           try {
-            const has = SHAREABLE_KINDS.filter((k) => existsSync(resolve(store.root, o.add!, k)));
+            const has = shareableIn(resolve(store.root, o.add));
             source = checkedSource(store.root, o.add, o.kinds ? o.kinds.split(',').map((k) => k.trim()).filter(Boolean) : has.length ? has : ['environments']);
           } catch (e) {
             throw new CliError((e as Error).message, EXIT.CONFIG_ERROR);
@@ -106,7 +108,8 @@ export function registerWorkspaceCommands(program: Command): void {
         }
         const environments = store.listEnvironments().filter((e) => e.shared);
         const specs = sharedSpecs(store, { includeAsync: true });
-        if (o.json) return printJson({ shared, environments: environments.map((e) => ({ name: e.name, id: e.id, from: e.shared, ...(e.group ? { group: e.group } : {}), ...(e.problem ? { problem: e.problem } : {}) })), specs });
+        const prompts = sharedPrompts(store);
+        if (o.json) return printJson({ shared, environments: environments.map((e) => ({ name: e.name, id: e.id, from: e.shared, ...(e.group ? { group: e.group } : {}), ...(e.problem ? { problem: e.problem } : {}) })), specs, prompts: prompts.map((p) => ({ name: p.name, id: p.id, from: p.shared })) });
         if (!shared.length) return console.log(dim('Nothing is shared into this workspace. Add a folder: testpion workspace share --add ../platform-shared'));
         for (const s of shared) {
           console.log(`${bold(s.path)}  ${dim(s.kinds.join(', '))}`);
@@ -117,6 +120,7 @@ export function registerWorkspaceCommands(program: Command): void {
           // its API definitions, by the path every command takes them as (../platform-shared/specs/clinic.yaml)
           const specsDir = resolve(store.root, s.path, 'specs') + sep;
           for (const p of specs.filter((x) => resolve(store.root, x).startsWith(specsDir))) console.log(`  ${p}`);
+          if (s.kinds.includes('prompts')) for (const p of prompts.filter((x) => x.shared === basename(resolve(store.root, s.path)))) console.log(`  ${p.name}  ${dim('(AI prompt)')}`);
         }
       }),
     );

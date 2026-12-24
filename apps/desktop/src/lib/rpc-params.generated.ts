@@ -687,10 +687,11 @@ export interface RpcParamTypes {
   'ws.shareRemove': RpcCommonParams & { path: string };
   'ws.shareWaiting': RpcCommonParams;
   'ws.shared': RpcCommonParams;
+  'ws.sharedPrompts': RpcCommonParams;
   'ws.update': RpcCommonParams & { name?: string; description?: string; variables?: unknown[] };
   'wsock.close': RpcCommonParams & { id?: string };
   'wsock.connect': RpcCommonParams & { url: string; protocols?: string[]; headers?: unknown[] };
   'wsock.send': RpcCommonParams & { id: string; data: string };
 }
 
-export const RPC_METHOD_COUNT = 676;
+export const RPC_METHOD_COUNT = 677;

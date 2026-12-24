@@ -1,3 +1,4 @@
+import { sharedPrompts } from '../storage/shared-sources.js';
 import { existsSync } from 'node:fs';
 import type { ItemRef } from '@testpion/shared';
 import type { CheckConfig, Collection, CollectionNode, LibraryItem, SavedGraphQLRequest, SavedHttpRequest, TestCase } from '../model/types.js';
@@ -69,7 +70,8 @@ function requestsUnder(nodes: CollectionNode[], out: Array<SavedHttpRequest | Sa
 }
 
 function libraryItem<T>(store: WorkspaceStore, library: string, id: string): LibraryItem<T> {
-  const item = store.getLibrary<T>(library).items.find((i) => i.id === id);
+  // (a prompt another workspace shares is saved as a test of this one)
+  const item = store.getLibrary<T>(library).items.find((i) => i.id === id) ?? (library === 'ai-prompts' ? sharedPrompts<T>(store).find((i) => i.id === id) : undefined);
   if (!item) throw new ApsError('ConfigurationError', `It is no longer in the workspace (${library} ${id})`, { suggestions: [] });
   return item;
 }

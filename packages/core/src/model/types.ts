@@ -619,7 +619,7 @@ export interface Workspace {
   variables: KeyValue[];
   createdAt: string;
   updatedAt: string;
-  shared?: Array<{ path: string; kinds: Array<'environments' | 'specs' | 'datasets'> }>; // other workspaces' folders read here, read-only (storage/shared-sources.ts)
+  shared?: Array<{ path: string; kinds: Array<'environments' | 'specs' | 'datasets' | 'prompts'> }>; // other workspaces' folders read here, read-only (storage/shared-sources.ts)
 }
 
 export interface EnvironmentVariable {

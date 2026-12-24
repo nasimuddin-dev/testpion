@@ -4,7 +4,7 @@
  * names, sizes and times of those files are compared with the last look (a readdir and a stat per file, only when the
  * workspace shares something); a change is announced as the watcher announces one (`data.changed`, kind environments or specs).
  */
-import { environmentFilesSignature, sharedDirs } from '@testpion/core';
+import { environmentFilesSignature, SHARED_LIBRARY_FILES, sharedDirs } from '@testpion/core';
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Backend } from './backend.js';
@@ -28,6 +28,7 @@ export function watchSharedEnvironments(be: Backend): void {
     ['environments', /\.json$/i],
     ['specs', /\.(json|ya?ml)$/i],
     ['datasets', /\.(csv|tsv|json|jsonl|ndjson|md|db|db3|sqlite|sqlite3)$/i],
+    ['prompts', SHARED_LIBRARY_FILES],
   ] as const;
   const look = () => {
     try {

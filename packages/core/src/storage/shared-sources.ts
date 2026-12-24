@@ -12,7 +12,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { ApsError } from '../errors.js';
-import type { Environment, Workspace } from '../model/types.js';
+import type { Environment, LibraryItem, Workspace } from '../model/types.js';
 import { slugify } from '../util/ids.js';
 import { isInside, plainFileInside, samePath } from './fsutil.js';
 
@@ -20,8 +20,21 @@ import { isInside, plainFileInside, samePath } from './fsutil.js';
 const viewOf = (store: { workspace: Pick<Workspace, 'shared'>; sharedView?: Pick<Workspace, 'shared'> }) => store.sharedView ?? store.workspace;
 
 /** What a workspace may read from another folder. Collections and tests stay the workspace's own: they are what a team owns. */
-export const SHAREABLE_KINDS = ['environments', 'specs', 'datasets'] as const;
+export const SHAREABLE_KINDS = ['environments', 'specs', 'datasets', 'prompts'] as const;
 export type ShareableKind = (typeof SHAREABLE_KINDS)[number];
+
+/** Saved AI prompts are one file of the library/ folder, not a folder of their own. */
+const PROMPTS_FILE = 'ai-prompts.json';
+/** Where a kind lives in a workspace, and what must be there for it to give any. */
+const placeOf = (kind: string) => (kind === 'prompts' ? { dir: 'library', needs: `library/${PROMPTS_FILE}`, missing: 'saved AI prompts' } : { dir: kind, needs: kind, missing: `${kind} folder` });
+const lacks = (base: string, kinds: readonly string[]) =>
+  kinds
+    .map(placeOf)
+    .filter((p) => !existsSync(join(base, p.needs)))
+    .map((p) => p.missing)
+    .join(' or ');
+/** The kinds a workspace folder has something of. */
+export const shareableIn = (base: string): ShareableKind[] => SHAREABLE_KINDS.filter((k) => existsSync(join(base, placeOf(k).needs)));
 
 export interface SharedSource {
   /** As written in workspace.json (relative to the workspace). */
@@ -40,7 +53,7 @@ export function sharedDirs(ws: Pick<Workspace, 'shared'>, root: string, kind: Sh
     const base = resolve(root, s.path);
     // a folder inside this workspace is this workspace's already (its files are read as its own)
     if (samePath(base, root) || isInside(root, base) || !existsSync(join(base, 'workspace.json'))) continue;
-    const dir = resolve(base, kind);
+    const dir = resolve(base, placeOf(kind).dir);
     // really inside that workspace: a kind folder that is a link elsewhere (~/.docker) is not read
     if (existsSync(dir) && statSync(dir).isDirectory() && isInside(base, dir)) out.push({ name: basename(base), dir });
   }
@@ -168,6 +181,28 @@ export function sharedDataFile(store: SpecStore, path: string): string | undefin
   return sharedDataSource(store, path) ? resolve(store.root, path) : undefined;
 }
 
+/** The files of a shared library/ folder that are read here (what a watcher looks at). */
+export const SHARED_LIBRARY_FILES = /^ai-prompts\.json$/;
+
+/**
+ * The saved AI prompts shared folders give, read-only. Their ids name the folder (`shared:platform-shared:p1`), so none is
+ * ever one of the workspace's own; a file that cannot be read gives none.
+ */
+export function sharedPrompts<T = unknown>(store: SpecStore): Array<LibraryItem<T> & { shared: string }> {
+  return sharedDirs(viewOf(store), store.root, 'prompts').flatMap((s) => {
+    const file = join(s.dir, PROMPTS_FILE);
+    if (plainFileInside(s.dir, file) === undefined) return [];
+    try {
+      const lib = JSON.parse(readFileSync(file, 'utf8')) as { items?: Array<LibraryItem<T>> };
+      return (Array.isArray(lib.items) ? lib.items : [])
+        .filter((i) => i && typeof i.id === 'string' && typeof i.name === 'string' && !!i.data && typeof i.data === 'object')
+        .map((i) => ({ id: `shared:${s.name}:${i.id}`, name: i.name, ...(i.folder ? { folder: i.folder } : {}), data: i.data, shared: s.name }));
+    } catch {
+      return [];
+    }
+  });
+}
+
 /**
  * The `shared` entries read here that give nothing, and why: the folder is not on this computer (a sibling checkout not
  * cloned yet), is no workspace, lacks a kind, or is a path never read (absolute, inside this workspace). Needs attention
@@ -195,8 +230,8 @@ export function sharedSourceProblems(store: { root: string; workspace: Pick<Work
       say('is not a TestPion workspace (it has no workspace.json)');
       continue;
     }
-    const missing = s.kinds.filter((k) => !existsSync(join(base, k)));
-    if (missing.length) say(`has no ${missing.join(' or ')} folder`);
+    const missing = lacks(base, s.kinds);
+    if (missing) say(`has no ${missing}`);
   }
   return out;
 }
@@ -212,7 +247,7 @@ export function checkedSource(root: string, path: string, kinds: string[]): Shar
   if (samePath(base, root)) throw new ApsError('ValidationError', 'A workspace cannot share from itself');
   if (isInside(root, base)) throw new ApsError('ValidationError', `${p} is inside this workspace: its files are this workspace's already`, { suggestions: ['Share a folder next to this workspace (../platform-shared), e.g. a sibling checkout or a submodule beside it.'] });
   if (!existsSync(join(base, 'workspace.json'))) throw new ApsError('ValidationError', `${base} is not a workspace (it has no workspace.json)`, { suggestions: ['Name the folder of another TestPion workspace (a sibling checkout or a git submodule).'] });
-  const missing = kinds.filter((k) => !existsSync(resolve(base, k)));
-  if (missing.length) throw new ApsError('ValidationError', `${base} has no ${missing.join(' or ')} folder`, { suggestions: ['Name the folder of another workspace (a sibling checkout or a git submodule).'] });
+  const missing = lacks(base, kinds);
+  if (missing) throw new ApsError('ValidationError', `${base} has no ${missing}`, { suggestions: ['Name the folder of another workspace (a sibling checkout or a git submodule).'] });
   return { path: p, kinds: kinds as ShareableKind[] };
 }

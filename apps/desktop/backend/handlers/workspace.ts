@@ -54,7 +54,7 @@ import {
   samePath,
   type RefResolution,
   importFileFilters,
-  setWorkspaceNote, ownershipOf, checkedSource, sharedSpecs, SHAREABLE_KINDS, listWorkspaceDatasets } from '@testpion/core';
+  setWorkspaceNote, ownershipOf, checkedSource, sharedSpecs, shareableIn, sharedPrompts, listWorkspaceDatasets } from '@testpion/core';
 import { allowShared, sharedWaiting, trustShared } from '../shared-trust.js';
 import type { Backend, Handlers } from '../backend.js';
 import { currentOwner } from '../current-owner.js';
@@ -72,6 +72,7 @@ function sharedOf(be: Backend) {
     environments: be.ws.listEnvironments().filter((e) => e.shared).map((e) => ({ name: e.name, from: e.shared!, ...(e.problem ? { problem: e.problem } : {}) })),
     specs: sharedSpecs(be.ws, { includeAsync: true }),
     datasets: listWorkspaceDatasets(be.ws, { includeShared: true }).filter((d) => d.shared).map((d) => d.path),
+    prompts: sharedPrompts(be.ws).map((p) => ({ name: p.name, from: p.shared })),
     // entries that came with a pull (or were written outside this app): not read until allowed on this computer
     waiting: sharedWaiting(be, be.ws),
   };
@@ -153,7 +154,7 @@ export function workspaceHandlers(be: Backend): Handlers {
         if (!picked) return undefined;
         rel = relative(be.ws.root, picked).split(sep).join('/') || '.';
       }
-      const has = SHAREABLE_KINDS.filter((k) => existsSync(resolve(be.ws.root, rel!, k)));
+      const has = shareableIn(resolve(be.ws.root, rel));
       const source = checkedSource(be.ws.root, rel, kinds?.length ? kinds : has.length ? has : ['environments']);
       const same = (a: string) => samePath(resolve(be.ws.root, a), resolve(be.ws.root, source.path));
       be.ws.updateWorkspace({ shared: [...(be.ws.workspace.shared ?? []).filter((s) => !same(s.path)), source] });
@@ -166,9 +167,11 @@ export function workspaceHandlers(be: Backend): Handlers {
     'ws.shareAllow': ({ path }: { path?: string } = {}) => {
       const waiting = sharedWaiting(be, be.ws).filter((s) => path === undefined || samePath(resolve(be.ws.root, s.path), resolve(be.ws.root, path)));
       allowShared(be, be.ws, waiting);
-      if (waiting.length) be.host.emit('data.changed', { method: 'ws.shareAllow', kinds: ['environments', 'specs'] });
+      if (waiting.length) be.host.emit('data.changed', { method: 'ws.shareAllow', kinds: ['environments', 'specs', 'datasets', 'prompts'] });
       return sharedOf(be);
     },
+    /** The saved AI prompts of other workspaces' folders, with their data (read here, changed there). */
+    'ws.sharedPrompts': () => sharedPrompts(be.ws),
     'ws.shareRemove': ({ path }: { path: string }) => {
       const kept = (be.ws.workspace.shared ?? []).filter((s) => !samePath(resolve(be.ws.root, s.path), resolve(be.ws.root, path)));
       be.ws.updateWorkspace({ shared: kept.length ? kept : undefined });

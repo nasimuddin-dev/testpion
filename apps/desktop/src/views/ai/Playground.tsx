@@ -1,4 +1,4 @@
-import { CopyPlus, GitBranch, KeyRound, Play, Save, Sparkles, Square, Bookmark, History } from 'lucide-react';
+import { CopyPlus, FolderInput, GitBranch, KeyRound, Play, Save, Sparkles, Square, Bookmark, History } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSticky } from '../../lib/sticky';
 import { useLibrary } from '../../lib/library';
@@ -15,7 +15,10 @@ import { JsonTree } from '../../components/JsonView';
 import { DiffText } from '../../components/DiffText';
 import { unifiedDiff } from '@testpion/shared';
 import { CheckList, ErrorPanel } from '../../components/Results';
-import { Button, Empty, LinkButton, Metric, Split, Tabs, Toggle } from '../../components/ui';
+import { Button, Empty, LinkButton, Metric, SharedNote, Split, Tabs, Toggle } from '../../components/ui';
+import { SharedSourcesDialog, SharedWaitingNotice } from '../../components/SharedSourcesDialog';
+import { LABEL } from '../../lib/vocabulary';
+import { useSharedPrompts } from '../../lib/shared-prompts';
 import { ChatResult, SavedPrompt, drafts, type Draft, ModelPicker, Params, responseFormat, parseExpected, PromptEditor, NoProviders } from './common';
 import { useLibraryTabs } from '../../lib/library-tabs';
 import { closeLibraryTabs } from '../../lib/unsaved-work';
@@ -55,6 +58,10 @@ export function Playground({ providers, onSetUp }: { providers: ProviderConfig[]
   const saved = useLibrary<SavedPrompt>('ai-prompts');
   const savedId = tabs.active.savedId;
   const current = saved.lib.items.find((i) => i.id === savedId);
+  // prompts another workspace keeps: opened here to run, saved as a prompt of this workspace
+  const shared = useSharedPrompts();
+  const [sharing, setSharing] = useState(false);
+  const currentShared = shared.items.find((i) => i.id === savedId);
   /** The open prompt's ⋯ (its breadcrumb): its menu as its row in Saved has it (lib/node-menu.ts): rename, duplicate, Delete… with Undo (its tab closes). */
   const currentMenu = (c: NonNullable<typeof current>) =>
     openItemMenu('prompt', {
@@ -83,7 +90,7 @@ export function Playground({ providers, onSetUp }: { providers: ProviderConfig[]
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const dirty = useMemo(() => !!current && !sameData(current.data, snapshot()), [current, d]);
   const openSaved = async (id: string, preview = false) => {
-    const it = await saved.find(id);
+    const it = shared.items.find((i) => i.id === id) ?? (await saved.find(id));
     if (!it) return;
     // parameters the saved prompt doesn't set are its defaults (not another prompt's values)
     tabs.open(id, { ...drafts.defaults, temperature: undefined, topP: undefined, maxTokens: undefined, seed: undefined, ...it.data }, { preview });
@@ -107,7 +114,7 @@ export function Playground({ providers, onSetUp }: { providers: ProviderConfig[]
       useApp.getState().toast(`Saved "${current.name}"`, 'success');
       return;
     }
-    const name = await promptText('Save prompt', { message: 'Name', value: d.prompt.split('\n')[0]!.slice(0, 40) || 'Prompt', okLabel: 'Save' });
+    const name = await promptText('Save prompt', { message: 'Name', value: currentShared?.name || d.prompt.split('\n')[0]!.slice(0, 40) || 'Prompt', okLabel: 'Save' });
     if (!name) return;
     tabs.setSaved(await saved.put({ name, folder, data: snapshot() }));
   };
@@ -205,6 +212,11 @@ export function Playground({ providers, onSetUp }: { providers: ProviderConfig[]
           label: 'Saved',
           icon: <Bookmark size={13} />,
           render: () => (
+            <div className="h-full flex flex-col min-h-0">
+            <div className="px-2 pt-1 empty:hidden">
+              <SharedWaitingNotice onAllowed={() => void shared.reload()} />
+            </div>
+            <div className="flex-1 min-h-0">
             <FolderList
               id="ai-saved"
               kind="prompt"
@@ -216,15 +228,28 @@ export function Playground({ providers, onSetUp }: { providers: ProviderConfig[]
               onSelect={(id) => void openSaved(id, true)}
               onOpen={(id) => void openSaved(id)}
               onAdd={(folder) => void savePrompt(true, folder)}
-              itemActions={(id) => ({ on: { testFile: () => void saveAsTestShared({ ref: { kind: 'saved', library: 'ai-prompts', itemId: id }, name: saved.lib.items.find((i) => i.id === id)?.name }) } })}
+              createMore={[{ label: LABEL.sharedFromWorkspace, icon: <FolderInput size={14} />, onSelect: () => setSharing(true) }]}
+              itemActions={(id) => {
+                const from = shared.items.find((i) => i.id === id);
+                return {
+                  on: {
+                    testFile: () => void saveAsTestShared({ ref: { kind: 'saved', library: 'ai-prompts', itemId: id }, name: (from ?? saved.lib.items.find((i) => i.id === id))?.name }),
+                    // a copy of this workspace's own, to change
+                    ...(from ? { duplicate: () => void saved.put({ name: from.name, data: from.data }) } : {}),
+                  },
+                };
+              }}
               ops={saved.ops}
-              items={saved.lib.items.map((i) => ({ id: i.id, name: i.name, folder: i.folder, subtitle: `${i.data.model || i.data.provider}`, icon: <Sparkles size={12} className="text-muted" /> }))}
+              items={[...saved.lib.items.map((i) => ({ ...i, shared: undefined })), ...shared.items.map((i) => ({ ...i, folder: undefined }))].map((i) => ({ id: i.id, name: i.name, folder: i.folder, shared: i.shared, subtitle: `${i.data.model || i.data.provider}`, icon: <Sparkles size={12} className="text-muted" /> }))}
               empty={
                 <Empty title="No saved prompts" actions={[{ label: 'Save this prompt', icon: <Save size={13} />, onClick: () => void savePrompt(true) }]}>
                   Save a prompt with its model, variables, structured output and evaluators to run it again later, and group prompts in folders.
                 </Empty>
               }
             />
+            </div>
+            {sharing && <SharedSourcesDialog onClose={() => setSharing(false)} onChanged={() => void shared.reload()} />}
+            </div>
           ),
         },
         { id: 'environments', label: 'Environments', icon: <KeyRound size={13} />, render: () => <EnvironmentsPane /> },
@@ -238,7 +263,7 @@ export function Playground({ providers, onSetUp }: { providers: ProviderConfig[]
         library="ai-prompts"
         tabs={tabs.tabs}
         active={tabs.active.id}
-        titleOf={(t) => saved.lib.items.find((i) => i.id === t.savedId)?.name ?? 'New prompt'}
+        titleOf={(t) => [...saved.lib.items, ...shared.items].find((i) => i.id === t.savedId)?.name ?? 'New prompt'}
         dirty={dirty}
         onSelect={tabs.select}
         onClose={(ids) =>
@@ -246,11 +271,17 @@ export function Playground({ providers, onSetUp }: { providers: ProviderConfig[]
         }
         onKeep={tabs.keep}
         onRename={saved.ops.renameItem}
+        renameReason={(t) => ((from) => from && `Shared from ${from}: rename it there`)(shared.items.find((i) => i.id === t.savedId)?.shared)}
         onNew={() => tabs.newTab(drafts.defaults)}
         newLabel="New prompt"
       />
       {/* WF-11: Prompts › folder › prompt, like every item view (its ⋯ is the prompt's menu) */}
-      {!tabs.empty && <ItemBreadcrumb label="Where this prompt is" crumbs={[{ label: 'Prompts', view: 'ai' }, ...(current?.folder ? [{ label: current.folder }] : [])]} name={current ? current.name : 'Not saved yet'} dirty={dirty} actions={[...(current ? currentMenu(current) : []), saveAsTestMenuItem(saveAsTest, { separator: !!current })]} />}
+      {!tabs.empty && <ItemBreadcrumb label="Where this prompt is" crumbs={[{ label: 'Prompts', view: 'ai' }, ...(current?.folder ? [{ label: current.folder }] : [])]} name={current?.name ?? currentShared?.name ?? 'Not saved yet'} dirty={dirty} actions={[...(current ? currentMenu(current) : []), saveAsTestMenuItem(saveAsTest, { separator: !!current })]} />}
+      {currentShared && !tabs.empty && (
+        <SharedNote className="m-2" from={currentShared.shared}>
+          Save keeps what you change here as a prompt of this workspace.
+        </SharedNote>
+      )}
       <div className="flex items-center gap-2 p-2 border-b border-line flex-wrap">
         <ModelPicker providers={providers} provider={d.provider} model={d.model} onChange={onModel} />
         <div className="ml-auto flex gap-2">
