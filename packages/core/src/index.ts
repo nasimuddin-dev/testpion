@@ -90,6 +90,7 @@ export * from './protocols/registry.js';
 export * from './cookies/cookie-jar.js';
 
 export * from './ai/index.js';
+export * from './ai/complete-script.js';
 export * from './ai/agent.js';
 export * from './ai/assist.js';
 export * from './ai/tasks/index.js';

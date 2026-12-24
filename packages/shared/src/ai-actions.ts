@@ -16,7 +16,7 @@ export const AI_TASK_IDS = [
   'explain-error', 'explain-response', 'explain-exchange', 'explain-timing', 'explain-test-failure', 'explain-test-history', 'explain-monitor',
   'explain-fuzz', 'explain-api-changes', 'fix-security', 'fix-openapi-lint', 'analyze', 'analyze-load', 'triage-attention', 'write-commit-message',
   'generate-assertions', 'generate-pm-tests', 'generate-test', 'design-flow', 'flow-from-collection', 'tests-from-spec', 'security-tests',
-  'contract-drift', 'write-script', 'explain-script', 'tidy-import', 'import-leftovers', 'triage-run', 'analyze-flaky', 'suggest-coverage-tests',
+  'contract-drift', 'write-script', 'complete-script', 'explain-script', 'tidy-import', 'import-leftovers', 'triage-run', 'analyze-flaky', 'suggest-coverage-tests',
   'generate-request', 'generate-query', 'generate-args', 'generate-mock-data', 'design-toolset', 'rag-judge', 'rag-suggest-mapping',
   'rag-explain-sample', 'eval-why', 'simulate-user', 'mcp-selection-cases', 'rag-draft-metric', 'rag-generate-testset', 'rag-draft-references', 'rag-author-evaluation', 'eval-cases', 'nl-search', 'free',
 ] as const;

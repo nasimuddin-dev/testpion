@@ -42,6 +42,7 @@ export const RPC_PARAMS: Record<string, ParamSpec> = {
   'ai.saveProviders': { providers: 'a', keys: 'o?' },
   'ai.setAppKey': { key: 's|null' },
   'ai.runTask': { task: 's', question: 's?', context: 'o?', history: 'a?', privacy: 's?', hint: 's?', path: 'wp?', provider: 's?', model: 's?', maxTokens: 'n?', response: 'o?', previous: 'o?', preferStable: 'b?' },
+  'ai.complete': { before: 's', after: 's?', phase: 's?', request: 'o?', response: 'o?', requestId: 's?' },
   'ai.preview': { task: 's', question: 's?', context: 'o?', history: 'a?', privacy: 's?' },
   'ai.generateFlow': { collectionId: 's', folderId: 's?', hint: 's?', privacy: 's?', path: 'wp?', dryRun: 'b?', noAi: 'b?' },
   'ai.specGaps': { spec: 's', categories: 'sa?', operations: 'sa?', gapsOnly: 'b?', includeDelete: 'b?' },

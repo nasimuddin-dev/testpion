@@ -40,6 +40,7 @@
 - **Choose the file of a body.** A binary body and a file field of a multipart form have a file button. A file inside the workspace is written as `{{workspaceDir}}/…`, so the request works on every computer.
 - **Bulk edit** is in every table of names and values, not only the query parameters and headers. It leaves out secrets (they are never shown as text) and values with a line break, and keeps them as they were.
 - **Runnable documentation.** The `http` blocks of a Markdown page run: with a **Run** button under each in a collection's and a request's Docs, and with `testpion test guide.md` or `"docs/**/*.md"` in CI, so an example that went wrong fails the build. `# @expect`, `# @extract` and `# @name` above a request say what must hold and what later blocks use.
+- **AI completion in scripts.** Alt+\ in a script editor suggests what comes next as grey text; Tab takes it. By default nothing is sent until you press the key; **While I type** and **Off** are in Settings ▸ AI Assistant.
 
 ### What behaves differently
 

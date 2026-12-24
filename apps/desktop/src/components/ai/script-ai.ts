@@ -26,6 +26,9 @@ export interface ScriptAiContext {
 
 type Phase = 'pre' | 'post';
 
+/** The request as the AI tasks take it: the headers that are on. */
+export const scriptRequest = (r: NonNullable<ScriptAiContext['request']>) => ({ ...r, headers: (r.headers ?? []).filter((h) => h.enabled !== false && h.key).map((h) => ({ key: h.key, value: h.value })) });
+
 /** The assistant request for one script (see the module comment). */
 export function writeScriptAi(o: {
   description: string;
@@ -47,7 +50,7 @@ export function writeScriptAi(o: {
       mode,
       ...(o.script.trim() ? { script: o.script } : {}),
       ...(o.error ? { error: o.error } : {}),
-      ...(o.ctx?.request ? { request: { ...o.ctx.request, headers: (o.ctx.request.headers ?? []).filter((h) => h.enabled !== false && h.key).map((h) => ({ key: h.key, value: h.value })) } } : {}),
+      ...(o.ctx?.request ? { request: scriptRequest(o.ctx.request) } : {}),
       ...(r ? { status: r.status, headers: r.headers?.slice(0, 20), body: r.body, ...(r.latencyMs !== undefined ? { latencyMs: r.latencyMs } : {}) } : {}),
     },
     ...(r ? { response: r } : {}),

@@ -332,6 +332,17 @@ export const AI_TASKS: readonly AiTaskDef[] = [
     output: md,
     context: 'items (severity, kind, message)',
   }),
+  T('complete-script', {
+    format: 'script',
+    title: 'Complete a script',
+    description: 'The text to insert at the cursor of a tp.* script (the grey suggestion in the script editors).',
+    tier: 'small',
+    output: { kind: 'code', language: 'javascript' },
+    context: 'before and after (the script around the cursor), phase (pre or test), request, response',
+    maxRepairs: 0,
+    maxTokens: 300,
+    sectionBudgets: { response: 1500 },
+  }),
   T('write-commit-message', {
     title: 'Write a commit message',
     description: 'A git commit message from the semantic changes of a workspace.',

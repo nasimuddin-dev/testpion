@@ -4,7 +4,9 @@ import { Package, Code2, Info, Sparkles } from 'lucide-react';
 import { SNIPPETS } from '../lib/snippets';
 import { setActiveScriptEditor } from '../lib/script-editor';
 import { CodeEditor } from './CodeEditor';
-import { scriptAiItems, type ScriptAiContext } from './ai/script-ai';
+import { scriptAiItems, scriptRequest, type ScriptAiContext } from './ai/script-ai';
+import { enableAiCompletion, type EditorAi } from '../lib/ai-completion';
+import { useApp } from '../store';
 import { useAiEnabled } from '../lib/use-ai-enabled';
 import { CommandPalette } from './Shell';
 import { LinkButton, Menu, StatusDot, Tabs, Tooltip, cx } from './ui';
@@ -26,6 +28,14 @@ export function ScriptsPanel({ pre, post, onPre, onPost, ai }: { pre: string; po
   const [picking, setPicking] = useState(false);
 
   const editorRef = useRef<Editor>(undefined);
+  const environment = useApp((s) => s.environment);
+  const aiCtx = useRef<EditorAi>({ phase: which });
+  aiCtx.current = {
+    phase: which,
+    environment,
+    request: ai?.request && scriptRequest(ai.request),
+    ...(ai?.response && which === 'post' ? { response: { status: ai.response.status, body: ai.response.body } } : {}),
+  };
   const unregister = useRef<() => void>(undefined);
   useEffect(() => () => unregister.current?.(), []);
   const helpId = useId();
@@ -127,6 +137,7 @@ export function ScriptsPanel({ pre, post, onPre, onPost, ai }: { pre: string; po
             placeholder={which === 'pre' ? 'tp.variables.set("nonce", tp.uuid());' : 'tp.test("Status code is 200", () => tp.response.to.have.status(200));'}
             onMount={(editor, monaco) => {
               editorRef.current = editor;
+              enableAiCompletion(editor, monaco, () => aiCtx.current);
               const open = () => setPicking(true);
               // addAction registers in Monaco's global command registry: released with the editor, or every closed
               // Scripts editor stays alive through it (soak test: 250 detached nodes per closed tab)

@@ -47,6 +47,8 @@ export interface AiSettings {
   dailyBudgetUsd?: number;
   /** Hide every AI action of the window (menus, buttons, the assistant, shortcuts); the CLI and MCP tools stay explicit calls. */
   hidden?: boolean;
+  /** AI completion in the script editors: on a key press (default), also while typing, or off. */
+  completion?: 'key' | 'typing' | 'off';
   /** Prefer stable checks: suggested checks assert types, formats and presence instead of literal ids, times and tokens. */
   preferStable?: boolean;
 }
@@ -141,6 +143,7 @@ export function normalizeAiSettings(v: unknown): AiSettings | undefined {
   if (typeof a.maskPersonalData === 'boolean') out.maskPersonalData = a.maskPersonalData;
   if (typeof a.hidden === 'boolean') out.hidden = a.hidden;
   if (typeof a.preferStable === 'boolean') out.preferStable = a.preferStable;
+  if (a.completion === 'key' || a.completion === 'typing' || a.completion === 'off') out.completion = a.completion;
   for (const cap of ['maxTokensPerCall', 'dailyTokens', 'dailyBudgetUsd'] as const) {
     const n = a[cap];
     if (typeof n === 'number' && Number.isFinite(n) && n > 0) out[cap] = n;

@@ -2,7 +2,7 @@
  * RPC handlers of the AI task runner (packages/core/src/ai/tasks): the window's AI actions call these, the same
  * runner the CLI (`testpion ai …`) and the MCP server (`ai_*` tools) use. The window never builds prompts itself.
  */
-import { aiUsageSummary, applyProposal, askSearch, OP_LABEL, runQuerySpec, SEARCH_FIELDS, SEARCH_SOURCES, SOURCE_LABEL, discardProposal, draftFlowProposal, getProposal, listProposals, reverifyProposal, undoProposal, type ItemRef, type Proposal, type ReverifyOptions } from '@testpion/core';
+import { aiUsageSummary, ApsError, completionContext, completionText, type CompletionContext, applyProposal, askSearch, OP_LABEL, runQuerySpec, SEARCH_FIELDS, SEARCH_SOURCES, SOURCE_LABEL, discardProposal, draftFlowProposal, getProposal, listProposals, reverifyProposal, undoProposal, type ItemRef, type Proposal, type ReverifyOptions } from '@testpion/core';
 import type { Backend, Handlers } from '../backend.js';
 
 /** The page a window call asked for (nothing asked: the engine's default page). */
@@ -25,6 +25,12 @@ export function aiTaskHandlers(be: Backend): Handlers {
   return {
     /** Run a task: an answer and, for generating tasks, a verified proposal (nothing is applied). */
     'ai.runTask': (p: Parameters<Backend['assistant']>[0]) => be.assistant({ ...p, dryRun: false }),
+    /** The grey suggestion of a script editor: the text to insert at the cursor ('' for none). `ai.cancel` with `requestId` stops it. */
+    'ai.complete': async (p: CompletionContext & { environment?: string; requestId?: string }) => {
+      if (be.settings.ai?.completion === 'off') throw new ApsError('ConfigurationError', 'AI completion is off', { suggestions: ['Turn it on in Settings ▸ AI Assistant ▸ Completion in scripts.'] });
+      const r = await be.assistant({ task: 'complete-script', context: completionContext({ ...p, after: p.after ?? '' }), environment: p.environment, requestId: p.requestId });
+      return { text: completionText(r.text, p.before, p.after ?? '', r.truncated) };
+    },
     /** "What will be sent": the messages, sections, token and cost estimate and the masks, without sending. */
     'ai.preview': (p: Parameters<Backend['assistant']>[0]) => be.assistant({ ...p, dryRun: true, requestId: undefined }),
     /**

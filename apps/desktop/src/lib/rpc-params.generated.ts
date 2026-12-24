@@ -27,6 +27,7 @@ export interface RpcParamTypes {
   'ai.cancel': RpcCommonParams & { id?: string };
   'ai.chat': RpcCommonParams & { provider: string; model: string; prompt?: string; system?: string };
   'ai.compare': RpcCommonParams & { models: unknown[]; prompt?: string };
+  'ai.complete': RpcCommonParams & { before: string; after?: string; phase?: string; request?: Record<string, unknown>; response?: Record<string, unknown> };
   'ai.demoModel': RpcCommonParams;
   'ai.discardProposal': RpcCommonParams & { id: string };
   'ai.driftExplain': RpcCommonParams & { spec: string; source?: Record<string, unknown>; hint?: string; privacy?: string; dryRun?: boolean; noAi?: boolean };
@@ -675,4 +676,4 @@ export interface RpcParamTypes {
   'wsock.send': RpcCommonParams & { id: string; data: string };
 }
 
-export const RPC_METHOD_COUNT = 658;
+export const RPC_METHOD_COUNT = 659;

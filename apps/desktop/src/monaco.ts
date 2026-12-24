@@ -4,6 +4,7 @@ import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
 import JsonWorker from 'monaco-editor/language/json/json.worker?worker';
 import TsWorker from 'monaco-editor/language/typescript/ts.worker?worker';
 import { BRUNO_TYPES, PM_TYPES } from './lib/snippets';
+import { installAiCompletion } from './lib/ai-completion';
 import { installEditorIntel } from './editor-intel';
 import { dataLanguageThemeRules, installDataLanguages } from './data-languages';
 import { buildSchema, type GraphQLSchema } from 'graphql';
@@ -228,6 +229,7 @@ monaco.editor.onDidCreateModel((m) => {
 });
 
 installEditorIntel(monaco);
+installAiCompletion(monaco);
 installDataLanguages(monaco);
 
 export { monaco };
