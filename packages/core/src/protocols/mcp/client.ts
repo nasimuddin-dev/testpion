@@ -2,17 +2,17 @@ import { ENGINE_VERSION } from '../../version.js';
 import { readFileSync } from 'node:fs';
 import { createMcpMockServer, loadMcpMock } from '../../mcp-server/mcp-mock.js';
 import { serveMcpOverTransport } from '../../mcp-server/serve.js';
-import { assertProcessesAllowed, assertUrlAllowed } from '../../net/policy.js';
+import { assertProcessesAllowed } from '../../net/policy.js';
 import { killProcessTree } from '../../net/process.js';
-import { ensureProxyApplied } from '../../net/proxy.js';
 import type { CookieJar } from '../../cookies/cookie-jar.js';
-import type { Client, CreateMessageRequest, CreateMessageResult, ElicitRequest, ElicitResult, JSONRPCMessage, Transport } from '@modelcontextprotocol/client';
+import type { AuthProvider, Client, CreateMessageRequest, CreateMessageResult, ElicitRequest, ElicitResult, JSONRPCMessage, Transport } from '@modelcontextprotocol/client';
 import { mcpClient, mcpClientStdio } from '../../mcp-server/sdk.js';
 import type { McpServerConfig } from '../../model/types.js';
 import { ApsError } from '../../errors.js';
 import type { Redactor } from '../../util/redact.js';
 import { shortId } from '../../util/ids.js';
-import { netFetch } from '../../net/proxy.js';
+import { headersOf, mcpFetch } from './http-fetch.js';
+import { mcpAuthProvider, memoryTokenStore, type McpTokenStore } from './oauth.js';
 
 /** An inspector shows what the server says now: lists and resources are always fetched, never answered from the SDK's response cache. */
 const FRESH = { cacheMode: 'refresh' } as const;
@@ -194,16 +194,17 @@ export class McpSession {
   readonly events: McpTraceEvent[] = [];
   private maxEvents = 5000;
   connected = false;
+  private signInError?: ApsError;
 
   constructor(
     readonly config: McpServerConfig,
     private redactor?: Redactor,
     /**
-     * `cookieJar`: HTTP transports send its cookies and store the ones the server sets.
+     * `cookieJar`: HTTP transports send its cookies and store the ones the server sets. `tokens`: the saved sign-ins of remote servers.
      * `handlers` / `features`: the client capabilities to declare (roots, sampling, elicitation) and how
      * to answer; handlers can be swapped later with setHandlers (features are fixed at connect).
      */
-    private opts: { cookieJar?: CookieJar; handlers?: McpClientHandlers; features?: McpClientFeature[] } = {},
+    private opts: { cookieJar?: CookieJar; tokens?: McpTokenStore; handlers?: McpClientHandlers; features?: McpClientFeature[] } = {},
   ) {
     this.handlers = opts.handlers ?? {};
     const features = new Set<McpClientFeature>(opts.features ?? (Object.keys(this.handlers) as McpClientFeature[]));
@@ -268,44 +269,29 @@ export class McpSession {
     for (const l of this.listeners) l(e);
   };
 
+  /** The saved sign-in of a remote server (oauth.ts). That it is missing or has ended is remembered: `connect` says so, whatever the SDK made of it. */
+  private authOf(c: McpServerConfig): { authProvider?: AuthProvider } {
+    const p = mcpAuthProvider(c, this.opts.tokens ?? memoryTokenStore(), this.redactor);
+    if (!p) return {};
+    return {
+      authProvider: {
+        token: () => p.token(),
+        onUnauthorized: async (ctx) => {
+          try {
+            await p.onUnauthorized!(ctx);
+          } catch (e) {
+            if (e instanceof ApsError) this.signInError = e;
+            throw e;
+          }
+        },
+      },
+    };
+  }
+
   private createTransport(): Transport {
     const c = this.config;
-    const headersOf = (kv?: Array<{ key: string; value: string; enabled?: boolean }>) => {
-      const h: Record<string, string> = {};
-      for (const x of kv ?? []) if (x.enabled !== false && x.key) h[x.key] = x.value;
-      return h;
-    };
     // HTTP transports share the workspace cookie jar, like HTTP requests do
-    const jar = this.opts.cookieJar;
-    // every HTTP request to the server is checked against the network policy and shares the cookie jar
-    // Redirects are followed here, not by fetch: the server's configured headers (API keys, Authorization) and body go only to
-    // the origin the person configured, every hop passes the network policy, and a redirect to another origin is refused
-    // (GHSA-6prh-2h8m-c8cw: transports that follow cross-origin redirects replay custom headers to the new host).
-    const jarFetch = async (url: string | URL, init?: RequestInit): Promise<Response> => {
-      const origin = new URL(String(url)).origin;
-      let target = String(url);
-      for (let hop = 0; ; hop++) {
-        await assertUrlAllowed(target);
-        // global fetch goes through undici's global dispatcher: the app's proxy settings, applied with undici's first load
-        await ensureProxyApplied();
-        const headers = new Headers(init?.headers);
-        if (jar && !headers.has('cookie')) {
-          const cookie = jar.headerFor(target);
-          if (cookie) headers.set('cookie', cookie);
-        }
-        const res = await netFetch(target, { ...init, headers, redirect: 'manual' });
-        const setCookies = res.headers.getSetCookie?.() ?? [];
-        if (jar && setCookies.length) jar.storeFromResponse(target, setCookies);
-        const location = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
-        if (!location) return res;
-        await res.body?.cancel().catch(() => undefined);
-        const next = new URL(location, target);
-        if (next.origin !== origin) throw new ApsError('ProtocolError', `The MCP server redirected to another origin (${next.origin}); the request was not repeated there so its headers stay with ${origin}`, { suggestions: ['Set the server URL to the address it redirects to.'] });
-        if (hop >= 5) throw new ApsError('ProtocolError', 'The MCP server redirected more than 5 times');
-        target = next.href;
-        if (res.status === 303 || ((res.status === 301 || res.status === 302) && init?.method === 'POST')) init = { ...init, method: 'GET', body: undefined };
-      }
-    };
+    const jarFetch = mcpFetch(this.opts.cookieJar);
     switch (c.transport) {
       case 'stdio': {
         assertProcessesAllowed(`MCP server "${c.name}"`);
@@ -330,9 +316,9 @@ export class McpSession {
         return client;
       }
       case 'streamable-http':
-        return new (mcpClient().StreamableHTTPClientTransport)(new URL(c.url), { requestInit: { headers: headersOf(c.headers) }, fetch: jarFetch });
+        return new (mcpClient().StreamableHTTPClientTransport)(new URL(c.url), { requestInit: { headers: headersOf(c.headers) }, fetch: jarFetch, ...this.authOf(c) });
       case 'sse':
-        return new (mcpClient().SSEClientTransport)(new URL(c.url), { requestInit: { headers: headersOf(c.headers) }, fetch: jarFetch, eventSourceInit: { fetch: jarFetch } });
+        return new (mcpClient().SSEClientTransport)(new URL(c.url), { requestInit: { headers: headersOf(c.headers) }, fetch: jarFetch, eventSourceInit: { fetch: jarFetch }, ...this.authOf(c) });
     }
   }
 
@@ -358,6 +344,7 @@ export class McpSession {
     } catch (e) {
       this.emit({ id: shortId(), timestamp: Date.now(), direction: 'local', method: 'connection/failed', kind: 'error', error: (e as Error).message });
       await this.transport.abandon(); // the server that did not answer must not keep running
+      if (this.signInError) throw this.signInError;
       throw new ApsError('ProtocolError', `Could not connect to MCP server "${this.config.name}": ${(e as Error).message}`, {
         why:
           this.config.transport === 'stdio'
@@ -478,6 +465,7 @@ export class McpManager {
     private resolveConfig: (ref: string | McpServerConfig) => McpServerConfig | undefined,
     private redactor?: Redactor,
     private onEvent?: (serverId: string, e: McpTraceEvent) => void,
+    private tokens?: McpTokenStore,
   ) {}
 
   /** `features`: client capabilities the session must declare (sessions are pooled per server and feature set). */
@@ -490,7 +478,7 @@ export class McpManager {
     let p = this.sessions.get(key);
     if (!p) {
       p = (async () => {
-        const s = new McpSession(cfg, this.redactor, { features });
+        const s = new McpSession(cfg, this.redactor, { features, tokens: this.tokens });
         if (this.onEvent) s.onEvent((e) => this.onEvent!(cfg.id, e));
         await s.connect();
         return s;

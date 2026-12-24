@@ -9,7 +9,7 @@ import type { Tool } from './tool.js';
  * `confirm`), and the whole input schema except that parameter descriptions are cut to their first sentence.
  */
 const SHORT_PARAMETER = 32;
-const SHORT_WHAT = 185;
+const SHORT_WHAT = 165;
 const SHORT_WHEN = 120;
 
 const firstSentence = (text: string, max: number): string => {

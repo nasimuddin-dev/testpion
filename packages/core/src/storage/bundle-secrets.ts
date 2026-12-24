@@ -305,6 +305,11 @@ export class SecretStripper {
     if (Array.isArray(x.args)) out.args = x.args.map((a, i) => (typeof a === 'string' ? this.text('mcp-server', item, `args[${i}]`, a) : this.data('mcp-server', item, a, `args[${i}]`)));
     else if (x.args !== undefined) out.args = this.data('mcp-server', item, x.args, 'args');
     if (typeof x.url === 'string') out.url = this.text('mcp-server', item, 'url', x.url);
+    if (x.oauth && typeof x.oauth === 'object') {
+      const { clientSecret, ...rest } = x.oauth as Record<string, unknown>;
+      const [row] = clientSecret === undefined ? [] : (this.denyRows(item, 'oauth', s.name, [{ key: 'clientSecret', value: clientSecret }]) as Array<{ value: unknown }>);
+      out.oauth = { ...rest, ...(row ? { clientSecret: row.value } : {}) };
+    }
     return out as unknown as McpServerConfig;
   }
 

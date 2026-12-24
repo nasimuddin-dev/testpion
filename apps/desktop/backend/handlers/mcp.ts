@@ -23,7 +23,7 @@ import {
   removeItem,
 } from '@testpion/core';
 import type { Backend, Handlers } from '../backend.js';
-import { placeLooseServers, type WorkspaceStore, approveMcpSnapshot, checkMcpServer, commandLine, isCommandTrusted, selectionCasesInfo, selectServerTools, trustCommand, trustedCommands, writeSelectionCases } from '@testpion/core';
+import { mcpSignIn, mcpSignInState, mcpSignOut, mcpTokenStore, placeLooseServers, type WorkspaceStore, approveMcpSnapshot, checkMcpServer, commandLine, isCommandTrusted, selectionCasesInfo, selectServerTools, trustCommand, trustedCommands, writeSelectionCases } from '@testpion/core';
 
 /** Requests an inspected server sent to the client (elicitation, sampling) that wait for the user. */
 interface PendingClientRequest {
@@ -61,6 +61,16 @@ export function mcpHandlers(be: Backend): Handlers {
       pending.set(id, { serverId, resolve: resolve as (r: unknown) => void, timer });
       be.host.emit('mcp.clientRequest', { id, serverId, serverName, kind, params: be.mcpRedactors.get(serverId)?.redact(params) ?? params });
     });
+  /** Sign-ins waiting for the browser, by server: Cancel and Disconnect end them. */
+  const signingIn = new Map<string, AbortController>(); // bounded: an entry leaves when its sign-in ends
+  const tokens = () => mcpTokenStore(be.secrets, be.ws);
+  /** A server as it is connected to: the environment's variables filled in. */
+  const resolvedServer = (serverId: string, environment?: string) => {
+    const cfg = be.ws.getMcpServers().find((s) => s.id === serverId);
+    if (!cfg) throw new ApsError('ConfigurationError', `Unknown MCP server ${serverId}`);
+    const ctx = be.context({ environment });
+    return { cfg, ctx, resolved: be.ws.resolveMcpServer(ctx.vars.resolveDeep(cfg)) };
+  };
   const serverRef = (serverId: string) => {
     const cfg = be.ws.getMcpServers().find((x) => x.id === serverId);
     if (!cfg) throw new ApsError('ConfigurationError', `Unknown MCP server ${serverId}`);
@@ -98,14 +108,31 @@ export function mcpHandlers(be: Backend): Handlers {
       placeServers(be);
       return be.ws.getMcpServers();
     },
+    /** Sign in to a remote server in the browser; what it gives is kept in the secret store for every later connection. */
+    'mcp.signIn': async ({ serverId, environment }: { serverId: string; environment?: string }) => {
+      const { ctx, resolved } = resolvedServer(serverId, environment);
+      if (!be.host.openExternal) throw new ApsError('ConfigurationError', 'This window cannot open a browser to sign in');
+      signingIn.get(serverId)?.abort();
+      const ctrl = new AbortController();
+      signingIn.set(serverId, ctrl);
+      try {
+        return await mcpSignIn(resolved, { store: tokens(), open: (url) => be.host.openExternal!(url), redactor: ctx.redactor, cookieJar: ctx.services.cookieJar, signal: ctrl.signal });
+      } finally {
+        if (signingIn.get(serverId) === ctrl) signingIn.delete(serverId);
+      }
+    },
+    'mcp.signInCancel': ({ serverId }: { serverId: string }) => signingIn.get(serverId)?.abort(),
+    'mcp.signInState': ({ serverId, environment }: { serverId: string; environment?: string }) => mcpSignInState(resolvedServer(serverId, environment).resolved, tokens()),
+    'mcp.signOut': async ({ serverId, environment }: { serverId: string; environment?: string }) => {
+      const { resolved } = resolvedServer(serverId, environment);
+      await be.handlers['mcp.disconnect']!({ serverId });
+      return { signedOut: await mcpSignOut(resolved, tokens()) };
+    },
     /** Programs this workspace may start on this computer (stdio MCP servers the user allowed). */
     'mcp.trusted': () => trustedCommands(be.ws),
     'mcp.connect': async ({ serverId, environment, trust }: { serverId: string; environment?: string; trust?: 'once' | 'always' }) => {
       await be.mcpSessions.get(serverId)?.close();
-      const cfg = be.ws.getMcpServers().find((s) => s.id === serverId);
-      if (!cfg) throw new ApsError('ConfigurationError', `Unknown MCP server ${serverId}`);
-      const ctx = be.context({ environment });
-      const resolved = be.ws.resolveMcpServer(ctx.vars.resolveDeep(cfg));
+      const { cfg, ctx, resolved } = resolvedServer(serverId, environment);
       // a stdio server is a program this workspace asks the computer to run: the user sees the command line first
       // (a workspace comes from git, an import or a teammate), and may allow it for good on this computer
       if (resolved.transport === 'stdio' && !isCommandTrusted(be.ws, resolved.command, resolved.args ?? [])) {
@@ -122,6 +149,7 @@ export function mcpHandlers(be: Backend): Handlers {
       // the inspector offers roots (the workspace folder) and lets the user answer elicitation and sampling
       const session = new McpSession(resolved, ctx.redactor, {
         cookieJar: ctx.services.cookieJar,
+        tokens: tokens(),
         handlers: {
           roots: () => [{ uri: pathToFileURL(be.ws.root).href, name: be.ws.workspace.name }],
           elicitation: (params) => askUser(serverId, cfg.name, 'elicitation', params, { action: 'cancel' as const }),
@@ -227,6 +255,7 @@ export function mcpHandlers(be: Backend): Handlers {
     },
     'mcp.disconnect': async ({ serverId }: { serverId: string }) => {
       cancelPending(serverId);
+      signingIn.get(serverId)?.abort();
       await be.mcpSessions.get(serverId)?.close();
       be.mcpSessions.delete(serverId);
       be.mcpRedactors.delete(serverId);
@@ -239,6 +268,7 @@ export function mcpHandlers(be: Backend): Handlers {
       const connected = !!be.mcpSessions.get(serverId)?.connected;
       const { trashId, id, name } = removeItem(be.ws, { kind: 'mcp-server', serverId });
       await be.handlers['mcp.disconnect']!({ serverId });
+      await tokens().delete(serverId);
       return { trashId, id, name, connected };
     },
     'mcp.events': ({ serverId }: { serverId: string }) => be.mcpSessions.get(serverId)?.events ?? [],

@@ -15,7 +15,7 @@ export type * from './flow-types.js';
 /* ------------------------------------------------------------------ auth */
 
 // the auth types live in auth-types.ts (this file stays under its size cap)
-import type { AuthConfig } from './auth-types.js';
+import type { AuthConfig, McpOAuthConfig } from './auth-types.js';
 export type { AuthConfig };
 
 /* ------------------------------------------------------------------ http */
@@ -146,8 +146,8 @@ export interface GraphQLRequestSpec {
 
 type McpTransportConfig =
   | { transport: 'stdio'; command: string; args?: string[]; env?: Record<string, string>; cwd?: string }
-  | { transport: 'streamable-http'; url: string; headers?: KeyValue[] }
-  | { transport: 'sse'; url: string; headers?: KeyValue[] }
+  | { transport: 'streamable-http'; url: string; headers?: KeyValue[]; oauth?: McpOAuthConfig }
+  | { transport: 'sse'; url: string; headers?: KeyValue[]; oauth?: McpOAuthConfig }
   /** An MCP mock running in-process from a definition file (`mocks/*.mcp-mock.yaml`, relative to the workspace). */
   | { transport: 'mock'; mockFile: string };
 

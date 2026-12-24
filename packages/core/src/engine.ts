@@ -9,6 +9,7 @@ import { Logger } from './log/logger.js';
 import { ProviderRegistry } from './ai/index.js';
 import { setAiTimeouts } from './ai/http.js';
 import { McpManager, type McpTraceEvent } from './protocols/mcp/client.js';
+import { mcpTokenStore } from './protocols/mcp/oauth.js';
 import type { ExecServices } from './runner/execute.js';
 import type { WorkspaceStore } from './storage/workspace.js';
 import { recordCertificate } from './storage/certificates.js';
@@ -157,7 +158,7 @@ export function createEngineContext(opts: ContextOptions): EngineContext {
     const cfg = mcpServers.find((s) => s.id.toLowerCase() === r) ?? mcpServers.find((s) => s.name.toLowerCase() === r);
     return cfg ? vars.resolveDeep(cfg) : undefined;
   };
-  const mcp = new McpManager(resolveMcp, redactor, opts.onMcpEvent);
+  const mcp = new McpManager(resolveMcp, redactor, opts.onMcpEvent, mcpTokenStore(opts.secrets, store));
   const own = store.getProviders();
   // the app's Claude provider whenever its key is in a secret store (the OS store in the app,
   // TESTPION_SECRET_APP_ANTHROPIC_APIKEY for the CLI and CI)

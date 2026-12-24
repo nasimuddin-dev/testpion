@@ -401,6 +401,10 @@ export interface RpcParamTypes {
   'mcp.selectionCases': RpcCommonParams & { serverId: string; perTool?: number; force?: boolean };
   'mcp.selectionInfo': RpcCommonParams & { serverId: string };
   'mcp.servers': RpcCommonParams;
+  'mcp.signIn': RpcCommonParams & { serverId: string };
+  'mcp.signInCancel': RpcCommonParams & { serverId: string };
+  'mcp.signInState': RpcCommonParams & { serverId: string };
+  'mcp.signOut': RpcCommonParams & { serverId: string };
   'mcp.subscribe': RpcCommonParams & { serverId: string; uri: string };
   'mcp.toolUsage': RpcCommonParams;
   'mcp.trusted': RpcCommonParams;
@@ -663,4 +667,4 @@ export interface RpcParamTypes {
   'wsock.send': RpcCommonParams & { id: string; data: string };
 }
 
-export const RPC_METHOD_COUNT = 646;
+export const RPC_METHOD_COUNT = 650;

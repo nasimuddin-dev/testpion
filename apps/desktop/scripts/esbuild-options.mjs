@@ -36,7 +36,7 @@ export const LAZY_MODULES = ['marked', 'yaml', 'js-yaml', 'fast-xml-parser', 'js
 export const MCP_SDK_ENTRIES = ['@modelcontextprotocol/client', '@modelcontextprotocol/client/stdio', '@modelcontextprotocol/server', '@modelcontextprotocol/server/stdio'];
 
 /** The engine's own modules that are loaded on first use with a dynamic import (`await import('./x.generated.js')`), kept out of the bundles the same way. */
-export const LAZY_OWN = { 'handlebars.generated.js': fileURLToPath(new URL('../../../packages/core/dist/scripts/handlebars.generated.js', import.meta.url)) };
+export const LAZY_OWN = Object.fromEntries(['handlebars.generated.js', 'lodash.generated.js'].map((f) => [f, fileURLToPath(new URL(`../../../packages/core/dist/scripts/${f}`, import.meta.url))]));
 
 const lazyFile = (spec) => `${spec.replace(/[^\w.-]/g, '_')}.cjs`;
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, (c) => `\\${c}`);

@@ -28,6 +28,7 @@
 
 - **Earlier saves.** TestPion keeps the version of a file before each save, on this computer, for 30 days, also without git and before a commit. An item's menu has **Earlier saves…** (in a git repository it is in the **Git** submenu): compare a version with now and restore just that item, with Undo. On the command line `testpion git history <item> --saves` and `git restore <item> --rev save:<id>`; for agents `git_history` with `saves`. A variable you make secret leaves no copy of its value behind.
 - **Repair.** `testpion doctor` now checks whether the workspace files are whole: files that do not read, conflict marks, ids used twice, items in a folder or collection that is gone. `doctor --fix`, **Repair files…** in Problems and the MCP tool `workspace_check` repair what has one right answer, and can be undone.
+- **Sign in to remote MCP servers.** A server that asks for a sign-in (OAuth) is offered it at Connect: its page opens in the browser, and the token is kept in this computer's secret store and renewed. `testpion mcp --server <name> --sign-in` does it from a terminal; a client id and secret signs a pipeline in without a person.
 - **Redirects.** The Timeline of a response lists each redirect that was followed, with its status and time; so do `testpion send --json` / `-i` and `send_request`.
 - **Maximum response size** in a request's settings (`settings.maxResponseBytes`) stops a longer download and fails the request.
 

@@ -9,6 +9,7 @@ import {
   EnvSecretStore,
   defaultAppDir,
   VaultSecretStore,
+  keepMcpSignInsIn,
   readOnlySecrets,
   WorkspaceManager,
   WorkspaceStore,
@@ -205,6 +206,8 @@ export const cliVault = () => new VaultSecretStore(process.env.TESTPION_HOME || 
  * name is in it.
  */
 export const cliSecrets = () => new ChainSecretStore([new EnvSecretStore(), readOnlySecrets(cliVault())]);
+// the sign-ins to MCP servers are the exception: a renewed one replaces the used one, or the next run could not sign in
+keepMcpSignInsIn(() => new ChainSecretStore([new EnvSecretStore(), cliVault()]));
 
 /** An engine context as every command builds it: the workspace, the CLI's secrets, the app settings and an environment. */
 export function cliContext(store: WorkspaceStore, environment?: string, extra: Partial<Omit<ContextOptions, 'store' | 'secrets' | 'settings' | 'environment'>> = {}): EngineContext {

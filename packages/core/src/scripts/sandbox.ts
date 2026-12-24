@@ -3,7 +3,6 @@ import type { QuickJSContext, QuickJSHandle, QuickJSRuntime, QuickJSWASMModule }
 import { EPILOGUE, PRELUDE } from './prelude.js';
 import { dynamicValue } from '../vars/dynamic.js';
 import { validateSchema } from '../eval/checks.js';
-import { LODASH_SOURCE } from './lodash.generated.js';
 import { MOMENT_SOURCE } from './moment.js';
 import { BRUNO_SOURCE, USES_BRUNO } from './bruno.js';
 import { queryHtml } from './html.js';
@@ -356,11 +355,14 @@ function disposeSlot(slot: Slot) {
   slot.vm.dispose();
 }
 
+/** 74 KB of source that only a script with `_.` needs: read before the first one runs (`runScriptInThread`). */
+let lodashSource = '';
+
 /** Lodash, moment and Bruno's API: parsed once per context, present only in scripts that use them. */
 const LIBS = [
-  [USES_LODASH, LODASH_SOURCE, 'lodash.js', ['_']],
-  [USES_MOMENT, MOMENT_SOURCE, 'moment.js', ['moment']],
-  [USES_BRUNO, BRUNO_SOURCE, 'bruno.js', ['bru', 'req', 'res', 'test']],
+  [USES_LODASH, () => lodashSource, 'lodash.js', ['_']],
+  [USES_MOMENT, () => MOMENT_SOURCE, 'moment.js', ['moment']],
+  [USES_BRUNO, () => BRUNO_SOURCE, 'bruno.js', ['bru', 'req', 'res', 'test']],
 ] as const;
 
 /** Loads a library once: evaluates it, snapshots its objects for the guard, then takes its globals off the global object. */
@@ -393,6 +395,7 @@ const HASHES = new Set(['md5', 'sha1', 'sha256', 'sha512']);
  */
 export async function runScriptInThread(code: string, input: ScriptInput, opts: ScriptOptions = {}): Promise<ScriptOutput> {
   if (opts.signal?.aborted) throw new ApsError('CancelledError', 'The script was cancelled');
+  if (!lodashSource && USES_LODASH.test(code)) lodashSource = (await import('./lodash.generated.js')).LODASH_SOURCE;
   const max = opts.maxRequests ?? 20;
   const sent: NonNullable<ScriptInput['sent']> = [];
   const log: NonNullable<ScriptOutput['sentRequests']> = [];
@@ -470,7 +473,7 @@ async function runScriptPass(code: string, input: ScriptInput, opts: ScriptOptio
     const vm = slot.vm;
     for (const [uses, source, file, names] of LIBS) {
       if (!uses.test(code)) continue;
-      if (!slot.libs.has(file)) loadLib(slot, source, file, names);
+      if (!slot.libs.has(file)) loadLib(slot, source(), file, names);
       for (const [name, h] of slot.libs.get(file)!) vm.setProp(vm.global, name, h);
     }
     let failure: QuickJSHandle | undefined;

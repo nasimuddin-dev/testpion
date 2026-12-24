@@ -81,7 +81,7 @@ export function findCommittableSecrets(store: WorkspaceStore): SecretFinding[] {
       out.push({ file: 'workspace.json', where: `workspace variable ${v.key}`, message: `"${v.key}" holds a value in plain text: mark it secret`, kind: 'workspace-variable', field: v.key, variable: v.key });
   // MCP servers (headers, environment of a local command) and providers (API keys)
   for (const s of store.getMcpServers()) {
-    const kv: Array<[string, string]> = [...('env' in s && s.env ? Object.entries(s.env) : []), ...('headers' in s && s.headers ? s.headers.map((h): [string, string] => [h.key, h.value]) : [])];
+    const kv: Array<[string, string]> = [...('env' in s && s.env ? Object.entries(s.env) : []), ...('headers' in s && s.headers ? s.headers.map((h): [string, string] => [h.key, h.value]) : []), ...('oauth' in s && s.oauth?.clientSecret ? [['clientSecret', s.oauth.clientSecret] as [string, string]] : [])];
     for (const [k, v] of kv) if (literal(k, v)) out.push({ file: 'mcp-servers.json', where: `MCP server ${s.name}, ${k}`, message: `"${k}" holds a value typed in: use a {{secret variable}}`, kind: 'mcp-server', serverId: s.id, field: k, variable: variableNameFor(k) });
   }
   for (const p of store.getProviders()) if (p.apiKey && !hasVariable(p.apiKey)) out.push({ file: 'providers.json', where: `provider ${p.name}`, message: 'The API key is typed in: save it in Settings ▸ Providers (kept in the OS secret store)', kind: 'provider', providerId: p.id });

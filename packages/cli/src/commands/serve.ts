@@ -21,6 +21,10 @@ import {
   type DebuggerRule,
   type DebuggerRulesFile,
   McpSession,
+  mcpSignIn,
+  mcpSignOut,
+  mcpTokenStore,
+  memoryTokenStore,
   INJECTION_CANARY,
   withInjection,
   aiRunDeps,
@@ -381,6 +385,8 @@ ${cyan(r.url)}`);
     .option('--per-tool <n>', 'with --selection-cases: requests per tool (default 2, at most 5)')
     .option('--min <fraction>', 'with --select: exit 1 when a model chooses right less often than this (0..1)')
     .option('--force', 'with --selection-cases: write over an existing cases file')
+    .option('--sign-in', 'sign in to the server first (OAuth): the address to open in a browser is printed on stderr; with --server the sign-in is kept in the secret store for later commands')
+    .option('--sign-out', 'with --server: forget the sign-in kept for it')
     .option('--args <json>', 'arguments of the tool as JSON', '{}')
     .option('--json', 'print as JSON (for scripts and AI agents)')
     .argument('[command...]', 'stdio command, e.g. -- node server.js')
@@ -388,7 +394,19 @@ ${cyan(r.url)}`);
       /** Connect, then list what the server offers, or call one tool. */
       const talk = async (cfg0: McpServerConfig, root?: string, ws?: { store: WorkspaceStore; ctx: EngineContext }) => {
         const cfg = o.protocol ? { ...cfg0, protocol: o.protocol as 'auto' | 'legacy' } : cfg0;
-        const s = new McpSession(cfg);
+        const tokens = ws ? mcpTokenStore(cliSecrets(), ws.store) : memoryTokenStore();
+        if (o.signOut) {
+          if (!ws) throw new CliError('--sign-out needs --server: only a saved server keeps a sign-in', EXIT.CONFIG_ERROR);
+          const signedOut = await mcpSignOut(cfg, tokens);
+          if (o.json) printJson({ server: cfg.name, signedOut });
+          else console.log(signedOut ? `${green('Signed out')} of ${cfg.name}` : `No sign-in was kept for ${cfg.name}`);
+          return;
+        }
+        if (o.signIn) {
+          const r = await mcpSignIn(cfg, { store: tokens, redactor: ws?.ctx.redactor, open: (url) => console.error(`Open this address in a browser to sign in to ${cfg.name} (waiting 5 minutes):\n${url}`) });
+          console.error(`${green('Signed in')}${r.expiresAt ? dim(` until ${r.expiresAt}${r.renews ? ', renewed by itself' : ''}`) : ''}`);
+        }
+        const s = new McpSession(cfg, ws?.ctx.redactor, { tokens });
         await s.connect();
         try {
           if (o.call) {
@@ -506,7 +524,8 @@ ${cyan(r.url)}`);
             const r = String(o.server).toLowerCase();
             const found = ctx.services.mcpServers.find((x) => x.id.toLowerCase() === r) ?? ctx.services.mcpServers.find((x) => x.name.toLowerCase() === r);
             if (!found) throw new CliError(`No MCP server "${o.server}" in the workspace. Available: ${ctx.services.mcpServers.map((x) => x.name).join(', ') || 'none'}`, EXIT.CONFIG_ERROR);
-            await talk(found, store.root, { store, ctx });
+            // its {{variables}} filled in, as the app and a run do
+            await talk(ctx.services.vars.resolveDeep(found), store.root, { store, ctx });
           } finally {
             await ctx.dispose();
           }

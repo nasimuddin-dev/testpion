@@ -28,6 +28,7 @@ import { AgentFriendly } from '../components/mcp/AgentFriendly';
 import { ServerCheck } from '../components/mcp/ServerCheck';
 import { ToolSelection } from '../components/mcp/ToolSelection';
 import { ToolsPanel } from '../components/mcp/ToolsPanel';
+import { SignInSettings, SignInWaiting } from '../components/mcp/SignIn';
 import { OutputActions, OutputBarStart } from '../components/output/OutputFrame';
 import { traceOutputSpec } from '../components/output/mcp-specs';
 import { ToolsetEditor, type ToolsetEditorHandle } from '../components/mcp/ToolsetEditor';
@@ -167,12 +168,55 @@ It runs with your permissions. Allow it only if you know where this workspace co
       return await call('mcp.connect', { serverId: id, environment: env, trust: choice });
     }
   };
+  // the server whose sign-in page is open in the browser, and how often one ended (Settings reads its state again)
+  const [signingIn, setSigningIn] = useState<string>();
+  const [signIns, setSignIns] = useState(0);
+  /** Sign in in the browser; the result is kept on this computer. */
+  const signIn = async (id: string, env: string | undefined) => {
+    setSigningIn(id);
+    try {
+      await call('mcp.signIn', { serverId: id, environment: env });
+    } finally {
+      setSigningIn(undefined);
+      setSignIns((n) => n + 1);
+    }
+  };
+  const signOut = async (id: string, name: string) => {
+    await call('mcp.signOut', { serverId: id, environment: env });
+    await disconnect(id);
+    setSignIns((n) => n + 1);
+    useApp.getState().toast(`Signed out of ${name}`, 'success');
+  };
+  /** Connect; a server that asks for a sign-in is offered it, then connected. */
+  const connectSignedIn = async (id: string, env: string | undefined) => {
+    try {
+      return await connectWithTrust(id, env);
+    } catch (e) {
+      const err = asError(e);
+      const d = err.details as { needsSignIn?: boolean; host?: string } | undefined;
+      if (!d?.needsSignIn) throw e;
+      const choice = await ask({
+        title: 'Sign in?',
+        message: `${d.host} asks you to sign in.`,
+        detail: 'Its sign-in page opens in your browser. The token it gives is kept in the secret store of this computer, never in the workspace.',
+        tone: 'question',
+        buttons: [
+          { id: 'cancel', label: 'Cancel' },
+          { id: 'signin', label: 'Sign in', variant: 'primary' },
+        ],
+        cancelId: 'cancel',
+      });
+      if (choice !== 'signin') throw e;
+      await signIn(id, env);
+      return await connectWithTrust(id, env);
+    }
+  };
   const connect = async (id: string) => {
     setConnecting(id);
     setConnError(undefined);
     setEvents((e) => ({ ...e, [id]: [] }));
     try {
-      const r = await connectWithTrust(id, env);
+      const r = await connectSignedIn(id, env);
       setDiscovery((d) => ({ ...d, [id]: r.discovery }));
       setEvents((e) => ({ ...e, [id]: mergeEvents(e[id] ?? [], r.events) }));
       setTab('tools');
@@ -353,10 +397,11 @@ It runs with your permissions. Allow it only if you know where this workspace co
               { id: 'settings', label: 'Settings' },
             ]}
           />
+          {signingIn === current.id && <SignInWaiting name={current.name} onCancel={() => void call('mcp.signInCancel', { serverId: current.id })} />}
           <div className="flex-1 min-h-0">
             {connError && tab !== 'trace' && tab !== 'settings' && tab !== 'usage' && <ErrorPanel error={connError} context={{ server }} />}
             {tab === 'settings' ? (
-              <ServerSettings s={form} onChange={setForm} />
+              <ServerSettings s={form} onChange={setForm} saved={!dirty} signIns={signIns} onSignIn={() => void attempt(async () => (await signIn(current.id, env), useApp.getState().toast(`Signed in to ${current.name}`, 'success')))} onSignOut={() => void attempt(() => signOut(current.id, current.name))} />
             ) : tab === 'usage' ? (
               <McpUsage serverId={current.id} />
             ) : tab === 'trace' ? (
@@ -455,7 +500,7 @@ function TargetInput({ s, onChange }: { s: McpServerConfig; onChange(s: McpServe
 }
 
 /** The Settings tab: every field of the server, or its JSON. */
-function ServerSettings({ s, onChange }: { s: McpServerConfig; onChange(s: McpServerConfig): void }) {
+function ServerSettings({ s, onChange, saved, signIns, onSignIn, onSignOut }: { s: McpServerConfig; onChange(s: McpServerConfig): void; saved: boolean; signIns: number; onSignIn(): void; onSignOut(): void }) {
   const [json, setJson] = useState(false);
   const [jsonText, setJsonText] = useState('');
   const envMap = s.transport === 'stdio' ? (s.env ?? {}) : {};
@@ -543,6 +588,7 @@ function ServerSettings({ s, onChange }: { s: McpServerConfig; onChange(s: McpSe
                 <Field label="Headers" hint="Use {{variables}} for tokens and keys.">
                   <KeyValueEditor rows={s.headers ?? []} onChange={(headers) => onChange({ ...s, headers })} />
                 </Field>
+                <SignInSettings s={s} saved={saved} version={signIns} onChange={onChange} onSignIn={onSignIn} onSignOut={onSignOut} />
               </>
             )}
             {s.transport !== 'mock' && (

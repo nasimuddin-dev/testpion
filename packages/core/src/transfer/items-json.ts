@@ -5,6 +5,7 @@
  */
 import { withLivePlace } from '../storage/loose-servers.js';
 import type { Collection, Environment, LibraryItem, McpServerConfig, ProviderConfig } from '../model/types.js';
+import type { McpOAuthConfig } from '../model/auth-types.js';
 import { SCHEMA_VERSION } from '../model/types.js';
 import { commandLine } from '../storage/trust.js';
 import { slugify, uniqueId } from '../util/ids.js';
@@ -237,6 +238,16 @@ function commitList<T extends { id: string; name: string }>(
 }
 
 /** An incoming MCP server reduced to the fields this version knows, with no reference to a secret or environment variable (an allow-list copy). */
+/** The sign-in settings an import may bring: no secret, and with the person's own server at the same address, theirs. */
+function importedOAuth(v: unknown, sameHost: boolean, was?: McpServerConfig): { oauth?: McpOAuthConfig } {
+  const mine = was && 'oauth' in was && sameHost ? was.oauth : undefined;
+  if (mine) return { oauth: mine };
+  if (!isRecord(v)) return {};
+  const o = Object.fromEntries((['clientId', 'issuer', 'scope', 'redirectUri'] as const).flatMap((k) => (typeof v[k] === 'string' && !REFERENCE.test(v[k] as string) ? [[k, v[k]]] : [])));
+  if (v.grant === 'client-credentials') (o as Record<string, unknown>).grant = v.grant;
+  return Object.keys(o).length ? { oauth: o as McpOAuthConfig } : {};
+}
+
 function importedServer(o: Record<string, unknown>, was?: McpServerConfig): McpServerConfig {
   // its place in a collection comes along; one it replaces keeps the place it has here when the import names none
   const place = typeof o.collectionId === 'string' ? o : ((was ?? {}) as Record<string, unknown>);
@@ -256,7 +267,7 @@ function importedServer(o: Record<string, unknown>, was?: McpServerConfig): McpS
     // the person's own header values stay when the server they replace is at the same address
     const keep = was && 'url' in was && hostOf(was.url) === hostOf(o.url) ? (was.headers ?? []) : [];
     const headers = importedHeaders(o.headers, keep);
-    return { ...base, transport: o.transport, url: String(o.url), ...(headers.length ? { headers } : {}) };
+    return { ...base, transport: o.transport, url: String(o.url), ...(headers.length ? { headers } : {}), ...importedOAuth(o.oauth, !!was && 'url' in was && hostOf(was.url) === hostOf(o.url), was) };
   }
   return { ...base, transport: 'mock', mockFile: String(o.mockFile) };
 }

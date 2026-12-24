@@ -754,8 +754,8 @@ export const TOOL_DOCS: Record<string, ToolDoc> = {
     example: { list: true },
   },
   workspace_check: {
-    when: 'Use it when a workspace file does not open, after a merge or a copy of files, or before you report that something is missing.',
-    whenNot: 'For failing runs, monitors and certificates, use `what_needs_attention`.',
+    when: 'Use it when a file does not open or after a merge.',
+    whenNot: 'For failing runs, use `what_needs_attention`.',
     example: {},
   },
   git_stash: {

@@ -1,12 +1,12 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import type { AuthConfig } from '../../model/types.js';
 import { ApsError } from '../../errors.js';
 import type { Redactor } from '../../util/redact.js';
 import { BoundedMap } from '../../util/collections.js';
 import { currentNet, netFetch } from '../../net/proxy.js';
 import { assertUrlAllowed } from '../../net/policy.js';
+import { listenForOAuthCallback, webAddress } from './oauth-callback.js';
+export { loopbackRedirect } from './oauth-callback.js';
 import { createDpopKey, dpopProof, readDpopKey, tokenExchange, tokenLifetimeSec, withDpop, type DpopKey } from './oauth-dpop.js';
 import { clearDiscoveryCache, clientAssertionFields, DEVICE_GRANT, discoverEndpoints, pause, requestDeviceCode, type DeviceCodeNotice } from './oauth-more.js';
 
@@ -376,22 +376,6 @@ function oauthError(text: string): { error?: string } {
   }
 }
 
-/** A callback URL the app can listen on: http on localhost / 127.0.0.1 / [::1], with an explicit port. */
-export function loopbackRedirect(uri: string): { hosts: string[]; port: number; path: string } {
-  let u: URL;
-  try {
-    u = new URL(uri);
-  } catch {
-    throw new ApsError('ConfigurationError', `Callback URL "${uri}" is not a URL`);
-  }
-  const host = u.hostname === 'localhost' ? '127.0.0.1' : u.hostname === '[::1]' ? '::1' : u.hostname;
-  if (u.protocol !== 'http:' || !['127.0.0.1', '::1'].includes(host) || !u.port)
-    throw new ApsError('ConfigurationError', 'The callback URL must be http://localhost:<port>/… or http://127.0.0.1:<port>/… (TestPion listens there for the redirect)', {
-      suggestions: ['Register a loopback callback such as http://localhost:8080/callback with the provider.'],
-    });
-  return { hosts: u.hostname === 'localhost' ? ['127.0.0.1', '::1'] : [host], port: Number(u.port), path: u.pathname || '/' };
-}
-
 /** Authorization Code (+PKCE) flow using a loopback redirect listener. */
 async function authorizationCodeFlow(
   auth: Extract<AuthConfig, { type: 'oauth2' }>,
@@ -410,88 +394,23 @@ async function authorizationCodeFlow(
   const verifier = auth.usePkce !== false ? b64url(randomBytes(32)) : undefined;
   const challenge = verifier ? b64url(createHash('sha256').update(verifier).digest()) : undefined;
   const state = b64url(randomBytes(16));
-  const fixed = auth.redirectUri?.trim() ? loopbackRedirect(auth.redirectUri.trim()) : undefined;
-
-  return new Promise((resolve, reject) => {
-    const servers: Server[] = [];
-    // close keep-alive connections too: a browser reusing one would reach this finished listener next time
-    const closeAll = () => servers.forEach((x) => (x.close(), x.closeAllConnections()));
-    let redirectUri = '';
-    let settled = false;
-    const finish = (fn: () => void) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      closeAll();
-      fn();
-    };
-    const handler = (req: IncomingMessage, res: ServerResponse) => {
-      const u = new URL(req.url ?? '/', 'http://127.0.0.1');
-      // only the callback path counts (a browser may also ask for /favicon.ico)
-      if (u.pathname !== (fixed?.path ?? '/callback')) {
-        res.writeHead(404, { connection: 'close' }).end();
-        return;
-      }
-      const code = u.searchParams.get('code');
-      const err = u.searchParams.get('error');
-      res.writeHead(200, { 'content-type': 'text/html', connection: 'close' });
-      res.end(`<html><body style="font-family:sans-serif"><h3>${code ? 'Authorization complete' : 'Authorization failed'}</h3><p>You can close this window and return to TestPion.</p></body></html>`);
-      finish(() => {
-        if (err || !code) return reject(new ApsError('AuthenticationError', `Authorization failed: ${err ?? 'no code returned'}`));
-        if (u.searchParams.get('state') !== state) return reject(new ApsError('AuthenticationError', 'OAuth state mismatch'));
-        resolve({ code, verifier, redirectUri });
-      });
-    };
-    const timer = setTimeout(() => finish(() => reject(new ApsError('TimeoutError', 'Timed out waiting for the OAuth redirect'))), 5 * 60_000);
-    const listen = (host: string, port: number) =>
-      new Promise<number>((ok, fail) => {
-        const srv = createServer(handler);
-        srv.once('error', fail);
-        srv.listen(port, host, () => {
-          servers.push(srv);
-          ok((srv.address() as AddressInfo).port);
-        });
-      });
-    const openBrowser = (port: number) => {
-      redirectUri = fixed ? auth.redirectUri!.trim() : `http://127.0.0.1:${port}/callback`;
-      const u = new URL(auth.authUrl!);
-      u.searchParams.set('response_type', 'code');
-      u.searchParams.set('client_id', auth.clientId);
-      u.searchParams.set('redirect_uri', redirectUri);
-      u.searchParams.set('state', state);
-      if (auth.scope) u.searchParams.set('scope', auth.scope);
-      if (auth.audience) u.searchParams.set('audience', auth.audience);
-      if (challenge) {
-        u.searchParams.set('code_challenge', challenge);
-        u.searchParams.set('code_challenge_method', 'S256');
-      }
-      Promise.resolve(ctx.openExternal!(u.toString())).catch((e) => finish(() => reject(e)));
-    };
-    const [first, ...more] = fixed?.hosts ?? ['127.0.0.1'];
-    listen(first!, fixed?.port ?? auth.redirectPort ?? 0)
-      .then(async (port) => {
-        // "localhost" may resolve to ::1 in the browser: listen there too when the machine has IPv6
-        for (const h of more) await listen(h, port).catch(() => undefined);
-        openBrowser(port);
-      })
-      .catch((e: NodeJS.ErrnoException) =>
-        finish(() =>
-          reject(
-            new ApsError('ConfigurationError', e.code === 'EADDRINUSE' ? `Port ${fixed?.port ?? auth.redirectPort} of the callback URL is in use` : `Couldn't listen for the OAuth callback: ${e.message}`, {
-              suggestions: ['Close the program using that port, or use another callback URL (it must also be registered with the provider).'],
-            }),
-          ),
-        ),
-      );
-  });
-}
-
-/** Whether a text is an http(s) address. */
-function webAddress(url: string): boolean {
+  const back = await listenForOAuthCallback({ state, redirectUri: auth.redirectUri, port: auth.redirectPort, signal: ctx.signal });
   try {
-    return /^https?:$/.test(new URL(url.trim()).protocol);
-  } catch {
-    return false;
+    const u = new URL(auth.authUrl);
+    u.searchParams.set('response_type', 'code');
+    u.searchParams.set('client_id', auth.clientId);
+    u.searchParams.set('redirect_uri', back.redirectUri);
+    u.searchParams.set('state', state);
+    if (auth.scope) u.searchParams.set('scope', auth.scope);
+    if (auth.audience) u.searchParams.set('audience', auth.audience);
+    if (challenge) {
+      u.searchParams.set('code_challenge', challenge);
+      u.searchParams.set('code_challenge_method', 'S256');
+    }
+    await ctx.openExternal(u.toString());
+    return { code: (await back.params).get('code')!, verifier, redirectUri: back.redirectUri };
+  } finally {
+    back.close();
   }
 }
 

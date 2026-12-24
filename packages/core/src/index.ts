@@ -81,6 +81,7 @@ export * from './asyncapi/contract.js';
 export * from './asyncapi/outline.js';
 export * from './protocols/realtime.js';
 export * from './protocols/mcp/client.js';
+export { keepMcpSignInsIn, mcpSignIn, mcpSignInState, mcpSignOut, mcpTokenStore, memoryTokenStore, type McpSignInState, type McpTokenStore } from './protocols/mcp/oauth.js';
 export * from './protocols/mcp/check.js';
 export * from './eval/mcp-selection.js';
 export * from './eval/mcp-selection-server.js';

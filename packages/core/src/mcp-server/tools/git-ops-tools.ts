@@ -32,7 +32,7 @@ export function gitOpsTools({ store, redactor }: { store: WorkspaceStore; redact
       name: 'git_history',
       description:
         'The versions of one item in git, newest first: for each commit that changed it (hash, author, date, subject) what it changed (`changed`: the parts, such as URL or Headers) and the changed `parts` side by side (before, after; values redacted). The item can be any versioned kind: a request, an environment, an MCP server, a provider, a prompt, a test file, an API definition, a dataset. Pick a `rev` from here for git_restore_item.',
-      inputSchema: { type: 'object', properties: { ...target, limit: { type: 'number', description: 'How many versions' }, team: { type: 'boolean', description: 'What others changed lately, instead of one item' }, saves: { type: 'boolean', description: 'true: the earlier saves on this computer instead of commits (no git needed); their hash (save:…) is a `rev` for git_restore_item' } } },
+      inputSchema: { type: 'object', properties: { ...target, limit: { type: 'number', description: 'How many versions' }, team: { type: 'boolean', description: 'What others changed lately, instead of one item' }, saves: { type: 'boolean', description: 'true: earlier saves on this computer, not commits (no git needed); the hash is a `rev` for git_restore_item' } } },
       run: async (a) => {
         if (a.team === true) return teamActivity(store.root, { limit: Number(a.limit) || undefined });
         const h = await itemHistory(store.root, to(a), Number(a.limit) || undefined, { saves: a.saves === true });
@@ -90,7 +90,7 @@ export function gitOpsTools({ store, redactor }: { store: WorkspaceStore; redact
       name: 'workspace_check',
       write: true,
       description:
-        'Whether the workspace files are whole: files that do not read, conflict marks, ids used twice, calls and servers that point at a folder or collection that is gone. Each finding has `fix` (what a repair does) or `todo` (for a person). `fix: true` repairs those with a `fix` and returns `undoId` for git_undo; needs `confirm: true` (or the user\'s yes).',
+        'Are the workspace files whole: unreadable files, conflict marks, ids used twice, items in a folder or collection that is gone. A finding has `fix` or `todo` (for a person). `fix: true` repairs those with a `fix` (needs `confirm: true`; `undoId` is for git_undo).',
       inputSchema: { type: 'object', properties: { fix: { type: 'boolean', description: 'true: repair' }, dryRun } },
       run: (a) => (a.fix === true ? repairIntegrity(store, { dryRun: a.dryRun === true }) : checkIntegrity(store)),
     },

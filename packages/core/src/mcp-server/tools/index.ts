@@ -41,6 +41,7 @@ import { gitSetupTools } from './git-setup-tools.js';
 import { searchAskTools } from './search-ask-tools.js';
 import { settingsTools } from './settings-tools.js';
 import { authTools } from './auth-tools.js';
+import { mcpTokenStore } from '../../protocols/mcp/oauth.js';
 import { commentTools } from './comment-tools.js';
 
 /**
@@ -96,18 +97,19 @@ export function moduleTools(d: ModuleToolDeps): Tool[] {
       mcpSession: async (ref) => {
         const ctx = createEngineContext({ store, secrets, settings });
         const r = ref.toLowerCase();
-        const cfg = ctx.services.mcpServers.find((x) => x.id.toLowerCase() === r) ?? ctx.services.mcpServers.find((x) => x.name.toLowerCase() === r);
-        if (!cfg) {
+        const saved = ctx.services.mcpServers.find((x) => x.id.toLowerCase() === r) ?? ctx.services.mcpServers.find((x) => x.name.toLowerCase() === r);
+        if (!saved) {
           await ctx.dispose();
           throw new ApsError('ConfigurationError', `No MCP server "${ref}" in the workspace. Available: ${ctx.services.mcpServers.map((x) => x.name).join(', ') || 'none'}`);
         }
+        const cfg = ctx.services.vars.resolveDeep(saved); // its {{variables}} filled in: the command that is checked is the one that runs
         if (cfg.transport === 'stdio' && !isCommandTrusted(store, cfg.command, cfg.args ?? [])) {
           await ctx.dispose();
           throw new ApsError('ConfigurationError', `"${cfg.name}" is a program (${commandLine(cfg.command, cfg.args ?? [])}) the user has not allowed to run from here`, {
             suggestions: ['Ask the user to open the server in TestPion (MCP view), press Connect and choose "Always for this workspace"; then try again.'],
           });
         }
-        const session = new McpSession(cfg, ctx.redactor, { cookieJar: ctx.services.cookieJar });
+        const session = new McpSession(cfg, ctx.redactor, { cookieJar: ctx.services.cookieJar, tokens: mcpTokenStore(secrets, store) });
         await session.connect(30_000);
         const close = session.close.bind(session);
         session.close = async () => {

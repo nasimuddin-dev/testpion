@@ -201,10 +201,10 @@ export class WorkspaceSecretStore implements SecretStore {
     return (this.found ??= secretScopeOf(this.workspace, this.appDir));
   }
 
-  /** Whether the name is one of the workspace's own: an environment's secret, a workspace variable's, its cookie jar or a value a script set. */
+  /** Whether the name is one of the workspace's own: an environment's secret, a workspace variable's, its cookie jar, a value a script set or the sign-in to one of its MCP servers. */
   private own(name: string): boolean {
     const id = this.workspace.id;
-    return name.startsWith('env.') || name.startsWith(`ws.${id}.`) || name === `cookies.${id}` || name.startsWith(`current.${id}.`);
+    return name.startsWith('env.') || name.startsWith(`ws.${id}.`) || name === `cookies.${id}` || name.startsWith(`current.${id}.`) || name.startsWith(`mcp.${id}.`);
   }
 
   get(name: string): string | undefined {

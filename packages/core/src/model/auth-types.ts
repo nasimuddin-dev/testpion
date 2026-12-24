@@ -78,3 +78,19 @@ export type AuthConfig =
   | { type: 'hawk'; id: string; key: string; algorithm?: 'sha256' | 'sha1'; ext?: string; app?: string; dlg?: string; includePayloadHash?: boolean }
   /** Akamai EdgeGrid (EG1-HMAC-SHA256): the client token, access token and client secret of an API client. */
   | { type: 'edgegrid'; clientToken: string; clientSecret: string; accessToken: string; headersToSign?: string; maxBodySize?: number };
+
+/** How a remote MCP server is signed in to (protocols/mcp/oauth.ts). All of it is optional: the server says where to sign in and most register the client by themselves. */
+export interface McpOAuthConfig {
+  /** `browser` (default): a person signs in once, the token is kept and renewed. `client-credentials`: no person, for a pipeline. */
+  grant?: 'browser' | 'client-credentials';
+  /** The client registered with the authorization server, when it registers none by itself. */
+  clientId?: string;
+  /** From a {{secret variable}}. Needs `issuer`. */
+  clientSecret?: string;
+  /** The address of the authorization server the client belongs to: the id and secret go nowhere else. */
+  issuer?: string;
+  /** The scopes to ask for (default: what the server names). */
+  scope?: string;
+  /** The callback registered with the authorization server, a loopback address with its port (default: a free port). */
+  redirectUri?: string;
+}
