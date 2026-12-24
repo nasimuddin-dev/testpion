@@ -12,7 +12,7 @@ import { ApsError } from '../errors.js';
 import type { WorkspaceStore } from '../storage/workspace.js';
 import { atomicWrite, pathMatcher } from '../storage/fsutil.js';
 import { isSuiteFile, loadTestsFromFile } from './loader.js';
-import { readResultsFile } from './runner.js';
+import { readResultsFile } from './results-file.js';
 import { readRunSummary } from './run-records.js';
 import type { StepResponse } from './flow-blocks.js';
 import { flowRunStatus, type FlowRunStatus } from './flow-data-run.js';

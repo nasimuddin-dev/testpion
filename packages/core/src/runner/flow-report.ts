@@ -13,7 +13,7 @@ import type { WorkspaceStore } from '../storage/workspace.js';
 import { pathMatcher } from '../storage/fsutil.js';
 import { testsPathOf } from './result-source.js';
 import { loadTestsFromFile } from './loader.js';
-import { readResultsFile } from './runner.js';
+import { readResultsFile } from './results-file.js';
 import { readRunSummary } from './run-records.js';
 import { flowRuns, type FlowRunRow } from './flow-history.js';
 

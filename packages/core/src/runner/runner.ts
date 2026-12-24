@@ -3,7 +3,6 @@ import { createWriteStream, existsSync, mkdirSync, type WriteStream } from 'node
 import { dirname } from 'node:path';
 import { startRunMarker } from '../storage/run-marker.js';
 import { endWithNewline } from '../util/jsonl-append.js';
-import { fileLines } from '../util/file-lines.js';
 import type { RunSummary, TestCase, TestResult, TestStatus, Trace } from '../model/types.js';
 import { ApsError, isAbortError, normalizeError } from '../errors.js';
 import { Tracer } from '../trace/tracer.js';
@@ -16,6 +15,7 @@ import { executeStep } from './execute-step.js';
 import { endAndClose } from '../storage/fsutil.js';
 import { checkRequirements } from './run-limits.js';
 import type { RunRequirements } from '../model/run-limit-types.js';
+import { readResultsFile } from './results-file.js';
 import { SeedCollector } from './run-seed.js';
 import { VariableTracker, type PauseBefore, type PinnedResponse, type RunSeed } from './debug-hooks.js';
 
@@ -151,50 +151,6 @@ function deferred(): Deferred {
   let resolve!: Deferred['resolve'];
   const promise = new Promise<TestStatus | 'missing'>((r) => (resolve = r));
   return { promise, resolve };
-}
-
-/**
- * A line of results.jsonl that is a result (an object with its id and status; checks a list when given, else none):
- * every reader (history, triage, flaky analysis, reports) can rely on the shape, whatever a damaged or edited file holds.
- */
-function asResult(v: unknown): TestResult | undefined {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
-  const r = v as Partial<TestResult>;
-  if (typeof r.id !== 'string' || typeof r.status !== 'string') return undefined;
-  if (r.checks !== undefined && !Array.isArray(r.checks)) return undefined;
-  return (Array.isArray(r.checks) ? r : { ...r, checks: [] }) as TestResult;
-}
-
-/**
- * The JSON text a line holds for `text` when it is a plain ASCII word-ish text that every JSON writer spells the same way
- * (so a line that does not contain it cannot hold `text` as a value), else undefined: no cheap test is safe for it.
- */
-export function jsonNeedle(text: string): string | undefined {
-  return text && /^[A-Za-z0-9 _.:@#()-]+$/.test(text) ? JSON.stringify(text) : undefined;
-}
-
-/**
- * A run's results, streamed. With `contains` (a `jsonNeedle`), lines without that text are skipped before they are parsed:
- * looking for one test in a file of thousands costs a search of each line, not a parse of each.
- */
-export async function readResultsFile(path: string, o: { contains?: string } = {}): Promise<AsyncGenerator<TestResult>> {
-  const contains = o.contains;
-  async function* gen() {
-    if (!existsSync(path)) return;
-    const rl = fileLines(path);
-    for await (const line of rl) {
-      if (contains !== undefined && !line.includes(contains)) continue;
-      if (!line.trim()) continue;
-      let r: TestResult | undefined;
-      try {
-        r = asResult(JSON.parse(line));
-      } catch {
-        /* partially written last line after a crash — ignore */
-      }
-      if (r) yield r; // anything else (null, a number, an object that is not a result) is not a result: skipped
-    }
-  }
-  return gen();
 }
 
 /**

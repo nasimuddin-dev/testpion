@@ -215,6 +215,7 @@ export * from './scripts/aliases.js';
 
 export * from './runner/execute.js';
 export * from './runner/runner.js';
+export * from './runner/results-file.js';
 export type * from './model/run-limit-types.js';
 export { runDurationMs } from './runner/run-limit-keys.js';
 export { suiteRunOptions } from './runner/run-limits.js';

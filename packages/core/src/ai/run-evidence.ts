@@ -13,7 +13,7 @@ import { checkSubject, diffResponses, toItemRef, type BodyChange, type ItemRef }
 import type { CheckConfig, CheckResult, RunSummary, TestResult } from '../model/types.js';
 import type { WorkspaceStore } from '../storage/workspace.js';
 import { ApsError } from '../errors.js';
-import { readResultsFile } from '../runner/runner.js';
+import { readResultsFile } from '../runner/results-file.js';
 import { runResults } from '../runner/run-results.js';
 import { finishedRun, latestFinishedRun, requestIdOfResult, resultSourceRefs, testsPathOf } from '../runner/result-source.js';
 import { testStepsOf, tryParseYaml } from '../util/yaml-doc.js';

@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { HistoryEntry, TestResult } from '../model/types.js';
 import { ApsError } from '../errors.js';
-import { readResultsFile } from '../runner/runner.js';
+import { readResultsFile } from '../runner/results-file.js';
 import type { WorkspaceStore } from '../storage/workspace.js';
 import { coveragePct as pct, findOperation, loadOpenApi, type OpenApiDoc } from './contract.js';
 

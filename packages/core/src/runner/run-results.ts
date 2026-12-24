@@ -5,7 +5,7 @@ import { ApsError } from '../errors.js';
 import type { WorkspaceStore } from '../storage/workspace.js';
 import { readJson, writeJson } from '../storage/fsutil.js';
 import { cursorOf, offsetOfCursor, pageLimit, SURFACE_PAGE, type PageBounds } from '../util/page.js';
-import { readResultsFile } from './runner.js';
+import { readResultsFile } from './results-file.js';
 import { runBreakdown, type RunBreakdown } from './breakdown.js';
 
 /** Reading a finished run's results (runs/<id>/results.jsonl), streamed: the app, the MCP tools and the CLI share these. */

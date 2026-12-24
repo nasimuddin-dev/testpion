@@ -13,7 +13,7 @@ import type { TestCase } from '../model/types.js';
 import type { WorkspaceStore } from '../storage/workspace.js';
 import { pathMatcher, relativeInside } from '../storage/fsutil.js';
 import { hasDataset, isSuiteFile, loadTestsFromFile } from './loader.js';
-import { readResultsFile } from './runner.js';
+import { readResultsFile } from './results-file.js';
 import { loopLabel } from './flow-blocks.js';
 
 interface FlowOfFile {

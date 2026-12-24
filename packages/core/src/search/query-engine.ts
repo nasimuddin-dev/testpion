@@ -13,7 +13,7 @@ import { ApsError } from '../errors.js';
 import type { TestResult } from '../model/types.js';
 import { historyOk, type RunMeta } from '../storage/metastore.js';
 import type { WorkspaceStore } from '../storage/workspace.js';
-import { readResultsFile } from '../runner/runner.js';
+import { readResultsFile } from '../runner/results-file.js';
 import { cursorOf } from '../util/page.js';
 import { flakyTests } from '../runner/test-history.js';
 import { parseSearchQuery, parseWhen, parseWithin, searchField, SOURCE_LABEL, type SearchCondition, type SearchQuery, type SearchSource } from './query-spec.js';

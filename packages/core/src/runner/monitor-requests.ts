@@ -6,7 +6,7 @@ import { listMonitors, monitorResults } from './monitors.js';
 import { resultSourceRefs } from './result-source.js';
 import type { ItemRef } from '@testpion/shared';
 import type { RunOrigin } from '../model/types.js';
-import { readResultsFile } from './runner.js';
+import { readResultsFile } from './results-file.js';
 
 interface MonitorRequestStat {
   name: string;

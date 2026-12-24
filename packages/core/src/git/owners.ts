@@ -3,8 +3,8 @@
  * last matching rule wins, as GitHub reads the file), and who last changed that file in git. The Info panel, `ref_info`,
  * `testpion item owners` and a Needs-attention line (*@payments-team: monitor "Checkout" is failing*) read them here.
  */
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { gitLog, repoRoot, toRepoPath } from './git.js';
 
 export interface OwnerRule {
@@ -92,8 +92,23 @@ export function ownersOf(rules: OwnerRule[], repoPath: string): string[] {
   return found;
 }
 
+/** Whether a folder at or above the workspace has a CODEOWNERS: without one there is no reason to start git (every listing asks). */
+function codeownersNear(ws: string): boolean {
+  let real = ws;
+  try {
+    real = realpathSync(ws); // (git names the repository by its real path)
+  } catch {
+    /* gone: git says so */
+  }
+  for (let dir = real; ; dir = dirname(dir)) {
+    if (PLACES.some((p) => existsSync(join(dir, p)))) return true;
+    if (dirname(dir) === dir) return false;
+  }
+}
+
 /** The CODEOWNERS rules of the repository the workspace is in, from where GitHub reads them; none when there is no file. */
 export async function workspaceCodeowners(ws: string): Promise<{ repo: string; rules: OwnerRule[] } | undefined> {
+  if (!codeownersNear(ws)) return undefined;
   const repo = await repoRoot(ws);
   if (!repo) return undefined;
   const place = PLACES.map((p) => join(repo, p)).find((p) => existsSync(p));

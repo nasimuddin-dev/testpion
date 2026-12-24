@@ -13,7 +13,7 @@ import { checkLabel, diffResponses, toItemRef, type ItemRef } from '@testpion/sh
 import type { TestResult } from '../model/types.js';
 import type { WorkspaceStore } from '../storage/workspace.js';
 import { ApsError } from '../errors.js';
-import { readResultsFile } from '../runner/runner.js';
+import { readResultsFile } from '../runner/results-file.js';
 import { readRunSummary } from '../runner/run-records.js';
 import { flakyTests } from '../runner/test-history.js';
 import { requestIdOfResult } from '../runner/result-source.js';

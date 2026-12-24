@@ -7,7 +7,7 @@ import type { WorkspaceStore } from '../storage/workspace.js';
 import { ApsError } from '../errors.js';
 import { writeReports, type ReportFormat } from '../report/reports.js';
 import { compareToBaseline, createBaseline, type RegressionReport, type RegressionThresholds } from '../report/regression.js';
-import { readResultsFile } from './runner.js';
+import { readResultsFile } from './results-file.js';
 import { runResults } from './run-results.js';
 
 async function* resultsIn(dir: string): AsyncGenerator<TestResult> {

@@ -2,7 +2,7 @@
 import { join } from 'node:path';
 import type { WorkspaceStore } from '../storage/workspace.js';
 import { pageOf, SURFACE_PAGE, type ListPage } from '../util/page.js';
-import { jsonNeedle, readResultsFile } from './runner.js';
+import { jsonNeedle, readResultsFile } from './results-file.js';
 
 interface TestHistoryPoint {
   runId: string;
