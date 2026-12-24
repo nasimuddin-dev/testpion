@@ -1,3 +1,4 @@
+import { hexDumpOf } from '../../lib/hex-dump';
 import { formatBytes, type DecodedJwt, type TlsInfo } from '@testpion/shared';
 import type { HttpRequestSpec } from '../../types';
 import type { Frame, GrpcCall, StreamEvent } from '../DebuggerTools';
@@ -141,14 +142,7 @@ export function rawOf(e: Exchange): { request: string; response: string } {
 export function hexDump(text: string): string {
   const all = new TextEncoder().encode(text);
   const bytes = all.subarray(0, 64 * 1024);
-  const out: string[] = [];
-  for (let i = 0; i < bytes.length; i += 16) {
-    const row = bytes.subarray(i, i + 16);
-    const hex = [...row].map((b) => b.toString(16).padStart(2, '0')).join(' ');
-    const ascii = [...row].map((b) => (b >= 32 && b < 127 ? String.fromCharCode(b) : '.')).join('');
-    out.push(`${i.toString(16).padStart(8, '0')}  ${hex.padEnd(47)}  ${ascii}`);
-  }
-  return out.join('\n') + (bytes.length < all.length ? '\n… (the first 64 KB)' : '');
+  return hexDumpOf(bytes) + (bytes.length < all.length ? '\n… (the first 64 KB)' : '');
 }
 
 /**

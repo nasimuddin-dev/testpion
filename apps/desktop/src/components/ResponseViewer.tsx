@@ -15,13 +15,15 @@ import { JsonTree, RawView, type TreeAssertion, type TreeVariable } from './Json
 import { TraceStates } from './TracePane';
 import { useTrace } from './use-trace';
 import { HtmlPreview } from './HtmlPreview';
+import { ImagePane } from './ImagePane';
+import { binaryKindOf, HexBody, MediaBody } from './BinaryBody';
 import { rememberedResponseView, rememberResponseView, responseViewFor, shownResponseTab, type HeldResponseView, type ResponseViewChoice } from './response-view-state';
 import { OutputActions } from './output/OutputFrame';
 import { responseBaseName, responseSpecs } from './output/response-specs';
 import { Badge, Button, cx, Empty, OverflowActions, Segmented, statusTone, Tabs, type MenuItem } from './ui';
 import { JsonTable, tableRowsOf } from './JsonTable';
 import { JwtView } from './JwtView';
-import { deprecationOf, findDecodedJwts } from '@testpion/shared';
+import { deprecationOf, findDecodedJwts, svgFacts } from '@testpion/shared';
 import { KvTable } from './KvTable';
 import { certTone } from '../lib/cert-tone';
 
@@ -95,7 +97,9 @@ export function ResponseViewer({
   const diffOpen = !!choice.diffOpen;
   const setDiffOpen = (open: boolean) => choose({ diffOpen: open });
   // a response with a visualization opens on it, like Postman's Visualize view
-  const [mode, setMode] = useState<'pretty' | 'table' | 'raw' | 'preview' | 'visualize'>(() => (visualizer ? 'visualize' : 'pretty'));
+  const [mode, setMode] = useState<'pretty' | 'table' | 'raw' | 'preview' | 'visualize' | 'hex'>(() => (visualizer ? 'visualize' : 'pretty'));
+  // an image, a PDF, a sound or a video is shown as what it is; its Raw would be a placeholder, so it has its bytes instead
+  const binary = binaryKindOf(response.contentType);
   useEffect(() => {
     if (visualizer) setMode('visualize');
     else setMode((m) => (m === 'visualize' ? 'pretty' : m));
@@ -107,6 +111,7 @@ export function ResponseViewer({
   // JWTs in the body (e.g. an access_token) or the headers: decoded in their own tab
   const jwts = useMemo(() => findDecodedJwts([response.bodyPreview.slice(0, 200_000), ...response.headers.map(([, v]) => v)]), [response]);
   const isHtml = /html/i.test(response.contentType);
+  const isSvg = /^image\/svg/i.test(response.contentType);
   // Pretty: JSON indented, HTML and XML laid out by nesting (the one formatter, lib/pretty)
   const prettyText = useMemo(() => (isJson ? JSON.stringify(response.json, null, 2) : prettyBody(response.bodyPreview, response.contentType)), [response, isJson]);
   const tabs: Array<{ id: Tab; label: string; badge?: number }> = [
@@ -172,10 +177,11 @@ export function ResponseViewer({
         value={mode}
         onChange={setMode}
         options={[
-          { value: 'pretty', label: 'Pretty' },
+          { value: 'pretty', label: binary ? 'Preview' : 'Pretty' },
           ...(table ? [{ value: 'table' as const, label: 'Table' }] : []),
-          { value: 'raw', label: 'Raw' },
-          ...(isHtml ? [{ value: 'preview' as const, label: 'Preview' }] : []),
+          ...(binary ? [] : [{ value: 'raw' as const, label: 'Raw' }]),
+          { value: 'hex' as const, label: 'Hex' },
+          ...(isHtml || isSvg ? [{ value: 'preview' as const, label: 'Preview' }] : []),
           ...(visualizer ? [{ value: 'visualize' as const, label: 'Visualize' }] : []),
         ]}
       />
@@ -228,6 +234,10 @@ export function ResponseViewer({
           <div className="h-full min-h-0" data-output="response.body">
           {!response.bodyPreview ? (
             <Empty title="Empty body" />
+          ) : mode === 'hex' ? (
+            <HexBody response={response} />
+          ) : binary && mode !== 'visualize' ? (
+            <MediaBody response={response} kind={binary} />
           ) : mode === 'pretty' && isJson ? (
             <JsonTree data={response.json} onAssert={onAddAssertion} onSaveVariable={onSaveVariable} />
           ) : mode === 'table' && table ? (
@@ -242,6 +252,9 @@ export function ResponseViewer({
                 visualHtml !== undefined && <iframe title="Visualization" sandbox="" className="flex-1 w-full bg-white" srcDoc={visualHtml} />
               )}
             </div>
+          ) : mode === 'preview' && isSvg ? (
+            // drawn as an image: nothing in it runs
+            <ImagePane src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(response.bodyPreview)}`} facts={svgFacts(response.bodyPreview, response.size)} />
           ) : mode === 'preview' ? (
             <HtmlPreview text={response.bodyPreview} />
           ) : (

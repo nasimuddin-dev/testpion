@@ -3,6 +3,7 @@ import { ciConfig, type CiConfigOptions } from '../../runner/ci-config.js';
 import { ciTargetOfRun, finishedRun } from '../../runner/result-source.js';
 import { listCertificates, recordCertificate } from '../../storage/certificates.js';
 import { trustSummary } from '../../storage/trust.js';
+import { reviewTrust } from '../../storage/trust-review.js';
 import { llmUsage } from '../../storage/llm-usage.js';
 import { mcpToolUsage } from '../../storage/mcp-usage.js';
 import { str } from '../tool.js';
@@ -69,9 +70,9 @@ export function opsTools(d: ModuleToolDeps): Tool[] {
     },
     {
       name: 'trust_status',
-      description: "What the user allowed this workspace on this computer: the programs it may start, the hosts its scripts may send to, whether its scripts may read secrets. Read-only: an agent cannot allow anything; the user does that in the app (Settings ▸ Privacy & Security) or with `testpion trust`.",
+      description: "What the user allowed this workspace on this computer: the programs it may start, the hosts its scripts may send to, whether its scripts may read secrets; `asks`: what its files ask for, with `waiting` not allowed yet. Read-only: an agent cannot allow anything; the user does that in the app (Settings ▸ Privacy & Security) or with `testpion trust`.",
       inputSchema: { type: 'object', properties: {} },
-      run: () => trustSummary(store),
+      run: async () => ({ ...trustSummary(store), asks: await reviewTrust(store) }),
     },
     {
       name: 'llm_usage',

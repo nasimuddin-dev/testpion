@@ -3,9 +3,11 @@ import { slimSendResult } from '../send-result.js';
 import { dedupeSend } from '../send-dedupe.js';
 import { unresolvedVariables } from '../send-check.js';
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { cachedAttention, collectionsHealth } from '../stats-cache.js';
 import {
   ApsError,
+  relativeInside,
   secretsAttention,
   applyAuth,
   grpcurlCommand,
@@ -88,6 +90,34 @@ export function requestsHandlers(be: Backend): Handlers {
     'http.parseCurl': ({ text }: { text: string }) => parseCurl(text),
     /** Paste-to-request: cURL (bash/cmd), fetch, fetch (Node.js) or PowerShell from browser devtools. */
     'http.parseSnippet': ({ text }: { text: string }) => ({ format: detectRequestSnippet(text), request: parseRequestSnippet(text) }),
+    /** A part of a kept response body (at most 25 MB), for the image, PDF, sound and hex views. */
+    'http.bodyBytes': async ({ payloadPath, offset = 0, length }: { payloadPath: string; offset?: number; length?: number }) => {
+      if (!payloadPath || !be.ws.isInside(payloadPath, 'payloads')) throw new ApsError('ValidationError', 'Unknown payload');
+      if (!(offset >= 0)) throw new ApsError('ValidationError', 'offset is a number of bytes from the start');
+      const file = await open(payloadPath, 'r').catch(() => {
+        throw new ApsError('ValidationError', 'The body of this response is not kept any more. Send the request again.');
+      });
+      try {
+        const { size } = await file.stat();
+        const buf = Buffer.alloc(Math.max(0, Math.min(length ?? size, size - offset, 25 * 1024 * 1024)));
+        const { bytesRead } = await file.read(buf, 0, buf.length, offset);
+        return { base64: buf.subarray(0, bytesRead).toString('base64'), size };
+      } finally {
+        await file.close();
+      }
+    },
+    /** The file a body sends, picked in the system's dialog. Inside the workspace: `{{workspaceDir}}/…`, which works on every computer. */
+    'http.pickBodyFile': async () => {
+      const file = await be.host.openDialog?.({});
+      if (!file) return {};
+      const inside = relativeInside(be.ws.root, file);
+      return { path: inside === undefined ? file : `{{workspaceDir}}/${inside.split('\\').join('/')}` };
+    },
+    /** A kept PDF body on the isolated origin (like a visualization); the id is its access key. */
+    'http.pdfPage': ({ payloadPath }: { payloadPath: string }) => {
+      if (!payloadPath || !be.ws.isInside(payloadPath, 'payloads')) throw new ApsError('ValidationError', 'Unknown payload');
+      return { id: be.vizPages.publishPdf(payloadPath) };
+    },
     'http.saveBody': async ({ payloadPath, name }: { payloadPath: string; name?: string }) => {
       // resolved first: a prefix test alone would accept payloads/../../anything
       if (!payloadPath || !be.ws.isInside(payloadPath, 'payloads')) throw new ApsError('ValidationError', 'Unknown payload');

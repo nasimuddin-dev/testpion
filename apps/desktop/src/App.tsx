@@ -16,6 +16,7 @@ import { NEW_REQUEST } from './lib/request-names';
 import { plural, POSTMAN_WORDS, environmentRef } from '@testpion/shared';
 import { toastError, useApp, type ViewId } from './store';
 import { watchSecretRefs } from './lib/secret-refs';
+import { offerTrustReview } from './lib/trust-review';
 import { watchDeviceCodes } from './lib/device-code';
 import { watchMentions } from './lib/mention-alerts';
 import { watchOpenLinks } from './lib/open-ref';
@@ -271,6 +272,14 @@ export default function App() {
   // keep visited views mounted so drafts, live sessions and streams survive navigation
   const [visited, setVisited] = useState<ViewId[]>([view]);
   useThemeEffect();
+
+  // a workspace opened: what it asks for on this computer, said once for each (after the window has settled)
+  const workspacePath = workspace?.path;
+  useEffect(() => {
+    if (!workspacePath) return;
+    const t = setTimeout(() => void offerTrustReview(), 3000);
+    return () => clearTimeout(t);
+  }, [workspacePath]);
 
   useEffect(() => {
     void (async () => {

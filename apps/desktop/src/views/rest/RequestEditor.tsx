@@ -12,6 +12,7 @@ import { AssertionEditor } from '../../components/AssertionEditor';
 import { AuthEditor } from '../../components/AuthEditor';
 import { CodeEditor } from '../../components/CodeEditor';
 import { call } from '../../api';
+import { ChooseFile } from '../../components/ChooseFile';
 import { COMMON_HEADERS, HEADER_VALUES, KeyValueEditor } from '../../components/KeyValueEditor';
 import { LinkButton, Field, Input, Tabs, Textarea, useDebounced } from '../../components/ui';
 import { RequestSettings } from '../../components/RequestSettings';
@@ -66,7 +67,7 @@ export function RequestEditor({
         {sub === 'params' && (
           <div className="p-2">
             <div className="text-xs font-semibold text-muted px-1 pb-1">Query params</div>
-            <KeyValueEditor rows={r.params ?? []} onChange={setParams} keyPlaceholder="Key" bulkEdit />
+            <KeyValueEditor rows={r.params ?? []} onChange={setParams} keyPlaceholder="Key" />
             {!!r.pathVariables?.length && (
               <>
                 <div className="text-xs font-semibold text-muted px-1 pt-4 pb-1">Path variables</div>
@@ -237,7 +238,10 @@ function BodyEditor({ body, onChange, stashKey = 'default', method, url }: { bod
         {body.type === 'binary' && (
           <div className="p-4 flex flex-col gap-3 max-w-xl">
             <Field label="File path" hint="The file is streamed from disk when the request is sent.">
-              <Input className="mono" value={body.filePath} onChange={(e) => onChange({ ...body, filePath: e.target.value })} />
+              <div className="flex items-center gap-1">
+                <Input className="mono flex-1" aria-label="File path" value={body.filePath} onChange={(e) => onChange({ ...body, filePath: e.target.value })} />
+                <ChooseFile what="the body" onPick={(filePath) => onChange({ ...body, filePath })} />
+              </div>
             </Field>
             <Field label="Content-Type">
               <Input value={body.contentType ?? ''} placeholder="application/octet-stream" onChange={(e) => onChange({ ...body, contentType: e.target.value || undefined })} />

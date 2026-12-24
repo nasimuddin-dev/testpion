@@ -1,8 +1,10 @@
 import { Eye, EyeOff, Lock, Trash2 } from 'lucide-react';
 import { useRef, useState } from 'react';
-import { VARIABLE_TYPES, variableTypeProblem, type VariableType } from '@testpion/shared';
+import { plural, VARIABLE_TYPES, variableTypeProblem, type VariableType } from '@testpion/shared';
 import type { KeyValue } from '../types';
 import { Checkbox, cx, LinkButton, Textarea } from './ui';
+import { bulkText, rowsOfBulk } from '../lib/bulk-edit';
+import { ChooseFile } from './ChooseFile';
 import { VarInput } from './VarInput';
 
 /**
@@ -19,7 +21,6 @@ export function KeyValueEditor({
   allowFile,
   suggestions,
   secretStatus,
-  bulkEdit,
   fixedKeys,
   valueSuggestions,
   noToggle,
@@ -34,9 +35,7 @@ export function KeyValueEditor({
   allowFile?: boolean;
   suggestions?: string[];
   secretStatus?: Record<string, boolean>;
-  /** Offer a "Bulk edit" text mode (key:value per line, // prefix = disabled). */
-  bulkEdit?: boolean;
-  /** Keys are managed elsewhere (e.g. path variables): no new rows, keys read-only. */
+  /** Keys are managed elsewhere (e.g. path variables): no new rows, keys read-only, no Bulk edit. */
   fixedKeys?: boolean;
   /** Suggested values by key (case-insensitive), e.g. Content-Type → application/json. */
   valueSuggestions?: Record<string, string[]>;
@@ -49,7 +48,7 @@ export function KeyValueEditor({
   const [reveal, setReveal] = useState<Record<string, boolean>>({});
   const [bulk, setBulk] = useState(false);
   const ids = useRowIds(rows);
-  if (bulk) return <BulkEditor rows={rows} onChange={onChange} onDone={() => setBulk(false)} />;
+  if (bulk) return <BulkEditor rows={rows} onChange={onChange} onDone={() => setBulk(false)} noToggle={noToggle} />;
   const all = fixedKeys ? rows : [...rows, { key: '', value: '', enabled: true }];
   const allIds = [...ids.of, ids.blank];
   const update = (i: number, patch: Partial<KeyValue>) => {
@@ -128,6 +127,7 @@ export function KeyValueEditor({
                       // {{variables}} are highlighted (red when not defined) and autocompleted after typing {{
                       <VarInput cell className="flex-1 min-w-0" ariaLabel={r.key ? `Value of ${r.key}` : valuePlaceholder} placeholder={isNew ? valuePlaceholder : ''} value={r.value} list={valueLists[r.key.toLowerCase()]?.id} onChange={(value) => update(i, { value })} />
                     )}
+                    {r.kind === 'file' && <ChooseFile what={r.key || 'field'} onPick={(value) => update(i, { value })} />}
                     {r.secret && (
                       <button className="px-1 text-muted hover:text-fg" aria-label={masked ? 'Reveal' : 'Hide'} onClick={() => setReveal({ ...reveal, [id]: !reveal[id] })}>
                         {masked ? <Eye size={13} /> : <EyeOff size={13} />}
@@ -190,7 +190,7 @@ export function KeyValueEditor({
           })}
         </tbody>
       </table>
-      {bulkEdit && (
+      {!fixedKeys && (
         <LinkButton className="mt-1 ml-1 text-xs" onClick={() => setBulk(true)}>
           Bulk edit
         </LinkButton>
@@ -224,23 +224,13 @@ function useRowIds(rows: KeyValue[]): { of: string[]; blank: string; expect(rows
   };
 }
 
-/** Text mode: one `key:value` per line; lines starting with // are disabled. */
-function BulkEditor({ rows, onChange, onDone }: { rows: KeyValue[]; onChange(rows: KeyValue[]): void; onDone(): void }) {
-  const [text, setText] = useState(() => rows.map((r) => `${r.enabled === false ? '//' : ''}${r.key}:${r.value}`).join('\n'));
+/** Text mode: one `key:value` per line; lines starting with // are disabled (lib/bulk-edit.ts). */
+function BulkEditor({ rows, onChange, onDone, noToggle }: { rows: KeyValue[]; onChange(rows: KeyValue[]): void; onDone(): void; noToggle?: boolean }) {
+  const [before] = useState(rows);
+  const [{ text, kept }, setText] = useState(() => bulkText(rows));
   const apply = (t: string) => {
-    setText(t);
-    onChange(
-      t
-        .split('\n')
-        .filter((l) => l.trim())
-        .map((l) => {
-          const disabled = l.trimStart().startsWith('//');
-          const line = disabled ? l.trimStart().slice(2) : l;
-          const c = line.indexOf(':');
-          const prev = rows.find((r) => r.key === (c >= 0 ? line.slice(0, c) : line).trim());
-          return { ...prev, key: (c >= 0 ? line.slice(0, c) : line).trim(), value: c >= 0 ? line.slice(c + 1).trim() : '', enabled: !disabled };
-        }),
-    );
+    setText({ text: t, kept });
+    onChange(rowsOfBulk(t, before, noToggle));
   };
   return (
     <div className="flex flex-col gap-1">
@@ -249,7 +239,7 @@ function BulkEditor({ rows, onChange, onDone }: { rows: KeyValue[]; onChange(row
         aria-label="Bulk edit"
         className="field mono text-xs min-h-40 w-full"
         spellCheck={false}
-        placeholder={'key:value\n//disabled-key:value'}
+        placeholder={noToggle ? 'key:value' : 'key:value\n//disabled-key:value'}
         value={text}
         onChange={(e) => apply(e.target.value)}
       />
@@ -257,7 +247,10 @@ function BulkEditor({ rows, onChange, onDone }: { rows: KeyValue[]; onChange(row
         <LinkButton  onClick={onDone}>
           Key-value edit
         </LinkButton>
-        <span className="text-muted">One key:value per line · prefix with // to disable</span>
+        <span className="text-muted">
+          One key:value per line{!noToggle && ' · prefix with // to disable'}
+          {kept > 0 && ` · ${plural(kept, 'row')} with a secret or a line break ${kept === 1 ? 'stays' : 'stay'} as before`}
+        </span>
       </div>
     </div>
   );

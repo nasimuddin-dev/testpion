@@ -394,6 +394,7 @@ export * from './git/fix-setup.js';
 export * from './debugger/share-session.js';
 export * from './debugger/share-bundle.js';
 export * from './storage/trust.js';
+export * from './storage/trust-review.js';
 export * from './scripts/script-trust.js';
 export * from './storage/secrets.js';
 export * from './storage/vault.js';

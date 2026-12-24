@@ -260,6 +260,7 @@ function createWindow(): void {
       sandbox: true,
       nodeIntegration: false,
       spellcheck: false,
+      plugins: true, // Chromium's PDF viewer (a PDF response is shown in its own sandboxed process); nothing else is a plug-in
     },
   });
   // the window's shells end with it (macOS keeps the app running without a window); a reload keeps them (the page reattaches)
@@ -422,8 +423,11 @@ function start(): void {
     checkForUpdates: () => emit('update.checkManual', {}),
     openExternal: (url) => void openWeb(url).catch(() => undefined),
   });
-  protocol.handle('tpviz', (req) => {
-    const page = backend?.visualizationPage(new URL(req.url).hostname);
+  protocol.handle('tpviz', async (req) => {
+    const id = new URL(req.url).hostname;
+    const pdf = await backend?.vizPages.pdf(id);
+    if (pdf) return new Response(new Uint8Array(pdf), { headers: { 'content-type': 'application/pdf', 'x-content-type-options': 'nosniff' } });
+    const page = backend?.visualizationPage(id);
     return new Response(page ?? 'This visualization is no longer available. Send the request again.', {
       status: page ? 200 : 404,
       headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': Backend.VIZ_CSP, 'x-content-type-options': 'nosniff' },

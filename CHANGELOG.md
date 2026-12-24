@@ -30,11 +30,15 @@
 - **Repair.** `testpion doctor` now checks whether the workspace files are whole: files that do not read, conflict marks, ids used twice, items in a folder or collection that is gone. `doctor --fix`, **Repair files…** in Problems and the MCP tool `workspace_check` repair what has one right answer, and can be undone.
 - **Sign in to remote MCP servers.** A server that asks for a sign-in (OAuth) is offered it at Connect: its page opens in the browser, and the token is kept in this computer's secret store and renewed. `testpion mcp --server <name> --sign-in` does it from a terminal; a client id and secret signs a pipeline in without a person.
 - **Webhooks in a flow.** A `webhook` step opens an address on this computer for another system to call (`listen: true`), and a second one waits for the call, picks the one that matches, reads its fields and checks its signature (GitHub, Stripe, Slack, Standard Webhooks, or a header of your own). See [Webhook steps](/test-runner/protocol-steps#webhook-steps).
+- **One look at what a workspace asks for.** The first time you open a workspace that starts programs, or whose scripts read secrets or send to other hosts, TestPion says so, and **Settings ▸ Privacy & Security** lists all of it with where it comes from: allow one, or all at once. `testpion trust review [--allow]` does the same on the command line, and agents see it in `trust_status`.
 - **A time limit for a whole run.** `--max-duration 10m` (or `maxDuration: 10m` in a suite) stops a run that takes longer, runs its clean-up steps, says which step was running and fails.
 - **A check before the run.** `--require <url or host:port>` (or `requires:` in a suite) does not start the run until what it needs answers, with `--require-wait 60s` to give it time to come up; what is not up is named once, instead of every test failing.
 - **`--resume` goes on where the run stopped.** The variables, responses and branches of the steps done before are taken over, clean-up steps run again, and steps that waited for the interrupted one run instead of staying skipped. Secrets are never stored in results: they are named, to be given with `--var`.
 - **Redirects.** The Timeline of a response lists each redirect that was followed, with its status and time; so do `testpion send --json` / `-i` and `send_request`.
 - **Maximum response size** in a request's settings (`settings.maxResponseBytes`) stops a longer download and fails the request.
+- **Images, PDFs, sound, video and bytes.** A response that is not text is shown as what it is: an image with its size in pixels, a PDF in a viewer, a sound or a video with controls. **Hex** shows the bytes of any body, a page at a time.
+- **Choose the file of a body.** A binary body and a file field of a multipart form have a file button. A file inside the workspace is written as `{{workspaceDir}}/…`, so the request works on every computer.
+- **Bulk edit** is in every table of names and values, not only the query parameters and headers. It leaves out secrets (they are never shown as text) and values with a line break, and keeps them as they were.
 
 ### What behaves differently
 

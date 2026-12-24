@@ -831,7 +831,7 @@ function bodyDecodeError(e: unknown, encoding: string | null): ApsError | undefi
 }
 
 function isBinaryBody(buf: Buffer, contentType: string): boolean {
-  return /image\/|audio\/|video\/|octet-stream|application\/(zip|pdf|gzip)/i.test(contentType) || looksBinary(buf);
+  return /image\/(?!svg)|audio\/|video\/|octet-stream|application\/(zip|pdf|gzip)/i.test(contentType) || looksBinary(buf);
 }
 
 function decodeBody(buf: Buffer, contentType: string): string {

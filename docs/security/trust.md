@@ -15,6 +15,14 @@ Decisions are kept in the app's data folder (`~/.testpion/trust/<hash of the wor
 
 **Settings ▸ Privacy & Security ▸ Script trust** lists what the open workspace was allowed (secret reads, hosts, programs) with a **Forget** button for each and **Forget everything**. On the command line: `testpion trust list --json` and `testpion trust forget [--host h | --secrets | --all]`. An agent can read the list with the MCP tool `trust_status`, never change it.
 
+## One look at a new workspace
+
+The first time you open a workspace that asks for more than sending its own requests, a notice says so. **Review…** opens **Settings ▸ Privacy & Security**, where the list shows each program it starts, each host its scripts send to and whether they read secrets, with the file, request or server it comes from. Allow one of them, or all at once. The list is read from the files; nothing runs to make it.
+
+What you leave out is asked for when it happens, as below. The same goes for what cannot be read from a file: a host a script puts together, or a program whose command line has a variable in it.
+
+On the command line: `testpion trust review` (`--json`), and `testpion trust review --allow` to allow all of it.
+
 ## Programs
 
 A stdio MCP server, or a secret-manager reference (`op://…`, `vault://…`), is a program TestPion starts. The first time, it shows the exact command line: **Run once**, or **Always for this workspace**. An agent over MCP cannot grant it.

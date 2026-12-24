@@ -6,6 +6,7 @@ import { Badge, Empty } from '../ui';
 import { trafficKindLabel } from '../../lib/traffic-kinds';
 import { CodeBlock } from '../CodeBlock';
 import { HtmlPreview, previewDocument } from '../HtmlPreview';
+import { ImagePane } from '../ImagePane';
 import { JsonTree, RawView } from '../JsonView';
 import type { Exchange } from './model';
 import { AiCallView } from './AiCallView';
@@ -127,27 +128,8 @@ const ImageView = memo(function ImageView({ e, text, contentType }: { e: Exchang
     if (text && /<svg[\s>]/i.test(text)) return { src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(text)}`, facts: svgFacts(text, e.responseBodyBytes) };
     return undefined;
   }, [e.responseBodyBase64, e.responseBodyBytes, text]);
-  const [broken, setBroken] = useState(false);
-  useEffect(() => setBroken(false), [view?.src]);
   if (!view) return <Empty title="Image not kept">The capture keeps images up to its body limit. This one ({contentType ?? 'image'}, {formatBytes(e.responseBodyBytes)}) is larger, or was let go to save memory.</Empty>;
-  const f = view.facts;
-  return (
-    <div className="h-full flex flex-col min-h-0" data-view="image">
-      <div className="px-3 py-1.5 text-xs flex gap-2 items-center border-b border-line shrink-0 flex-wrap">
-        <Badge>{f.format.toUpperCase()}</Badge>
-        {f.width && f.height ? <span className="mono" data-image-size>{f.width} × {f.height} px</span> : <span className="text-muted">size in pixels unknown</span>}
-        <span className="text-muted">{formatBytes(f.bytes)}</span>
-        {f.note && <span className="text-warn">{f.note}</span>}
-      </div>
-      <div className="flex-1 min-h-0 overflow-auto p-3 grid place-items-start" style={{ backgroundImage: 'conic-gradient(color-mix(in srgb, currentColor 14%, transparent) 25%, transparent 0 50%, color-mix(in srgb, currentColor 14%, transparent) 0 75%, transparent 0)', backgroundSize: '16px 16px' }}>
-        {broken ? (
-          <div className="bg-panel rounded p-3 text-sm text-bad">The bytes do not draw as {f.format}: the file may be cut short or damaged.</div>
-        ) : (
-          <img src={view.src} alt={`Response body as ${f.format}`} className="max-w-full h-auto" onError={() => setBroken(true)} />
-        )}
-      </div>
-    </div>
-  );
+  return <ImagePane src={view.src} facts={view.facts} />;
 });
 
 /* ---------------------------------------------------------------- XML */

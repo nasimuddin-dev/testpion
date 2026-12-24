@@ -333,6 +333,7 @@ export interface RpcParamTypes {
   'history.get': RpcCommonParams & { id: string };
   'history.list': RpcCommonParams & { query?: string; kind?: string; failed?: boolean; limit?: number; offset?: number };
   'history.response': RpcCommonParams & { id: string };
+  'http.bodyBytes': RpcCommonParams & { payloadPath: string; offset?: number; length?: number };
   'http.cancel': RpcCommonParams & { id?: string };
   'http.code': RpcCommonParams & { request: Record<string, unknown>; language: string };
   'http.codeLanguages': RpcCommonParams;
@@ -341,6 +342,8 @@ export interface RpcParamTypes {
   'http.curl': RpcCommonParams & { request: Record<string, unknown> };
   'http.parseCurl': RpcCommonParams & { text: string };
   'http.parseSnippet': RpcCommonParams & { text: string };
+  'http.pdfPage': RpcCommonParams & { payloadPath: string };
+  'http.pickBodyFile': RpcCommonParams;
   'http.saveBody': RpcCommonParams & { payloadPath: string; name?: string };
   'http.send': RpcCommonParams & { request: Record<string, unknown>; id?: string; name?: string; preRequestScript?: string; testScript?: string; assertions?: unknown[] };
   'http.unresolved': RpcCommonParams & { request: Record<string, unknown>; preRequestScript?: string };
@@ -553,7 +556,9 @@ export interface RpcParamTypes {
   'runs.testHistory': RpcCommonParams & { id?: string; name?: string; limit?: number };
   'schema.validate': RpcCommonParams & { schema: Record<string, unknown> | boolean; data?: unknown };
   'scripts.allow': RpcCommonParams & { host?: string; secrets?: boolean; command?: Record<string, unknown> };
+  'scripts.allowReviewed': RpcCommonParams & { programs?: unknown[]; hosts?: unknown[]; secrets?: boolean };
   'scripts.forget': RpcCommonParams & { host?: string; secrets?: boolean; all?: boolean };
+  'scripts.review': RpcCommonParams & { offered?: boolean };
   'scripts.trust': RpcCommonParams;
   'search.ask': RpcCommonParams & { question: string; scope?: string[]; noAi?: boolean; privacy?: string; dryRun?: boolean };
   'search.fields': RpcCommonParams;
@@ -667,4 +672,4 @@ export interface RpcParamTypes {
   'wsock.send': RpcCommonParams & { id: string; data: string };
 }
 
-export const RPC_METHOD_COUNT = 650;
+export const RPC_METHOD_COUNT = 655;

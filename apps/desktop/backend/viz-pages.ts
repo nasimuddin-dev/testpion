@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 
 /**
  * Rendered tp.visualizer pages by id, served on an isolated origin (tpviz:// in the desktop app, /__aps/viz/ behind the
@@ -6,6 +7,7 @@ import { randomBytes } from 'node:crypto';
  */
 export class VizPages {
   private pages = new Map<string, string>();
+  private pdfs = new Map<string, string>();
 
   /**
    * Security policy of visualization pages: scripts inline or from well-known CDNs (Chart.js …), no
@@ -29,6 +31,20 @@ export class VizPages {
     this.pages.set(id, page);
     while (this.pages.size > 30) this.pages.delete(this.pages.keys().next().value!);
     return id;
+  }
+
+  /** Show a kept PDF body on the isolated origin, so the page's own security policy needs no blob: frames. Returns its random id. */
+  publishPdf(file: string): string {
+    const id = randomBytes(16).toString('hex');
+    this.pdfs.set(id, file);
+    while (this.pdfs.size > 30) this.pdfs.delete(this.pdfs.keys().next().value!);
+    return id;
+  }
+
+  /** The bytes of a published PDF; undefined: not a PDF's id, or its file is gone. */
+  async pdf(id: string): Promise<Buffer | undefined> {
+    const file = this.pdfs.get(id);
+    return file ? readFile(file).catch(() => undefined) : undefined;
   }
 
   /** A visualization page (for the host's isolated origin), or undefined. */

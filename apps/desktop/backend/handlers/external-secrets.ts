@@ -4,7 +4,7 @@
  * manager's command-line tool, so a workspace's references run only once the person allows them on this computer
  * (the trust list, like a stdio MCP server); then they are read before any request or run with that environment.
  */
-import { ApsError, areSecretReadsTrusted, forgetHost, forgetSecretReads, trustSummary, forgetTrustedCommands, trustHost, trustSecretReads, trustedHosts, environmentSecretRefs, externalSecrets, isCommandTrusted, prefetchEnvironmentSecrets, secretRefCommand, commandLine, trustCommand } from '@testpion/core';
+import { ApsError, allowReviewed, markTrustReviewed, reviewTrust, areSecretReadsTrusted, forgetHost, forgetSecretReads, trustSummary, forgetTrustedCommands, trustHost, trustSecretReads, trustedHosts, environmentSecretRefs, externalSecrets, isCommandTrusted, prefetchEnvironmentSecrets, secretRefCommand, commandLine, trustCommand } from '@testpion/core';
 import type { Backend, Handlers } from '../backend.js';
 
 /** References already reported as not allowed in each session (one message each, not one per request; the next user is told too). */
@@ -67,6 +67,15 @@ export function externalSecretsHandlers(be: Backend): Handlers {
     },
     /** What this workspace's scripts were allowed on this computer: the hosts `tp.sendRequest` may reach, and reading secrets. */
     'scripts.trust': () => trustSummary(be.ws),
+    /** Everything the workspace's files ask for (programs, hosts, secret reads), before any of it runs; `offered`: remember that the person was told. */
+    'scripts.review': async ({ offered }: { offered?: boolean } = {}) => {
+      const store = be.ws;
+      const r = await reviewTrust(store);
+      if (offered && r.waiting) markTrustReviewed(store);
+      return r;
+    },
+    /** The person's answer to that list: the programs (by id) and hosts they picked, and whether scripts may read secrets. */
+    'scripts.allowReviewed': ({ programs, hosts, secrets }: { programs?: string[]; hosts?: string[]; secrets?: boolean }) => allowReviewed(be.ws, { programs, hosts, secrets }),
     /** The person's answer to "a script was refused": allow a host (`*` = any host) or reading secrets for this workspace. */
     'scripts.allow': ({ host, secrets, command }: { host?: string; secrets?: boolean; command?: { command: string; args?: string[]; cwd?: string; env?: Record<string, string> } }) => {
       // a command step's program, with its arguments, folder and environment variables: exactly what `testpion trust command` allows

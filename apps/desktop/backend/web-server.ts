@@ -42,6 +42,8 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
   const viz = /^\/viz\/([0-9a-f]{32})\/?$/.exec(url.pathname);
   if (viz && req.method === 'GET') {
+    const pdf = await backend.vizPages.pdf(viz[1]!);
+    if (pdf) return void res.writeHead(200, { 'content-type': 'application/pdf', 'x-content-type-options': 'nosniff' }).end(pdf);
     const page = backend.visualizationPage(viz[1]!);
     res.writeHead(page ? 200 : 404, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': Backend.VIZ_CSP, 'x-content-type-options': 'nosniff' });
     res.end(page ?? 'This visualization is no longer available.');

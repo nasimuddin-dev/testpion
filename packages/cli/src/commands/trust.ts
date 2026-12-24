@@ -1,6 +1,6 @@
 import type { Command } from 'commander';
-import { forgetHost, forgetSecretReads, forgetTrustedCommands, trustCommand, trustSummary } from '@testpion/core';
-import { dim, bold, printJson, withWorkspace, WORKSPACE_OPTION, JSON_RESULT_OPTION } from '../shared.js';
+import { forgetHost, forgetSecretReads, forgetTrustedCommands, trustCommand, trustSummary, reviewTrust, allowReviewed } from '@testpion/core';
+import { dim, bold, green, yellow, printJson, withWorkspace, WORKSPACE_OPTION, JSON_RESULT_OPTION } from '../shared.js';
 
 /** `testpion trust list|forget`: what the user allowed this workspace on this computer (programs, script hosts, secret reads). */
 export function registerTrustCommands(program: Command): void {
@@ -19,6 +19,25 @@ export function registerTrustCommands(program: Command): void {
           console.log(`${bold('program')}  ${[c.command, ...c.args].join(' ')}${c.cwd ? `  in ${c.cwd}` : ''}${c.env && Object.keys(c.env).length ? `  with ${Object.entries(c.env).map(([k, v]) => `${k}=${v}`).join(' ')}` : ''}  ${dim(c.at)}`);
         for (const h of s.hosts) console.log(`${bold('host')}     ${h.host === '*' ? 'any host' : h.host}  ${dim(h.at)}`);
         if (s.secretReads) console.log(`${bold('secrets')}  scripts may read secret variables  ${dim(s.secretReads.at)}`);
+      }),
+    );
+  trust
+    .command('review')
+    .description('list what the files of the workspace ask for before any of it runs: the programs they start, the hosts their scripts send to, reading secrets; --allow allows all of it on this computer')
+    .option('--allow', 'allow everything listed (read the list first)')
+    .option(...WORKSPACE_OPTION)
+    .option(...JSON_RESULT_OPTION)
+    .action((o: { workspace?: string; json?: boolean; allow?: boolean }) =>
+      withWorkspace(o.workspace, async (store) => {
+        let r = await reviewTrust(store);
+        if (o.allow) r = await allowReviewed(store, { programs: r.programs.map((p) => p.id), hosts: r.hosts.map((h) => h.host), secrets: true });
+        if (o.json) return printJson(r);
+        const line = (kind: string, what: string, x: { from: string[]; allowed: boolean }) => console.log(`${x.allowed ? green('allowed') : yellow('asks   ')}  ${bold(kind)}  ${what}  ${dim(x.from.join(', '))}`);
+        for (const p of r.programs) line('program', `${p.line}${p.cwd ? `  in ${p.cwd}` : ''}${p.env ? `  with ${Object.entries(p.env).map(([k, v]) => `${k}=${v}`).join(' ')}` : ''}`, p);
+        for (const h of r.hosts) line('host   ', h.host, h);
+        if (r.secretReads) line('secrets', 'scripts read secret variables', r.secretReads);
+        if (!r.programs.length && !r.hosts.length && !r.secretReads) console.log(dim('The workspace asks for nothing beyond sending its own requests.'));
+        else if (r.waiting) console.log(dim(`${r.waiting} not allowed on this computer yet. Allow all of it with: testpion trust review --allow`));
       }),
     );
   trust
