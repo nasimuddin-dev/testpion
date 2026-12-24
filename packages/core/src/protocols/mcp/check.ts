@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path';
 import { diffMcpSnapshot, lintMcpTools, mcpSnapshotOf, type McpDrift, type McpSnapshot, type ToolLint } from '@testpion/shared';
 import { atomicWrite } from '../../storage/fsutil.js';
 import type { McpDiscovery, McpSession } from './client.js';
+import { appOfTool, readMcpApp } from './apps.js';
 
 /** The MCP revisions this client can speak (the SDK's list), newest first. */
 export const MCP_KNOWN_REVISIONS = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05', '2024-10-07'] as const;
@@ -47,7 +48,7 @@ export interface McpServerCheck {
   text: string;
 }
 
-type Session = Pick<McpSession, 'callTool' | 'ping'>;
+type Session = Pick<McpSession, 'callTool' | 'ping'> & Partial<Pick<McpSession, 'readResource'>>;
 
 const NO_SUCH_TOOL = 'testpion_no_such_tool_check';
 
@@ -80,6 +81,22 @@ export async function mcpConformance(session: Session, d: McpDiscovery, o: { pro
     const out = t.outputSchema as Record<string, unknown> | undefined;
     check(!out || out.type === 'object', 'error', 'output-schema-type', `The output schema of ${t.name} is not an object schema (type: object).`, t.name);
   }
+
+  // MCP Apps: the page each tool names can be read, is of the right type and asks only for web origins
+  const pages = new Map<string, string>();
+  for (const t of d.tools) {
+    const uri = appOfTool(t);
+    if (uri && !pages.has(uri)) pages.set(uri, t.name);
+  }
+  if (session.readResource)
+    for (const [uri, tool] of pages) {
+      try {
+        const page = await readMcpApp({ readResource: (u) => session.readResource!(u, { signal: o.signal }) }, uri);
+        check(!page.refused.length, 'warn', 'app-csp', `The page of ${tool} (${uri}) asks for sites that are no web origins, which a host leaves out: ${page.refused.slice(0, 5).join(', ')}.`, tool);
+      } catch (e) {
+        check(false, 'error', 'app-page', `The page of ${tool} cannot be shown: ${(e as Error).message}`, tool);
+      }
+    }
 
   // the 2026-07-28 revision has no ping (a request is its own liveness check)
   if (!d.protocolVersion || d.protocolVersion < '2026-07-28') {

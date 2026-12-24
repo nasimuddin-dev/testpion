@@ -522,6 +522,7 @@ export default function App() {
       { id: 'm-new-sio', label: NEW_REQUEST.socketio, hint: 'File', aliases: ['connection'], run: () => void runMenuCommand('new-socketio') },
       { id: 'm-new-mqtt', label: NEW_REQUEST.mqtt, hint: 'File', aliases: ['connection'], run: () => void runMenuCommand('new-mqtt') },
       { id: 'm-new-kafka', label: NEW_REQUEST.kafka, hint: 'File', aliases: ['request'], run: () => void runMenuCommand('new-kafka') },
+      { id: 'mcp-registry', label: 'Find an MCP server in the MCP Registry…', hint: 'MCP', aliases: ['mcp marketplace', 'browse mcp servers', 'add mcp server'], run: () => s.openIntent('mcp', { registry: true }) },
       { id: 'm-new-mcp', label: NEW_REQUEST.mcp, hint: 'File', aliases: ['add mcp server'], run: () => void runMenuCommand('new-mcp-server') },
       { id: 'm-new-col', label: 'New collection…', hint: 'File', run: () => void runMenuCommand('new-collection') },
       { id: 'm-new-env', label: 'New environment…', hint: 'File', run: () => void runMenuCommand('new-environment') },

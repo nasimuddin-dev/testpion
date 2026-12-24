@@ -9,6 +9,7 @@ import type { AuthProvider, Client, CreateMessageRequest, CreateMessageResult, E
 import { mcpClient, mcpClientStdio } from '../../mcp-server/sdk.js';
 import type { McpServerConfig } from '../../model/types.js';
 import { ApsError } from '../../errors.js';
+import { MCP_APP_MIME, MCP_UI_EXTENSION } from './apps.js';
 import type { Redactor } from '../../util/redact.js';
 import { shortId } from '../../util/ids.js';
 import { headersOf, mcpFetch } from './http-fetch.js';
@@ -153,6 +154,7 @@ interface McpToolInfo {
   inputSchema: Record<string, unknown>;
   outputSchema?: Record<string, unknown>;
   annotations?: Record<string, unknown>;
+  _meta?: Record<string, unknown>;
 }
 
 export interface McpDiscovery {
@@ -183,7 +185,7 @@ interface McpClientHandlers {
   sampling?: (params: CreateMessageRequest['params']) => Promise<CreateMessageResult>;
   elicitation?: (params: ElicitRequest['params']) => Promise<ElicitResult>;
 }
-type McpClientFeature = 'roots' | 'sampling' | 'elicitation';
+type McpClientFeature = 'roots' | 'sampling' | 'elicitation' | 'apps';
 
 /** A live connection to one MCP server. */
 export class McpSession {
@@ -212,6 +214,8 @@ export class McpSession {
     if (features.has('roots')) capabilities.roots = { listChanged: false };
     if (features.has('sampling')) capabilities.sampling = {};
     if (features.has('elicitation')) capabilities.elicitation = {};
+    // MCP Apps: this client shows the pages of a server's tools
+    if (features.has('apps')) capabilities.extensions = { [MCP_UI_EXTENSION]: { mimeTypes: [MCP_APP_MIME] } };
     // Streamable HTTP asks the server which revision it speaks (server/discover) and falls back to the 2025 handshake; a local
     // program or an SSE endpoint is not probed unless its entry says so: a server that leaves on an unknown first request would not start
     const mode = process.env.TESTPION_MCP_PROTOCOL === 'auto' || process.env.TESTPION_MCP_PROTOCOL === 'legacy' ? process.env.TESTPION_MCP_PROTOCOL : (config.protocol ?? (config.transport === 'streamable-http' ? 'auto' : 'legacy'));

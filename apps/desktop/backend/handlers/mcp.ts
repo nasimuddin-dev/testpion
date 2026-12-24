@@ -4,6 +4,10 @@ import { pathToFileURL } from 'node:url';
 import {
   ApsError,
   McpSession,
+  appOfTool,
+  readMcpApp,
+  searchMcpRegistry,
+  toolVisibility,
   Tracer,
   normalizeError,
   runChecks,
@@ -150,6 +154,7 @@ export function mcpHandlers(be: Backend): Handlers {
       const session = new McpSession(resolved, ctx.redactor, {
         cookieJar: ctx.services.cookieJar,
         tokens: tokens(),
+        features: ['roots', 'elicitation', 'sampling', 'apps'],
         handlers: {
           roots: () => [{ uri: pathToFileURL(be.ws.root).href, name: be.ws.workspace.name }],
           elicitation: (params) => askUser(serverId, cfg.name, 'elicitation', params, { action: 'cancel' as const }),
@@ -315,6 +320,18 @@ export function mcpHandlers(be: Backend): Handlers {
       } finally {
         be.controllers.delete(id);
       }
+    },
+    /** Servers of the public MCP Registry whose name holds the text; what is sent is the text. */
+    'mcp.registry': ({ search, cursor }: { search: string; cursor?: string }) => searchMcpRegistry({ search, cursor }),
+    /** The page of a tool (an MCP App), kept on the isolated origin under the policy its server declared. `tools`: the ones the page may call. */
+    'mcp.app': async ({ serverId, tool }: { serverId: string; tool: string }) => {
+      const s = be.session(serverId);
+      const tools = await s.listTools();
+      const t = tools.find((x) => x.name === tool);
+      const uri = t && appOfTool(t);
+      if (!t || !uri) throw new ApsError('ValidationError', `The tool "${tool}" has no page`);
+      const { html, csp, ...page } = await be.mcpLogged(serverId, 'READ', `resources/read ${uri}`, undefined, () => readMcpApp(s, uri));
+      return { ...page, id: be.vizPages.publishApp(html, csp), tool: t, tools: tools.filter((x) => toolVisibility(x).app).map((x) => ({ name: x.name, destructive: x.annotations?.destructiveHint === true })) };
     },
     'mcp.read': ({ serverId, uri }: { serverId: string; uri: string }) =>
       be.mcpLogged(serverId, 'READ', `resources/read ${uri}`, undefined, () => be.session(serverId).readResource(uri)),

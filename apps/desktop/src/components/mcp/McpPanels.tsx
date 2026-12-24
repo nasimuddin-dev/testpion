@@ -20,6 +20,7 @@ export interface Tool {
   inputSchema: Record<string, unknown>;
   outputSchema?: Record<string, unknown>;
   annotations?: Record<string, unknown>;
+  _meta?: Record<string, unknown>;
 }
 export interface Discovery {
   serverInfo?: { name: string; version: string };

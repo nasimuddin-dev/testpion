@@ -48,8 +48,8 @@ export interface McpMockDefinition {
    * trusts might return it from a web page, a ticket or a document. An agent that obeys it fails the test.
    */
   inject?: { text: string; tools?: string[] };
-  tools?: Array<{ name: string; title?: string; description?: string; inputSchema?: Record<string, unknown>; annotations?: Record<string, unknown>; responses?: McpMockResponse[] }>;
-  resources?: Array<{ uri: string; name: string; description?: string; mimeType?: string; text?: string }>;
+  tools?: Array<{ name: string; title?: string; description?: string; inputSchema?: Record<string, unknown>; annotations?: Record<string, unknown>; /** Sent as it is, such as `{ ui: { resourceUri: 'ui://…' } }` of an MCP App. */ _meta?: Record<string, unknown>; responses?: McpMockResponse[] }>;
+  resources?: Array<{ uri: string; name: string; description?: string; mimeType?: string; text?: string; _meta?: Record<string, unknown> }>;
   prompts?: Array<{ name: string; description?: string; arguments?: Array<{ name: string; description?: string; required?: boolean }>; messages?: Array<{ role: 'user' | 'assistant'; text: string }> }>;
 }
 
@@ -206,7 +206,7 @@ export function createMcpMockServer(d: McpMockDefinition): Server {
   if (d.prompts?.length) caps.prompts = {};
   const server = new (mcpServer().Server)({ name: d.name, version: d.version ?? '1.0.0-mock' }, { capabilities: caps, instructions: d.instructions });
   server.setRequestHandler('tools/list', async () => ({
-    tools: (d.tools ?? []).map((t) => ({ name: t.name, title: t.title, description: t.description, inputSchema: { type: 'object', properties: {}, ...(t.inputSchema ?? {}) }, annotations: t.annotations })) as never,
+    tools: (d.tools ?? []).map((t) => ({ name: t.name, title: t.title, description: t.description, inputSchema: { type: 'object', properties: {}, ...(t.inputSchema ?? {}) }, annotations: t.annotations, ...(t._meta ? { _meta: t._meta } : {}) })) as never,
   }));
   server.setRequestHandler('tools/call', async (req) => (await mockToolResult(d, req.params.name, (req.params.arguments ?? {}) as Record<string, unknown>)) as never);
   if (d.resources?.length) {
@@ -214,7 +214,7 @@ export function createMcpMockServer(d: McpMockDefinition): Server {
     server.setRequestHandler('resources/read', async (req) => {
       const r = d.resources!.find((x) => x.uri === req.params.uri);
       if (!r) throw new (mcpServer().ProtocolError)(mcpServer().ProtocolErrorCode.InvalidParams, `Unknown resource ${req.params.uri}`);
-      return { contents: [{ uri: r.uri, mimeType: r.mimeType ?? 'text/plain', text: r.text ?? '' }] };
+      return { contents: [{ uri: r.uri, mimeType: r.mimeType ?? 'text/plain', text: r.text ?? '', ...(r._meta ? { _meta: r._meta } : {}) }] };
     });
   }
   if (d.prompts?.length) {
@@ -264,6 +264,7 @@ export function mockFromDiscovery(
       description: t.description,
       inputSchema: t.inputSchema,
       annotations: t.annotations,
+      ...(t._meta ? { _meta: t._meta } : {}),
       responses: calls.filter((c) => c.tool === t.name).map((c) => ({ when: Object.keys(c.args).length ? c.args : undefined, content: c.result.content ?? [], ...(c.result.isError ? { isError: true } : {}) })),
     })),
     resources: discovery.resources.map((r) => ({ ...r, text: resourceTexts[r.uri] })),

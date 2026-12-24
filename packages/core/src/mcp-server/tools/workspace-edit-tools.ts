@@ -9,6 +9,7 @@ import { shortId } from '../../util/ids.js';
 import type { WorkspaceStore } from '../../storage/workspace.js';
 import { commandLine, isCommandTrusted } from '../../storage/trust.js';
 import { McpSession } from '../../protocols/mcp/client.js';
+import { searchMcpRegistry } from '../../protocols/mcp/registry.js';
 import { approveMcpSnapshot, checkMcpServer } from '../../protocols/mcp/check.js';
 import { lintMcpTools } from '@testpion/shared';
 import { selectServerTools } from '../../eval/mcp-selection-server.js';
@@ -356,10 +357,10 @@ export function workspaceEditTools(d: EditToolsDeps): Tool[] {
     },
     {
       name: 'list_mcp_servers',
-      description: 'The MCP servers saved in the workspace (the MCP view): id, name, transport (stdio, streamable-http, sse, mock) and target. Stdio servers are programs: they run from here only after the user allowed the command in the app (Connect ▸ Always for this workspace).',
-      inputSchema: { type: 'object', properties: {} },
-      run: () =>
-        store.getMcpServers().map((s) => ({
+      description: 'The MCP servers saved in the workspace: id, name, transport and target. Stdio servers run only after the user allowed the command in the app (Connect ▸ Always for this workspace). registry: search the MCP Registry instead.',
+      inputSchema: { type: 'object', properties: { registry: { type: 'string', description: 'Name part' } } },
+      run: (a) =>
+        a.registry ? searchMcpRegistry({ search: String(a.registry), limit: 10 }) : store.getMcpServers().map((s) => ({
           id: s.id,
           name: s.name,
           transport: s.transport,

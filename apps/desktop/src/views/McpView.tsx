@@ -1,7 +1,7 @@
 import { RequestBreadcrumb } from '../components/RequestBreadcrumb';
 import { useSaveInCollection } from '../lib/save-in-collection';
 import { openItemMenu } from '../lib/item-menu';
-import { ArrowDownLeft, ArrowUpRight, Braces, CircleDot, Copy, Plug, Plus, Radio, Trash2, Unplug } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, Braces, CircleDot, Copy, Plug, Plus, Radio, Search, Trash2, Unplug } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAssistantContext } from '../lib/assistant-context';
 import { asError, call, on, type NormalizedError } from '../api';
@@ -25,6 +25,7 @@ import { TreeRowShell } from '../components/TreeRowShell';
 import { PromptsPanel, ResourcesPanel, type Discovery } from '../components/mcp/McpPanels';
 import { splitCommandLine, joinCommandLine } from '../lib/command-line';
 import { AgentFriendly } from '../components/mcp/AgentFriendly';
+import { RegistryDialog } from '../components/mcp/RegistryDialog';
 import { ServerCheck } from '../components/mcp/ServerCheck';
 import { ToolSelection } from '../components/mcp/ToolSelection';
 import { ToolsPanel } from '../components/mcp/ToolsPanel';
@@ -75,6 +76,7 @@ export function McpView() {
     setDraft({ id: uid('mcp-'), name: NEW_TAB_TITLE.mcp, transport: 'stdio', command: 'node', args: [], ...(place ?? {}) });
     setTab('settings');
   };
+  const [registry, setRegistry] = useState(false);
   const selectServer = (id: string) => {
     setDraft(null);
     setSelected(id);
@@ -82,6 +84,7 @@ export function McpView() {
   useIntent('mcp', (p) => {
     if (p?.serverId) selectServer(p.serverId);
     if (p?.addServer) addServer(typeof p.collectionId === 'string' ? { collectionId: p.collectionId, ...(typeof p.folderId === 'string' ? { folderId: p.folderId } : {}) } : undefined);
+    if (p?.registry) setRegistry(true);
     if (p?.tab) setTab(p.tab as Tab);
     if (p?.serverId && p.connect) void connect(p.serverId as string);
     if (p?.serverId && p.call && typeof p.call.tool === 'string') {
@@ -351,6 +354,22 @@ It runs with your permissions. Allow it only if you know where this workspace co
   return (
     <>
     {saveDialog.modal}
+    {registry && (
+      <RegistryDialog
+        onClose={() => setRegistry(false)}
+        onUse={(entry, option) => {
+          // a new server, edited and saved like any other; one being added keeps its place in a collection
+          const place = draft?.collectionId ? { collectionId: draft.collectionId, ...(draft.folderId ? { folderId: draft.folderId } : {}) } : {};
+          const next = { id: uid('mcp-'), name: entry.title, ...option.config, ...place } as McpServerConfig;
+          setDraft(next);
+          setForm(next);
+          setTab('settings');
+          setRegistry(false);
+          const fill = option.needs.map((n) => `{{${n.variable}}}`);
+          if (fill.length) useApp.getState().toast(`Set ${fill.join(', ')} in your environment before you connect`, 'info');
+        }}
+      />
+    )}
     <div className="h-full flex flex-col min-w-0">
       {current && form ? (
         <>
@@ -401,7 +420,7 @@ It runs with your permissions. Allow it only if you know where this workspace co
           <div className="flex-1 min-h-0">
             {connError && tab !== 'trace' && tab !== 'settings' && tab !== 'usage' && <ErrorPanel error={connError} context={{ server }} />}
             {tab === 'settings' ? (
-              <ServerSettings s={form} onChange={setForm} saved={!dirty} signIns={signIns} onSignIn={() => void attempt(async () => (await signIn(current.id, env), useApp.getState().toast(`Signed in to ${current.name}`, 'success')))} onSignOut={() => void attempt(() => signOut(current.id, current.name))} />
+              <ServerSettings onRegistry={draft ? () => setRegistry(true) : undefined} s={form} onChange={setForm} saved={!dirty} signIns={signIns} onSignIn={() => void attempt(async () => (await signIn(current.id, env), useApp.getState().toast(`Signed in to ${current.name}`, 'success')))} onSignOut={() => void attempt(() => signOut(current.id, current.name))} />
             ) : tab === 'usage' ? (
               <McpUsage serverId={current.id} />
             ) : tab === 'trace' ? (
@@ -438,7 +457,7 @@ It runs with your permissions. Allow it only if you know where this workspace co
         <Empty
           icon={<Plug size={28} />}
           title="Select or add an MCP server"
-          actions={[{ label: 'Add server', icon: <Plus size={14} />, onClick: () => addServer() }]}
+          actions={[{ label: 'Add server', icon: <Plus size={14} />, onClick: () => addServer() }, { label: 'Find in the MCP Registry…', icon: <Search size={14} />, onClick: () => setRegistry(true) }]}
         >
           A local command (stdio), Streamable HTTP, legacy SSE or a mock definition.
         </Empty>
@@ -500,7 +519,7 @@ function TargetInput({ s, onChange }: { s: McpServerConfig; onChange(s: McpServe
 }
 
 /** The Settings tab: every field of the server, or its JSON. */
-function ServerSettings({ s, onChange, saved, signIns, onSignIn, onSignOut }: { s: McpServerConfig; onChange(s: McpServerConfig): void; saved: boolean; signIns: number; onSignIn(): void; onSignOut(): void }) {
+function ServerSettings({ onRegistry, s, onChange, saved, signIns, onSignIn, onSignOut }: { /** A server being added can be taken from the MCP Registry. */ onRegistry?(): void; s: McpServerConfig; onChange(s: McpServerConfig): void; saved: boolean; signIns: number; onSignIn(): void; onSignOut(): void }) {
   const [json, setJson] = useState(false);
   const [jsonText, setJsonText] = useState('');
   const envMap = s.transport === 'stdio' ? (s.env ?? {}) : {};
@@ -527,9 +546,14 @@ function ServerSettings({ s, onChange, saved, signIns, onSignIn, onSignOut }: { 
       <div className="max-w-3xl p-4 flex flex-col gap-3">
         <div className="flex items-center gap-2">
           <SectionTitle>Server settings</SectionTitle>
+          {onRegistry && (
+            <Button size="sm" className="ml-auto" icon={<Search size={12} />} onClick={onRegistry}>
+              Find in the MCP Registry…
+            </Button>
+          )}
           <Button
             size="sm"
-            className="ml-auto"
+            className={onRegistry ? '' : 'ml-auto'}
             icon={<Braces size={12} />}
             onClick={() => {
               if (!json) {

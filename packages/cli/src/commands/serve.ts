@@ -21,6 +21,7 @@ import {
   type DebuggerRule,
   type DebuggerRulesFile,
   McpSession,
+  searchMcpRegistry,
   mcpSignIn,
   mcpSignOut,
   mcpTokenStore,
@@ -371,6 +372,7 @@ ${cyan(r.url)}`);
     .option('-s, --server <nameOrId>', 'a server saved in the workspace (mcp-servers.json), with the environment\'s variables')
     .option('-w, --workspace <nameOrPath>', 'workspace name or directory (default: nearest)')
     .option('-e, --environment <name>', 'environment for {{variables}} in the server settings')
+    .option('--search <text>', 'find servers in the public MCP Registry by a part of their name, and print how each is run or reached (at least 3 characters; TESTPION_MCP_REGISTRY names another registry)')
     .option('--call <tool>', 'call this tool instead of listing')
     .option('--lint', 'instead of listing, check how easy the tools are for an AI agent to use: descriptions, parameters, names, destructive hints, the size of the list (exit 1 when there is an error)')
     .option('--check', 'instead of listing, check the server as a whole: the protocol where a client can see it, how easy it is for an agent (--lint), and what changed since it was approved (exit 1 on an error or a change to review)')
@@ -389,6 +391,21 @@ ${cyan(r.url)}`);
     .option('--json', 'print as JSON (for scripts and AI agents)')
     .argument('[command...]', 'stdio command, e.g. -- node server.js')
     .action(async (command: string[], o) => {
+      if (o.search !== undefined) {
+        const page = await searchMcpRegistry({ search: String(o.search) });
+        if (o.json) return printJson(page);
+        if (!page.servers.length) console.log(`No server in ${page.registry} has "${o.search}" in its name`);
+        for (const s of page.servers) {
+          console.log(`${bold(s.name)} ${dim(`${s.version ?? ''}${s.status ? ` · ${s.status}` : ''}`)}\n  ${s.description ?? ''}`);
+          for (const x of s.options) {
+            console.log(`  ${cyan(x.label)}: ${x.target}`);
+            if (x.needs.length) console.log(dim(`    to fill in: ${x.needs.map((n) => `${n.name}${n.secret ? ' (secret)' : n.required ? '' : ' (optional)'}`).join(', ')}`));
+          }
+          for (const u of s.unsupported) console.log(dim(`  not set up from here: ${u}`));
+        }
+        if (page.nextCursor) console.log(dim(`More than ${page.servers.length} servers match: search with more of the name.`));
+        return;
+      }
       /** Connect, then list what the server offers, or call one tool. */
       const talk = async (cfg0: McpServerConfig, root?: string, ws?: { store: WorkspaceStore; ctx: EngineContext }) => {
         const cfg = o.protocol ? { ...cfg0, protocol: o.protocol as 'auto' | 'legacy' } : cfg0;

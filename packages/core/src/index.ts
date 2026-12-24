@@ -86,6 +86,8 @@ export * from './protocols/realtime.js';
 export * from './protocols/mcp/client.js';
 export { keepMcpSignInsIn, mcpSignIn, mcpSignInState, mcpSignOut, mcpTokenStore, memoryTokenStore, type McpSignInState, type McpTokenStore } from './protocols/mcp/oauth.js';
 export * from './protocols/mcp/check.js';
+export * from './protocols/mcp/apps.js';
+export { mcpRegistryEntry, searchMcpRegistry, type McpRegistryEntry, type McpRegistryOption, type McpRegistryPage } from './protocols/mcp/registry.js';
 export * from './eval/mcp-selection.js';
 export * from './eval/mcp-selection-server.js';
 export * from './protocols/websocket/websocket.js';

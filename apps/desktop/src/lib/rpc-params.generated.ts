@@ -385,6 +385,7 @@ export interface RpcParamTypes {
   'load.stop': RpcCommonParams & { id?: string };
   'load.thresholds': RpcCommonParams & { rules: string[]; snapshot: Record<string, unknown> };
   'logs.recent': RpcCommonParams;
+  'mcp.app': RpcCommonParams & { serverId: string; tool: string };
   'mcp.approve': RpcCommonParams & { serverId: string };
   'mcp.call': RpcCommonParams & { serverId: string; tool: string; args?: Record<string, unknown>; assertions?: unknown[]; id?: string };
   'mcp.cancel': RpcCommonParams & { id?: string };
@@ -403,6 +404,7 @@ export interface RpcParamTypes {
   'mcp.ping': RpcCommonParams & { serverId: string };
   'mcp.prompt': RpcCommonParams & { serverId: string; name: string; args?: Record<string, unknown> };
   'mcp.read': RpcCommonParams & { serverId: string; uri: string };
+  'mcp.registry': RpcCommonParams & { search: string; cursor?: string };
   'mcp.sampleDraft': RpcCommonParams & { params: Record<string, unknown> };
   'mcp.saveServers': RpcCommonParams & { servers: unknown[] };
   'mcp.saveTest': RpcCommonParams & { serverId: string; tool: string; args?: Record<string, unknown>; assertions?: unknown[]; name: string };
@@ -685,4 +687,4 @@ export interface RpcParamTypes {
   'wsock.send': RpcCommonParams & { id: string; data: string };
 }
 
-export const RPC_METHOD_COUNT = 668;
+export const RPC_METHOD_COUNT = 670;

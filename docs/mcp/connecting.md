@@ -38,6 +38,16 @@ Servers are saved in `mcp-servers.json` in the workspace:
 - Anything the server writes to stderr is captured in the trace, which helps diagnose startup failures.
 - From the terminal, `testpion mcp -- node server.js` lists a server's tools, resources and prompts; `testpion mcp --server "My server" -w . --call get_forecast --args '{"city":"Paris"}'` calls a tool of a server saved in the workspace (`--json` for scripts and CI: the result is in the envelope's `.data`). AI agents do the same through the `mcp_server_tools` and `mcp_call_tool` tools of the workspace's MCP server.
 
+## Find a server in the MCP Registry {#registry}
+
+The [MCP Registry](https://registry.modelcontextprotocol.io) lists public MCP servers. **Find in the MCP Registry…** (in the settings of a new server, or in the commands, <kbd>Ctrl</kbd>+<kbd>K</kbd>) searches it by a part of the name. Each hit shows how the server is reached or started: a URL, an npm or Python package, a container image, a NuGet package. **Use this** fills in a new server; nothing is saved or started until you do it.
+
+- A key or a value the server needs becomes a `{{variable}}`: set it in your environment, as a secret when it is one.
+- Anyone can publish in the registry. Read what a server is before you connect; a program shows its command line first and asks, as always.
+- Only the text you type is sent. `TESTPION_MCP_REGISTRY` names another registry with the same API, such as your company's.
+
+In a terminal: `testpion mcp --search github` (`--json` for scripts and agents).
+
 ## Which MCP revision is spoken {#revision}
 
 MCP has revisions, named by date. The 2025 revisions start a connection with a handshake (`initialize`); **2026-07-28** has no handshake and no session: the client asks the server what it speaks (`server/discover`) and every request stands alone.

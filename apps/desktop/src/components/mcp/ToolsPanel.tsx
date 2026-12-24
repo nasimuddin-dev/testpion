@@ -1,7 +1,7 @@
 import { CodeBlock } from '../CodeBlock';
 import { AiAction } from '../ai/AiAction';
 import { FileCheck2, Play, Square, Wrench } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { asError, call, type NormalizedError } from '../../api';
 import { confirmAction, toastError, useApp } from '../../store';
 import { useSendShortcut } from '../../hooks';
@@ -17,10 +17,17 @@ import { CheckList, ErrorPanel } from '../Results';
 import { Badge, Bar, Button, cx, Empty, FilterInput, Segmented, Split, Tabs, Toggle } from '../ui';
 import { ResponseSplit } from '../ResponseSplit';
 import { type Tool } from './McpPanels';
+import { McpAppView } from './McpAppView';
 import { jsonPretty, outputFileName } from '@testpion/shared';
 import { OutputHeader } from '../output/OutputFrame';
 import type { OutputSpec } from '../output/output-core';
 import { saveAsTest, saveAsTestLabel } from '../../lib/save-test';
+
+/** The page a tool shows with its result (an MCP App), and whether the tool is for that page only. */
+const uiOf = (t: Tool): { page: boolean; appOnly: boolean } => {
+  const ui = t._meta?.ui as { resourceUri?: unknown; visibility?: unknown } | undefined;
+  return { page: !!(ui?.resourceUri ?? t._meta?.['ui/resourceUri']), appOnly: Array.isArray(ui?.visibility) && !ui.visibility.includes('model') };
+};
 
 /** Tool calls already put on screen (each `focus` once, also when the panel mounts later, after Connect). */
 const shownFocus = new Set<number>();
@@ -77,7 +84,7 @@ export function ToolsPanel({ serverId, tools, focus }: { serverId: string; tools
     const id = uid('mcp-');
     setRunning(id);
     try {
-      setResult(await call('mcp.call', { serverId, tool: tool.name, args: a, assertions, id }));
+      setResult({ ...(await call<Extract<ToolRun, { content: unknown[] }>>('mcp.call', { serverId, tool: tool.name, args: a, assertions, id })), args: a });
     } catch (e) {
       setResult({ error: asError(e) });
     } finally {
@@ -112,6 +119,8 @@ export function ToolsPanel({ serverId, tools, focus }: { serverId: string; tools
                   <Wrench size={12} className="text-muted" />
                   {t.name}
                   {t.annotations?.destructiveHint === true && <Badge tone="bad">destructive</Badge>}
+                  {uiOf(t).page && <Badge>app</Badge>}
+                  {uiOf(t).appOnly && <Badge>not for the model</Badge>}
                 </div>
                 {t.description && <div className="text-xs text-muted line-clamp-2">{t.description}</div>}
               </button>
@@ -180,7 +189,7 @@ export function ToolsPanel({ serverId, tools, focus }: { serverId: string; tools
               {sub === 'tests' && <AssertionEditor checks={assertions} onChange={setAssertions} groups={['Response', 'Body']} />}
             </div>
           </div>
-          <div className="h-full min-h-0">{result ? 'error' in result ? <ErrorPanel error={result.error} context={{ tool: tool.name }} /> : <ToolResult r={result} name={tool.name} /> : <Empty title="Execute the tool to see its result" />}</div>
+          <div className="h-full min-h-0">{result ? 'error' in result ? <ErrorPanel error={result.error} context={{ tool: tool.name }} /> : <ToolResult key={tool.name} r={result} name={tool.name} app={uiOf(tool).page && result.raw ? <McpAppView serverId={serverId} tool={tool.name} args={result.args ?? {}} result={result.raw} /> : undefined} /> : <Empty title="Execute the tool to see its result" />}</div>
         </ResponseSplit>
       ) : (
         <Empty title="This server exposes no tools" />
@@ -190,7 +199,7 @@ export function ToolsPanel({ serverId, tools, focus }: { serverId: string; tools
 }
 
 /** A tool call's outcome: the MCP result with its checks and timing, or the error that stopped it. */
-export type ToolRun = { isError: boolean; content: unknown[]; structuredContent?: unknown; durationMs: number; checks: CheckResult[]; body: unknown } | { error: NormalizedError };
+export type ToolRun = { isError: boolean; content: unknown[]; structuredContent?: unknown; durationMs: number; checks: CheckResult[]; body: unknown; raw?: Record<string, unknown>; /** The arguments it was called with. */ args?: Record<string, unknown> } | { error: NormalizedError };
 type ContentItem = { type: string; text?: string; data?: string; mimeType?: string };
 type ViewMode = 'pretty' | 'raw' | 'markdown';
 
@@ -204,8 +213,8 @@ const jsonOf = (text: string | undefined): unknown => {
 };
 
 /** The result of one tool call: content (pretty, raw or Markdown), structured content and the assertions. Shared by the inspector and a toolset's Try. */
-export function ToolResult({ r, name }: { r: Extract<ToolRun, { content: unknown[] }>; name: string }) {
-  const [tab, setTab] = useState<'content' | 'structured' | 'tests'>(r.checks.some((c) => !c.passed) ? 'tests' : 'content');
+export function ToolResult({ r, name, app }: { r: Extract<ToolRun, { content: unknown[] }>; name: string; /** The page the tool shows with its result. */ app?: ReactNode }) {
+  const [tab, setTab] = useState<'app' | 'content' | 'structured' | 'tests'>(r.checks.some((c) => !c.passed) ? 'tests' : app ? 'app' : 'content');
   const items = r.content as ContentItem[];
   const text = items.filter((c) => c.type === 'text').map((c) => c.text ?? '').join('\n\n');
   const looksMarkdown = /(^|\n)(#{1,6} |[-*] |\d+\. |```)|\[[^\]]+\]\([^)]+\)/.test(text) && jsonOf(text) === undefined;
@@ -253,12 +262,14 @@ export function ToolResult({ r, name }: { r: Extract<ToolRun, { content: unknown
         value={tab}
         onChange={setTab}
         tabs={[
+          ...(app ? [{ id: 'app' as const, label: 'App' }] : []),
           { id: 'content', label: 'Content', badge: r.content.length },
           ...(r.structuredContent !== undefined ? [{ id: 'structured' as const, label: 'Structured' }] : []),
           { id: 'tests', label: 'Checks', badge: r.checks.length },
         ]}
       />
       <div className="flex-1 min-h-0 overflow-auto flex flex-col">
+        {tab === 'app' && app}
         {tab === 'content' && effective === 'raw' && <RawView text={text || JSON.stringify(r.content, null, 2)} />}
         {tab === 'content' && effective === 'markdown' && <Markdown className="p-4" source={text} />}
         {tab === 'content' &&

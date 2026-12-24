@@ -616,6 +616,8 @@ export const RPC_PARAMS: Record<string, ParamSpec> = {
   'load.parseThreshold': { rule: 's' },
   'load.stop': { id: 's?' },
   'logs.recent': {},
+  'mcp.app': { serverId: 's', tool: 's' },
+  'mcp.registry': { search: 's', cursor: 's?' },
   'mcp.call': { serverId: 's', tool: 's', args: 'o?', assertions: 'a?', id: 's?' },
   'mcp.cancel': { id: 's?' },
   'mcp.clientRespond': { id: 's', result: 'x?' },

@@ -3,6 +3,7 @@
  * running them against models. One implementation for the command line (`testpion mcp --select`), the app
  * (`mcp.selection*`) and the MCP tool (`mcp_server_tools { select }`). The choosing itself is mcp-selection.ts.
  */
+import { modelTools } from '../protocols/mcp/apps.js';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { mcpSnapshotFile } from '../protocols/mcp/check.js';
@@ -64,19 +65,19 @@ export async function writeSelectionCases(deps: AiRunDeps, o: { root: string; se
   const r = await runAiTask(deps, {
     task: 'mcp-selection-cases',
     context: {
-      tools: o.offered.tools.map((t) => ({
+      tools: modelTools(o.offered.tools).map((t) => ({
         name: t.name,
         description: t.description ?? '',
         parameters: Object.keys(((t.inputSchema as { properties?: Record<string, unknown> } | undefined)?.properties ?? {}) as Record<string, unknown>),
       })),
       perTool,
-      noneCases: Math.max(2, Math.round(o.offered.tools.length / 5)),
+      noneCases: Math.max(2, Math.round(modelTools(o.offered.tools).length / 5)),
     },
   });
   const written = ((r.value as { cases?: SelectionCase[] } | undefined)?.cases ?? [])
     .map((c) => ({ ask: String(c.ask ?? '').trim(), tool: String(c.tool ?? '').trim() }))
     .filter((c) => c.ask && c.tool);
-  const vetted = vetSelectionCases(written, o.offered.tools);
+  const vetted = vetSelectionCases(written, modelTools(o.offered.tools));
   if (!vetted.cases.length) throw new ApsError('EvaluationError', `The model (${r.provider}/${r.model}) wrote no usable case${r.problems.length ? `: ${r.problems.slice(0, 2).join('; ')}` : ''}`);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, selectionCasesText(vetted.cases));
@@ -114,7 +115,7 @@ export async function selectServerTools(o: {
   const pricing = o.ctx.services.pricing ?? [];
   const at = new Date().toISOString();
   const run = await runToolSelection(o.ctx.services.providers, {
-    tools: o.offered.tools.map((t) => ({ name: t.name, description: t.description, inputSchema: (t.inputSchema ?? { type: 'object' }) as Record<string, unknown> })),
+    tools: modelTools(o.offered.tools).map((t) => ({ name: t.name, description: t.description, inputSchema: (t.inputSchema ?? { type: 'object' }) as Record<string, unknown> })),
     instructions: o.offered.instructions,
     cases: parseSelectionCases(readFileSync(resolve(o.root, info.file), 'utf8')),
     models: o.models,

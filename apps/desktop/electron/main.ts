@@ -430,7 +430,7 @@ function start(): void {
     const page = backend?.visualizationPage(id);
     return new Response(page ?? 'This visualization is no longer available. Send the request again.', {
       status: page ? 200 : 404,
-      headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': Backend.VIZ_CSP, 'x-content-type-options': 'nosniff' },
+      headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': backend?.vizPages.csp(id) ?? Backend.VIZ_CSP, 'x-content-type-options': 'nosniff' },
     });
   });
   createWindow();

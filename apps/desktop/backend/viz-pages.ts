@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
  * web bridge). The newest 30 are kept.
  */
 export class VizPages {
-  private pages = new Map<string, string>();
+  private pages = new Map<string, { html: string; csp?: string }>();
   private pdfs = new Map<string, string>();
 
   /**
@@ -28,9 +28,23 @@ export class VizPages {
       .replace(/\u2028/g, '\\u2028')
       .replace(/\u2029/g, '\\u2029');
     const page = `<!doctype html><html><head><meta charset="utf-8"><style>body{font:14px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;color:#1f2230;margin:16px}table{border-collapse:collapse}th,td{border:1px solid #d9dbe3;padding:4px 10px;text-align:left}th{background:#f3f4f8}</style><script>(function(){var d=${json};var api={getData:function(cb){cb(null,d)}};window.pm=api;window.tp=api;})();</script></head><body>${html}</body></html>`;
+    return this.keep(id, { html: page });
+  }
+
+  /** A page of an MCP server (an MCP App) under the policy made for it (core protocols/mcp/apps.ts). Returns its random id. */
+  publishApp(html: string, csp: string): string {
+    return this.keep(randomBytes(16).toString('hex'), { html, csp });
+  }
+
+  private keep(id: string, page: { html: string; csp?: string }): string {
     this.pages.set(id, page);
     while (this.pages.size > 30) this.pages.delete(this.pages.keys().next().value!);
     return id;
+  }
+
+  /** The security policy a page is served with. */
+  csp(id: string): string {
+    return this.pages.get(id)?.csp ?? VizPages.CSP;
   }
 
   /** Show a kept PDF body on the isolated origin, so the page's own security policy needs no blob: frames. Returns its random id. */
@@ -49,6 +63,6 @@ export class VizPages {
 
   /** A visualization page (for the host's isolated origin), or undefined. */
   page(id: string): string | undefined {
-    return /^[0-9a-f]{32}$/.test(id) ? this.pages.get(id) : undefined;
+    return /^[0-9a-f]{32}$/.test(id) ? this.pages.get(id)?.html : undefined;
   }
 }

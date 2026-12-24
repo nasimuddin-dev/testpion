@@ -30,6 +30,17 @@ assertions:
 
 `status: error` matches only a tool-level error (`isError: true`). A connection or protocol failure counts as a test **error**, never as the expected error.
 
+## Tools with a page of their own (MCP Apps) {#apps}
+
+A tool can name a page of its server that a chat shows with the tool's result: a chart, a form, a map ([MCP Apps](https://modelcontextprotocol.io/docs/extensions/apps)). Such a tool has the mark `app` in the list, and its result opens on the tab **App**: the page, as a host shows it, with the arguments and the result it was given.
+
+- **Messages** shows what the page and the host said to each other, message by message: what to look at when the page stays empty in a real host.
+- The page may call the tools of its own server, except the ones the server keeps for the model. A destructive tool asks you first, and so does a link. What the page would add to a conversation is only in **Messages**: there is no conversation here.
+- The page runs on an origin of its own, cannot see the app or your workspace, and reaches only the sites its server declared; the line above it names them. It gets no camera, microphone or location.
+- A tool marked `not for the model` is only for the page: TestPion does not offer it to a model, in an agent test or in [tool selection](#selection).
+
+The [server check](#check) reads the page of every tool: it must be there, have the type `text/html;profile=mcp-app` and ask only for web origins. A [mock](/mcp/mocking) can have a page too: give the tool `_meta: { ui: { resourceUri: "ui://…" } }` and add a resource with that address and type.
+
 ## Are the tools easy for an agent to use? {#lint}
 
 An AI agent picks a tool by its description and fills its arguments from the schema. On a connected server, **Server info** has a **For AI agents** section that checks the tool list in words. From a terminal, `testpion mcp --lint -- node server.js` (or `--url`, or `--server <name>`) connects and checks the tool list in words:

@@ -40,6 +40,7 @@ import { collectSubscriptionEvents, subscriptionUrl } from '../protocols/graphql
 import { executeGrpc, parseGrpcTarget } from '../protocols/grpc/grpc.js';
 import { reflectServer } from '../protocols/grpc/reflection.js';
 import { mcpResultBody, type McpManager } from '../protocols/mcp/client.js';
+import { modelTools } from '../protocols/mcp/apps.js';
 import { estimateCost, renderPrompt, type ProviderRegistry } from '../ai/index.js';
 import { runAgent, type AgentTool } from '../ai/agent.js';
 import type { ChatMessage } from '../ai/types.js';
@@ -990,7 +991,7 @@ async function runAgentTest(test: AgentTest, scope: VariableScope, svc: ExecServ
   }
   for (const ref of test.mcpServers ?? []) {
     const session = await svc.mcp.get(ref);
-    for (const t of await session.listTools()) {
+    for (const t of modelTools(await session.listTools())) {
       toolSchemas[t.name] = t.inputSchema;
       tools.push({
         name: t.name,
