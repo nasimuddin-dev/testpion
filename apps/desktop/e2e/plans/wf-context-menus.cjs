@@ -46,8 +46,8 @@ const steps = [
 
 module.exports = withExpect(steps, {
   // one menu function (lib/node-menu.ts): open · share (Copy link) · tools · danger
-  'history-row': /^Open \| Open trace \| Copy link \| Save as test… \| Delete…$/,
-  'traces-row': /^Open( \| Open run)? \| Copy link$/,
+  'history-row': /^Open \| Open trace \| Copy link \| Save as test… \| Ask AI about this… \| Delete…$/,
+  'traces-row': /^Open( \| Open run)? \| Copy link \| Ask AI about this…$/,
   'rail-shortcut': /^view: tests$/,
   'shortcuts-list': /^Go to a view in the rail's order: 1 Home, 2 Collections, 3 Tests, 4 AI Quality, 5 RAG, 6 Environments, 7 History \| terminal listed: true$/,
 });

@@ -62,7 +62,7 @@ const steps = [
 ];
 
 module.exports = withExpect(steps, {
-  'send-and-read-it-raw': /^modes: Pretty,(Table,)?Raw \| checked: Raw \| raw view: keys [1-9]\d* strings [1-9]\d* numbers [1-9]/,
+  'send-and-read-it-raw': /^modes: Pretty,(Table,)?Raw,Hex \| checked: Raw \| raw view: keys [1-9]\d* strings [1-9]\d* numbers [1-9]/,
   'editor-languages': /^languages: jsonl,csv,http \| http: .*keyword.*string\.key\.json/,
   'a-trace-payload-raw': /^trace raw: keys [1-9]\d* strings [1-9]\d* numbers [1-9]/,
   'a-minified-page-is-pretty-in-its-trace': /^lines: (1[0-9]|[2-9]\d) \| indented: true \| title: true$/,

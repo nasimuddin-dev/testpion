@@ -275,7 +275,7 @@ const prepare = (ws) => {
 module.exports = withExpect(
   steps,
   {
-    'open-terminal-tab': /capabilities \{"shell":true,"localFiles":true\} \| xterm: true \| tabs: 1 \| shell: \w+ \| cwd is the workspace: true \| focused: true/,
+    'open-terminal-tab': /capabilities \{"shell":true,"localFiles":true,"windows":true\} \| xterm: true \| tabs: 1 \| shell: \w+ \| cwd is the workspace: true \| focused: true/,
     'testpion-version': /^printed \d+\.\d+\.\d+/,
     'echo-hello': /^echoed hello-from-tp$/,
     'find-file-link': /^link at \{"x":\d+,"y":\d+\}$/,
