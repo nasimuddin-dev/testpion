@@ -178,6 +178,7 @@
 
 ### Command line and app
 
+- Earlier load tests are listed by `testpion history load`; `testpion load-history` still works.
 - `load --json` prints the JSON envelope and `--jsonl` a line per second; `--json <file>` still writes the file. Numeric options, reporters and baselines are checked before the run starts. `test`, `run-collection` and `load` stop cleanly on SIGTERM.
 - Load tests limited to local hosts refuse redirects to remote hosts; final results keep the whole test's chart.
 - Switching workspace stops what still runs in the one you leave; the Running list shows load tests and fuzz runs.

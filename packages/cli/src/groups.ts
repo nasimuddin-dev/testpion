@@ -56,6 +56,7 @@ const MOVES: Move[] = [
   { from: 'debug-gateway', group: 'debug', as: 'gateway' },
   { from: 'debug-launch', group: 'debug', as: 'launch' },
   { from: 'runs', group: 'history', as: 'runs' },
+  { from: 'load-history', group: 'history', as: 'load' },
   { from: 'trust', group: 'workspace', as: 'trust' },
 ];
 
@@ -89,7 +90,7 @@ const HELP_GROUPS: Record<string, string[]> = {
   'Servers and protocols:': ['mock', 'mcp', 'mcp-server', 'graphql-subscribe', 'graphql-op', 'debug', 'ws', 'mqtt', 'kafka', 'grpc', 'a2a'],
   'Check and review:': ['lint', 'openapi', 'vars', 'variable-flow', 'secrets', 'certificates', 'attention', 'tidy', 'replace', 'doctor', 'jwt'],
   'Workspace and data:': ['workspace', 'env', 'import', 'import-report', 'import-undo', 'export', 'export-environment', 'docs', 'bundle', 'scripts', 'collections', 'requests', 'datasets', 'storage', 'trash', 'item', 'open', 'search', 'kinds', 'output', 'settings', 'auth'],
-  'History and reports:': ['history', 'load-history', 'workspace-report', 'diff'],
+  'History and reports:': ['history', 'workspace-report', 'diff'],
   'Git:': ['git'],
   'For AI agents:': ['ai', 'agent-info', 'agents', 'agents-md', 'feedback'],
 };

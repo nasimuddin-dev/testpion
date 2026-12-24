@@ -427,7 +427,7 @@ testpion load agent                            # this machine sends a share of a
 testpion load <url> --agent host:7411=<code>   # run the test through load agents on your other machines
 testpion load --access-log access.log --base-url http://localhost:8080 --dry-run   # replay a server access log at its recorded rate (GET and HEAD; --speed, --include, --exclude, --replay-method … --allow-writes)
 testpion load --saved "Checkout" --export-jmx checkout.jmx   # write a load test as a JMeter plan instead of running it (--include-secrets, --force)
-testpion load-history -w my-workspace          # earlier load tests: req/s, p95 (and server p95), errors, pass rules
+testpion history load -w my-workspace          # earlier load tests: req/s, p95 (and server p95), errors, pass rules
 testpion variable-flow "Veterinary API"  # who sets and uses each variable; exit 1 on used-before-set / never-set
 testpion attention -w my-workspace --markdown    # what needs attention (exit 1 on a high-severity item); --markdown to post it
 testpion problems --json                 # the same list as the app's Problems (alias of attention): kind, group, type (failure / error / warning), ref, owners

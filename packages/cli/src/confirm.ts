@@ -99,6 +99,7 @@ export const CLI_NO_CONFIRM: Record<string, string> = {
   set_request_checks: 'the CLI has no twin: checks are edited in the collection file or with ai apply',
   write_test_file: 'the CLI writes test files through generate / tests-from-spec (their --overwrite asks)',
   generate_tests: 'generate tests has no --overwrite; tests-from-spec --overwrite asks',
+  openapi_edit: 'openapi edit makes the changes you wrote in --edits, and --dry-run shows them',
   flow_webhook_set: 'flow edit --no-webhook is one line of a flow file, shown by --dry-run',
   debugger_rules: 'debug breakpoints and debug presets --add write the rules file you named (--dry-run shows it); removing rules is editing that file',
   debugger_session: 'the CLI has no Debugger session twin',
