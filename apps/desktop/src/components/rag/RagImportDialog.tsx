@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { call } from '../../api';
 import { useApp, attempt } from '../../store';
 import { pickTextFile } from '../../lib/files';
-import { Button, Callout, Field, Modal, Select } from '../ui';
+import { Button, Callout, Checkbox, Field, Modal, Select } from '../ui';
 
 type Format = 'auto' | 'ragas' | 'deepeval' | 'nvidia' | 'promptfoo' | 'beir' | 'otel';
 
@@ -23,6 +23,8 @@ const FORMATS: Array<{ id: Format; label: string; hint: string }> = [
  */
 export function RagImportDialog({ onImport, onClose }: { onImport(text: string): void; onClose(): void }) {
   const [format, setFormat] = useState<Format>('auto');
+  // traces: one record a conversation instead of one a trace
+  const [join, setJoin] = useState(false);
   const [files, setFiles] = useState<{ file?: { name: string; text: string }; qrels?: { name: string; text: string }; corpus?: { name: string; text: string } }>({});
   const [notes, setNotes] = useState<string[]>([]);
   // how many records came in: the dialog stays open to show the notes, and a second Import would add the same records again
@@ -41,7 +43,7 @@ export function RagImportDialog({ onImport, onClose }: { onImport(text: string):
       const r =
         format === 'beir'
           ? await call<{ count: number; notes: string[]; text: string }>('rag.importBeir', { queries: files.file!.text, qrels: files.qrels!.text, corpus: files.corpus?.text })
-          : await call<{ from: string; count: number; notes: string[]; text: string }>('rag.convert', { text: files.file!.text, name: files.file!.name, from: format === 'auto' ? undefined : format });
+          : await call<{ from: string; count: number; notes: string[]; text: string }>('rag.convert', { text: files.file!.text, name: files.file!.name, from: format === 'auto' ? undefined : format, ...(format === 'otel' && join ? { joinConversations: true } : {}) });
       setNotes(r.notes);
       setImported(r.count);
       onImport(r.text);
@@ -75,6 +77,7 @@ export function RagImportDialog({ onImport, onClose }: { onImport(text: string):
             ))}
           </Select>
         </Field>
+        {format === 'otel' && <Checkbox checked={join} onChange={setJoin} label="One record per conversation, with its turns in order" data-rag-import-join="" />}
         <div className="flex items-center gap-2">
           <Button size="sm" onClick={() => void pick('file')} data-rag-import-file>
             {format === 'beir' ? 'Queries…' : 'Choose the file…'}

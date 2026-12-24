@@ -287,6 +287,7 @@ const BY_TYPE: Record<string, TestKeyDoc[]> = {
     { key: 'user', description: 'The user (default: anonymous).', shape: 'text' },
     { key: 'password', description: 'The password; use a {{variable}}.', shape: 'text' },
     { key: 'tls', description: 'true for explicit TLS on an ftp:// URL.', shape: 'boolean' },
+    { key: 'implicit', description: 'true for implicit TLS (TLS from the first byte; port 990 when the URL has none). ftps://host:990 is implicit by itself.', shape: 'boolean' },
     { key: 'insecure', description: 'TLS: do not check the certificate (development only).', shape: 'boolean' },
     { key: 'maxBytes', description: 'The most bytes kept of a file or a listing (default 1048576, at most 16777216).', shape: 'number' },
     { key: 'list', description: 'The folder to list. The checks see { entries }.', shape: 'text' },

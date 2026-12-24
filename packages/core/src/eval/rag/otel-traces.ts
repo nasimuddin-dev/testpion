@@ -190,20 +190,63 @@ function docsOf(s: Span): Array<{ id: string; text: string; score?: number }> {
 const MAX_TEXT = 8000;
 const cut = (s: string) => (s.length > MAX_TEXT ? s.slice(0, MAX_TEXT) : s);
 
-/** Dataset records from OTLP/JSON trace batches: one record a trace (a conversation id groups nothing here: a trace is one exchange). */
-export function importOtelTraces(batches: Rec[], o: { limit?: number; onlyErrors?: boolean } = {}): TraceImport {
+type Turn = { role: string; content: string };
+const turnsOf = (r: Rec): Turn[] =>
+  (r.turns as Turn[] | undefined) ?? [
+    { role: 'user', content: String(r.question) },
+    { role: 'assistant', content: String(r.answer) },
+  ];
+
+/**
+ * The records of one conversation (in the order they happened) as one: its last question and answer, with every turn
+ * before them. A trace that shows the model the earlier turns holds them already; one that does not (the application
+ * keeps the memory elsewhere) adds its own two. Documents, tools, time and tokens are those of the whole conversation.
+ */
+function joined(list: Rec[]): Rec {
+  if (list.length === 1) return list[0]!;
+  let turns: Turn[] = [];
+  for (const r of list) {
+    const mine = turnsOf(r);
+    // (what was shown again: the longest end of the turns so far that this trace starts with)
+    let again = Math.min(turns.length, mine.length);
+    while (again > 0 && !turns.slice(-again).every((t, i) => t.role === mine[i]!.role && t.content === mine[i]!.content)) again--;
+    turns = [...turns, ...mine.slice(again)];
+  }
+  const last = list.at(-1)!;
+  const sum = (k: string) => list.reduce((n, r) => n + (Number(r[k]) || 0), 0);
+  const seen = new Set<string>();
+  const contexts = list.flatMap((r) => (r.contexts as Array<{ id: string; text: string }> | undefined) ?? []).filter((d) => !seen.has(d.text) && !!seen.add(d.text));
+  const tools = list.flatMap((r) => (r.tool_calls as unknown[] | undefined) ?? []);
+  const { contexts: _c, tool_calls: _t, turns: _u, ...rest } = last;
+  return {
+    ...rest,
+    id: String(last.conversation_id),
+    ...(contexts.length ? { contexts: contexts.slice(0, 50) } : {}),
+    ...(tools.length ? { tool_calls: tools.slice(0, 100) } : {}),
+    turns: turns.slice(-200),
+    ...(sum('latency_ms') ? { latency_ms: sum('latency_ms') } : {}),
+    ...(sum('input_tokens') || sum('output_tokens') ? { input_tokens: sum('input_tokens'), output_tokens: sum('output_tokens') } : {}),
+    tags: [...new Set(list.flatMap((r) => r.tags as string[]))],
+  };
+}
+
+/** Dataset records from OTLP/JSON trace batches: one record a trace, or (`joinConversations`) one for all traces of a conversation id. */
+export function importOtelTraces(batches: Rec[], o: { limit?: number; onlyErrors?: boolean; joinConversations?: boolean } = {}): TraceImport {
   const byTrace = new Map<string, Span[]>();
   for (const s of spansOf(batches)) byTrace.set(s.traceId, [...(byTrace.get(s.traceId) ?? []), s]);
-  const records: Rec[] = [];
+  let records: Rec[] = [];
   let skipped = 0;
   let noMessages = 0;
   let withTools = 0;
   let withDocs = 0;
-  for (const [traceId, spans] of byTrace) {
-    if (o.limit !== undefined && records.length >= o.limit) break;
+  // (joining needs every trace of a conversation, in the order they happened, before the limit and the filter are applied)
+  const startOf = (spans: Span[]) => spans.reduce((m, s) => (s.start < m ? s.start : m), spans[0]!.start);
+  const order = o.joinConversations ? [...byTrace].sort((a, b) => (startOf(a[1]) < startOf(b[1]) ? -1 : 1)) : byTrace;
+  for (const [traceId, spans] of order) {
+    if (!o.joinConversations && o.limit !== undefined && records.length >= o.limit) break;
     spans.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
     const failed = spans.some((s) => s.error);
-    if (o.onlyErrors && !failed) continue;
+    if (o.onlyErrors && !failed && !o.joinConversations) continue;
     const chats = spans.map((s) => ({ s, chat: chatOf(s) })).filter((x): x is { s: Span; chat: { input: Msg[]; output: Msg[] } } => !!x.chat);
     if (!chats.length) {
       skipped++;
@@ -254,6 +297,21 @@ export function importOtelTraces(batches: Rec[], o: { limit?: number; onlyErrors
     });
   }
   const notes: string[] = [];
+  if (o.joinConversations) {
+    const groups = new Map<string, Rec[]>();
+    for (const r of records) {
+      const key = r.conversation_id === undefined ? `trace ${String(r.id)}` : `conversation ${String(r.conversation_id)}`;
+      groups.set(key, [...(groups.get(key) ?? []), r]);
+    }
+    const alone = records.filter((r) => r.conversation_id === undefined).length;
+    records = [...groups.values()]
+      .map(joined)
+      .filter((r) => !o.onlyErrors || (r.tags as string[]).includes('error'))
+      .slice(0, o.limit);
+    withDocs = records.filter((r) => r.contexts).length;
+    withTools = records.filter((r) => r.tool_calls).length;
+    if (alone) notes.push(`${alone} trace${alone === 1 ? ' names' : 's name'} no conversation (gen_ai.conversation.id or session.id): each stays a record of its own.`);
+  }
   if (noMessages) notes.push(`${noMessages} trace${noMessages === 1 ? ' has' : 's have'} no model call with its messages recorded: turn on content capture in the instrumentation (for the OpenTelemetry GenAI instrumentations, OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true).`);
   if (skipped - noMessages > 0) notes.push(`${skipped - noMessages} trace${skipped - noMessages === 1 ? ' was' : 's were'} left out: no user question or no answer in words.`);
   if (records.length) notes.push(`${records.length} record${records.length === 1 ? '' : 's'}: ${withDocs} with retrieved documents, ${withTools} with tool calls. A record has the answer the system gave: score it as it is, and add a "reference" where you know the right answer.`);

@@ -142,6 +142,28 @@ describe('OTLP traces in protobuf', () => {
   });
 });
 
+describe('the OTLP receiver over gRPC', () => {
+  it('takes an export as an OpenTelemetry exporter set to gRPC sends it, and refuses what is not one', async () => {
+    const grpc = await import('@grpc/grpc-js');
+    const rx = await startOtlpReceiver({ port: 0, grpcPort: 0 });
+    const client = new grpc.Client(rx.grpcEndpoint!.replace('http://', ''), grpc.credentials.createInsecure());
+    const raw = (b: Buffer) => b;
+    const send = (body: Buffer) =>
+      new Promise<{ code?: number; bytes?: number }>((ok) =>
+        client.makeUnaryRequest('/opentelemetry.proto.collector.trace.v1.TraceService/Export', raw, raw, body, (e, answer) => ok(e ? { code: e.code } : { bytes: answer!.length })),
+      );
+    try {
+      expect(await send(protoTrace('When do you open?', 'At 8am.'))).toEqual({ bytes: 0 });
+      expect((await send(Buffer.from('hello, not protobuf'))).code).toBe(grpc.status.INVALID_ARGUMENT);
+      expect(rx.stats()).toEqual({ requests: 1, spans: 1, refused: 1, full: false });
+      expect(importOtelTraces(rx.batches()).records.map((r) => r.answer)).toEqual(['At 8am.']);
+    } finally {
+      client.close();
+      await rx.close();
+    }
+  });
+});
+
 describe('the OTLP receiver', () => {
   it('takes JSON and protobuf traces (gzip too), and says what to change for other bodies and other paths', async () => {
     const rx = await startOtlpReceiver({ port: 0 });

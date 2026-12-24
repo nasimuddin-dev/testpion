@@ -622,7 +622,7 @@ tests:
 
 - The status is 200 when the operation worked. When the server refuses (a 4xx or 5xx reply; 530 for a wrong password) the step fails, the status is the FTP code and the body is `{ code, message }`.
 - Passive mode only (EPSV, then PASV). The data connection always goes to the host of the control connection, never to an address the server names.
-- Transfers are binary. `ftps://` (or `tls: true`) is explicit TLS: `AUTH TLS`, then `PROT P`, so the data connection is TLS too. Implicit TLS (port 990) is not supported. `insecure: true` skips the certificate check.
+- Transfers are binary. `ftps://` (or `tls: true`) is explicit TLS: `AUTH TLS`, then `PROT P`, so the data connection is TLS too. For a server that speaks TLS from the first byte (implicit TLS) add `implicit: true`; without a port in the URL it goes to 990, and `ftps://host:990` is implicit by itself. `insecure: true` skips the certificate check.
 - `list` uses MLSD when the server offers it (times as ISO text, UTC), else LIST (`modified` is the date as the server wrote it).
 - `get` keeps at most `maxBytes` (default 1 MiB, at most 16 MiB); a longer file fails the step with the first bytes in the body. A file is not saved to disk (`saveTo` is not supported).
 - `put`, `delete`, `mkdir` and `rename` change data: a production environment asks first.

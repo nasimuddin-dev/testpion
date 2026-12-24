@@ -491,7 +491,7 @@ requires to be on this computer) and `reward-score` (a Nemotron reward model on 
 OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf python app.py
 ```
 
-It reads OTLP over HTTP, as protobuf (what most exporters send) or as JSON (`http/json`); an exporter set to gRPC must be switched to one of them. It takes traces only, listens on this computer only and keeps at most 128 MB in memory. It collects test data; it is not a collector and forwards nothing.
+It reads OTLP over HTTP, as protobuf (what most exporters send) or as JSON (`http/json`). For an exporter set to gRPC add `--grpc` (port 4317; another: `--grpc 4500`) and give it `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317`. `--join-conversations` writes one record for all traces of a conversation (`gen_ai.conversation.id` or `session.id`) instead of one a trace: its last question and answer, with every turn in `turns`. It takes traces only, listens on this computer only and keeps at most 128 MB in memory. It collects test data; it is not a collector and forwards nothing.
 
 ### From the terminal and CI {#cli}
 

@@ -500,7 +500,7 @@ export interface RpcParamTypes {
   'rag.chunkLabel': RpcCommonParams & { runId: string; resultId: string; doc: string; label?: string };
   'rag.columns': RpcCommonParams & { text: string; name?: string; mapping?: Record<string, unknown> };
   'rag.compare': RpcCommonParams & { runId: string; baselineId: string; minDelta?: number };
-  'rag.convert': RpcCommonParams & { text: string; name?: string; from?: string; to?: string };
+  'rag.convert': RpcCommonParams & { text: string; name?: string; from?: string; to?: string; joinConversations?: boolean };
   'rag.customMetric.check': RpcCommonParams & { text: string; id?: string };
   'rag.customMetric.delete': RpcCommonParams & { id: string };
   'rag.customMetric.examples': RpcCommonParams & { text: string; id?: string; only?: unknown[]; judge?: Record<string, unknown> };

@@ -85,6 +85,8 @@ interface Options {
   afterAuth?: string;
   /** The highest TLS version the server speaks (default: the newest). */
   maxVersion?: 'TLSv1.2' | 'TLSv1.3';
+  /** Implicit TLS: the control connection is TLS from its first byte, and AUTH is not known. */
+  implicit?: boolean;
 }
 
 async function startFtps(o: Options = {}): Promise<FakeFtps> {
@@ -204,6 +206,15 @@ async function startFtps(o: Options = {}): Promise<FakeFtps> {
         }
       });
     };
+    if (o.implicit) {
+      const t = new tls.TLSSocket(tapped(plain, me.controlWire), { isServer: true, secureContext: controlContext });
+      t.on('error', () => undefined);
+      c = t;
+      isSecure = true;
+      read(t);
+      t.write('220 FakeFTP ready\r\n');
+      return;
+    }
     read(plain);
     plain.write('220 FakeFTP ready\r\n');
   });
@@ -238,6 +249,25 @@ const nothingInTheClear = (f: FakeFtps, ...more: string[]) => {
 };
 
 describe('ftp steps over TLS (ftps://, tls: true)', () => {
+  it('implicit: true is TLS from the first byte: no AUTH, the data connection is protected, nothing is in the clear', async () => {
+    ftp = await startFtps({ implicit: true });
+    const r = await run({ url: url(), implicit: true, insecure: true, get: 'hello.txt' });
+    expect(r.ctx.body).toEqual({ text: HELLO, bytes: Buffer.byteLength(HELLO) });
+    expect(ftp.clear).toEqual([]);
+    expect(ftp.secured).toEqual(['PBSZ 0', 'PROT P', 'USER ada', `PASS ${PASSWORD}`, 'TYPE I', 'EPSV', 'RETR hello.txt', 'QUIT']);
+    nothingInTheClear(ftp, HELLO.slice(0, 5));
+    // the certificate is checked as with explicit TLS
+    const refused = await run({ url: url(), implicit: true, get: 'hello.txt' }).then((x) => failed(x), (e: Error) => e.message);
+    expect(refused).toMatch(/certificate/);
+  });
+
+  it('implicit without a port in the url goes to 990, and ftps://host:990 is implicit by itself', async () => {
+    for (const raw of [{ url: 'ftps://127.0.0.1', implicit: true }, { url: 'ftp://ada:p@127.0.0.1/x', implicit: true }, { url: 'ftps://127.0.0.1:990' }]) {
+      const e = await run({ ...raw, list: '' }).then((x) => `${String(x.input)} ${failed(x)}`, (x: Error) => x.message);
+      expect(e).toContain('127.0.0.1:990');
+    }
+  });
+
   it('ftps:// asks for TLS first (AUTH TLS), protects the data connection (PBSZ 0, PROT P), then signs in and gets the file', async () => {
     ftp = await startFtps();
     const r = await run({ url: url(), insecure: true, get: 'hello.txt' });

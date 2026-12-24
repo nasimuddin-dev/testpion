@@ -21,6 +21,7 @@
  *
  * Passive mode only (EPSV, then PASV); the data connection always goes to the host of the control connection, never to
  * an address the server names. Transfers are binary. ftps:// is explicit TLS (AUTH TLS, then PROT P: the data
+ * connection is TLS too), or implicit TLS with `implicit: true` or on port 990 (the connection is TLS from its first byte; the data
  * connection is TLS too). `get` keeps at most `maxBytes` (default 1 MiB); a longer file fails the step. A reply of the
  * server that refuses (4xx, 5xx; 530 for a wrong password) fails the step: `ctx.status` is the FTP code and the body is
  * `{ code, message }`. put, delete, mkdir and rename change data: a production environment asks first.
@@ -44,6 +45,8 @@ export interface FtpTest extends Omit<TestBase, 'type'> {
   password?: string;
   /** Explicit TLS, like ftps://. */
   tls?: boolean;
+  /** Implicit TLS: the connection is TLS from its first byte (port 990), with no AUTH TLS. */
+  implicit?: boolean;
   /** TLS: do not check the certificate (development only). */
   insecure?: boolean;
   list?: string;
@@ -380,6 +383,7 @@ export const ftpSampler: Sampler = {
       ...(user !== undefined && user !== null ? { user: String(user) } : {}),
       ...(raw.password !== undefined && raw.password !== null ? { password: String(raw.password) } : {}),
       ...(raw.tls === true || raw.tls === 'true' ? { tls: true } : {}),
+      ...(raw.implicit === true || raw.implicit === 'true' ? { implicit: true } : {}),
       ...(raw.insecure === true ? { insecure: true } : {}),
       [name]: op,
       ...(maxBytes ? { maxBytes } : {}),
@@ -387,11 +391,15 @@ export const ftpSampler: Sampler = {
   },
   async run(test0, scope, svc, span, signal) {
     const test = test0 as unknown as FtpTest;
-    const at = parseFtpUrl(scope.resolve(test.url));
+    const address = scope.resolve(test.url);
+    const at = parseFtpUrl(address);
     if (!at) throw new ApsError('ConfigurationError', `The url of "${test.name}" is not ftp://host:port or ftps://host:port`);
     const kind = operationOf(test);
     if (!kind) throw new ApsError('ConfigurationError', `The ftp step "${test.name}" needs one of ${OPERATIONS.join(', ')}`);
-    const secure = at.tls || !!test.tls;
+    // implicit TLS: asked for, or ftps:// on the port that is for it. Without a port in the url it is that port, not 21
+    const implicit = !!test.implicit || (at.tls && at.port === 990);
+    if (test.implicit && !/^ftps?:\/\/(?:.*@)?(?:\[[^\]]*\]|[^/:]*):\d/i.test(address.trim())) at.port = 990;
+    const secure = at.tls || !!test.tls || implicit;
     // a line break in a value would be read by the server as a second command
     const oneLine = (v: string, what: string, allowEmpty = false): string => {
       if (/[\r\n\0]/.test(v)) throw new ApsError('ValidationError', `${what} of "${test.name}" has a line break in it, which an FTP server would read as a second command`);
@@ -504,6 +512,10 @@ export const ftpSampler: Sampler = {
       try {
         await ctl.ready('connect');
         connectMs = performance.now() - t0;
+        if (implicit) {
+          stage = 'finish the TLS handshake (implicit TLS)';
+          await ctl.secure(at.host, !!test.insecure);
+        }
         stage = 'greet';
         let hello = await ctl.reply();
         while (hello.code < 200) hello = await ctl.reply();
@@ -511,10 +523,12 @@ export const ftpSampler: Sampler = {
         if (hello.code !== 220) throw new Refused('The connection', hello);
         signedOn = true;
         if (secure) {
-          const auth = await cmd('AUTH TLS');
-          if (auth.code !== 234) throw new Refused('TLS (AUTH TLS)', auth);
-          stage = 'finish the TLS handshake';
-          await ctl.secure(at.host, !!test.insecure);
+          if (!implicit) {
+            const auth = await cmd('AUTH TLS');
+            if (auth.code !== 234) throw new Refused('TLS (AUTH TLS)', auth);
+            stage = 'finish the TLS handshake';
+            await ctl.secure(at.host, !!test.insecure);
+          }
           for (const c of ['PBSZ 0', 'PROT P']) {
             const r = await cmd(c, c);
             if (!good(r)) throw new Refused(`TLS for the data connection (${c})`, r);

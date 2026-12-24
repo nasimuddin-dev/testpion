@@ -249,8 +249,8 @@ export function ragHandlers(be: Backend): Handlers {
       return { from: 'beir', count: r.records.length, notes: r.notes, text: stringifyRagRecords(r.records) };
     },
     /** A dataset text of another tool to TestPion's records, or TestPion's to Ragas / DeepEval (`to`). */
-    'rag.convert': ({ text, name, from, to }: { text: string; name?: string; from?: RagDatasetFormat; to?: RagDatasetFormat }) => {
-      const imported = importRagRecords(parseRagImportText(text, name ?? 'dataset.jsonl', from), from);
+    'rag.convert': ({ text, name, from, to, joinConversations }: { text: string; name?: string; from?: RagDatasetFormat; to?: RagDatasetFormat; joinConversations?: boolean }) => {
+      const imported = importRagRecords(parseRagImportText(text, name ?? 'dataset.jsonl', from), from, { joinConversations });
       const records = to && to !== 'testpion' ? exportRagRecords(imported.records, to) : imported.records;
       return { from: imported.from, to: to ?? 'testpion', count: records.length, notes: imported.notes, text: stringifyRagRecords(records) };
     },

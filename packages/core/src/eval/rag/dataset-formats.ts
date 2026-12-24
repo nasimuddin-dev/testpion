@@ -75,10 +75,10 @@ export interface ImportResult {
 }
 
 /** Records of a Ragas or DeepEval dataset as TestPion's. A record that is TestPion's own is kept as it is. */
-export function importRagRecords(records: Rec[], from?: RagDatasetFormat): ImportResult {
+export function importRagRecords(records: Rec[], from?: RagDatasetFormat, o: { joinConversations?: boolean } = {}): ImportResult {
   const fmt = from ?? detectRagFormat(records);
   if (fmt === 'otel') {
-    const t = importOtelTraces(records);
+    const t = importOtelTraces(records, o);
     return { records: t.records, notes: t.notes, from: fmt };
   }
   if (fmt === 'nvidia') return { ...importNvidia(records), from: fmt };

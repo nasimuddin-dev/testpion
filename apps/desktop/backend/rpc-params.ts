@@ -227,7 +227,7 @@ export const RPC_PARAMS: Record<string, ParamSpec> = {
   'rag.customMetric.save': { id: 's', text: 's', overwrite: 'b?' },
   'rag.customMetric.usedBy': { id: 's' },
   'rag.pivot': { runIds: 'sa', labels: 'o?' },
-  'rag.convert': { text: 's', name: 's?', from: 's?', to: 's?' },
+  'rag.convert': { text: 's', name: 's?', from: 's?', to: 's?', joinConversations: 'b?' },
   'rag.judgePreview': { metric: 's', sample: 'o', judge: 'o?', environment: 's?' },
   'rag.map': { response: 'o', mapping: 'o' },
   'rag.probe': { target: 'o', question: 's', environment: 's?' },

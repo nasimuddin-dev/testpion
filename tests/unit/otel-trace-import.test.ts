@@ -20,6 +20,34 @@ const span = (traceId: string, name: string, attributes: A, o: { start?: number;
 });
 const batch = (...spans: unknown[]) => ({ resourceSpans: [{ resource: { attributes: attr({ 'service.name': 'clinic-bot' }) }, scopeSpans: [{ spans }] }] });
 
+describe('the traces of a conversation as one record', () => {
+  const ask = (id: string, start: number, q: string, a: string, more: A = {}, o: { error?: boolean } = {}) =>
+    span(id, 'chat', { 'gen_ai.input.messages': JSON.stringify([{ role: 'user', content: q }]), 'gen_ai.output.messages': JSON.stringify([{ role: 'assistant', content: a }]), 'gen_ai.usage.input_tokens': 10, 'gen_ai.usage.output_tokens': 2, ...more }, { start, end: start + 100, ...o });
+  const c = { 'gen_ai.conversation.id': 'c1' };
+
+  it('turns in the order they happened, whatever order they arrived in; a trace without a conversation stays alone', () => {
+    const r = importOtelTraces([batch(ask('t2', 200, 'And Sunday?', 'Closed.', c), ask('t9', 300, 'Alone?', 'Yes.'), ask('t1', 0, 'Open Saturday?', 'At 9.', c))], { joinConversations: true });
+    expect(r.records.map((x) => x.id)).toEqual(['c1', 't9']);
+    expect(r.records[0]).toMatchObject({ question: 'And Sunday?', answer: 'Closed.', input_tokens: 20, output_tokens: 4, latency_ms: 200 });
+    expect((r.records[0]!.turns as Array<{ content: string }>).map((t) => t.content)).toEqual(['Open Saturday?', 'At 9.', 'And Sunday?', 'Closed.']);
+    expect(r.notes.join(' ')).toContain('1 trace names no conversation');
+  });
+
+  it('a trace that shows the model the earlier turns does not repeat them', () => {
+    const history = JSON.stringify([{ role: 'user', content: 'Open Saturday?' }, { role: 'assistant', content: 'At 9.' }, { role: 'user', content: 'And Sunday?' }]);
+    const r = importOtelTraces([batch(ask('t1', 0, 'Open Saturday?', 'At 9.', c), ask('t2', 200, '', 'Closed.', { ...c, 'gen_ai.input.messages': history }))], { joinConversations: true });
+    expect((r.records[0]!.turns as Array<{ content: string }>).map((t) => t.content)).toEqual(['Open Saturday?', 'At 9.', 'And Sunday?', 'Closed.']);
+  });
+
+  it('only errors keeps a whole conversation in which one failed; the limit counts conversations', () => {
+    const b = batch(ask('t1', 0, 'a', 'b', c, { error: true }), ask('t2', 200, 'c', 'd', c), ask('t3', 300, 'e', 'f', { 'session.id': 'c2' }));
+    const e = importOtelTraces([b], { joinConversations: true, onlyErrors: true });
+    expect(e.records).toHaveLength(1);
+    expect((e.records[0]!.turns as unknown[]).length).toBe(4);
+    expect(importOtelTraces([b], { joinConversations: true, limit: 1 }).records.map((x) => x.id)).toEqual(['c1']);
+  });
+});
+
 describe('traces as dataset records', () => {
   it('the current conventions: messages as JSON, a tool span, tokens, the model, the time and the conversation', () => {
     const b = batch(
