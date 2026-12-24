@@ -678,6 +678,8 @@ export const RPC_PARAMS: Record<string, ParamSpec> = {
   'settings.setProxyPassword': { password: 's?' },
   'sio.close': { id: 's?' },
   'sio.emit': { id: 's', event: 's', args: 's?', ack: 'b?' },
+  'history.setAside': {},
+  'history.recover': {},
   'stats.activity': { days: 'n?', tzOffsetMin: 'n?' },
   'stats.attention': {},
   'stats.collectionTiming': { collectionId: 's' },

@@ -4,6 +4,8 @@ import { Command } from 'commander';
 import { formatUsd, itemRefUrl } from '@testpion/shared';
 import {
   WorkspaceManager,
+  recoverHistory,
+  setAsideHistories,
   historyKindOf,
   HISTORY_KINDS,
   formatDuration,
@@ -34,6 +36,27 @@ import { addPaging, reportPage } from '../paging.js';
 /** `testpion history …`: the response history of requests sent in the app, test and score history, comparing two responses. */
 export function registerHistoryCommands(program: Command): void {
   const histCmd = program.command('history').description('response history of requests sent in the app, and comparing two responses');
+  histCmd
+    .command('recover')
+    .description('bring back what a damaged history database, set aside when it could not be opened, still holds (requests, runs, traces); nothing in the current history is replaced')
+    .requiredOption('-w, --workspace <nameOrPath>')
+    .option('--list', 'only list the databases that were set aside')
+    .option(...JSON_OPTION)
+    .action((o: { workspace: string; list?: boolean; json?: boolean }) =>
+      withWorkspace(o.workspace, (store) => {
+        if (o.list) {
+          const files = setAsideHistories(store.root);
+          if (o.json) return printJson({ files });
+          if (!files.length) return console.log(dim('No damaged history database was set aside in this workspace.'));
+          for (const f of files) console.log(`${f.file}  ${dim(`${(f.bytes / 1048576).toFixed(1)} MB, set aside ${f.at}`)}`);
+          return;
+        }
+        const r = recoverHistory(store);
+        if (o.json) return printJson(r);
+        for (const f of r.files) console.log(f.readable ? `${f.file}: ${f.damagedParts ? yellow('read, without its damaged parts') : green('read')}` : yellow(`${f.file}: nothing in it can be read`));
+        console.log(`Brought back ${r.history} history entries, ${r.runs} runs, ${r.traces} traces and ${r.aiCalls} AI calls.`);
+      }),
+    );
   histCmd
     .command('export-har')
     .description('write HTTP and GraphQL history as a HAR file (browser devtools and other tools open it; secrets masked)')

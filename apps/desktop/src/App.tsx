@@ -27,6 +27,7 @@ import { ProductionFrame } from './components/ProductionFrame';
 import './lib/production-guard'; // WF-06: every refused production send or run is asked about here, once
 import { DialogHost, LogsPanel, ProgressHost, SearchDialog, Sidebar, StatusBar, Toaster, TopBar, NAV, type PaletteCommand } from './components/Shell';
 import { checkForUpdates, scheduleUpdateCheck } from './updates';
+import { recoverHistory } from './lib/recover-history';
 import { ViewBoundary } from './components/ViewBoundary';
 import { isRequestView } from './store';
 import { Explorer } from './components/Explorer';
@@ -340,7 +341,9 @@ export default function App() {
     });
     // the disk, the history store or the file watcher has a problem (full disk, damaged database, a watch that stopped): said once, with what to do
     const offInternal = on<{ message: string }>('app.internalError', (p) => useApp.getState().toast(`An internal error was logged (${p.message}). Help > Send feedback or report a problem includes it.`, 'error'));
-    const offProblem = on<{ message: string; hint?: string }>('workspace.problem', (p) => useApp.getState().toast(`${p.message}${p.hint ? ` ${p.hint}` : ''}`, 'error'));
+    const offProblem = on<{ message: string; hint?: string; kind?: string; code?: string; backup?: string }>('workspace.problem', (p) =>
+      useApp.getState().toast(`${p.message}${p.hint ? ` ${p.hint}` : ''}`, 'error', p.kind === 'history' && p.backup ? { label: 'Recover', onClick: () => void recoverHistory() } : undefined),
+    );
     // environments (and workspace.json) written by anyone through the app — this window, an agent over MCP, the
     // assistant, a generator: the environment picker and every dialog listing them read the workspace again (once per
     // burst; changes made outside the app come as workspace.changedOnDisk above)

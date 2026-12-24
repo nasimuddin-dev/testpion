@@ -1,6 +1,6 @@
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { dirname, resolve, sep } from 'node:path';
+import { basename, dirname, resolve, sep } from 'node:path';
 import { createRequire } from 'node:module';
 import type { HistoryEntry, RunSummary } from '../model/types.js';
 import { MAX_AI_CALLS, type AiCallRecord } from './ai-usage.js';
@@ -794,7 +794,7 @@ function statusOf(s: unknown): number | string | undefined {
   return s === null || s === undefined ? undefined : isNaN(Number(s)) ? (s as string) : Number(s);
 }
 
-function historyRow(r: Record<string, unknown>): HistoryEntry {
+export function historyRow(r: Record<string, unknown>): HistoryEntry {
   // a brief list has no doc: the ids come from their columns
   const doc = r.doc ? JSON.parse(r.doc as string) : { collectionId: r.collection_id ?? undefined, requestId: r.request_id ?? undefined };
   return {
@@ -818,7 +818,7 @@ function historyRow(r: Record<string, unknown>): HistoryEntry {
   };
 }
 
-function traceRow(r: Record<string, unknown>): TraceMeta {
+export function traceRow(r: Record<string, unknown>): TraceMeta {
   return {
     id: r.id as string,
     name: r.name as string,
@@ -1054,6 +1054,12 @@ class JsonlMetaStore implements MetaStore {
   }
 }
 
+/** A database file opened as it is, to read its tables (history-recovery.ts); undefined when this Node has no SQLite. */
+export function openForReading(path: string): SqliteDb | undefined {
+  const sqlite = loadSqlite();
+  return sqlite ? new sqlite.DatabaseSync(path) : undefined;
+}
+
 /** What went wrong opening a database: damaged (not a database, malformed), busy, read-only, or newer than this version reads. */
 function classifyOpenError(e: unknown): MetaProblem['code'] {
   const err = e as { message?: string; errcode?: number; details?: { code?: string } };
@@ -1068,6 +1074,12 @@ function classifyOpenError(e: unknown): MetaProblem['code'] {
 function setAside(file: string): string {
   const backup = `${file}.broken-${new Date().toISOString().replace(/[:.]/g, '-')}`;
   renameSync(file, backup);
+  // the last writes may only be in the -wal: it goes along, for history-recovery.ts
+  try {
+    if (existsSync(`${file}-wal`)) renameSync(`${file}-wal`, `${backup}-wal`);
+  } catch {
+    /* held by another program: removed below, or in the way of nothing */
+  }
   for (const ext of ['-wal', '-shm']) rmSync(file + ext, { force: true });
   return backup;
 }
@@ -1091,7 +1103,7 @@ export function openMetaStore(dir: string, o: { backend?: 'jsonl' } = {}): MetaS
       try {
         const backup = setAside(file);
         const fresh = new SqliteMetaStore(file, sqlite.DatabaseSync);
-        fresh.problem = { code, backup, message: `The history database was damaged (${why}). It was set aside as ${backup} and a new one started: History, Runs and Traces start empty.` };
+        fresh.problem = { code, backup, message: `The history database was damaged (${why}). It was set aside as ${basename(backup)} and a new one started: History, Runs and Traces start empty. Recover brings back what can still be read.` };
         return fresh;
       } catch {
         /* the folder is not writable either: below */

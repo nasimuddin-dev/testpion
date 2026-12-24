@@ -5,7 +5,8 @@ import { toastError, useApp } from '../store';
 import { confirmDelete } from '../lib/undo-delete';
 import { formatBytes, plural, timeAgo } from '../lib/format';
 import { BarRow, ChartCard, StatTile } from './charts';
-import { Button, Input } from './ui';
+import { recoverHistory } from '../lib/recover-history';
+import { Button, Callout, Input } from './ui';
 
 interface StorageUsage {
   parts: Array<{ name: string; label: string; bytes: number; files: number }>;
@@ -20,7 +21,11 @@ interface StorageUsage {
 export function StoragePanel() {
   const [u, setU] = useState<StorageUsage>();
   const [days, setDays] = useState('30');
-  const load = () => void call<StorageUsage>('storage.usage').then(setU, (e) => toastError(e));
+  const [aside, setAside] = useState<Array<{ file: string; at: string; bytes: number }>>([]);
+  const load = () => {
+    void call<StorageUsage>('storage.usage').then(setU, (e) => toastError(e));
+    void call<typeof aside>('history.setAside').then(setAside, () => setAside([]));
+  };
   useEffect(load, []);
   if (!u) return <p className="text-sm text-muted">Measuring…</p>;
   const max = Math.max(1, ...u.parts.map((p) => p.bytes));
@@ -56,6 +61,11 @@ export function StoragePanel() {
     });
   return (
     <div className="flex flex-col gap-4">
+      {aside.length > 0 && (
+        <Callout tone="warn" data-history-aside={aside.length} action={<Button size="sm" onClick={() => void recoverHistory().then(load)}>Recover</Button>}>
+          The history database was damaged {timeAgo(aside[0]!.at)} and a new one started. The old one ({formatBytes(aside.reduce((n, f) => n + f.bytes, 0))}) is kept: Recover brings back the requests, runs and traces that can still be read.
+        </Callout>
+      )}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <StatTile label="Kept data" value={formatBytes(u.totalBytes)} sub="runs, traces, history" />
         <StatTile label="Runs" value={String(u.runs)} sub={u.oldestRun ? `oldest ${timeAgo(u.oldestRun)}` : 'none yet'} />

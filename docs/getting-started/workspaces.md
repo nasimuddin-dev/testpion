@@ -85,6 +85,8 @@ testpion workspace delete "Checkout API v2" --yes --json       # --yes is requir
 
 ## Recently deleted
 
+A folder of tests is kept as one entry: **Restore** brings back everything in it.
+
 Deleting a collection, an environment, a dataset or an MCP server happens at once, with **Undo** in the message for 8 seconds (<kbd>Ctrl</kbd>+<kbd>Z</kbd> outside a text field does the same; see [Deleting and Undo](/getting-started/finding-your-way#deleting-and-undo)). After that they still aren't gone straight away. They stay in the workspace's `trash/` folder for 30 days; that folder ignores itself in git, so it is never committed. Click the **Recently deleted** icon beside the Filter box of the Collections sidebar (collections, datasets, API definitions and MCP servers), or **Recently deleted…** in the ⋯ menu of the Environments list, to **Restore** an item or delete it for good. A restored environment keeps its secret values. If you've created another item with the same name meanwhile, the restored one is called *Name (restored)*.
 
 Deleted datasets and MCP servers, and API definitions an import replaced (**Replace instead**, `testpion import --replace-spec`), are kept in the trash the same way (an MCP server goes back to its place in the list, an API definition to its path). When the examples workspace is updated, a second copy of an example collection left by an older version is merged back into one, and the copy is kept here too. From the terminal: `testpion trash list -w <workspace> [--json]`, `testpion trash restore <id> -w <workspace>`, `testpion trash empty -w <workspace> --yes`.

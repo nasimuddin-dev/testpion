@@ -2,9 +2,11 @@
 import { startDraftRun } from './eval-quality.js';
 import { moveTestPath } from './test-move.js';
 import { loadExtraHandlers, startAccessLogReplay, type AccessLogSource } from './load-extras.js';
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  trashTestFile,
+  trashTestFolder,
   lintTestFile,
   webhookFlows,
   exportArazzoFromWorkspace,
@@ -102,7 +104,12 @@ export function testingHandlers(be: Backend): Handlers {
       const r = saveTest(be.ws, ref ? { name, ref } : { name, source: source!, assertions });
       return { ...r, ref: { kind: 'test', path: r.path } };
     },
-    'tests.delete': ({ path }: { path: string }) => be.ws.deleteTestFile(path),
+    /** Delete a test file or a folder of them: to Recently deleted, as one entry (`trashId`: item.restore brings it back). */
+    'tests.delete': ({ path }: { path: string }) => {
+      const at = be.ws.safePath(path, be.ws.path('tests'));
+      const folder = existsSync(at) && statSync(at).isDirectory();
+      return { trashId: folder ? trashTestFolder(be.ws, path) : trashTestFile(be.ws, 'test', path) };
+    },
     /** Move (rename) a test file or a folder of them inside tests/ in one call; the old and new path of each file. */
     'tests.move': ({ from, to }: { from: string; to: string }) => moveTestPath(be, from, to),
     /** The expose: block of a test file or suite (the flow as an MCP tool), if any; a proposed tool name otherwise. */

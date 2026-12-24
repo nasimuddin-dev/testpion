@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { pickRequest, type Picked } from '../lib/picked-requests';
 import { PickedBar } from '../components/PickedBar';
 import { asError, call, on } from '../api';
-import { confirmAction, promptText, toastError, useApp, attempt } from '../store';
+import { promptText, toastError, useApp, attempt } from '../store';
 import { useIntent, useSaveShortcut } from '../hooks';
 import { useExternalChange } from '../lib/external-change';
 import { touchesFiles, type DataChangedEvent } from '../lib/data-changed';
@@ -617,16 +617,13 @@ export function TestsView() {
     await loadTree();
   };
   /**
-   * Delete a test file or a folder at once, with Undo (the files' text is kept until the message goes); a folder of more
-   * files than an undo should hold asks first instead.
+   * Delete a test file or a folder at once, with Undo; both go to Recently deleted, a folder as one entry with everything in it.
    */
   const deletePath = async (n: Node) => {
     const dir = n.kind === 'dir';
     const files: string[] = [];
     const walk = (x: Node) => (x.kind === 'file' ? files.push(x.path) : (x.children ?? []).forEach(walk));
     walk(n);
-    if (files.length > 200 && !(await confirmAction({ title: 'Delete the folder', message: `Delete tests/${n.path} and the ${plural(files.length, 'file')} in it? This cannot be undone.`, confirmLabel: 'Delete', danger: true }))) return;
-    let kept: Array<{ path: string; content: string }> = [];
     // a file goes to Recently deleted (the one delete of a test file: the row's, the CLI's, an agent's)
     let back: (() => Promise<unknown>) | undefined;
     if (!dir)
@@ -646,23 +643,21 @@ export function TestsView() {
         },
       }));
     await deleteWithUndo({
-      kind: dir ? 'folder' : 'test',
+      kind: 'folder',
       name: n.path,
-      note: dir ? `${plural(files.length, 'file')} went with it` : undefined,
-      focus: dir ? `tests:dir:${n.path}` : `tests:${n.path}`,
+      trash: true,
+      note: `${plural(files.length, 'file')} went with it`,
+      focus: `tests:dir:${n.path}`,
       run: async () => {
-        kept = files.length <= 200 ? await Promise.all(files.map(async (path) => ({ path, content: await call<string>('tests.read', { path }) }))) : [];
-        await call('tests.delete', { path: n.path });
+        const gone = await call<{ trashId: string }>('tests.delete', { path: n.path });
+        back = () => call('item.restore', { trashId: gone.trashId });
         for (const p of openFilesRef.current.filter((p) => p === n.path || p.startsWith(`${n.path}/`))) await closeFile(p, false);
         await loadTree();
       },
-      undo:
-        files.length <= 200
-        ? async () => {
-            for (const f of kept) await call('tests.write', f);
-            await loadTree();
-          }
-        : undefined,
+      undo: async () => {
+        await back?.();
+        await loadTree();
+      },
     });
   };
   /** Expose as MCP tool…: the dialog writes the file, so the editor's pending edits go first; afterwards the editor shows the file as written. */

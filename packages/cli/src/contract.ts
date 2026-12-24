@@ -68,6 +68,7 @@ export const WRITE_COMMANDS = new Set([
   'test from-request',
   'flow export',
   'history export-har',
+  'history recover',
   'git setup',
   'ai apply',
   'ai undo',

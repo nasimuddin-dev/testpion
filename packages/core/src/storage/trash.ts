@@ -4,7 +4,7 @@ import { ApsError } from '../errors.js';
 import type { LibraryItem, McpServerConfig, ProviderConfig } from '../model/types.js';
 import { shortId, slugify } from '../util/ids.js';
 import type { WorkspaceStore } from './workspace.js';
-import { readJson, removeOwned, renameOwned, writeJson } from './fsutil.js';
+import { readJson, relativeInside, removeOwned, renameOwned, writeJson } from './fsutil.js';
 import { COLLECTION_ITEM_KINDS } from '../runner/collection-realtime.js';
 import { withLivePlace } from './loose-servers.js';
 import { KIND_INFO, kindsWith, type KindId } from '@testpion/shared';
@@ -211,7 +211,14 @@ function specRelOf(name: string): string {
 const testFileKind = (label: string): KindDef => ({
   label,
   entry: /^(.+)$/,
-  describe: (_s, path, name) => ({ itemId: specRelOf(name), name: specRelOf(name), size: statSync(path).size }),
+  // (a folder deleted as one is one entry: everything in it comes back together)
+  describe: (_s, path, name) => {
+    const st = statSync(path);
+    const rel = specRelOf(name);
+    if (!st.isDirectory()) return { itemId: rel, name: rel, size: st.size };
+    const files = readdirSync(path, { recursive: true, withFileTypes: true }).filter((e) => e.isFile());
+    return { itemId: rel, name: `${rel}/ (folder, ${files.length} file${files.length === 1 ? '' : 's'})`, size: files.reduce((n, e) => n + statSync(join(e.parentPath, e.name)).size, 0) };
+  },
   restore: (store, path, name) => {
     const dest = restoreFile(path, store.path('tests'), specRelOf(name));
     const rel = dest.slice(store.path('tests').length + 1).split(/[\\/]/).join('/');
@@ -411,7 +418,19 @@ export function trashSpec(store: WorkspaceStore, rel: string): string {
   return id;
 }
 
-/** Delete a test file or a flow (`smoke/login.yaml`, a path inside tests/) to the trash; the entry id. A folder is not an item: its files are deleted one by one. */
+/** Delete a folder of tests/ with everything in it to the trash, as one entry (Undo and Recently deleted bring all of it back); the entry id. */
+export function trashTestFolder(store: WorkspaceStore, rel: string): string {
+  const base = store.path('tests');
+  const path = rel.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  const dir = path ? store.safePath(path, base) : base;
+  // "." or "" names the tests folder itself: every test and flow, not a folder of them
+  const inside = relativeInside(base, dir);
+  if (inside === undefined) throw new ApsError('ValidationError', 'Name a folder inside tests/, not tests/ itself', { suggestions: [] });
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new ApsError('ValidationError', `No folder tests/${path}`, { suggestions: [] });
+  return moveToTrash(store, 'test', dir, encodeURIComponent(inside.replace(/\\/g, '/')))!;
+}
+
+/** Delete a test file or a flow (`smoke/login.yaml`, a path inside tests/) to the trash; the entry id. A folder: trashTestFolder. */
 export function trashTestFile(store: WorkspaceStore, kind: 'test' | 'flow', rel: string): string {
   const path = rel.replace(/\\/g, '/').replace(/^\/+/, '').replace(/^tests\//, '');
   const file = path ? store.safePath(path, store.path('tests')) : '';
@@ -570,7 +589,7 @@ export function purgeTrash(store: WorkspaceStore, id?: string): number {
     const { kind, path } = entryPath(store, id);
     // (an entry that carries its calls takes them with it; only an older entry's calls are in the libraries)
     const gone = kind === 'collection' ? legacyCollectionId(path) : undefined;
-    rmSync(path, { force: true });
+    rmSync(path, { recursive: true, force: true });
     dropCollectionItems(store, [gone]);
     return 1;
   }

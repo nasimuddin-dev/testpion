@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { WorkspaceStore } from './workspace.js';
+import { expireRecovered, setAsideHistories } from './history-recovery.js';
 import { expireTrash } from './trash.js';
 import { expireSaves } from './local-saves.js';
 import { pruneRuns, retentionOf } from './storage-usage.js';
@@ -93,8 +94,11 @@ export function sweepWorkspace(store: WorkspaceStore, o: { now?: number; keepRun
 
   // Without the real history database (locked by another program, written by a newer version, damaged and set aside) no row
   // says which response bodies and runs are in use: the store in its place is empty, and every file would look like an orphan.
-  const known = !store.meta.problem;
-  if (!known) (out.warnings ??= []).push(`Unused response bodies and unfinished runs were not cleaned up: ${store.meta.problem!.message}`);
+  // The same while a database that was set aside waits to be recovered (history-recovery.ts): its rows may point at them.
+  const waiting = setAsideHistories(root, now).length > 0;
+  const known = !store.meta.problem && !waiting;
+  expireRecovered(root, now);
+  if (!known) (out.warnings ??= []).push(`Unused response bodies and unfinished runs were not cleaned up: ${store.meta.problem?.message ?? 'a damaged history database was set aside and not recovered yet (testpion history recover)'}`);
   const refs = store.meta.referencedFiles();
   // response bodies that no history row points at (a send that failed after its body arrived, a deleted row whose file was in use)
   const payloads = join(root, 'payloads');

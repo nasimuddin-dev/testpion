@@ -414,6 +414,7 @@ export * from './storage/vault.js';
 export { TEAM_KEY_ENV, TEAM_SECRETS_FILE, type TeamSecretsStatus } from './storage/team-secrets.js';
 export * from './storage/team-share.js';
 export * from './storage/metastore.js';
+export { recoverHistory, setAsideHistories, type HistoryRecovery, type SetAsideHistory } from './storage/history-recovery.js';
 export * from './storage/storage-usage.js';
 export * from './storage/certificates.js';
 export * from './storage/mcp-usage.js';

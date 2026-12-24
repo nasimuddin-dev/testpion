@@ -37,6 +37,8 @@ import {
   buildGraphQLOperation,
   schemaFromSdl,
   workspaceStorageAsync,
+  recoverHistory,
+  setAsideHistories,
   deleteRunsBeforeAsync,
   listCertificates,
   checkCertificate,
@@ -164,6 +166,16 @@ export function requestsHandlers(be: Backend): Handlers {
     'history.clear': () => be.ws.meta.clearHistory(),
     /** What the workspace keeps on disk (runs, traces, response bodies, history) — Settings ▸ Storage. */
     'storage.usage': () => workspaceStorageAsync(be.ws),
+    /** Damaged history databases set aside in this workspace that can still be read for their rows. */
+    'history.setAside': () => setAsideHistories(be.ws.root),
+    /** Bring back what they and the run folders hold; nothing in the current history is replaced. */
+    'history.recover': () => {
+      const r = recoverHistory(be.ws);
+      be.logger.info(`Recovered the history: ${r.history} entries, ${r.runs} runs, ${r.traces} traces`);
+      be.host.emit('data.changed', { kind: 'history' });
+      be.host.emit('data.changed', { kind: 'runs' });
+      return r;
+    },
     'storage.deleteRunsBefore': async ({ days }: { days: number }) => {
       const n = Math.max(1, Math.floor(Number(days) || 0));
       if (!n) throw new ApsError('ValidationError', 'Give a number of days');

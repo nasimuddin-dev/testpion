@@ -339,7 +339,9 @@ export interface RpcParamTypes {
   'history.forRequest': RpcCommonParams & { requestId: string; limit?: number };
   'history.get': RpcCommonParams & { id: string };
   'history.list': RpcCommonParams & { query?: string; kind?: string; failed?: boolean; limit?: number; offset?: number };
+  'history.recover': RpcCommonParams;
   'history.response': RpcCommonParams & { id: string };
+  'history.setAside': RpcCommonParams;
   'http.bodyBytes': RpcCommonParams & { payloadPath: string; offset?: number; length?: number };
   'http.cancel': RpcCommonParams & { id?: string };
   'http.code': RpcCommonParams & { request: Record<string, unknown>; language: string };
@@ -688,4 +690,4 @@ export interface RpcParamTypes {
   'wsock.send': RpcCommonParams & { id: string; data: string };
 }
 
-export const RPC_METHOD_COUNT = 671;
+export const RPC_METHOD_COUNT = 673;
