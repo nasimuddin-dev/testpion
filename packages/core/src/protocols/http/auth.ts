@@ -105,7 +105,9 @@ export async function applyAuth(auth: AuthConfig | undefined, headers: Headers, 
       for (const h of auth.headers) if (h.enabled !== false && h.key) headers.set(h.key, h.value);
       return;
     }
-    // signed from the final request by the HTTP client (see signing.ts, hawk.ts, edgegrid.ts, ntlm.ts)
+    // signed from the final request by the HTTP client (see signing.ts, hawk.ts, edgegrid.ts, ntlm.ts, negotiate.ts)
+    case 'kerberos':
+      return;
     case 'digest':
       r?.addSecret(auth.password);
       return;

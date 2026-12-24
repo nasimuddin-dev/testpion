@@ -48,6 +48,15 @@ const steps = [
      return 'issuer: ' + issuer + ' | device URL only for the device grant: ' + (!before && device) + ' | private key: ' + !!document.querySelector('[data-testid=oauth-private-key]') + ' | key id: ' + /Key ID \\(kid\\)/.test(text) + ' | secret hidden: ' + (secretBefore && !/Client secret/.test(text));`,
   ),
   step(
+  'kerberos-has-nothing-to-fill-in-and-says-why-there-is-no-ticket',
+    `const type = [...document.querySelectorAll('main select')].find((s) => [...s.options].some((o) => o.textContent.trim() === 'Kerberos')); if (!type) return 'NO KERBEROS';
+     ${setSelect(`type`, 'Kerberos')} await __t.sleep(400);
+     const note = document.querySelector('[data-auth-kerberos]');
+     // (an address never has a ticket: the same answer on a computer in a domain and on one that is not)
+     const err = await window.aps.invoke('http.send', { request: { method: 'GET', url: '${BASE}/x', auth: { type: 'kerberos' } } }).then((r) => JSON.stringify(r.error ?? r).slice(0, 400), (e) => e.message + ' ' + (e.why ?? ''));
+     return 'note: ' + /Signs in as you/.test(note?.textContent ?? '') + ' | ' + (/No Kerberos ticket for 127\\.0\\.0\\.1/.test(err) ? 'says why' : err);`,
+  ),
+  step(
     'a-device-code-is-shown-and-the-token-arrives-when-it-is-approved',
     `await __t.esc();
      let info, err;
@@ -73,6 +82,7 @@ const steps = [
 ];
 
 module.exports = withExpect(steps, {
+  'kerberos-has-nothing-to-fill-in-and-says-why-there-is-no-ticket': /^note: true \| says why$/,
   'start-a-provider': /^listening$/,
   'the-authorization-tab-has-the-issuer-the-device-grant-and-a-private-key': /^issuer: true \| device URL only for the device grant: true \| private key: true \| key id: true \| secret hidden: true$/,
   'a-device-code-is-shown-and-the-token-arrives-when-it-is-approved': /^box shows the code and the address: true \| token: Bearer e2e-…6789 \| from: \/realm\/token \| grant: device_code$/,

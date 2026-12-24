@@ -74,6 +74,8 @@ export type AuthConfig =
   | { type: 'oauth1'; consumerKey: string; consumerSecret: string; token?: string; tokenSecret?: string; signatureMethod?: 'HMAC-SHA1' | 'HMAC-SHA256' | 'PLAINTEXT'; realm?: string; addTo?: 'header' | 'query' }
   /** Windows NTLM (v2): a three-message handshake on one connection (IIS, Exchange, SharePoint, many corporate proxies). */
   | { type: 'ntlm'; username: string; password: string; domain?: string; workstation?: string }
+  /** Kerberos (Negotiate, RFC 4559) as the person who is signed in to the domain (or ran kinit): nothing to fill in. */
+  | { type: 'kerberos' }
   /** Hawk (HTTP holder-of-key): a MAC over the method, host, path and (optionally) the payload. */
   | { type: 'hawk'; id: string; key: string; algorithm?: 'sha256' | 'sha1'; ext?: string; app?: string; dlg?: string; includePayloadHash?: boolean }
   /** Akamai EdgeGrid (EG1-HMAC-SHA256): the client token, access token and client secret of an API client. */

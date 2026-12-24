@@ -24,6 +24,7 @@ How to log in to an API: API keys, Basic, Bearer tokens, OAuth and more. Pick th
 | Custom headers | Any set of headers. |
 | mTLS | Configured in request **Settings** (certificate, key, optional CA). |
 | NTLM | Windows challenge-response (NTLMv2): user name, password, domain and workstation. A server that does not ask for NTLM gets the request as it is written, body included. |
+| Kerberos | Single sign-on in a company network (the `Negotiate` scheme, also called SPNEGO or integrated Windows authentication). TestPion signs in as you: with your Windows domain account, or with the ticket of `kinit` on macOS and Linux. Nothing is filled in or stored. Every request gets its own ticket, made for the host in its URL (`HTTP/<host>`), so the URL needs the server's name and not an address; a redirect to another host gets none. The system's own `curl` makes the ticket, which takes some hundredths of a second per request: for load tests use another sign-in. Not available when TestPion runs as a shared server. When there is no ticket, the error says what the system answered. |
 | Hawk | Hawk request signing: id, key and algorithm. |
 | Akamai EdgeGrid | Akamai API signing: client token, client secret, access token and host. |
 | Inherit | Uses the auth from the nearest folder or collection. The Authorization tab says which one and what it is (for example *Bearer token {{accessToken}}, from folder "Admin"*), with **Override** to give the request its own. |

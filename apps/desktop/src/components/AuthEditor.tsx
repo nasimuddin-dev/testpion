@@ -17,6 +17,7 @@ const TYPES: Array<{ id: AuthConfig['type']; label: string }> = [
   { id: 'awsv4', label: 'AWS Signature' },
   { id: 'digest', label: 'Digest auth' },
   { id: 'ntlm', label: 'NTLM' },
+  { id: 'kerberos', label: 'Kerberos' },
   { id: 'hawk', label: 'Hawk' },
   { id: 'edgegrid', label: 'Akamai EdgeGrid' },
   { id: 'jwt', label: 'JWT (HMAC signed)' },
@@ -385,6 +386,11 @@ export function AuthEditor({
           </div>
           <p className="text-xs text-muted">NTLM v2 handshake (negotiate, challenge, authenticate) on one connection; the first message is sent without the body.</p>
         </>
+      )}
+      {a.type === 'kerberos' && (
+        <p className="text-xs text-muted" data-auth-kerberos>
+          Signs in as you: with your Windows domain account, or with the ticket of kinit on macOS and Linux. There is nothing to fill in, and nothing is stored. The URL needs the server's name, not its address.
+        </p>
       )}
       {a.type === 'hawk' && (
         <>

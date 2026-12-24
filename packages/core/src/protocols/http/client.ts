@@ -16,6 +16,7 @@ import { dpopProof } from './oauth-dpop.js';
 import { digestAuthorization, parseDigestChallenge, signAwsV4, signOAuth1 } from './signing.js';
 import { hawkAuthorization } from './hawk.js';
 import { edgeGridAuthorization } from './edgegrid.js';
+import { negotiateAuthorization } from './negotiate.js';
 import { ntlmAuthenticate, ntlmNegotiate, ntlmTokenOf, parseNtlmChallenge } from './ntlm.js';
 import { isEventStream, SseParser, type SseEvent } from './sse.js';
 import { watchSend } from './socket-timing.js';
@@ -33,6 +34,8 @@ const DEFAULT_MAX_PREVIEW = 2 * 1024 * 1024;
 
 export interface HttpExecOptions extends AuthContext {
   signal?: AbortSignal;
+  /** The curl that makes Kerberos tickets, instead of the system's (tests). */
+  kerberosCurl?: { file: string; args?: string[] };
   /** When set, the full response body is streamed to a file in this directory. */
   payloadDir?: string;
   /** A pool of at least this many connections per origin (a load test with more virtual users than the shared pool's 256 would queue the rest inside undici, counted as server time). */
@@ -539,6 +542,12 @@ async function executeHttpAttemptOn(spec: HttpRequestSpec, opts: HttpExecOptions
     // (only a token the server bound goes with a proof: one it gave as a plain Bearer token is sent as such)
     if (dpop && /^dpop\s/i.test(headers.get('authorization') ?? '')) headers.set('dpop', dpopProof({ key: dpopKeyOf(dpop, opts.redactor), method: curMethod, url: current.href, accessToken: dpopToken, nonce: dpopNonce }));
     else if (dpop) headers.delete('dpop');
+    // Kerberos: a ticket is good for one request, and only for the host it was made for; none for another origin a redirect names
+    if (spec.auth?.type === 'kerberos' && (current.origin === url.origin || s.followAuthorizationHeader)) {
+      const ticket = await negotiateAuthorization(current, { signal: opts.signal, curl: opts.kerberosCurl });
+      opts.redactor?.addSecret(ticket.slice(10));
+      headers.set('authorization', ticket);
+    }
     try {
       res = await undiciFetch(current, {
         method: curMethod,

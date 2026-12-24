@@ -177,7 +177,8 @@ export function parseSoapUi(source: string): ImportDocument {
     const username = textAt(c, 'username');
     const type = textAt(c, 'authType') || textAt(c, 'selectedAuthProfile');
     if (username && (!type || /basic|preemptive|global|no auth/i.test(type))) return { type: 'basic', username: fill(username, where, scope), password: fill(textAt(c, 'password'), where, scope) };
-    if (username || /oauth|ntlm|spnego|kerberos/i.test(type))
+    if (/spnego|kerberos/i.test(type)) return { type: 'kerberos' };
+    if (username || /oauth|ntlm/i.test(type))
       findings.add({
         code: 'AUTH_UNSUPPORTED',
         severity: 'changed',
