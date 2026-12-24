@@ -70,6 +70,8 @@ Bounded caches that carry a `bounded:` note on their own line are not repeated h
 | `packages/core/src/storage/private-acl.ts#runner` | seam | Test seam for the Windows ACL command. |
 | `packages/core/src/storage/private-acl.ts#platform` | seam | Test seam. |
 | `packages/core/src/storage/private-acl.ts#user` | cache | The OS user name, read once. |
+| `packages/core/src/protocols/mcp/oauth.ts#signInSecrets` | cli-only | Where the command line keeps sign-ins to MCP servers: one process, one user. The app and a server host never set it (their sessions pass their own store). |
+| `packages/core/src/scripts/sandbox.ts#lodashSource` | cache | The text of the bundled lodash, read at first use (immutable). |
 | `packages/core/src/storage/private-acl.ts#done` | cache | Folders already restricted to the user; bounded by the number of private folders (a handful). |
 | `packages/core/src/util/ids.ts#poolAt` | counter | Random id pool cursor. |
 | `packages/core/src/util/json-schema.ts#instance` | cache | One Ajv instance. |

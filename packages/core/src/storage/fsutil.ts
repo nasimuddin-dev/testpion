@@ -346,8 +346,7 @@ export function writeOwned(path: string, data: string | Buffer, opts: { mode?: n
 }
 
 /** Told just before an atomic write replaces a file (the earlier version is still there): storage/local-saves.ts keeps it. */
-// registry: one listener per open workspace folder, removed when it closes
-const beforeReplace = new Set<(path: string, next: Buffer) => void>();
+const beforeReplace = new Set<(path: string, next: Buffer) => void>(); // registry: one listener per open workspace folder, removed when it closes
 export function onBeforeReplace(listener: (path: string, next: Buffer) => void): () => void {
   beforeReplace.add(listener);
   return () => void beforeReplace.delete(listener);

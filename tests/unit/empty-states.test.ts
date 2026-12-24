@@ -66,6 +66,7 @@ const MUST_ACT = [
  * These are the ones where nothing applies, each with why.
  */
 const DEAD_ENDS: Record<string, string> = {
+  'No earlier saves yet': 'they are kept by themselves at the next save: there is nothing to press',
   'No prompts': 'the MCP server offers no prompts: only the server can change that',
   'No commits yet': 'the commit box is right above it (Stage, then Commit)',
   'No trace stored for this result': 'traces are kept by the run that made them; this result has none',

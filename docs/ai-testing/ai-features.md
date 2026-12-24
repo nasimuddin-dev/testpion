@@ -467,9 +467,9 @@ MCP: `write_script`.
 
 ## Completion while writing a script {#script-completion}
 
-In a pre-request or post-response script press <kbd>Alt</kbd>+<kbd>\</kbd> (or right-click ▸ *Complete with AI*): the model suggests what comes next as grey text after the cursor, <kbd>Tab</kbd> takes it, <kbd>Esc</kbd> drops it. It knows the `tp.*` API, the script around the cursor, the request, and for a post-response script the response on screen.
+In a pre-request or post-response script press <kbd>Alt</kbd>+<kbd>&#92;</kbd> (or right-click ▸ *Complete with AI*): the model suggests what comes next as grey text after the cursor, <kbd>Tab</kbd> takes it, <kbd>Esc</kbd> drops it. It knows the `tp.*` API, the script around the cursor, the request, and for a post-response script the response on screen.
 
-**Settings ▸ AI Assistant ▸ Completion in scripts** chooses when it is asked: *When I press Alt+\* (the default: nothing is sent until you ask), *While I type* (after a short pause at the end of a line) or *Off*. It uses the model for small tasks, and the privacy level, masking and limits of every AI action apply. A suggestion is not run before you take it, unlike *Write a script with AI*, so read it.
+**Settings ▸ AI Assistant ▸ Completion in scripts** chooses when it is asked: *When I press Alt+&#92;* (the default: nothing is sent until you ask), *While I type* (after a short pause at the end of a line) or *Off*. It uses the model for small tasks, and the privacy level, masking and limits of every AI action apply. A suggestion is not run before you take it, unlike *Write a script with AI*, so read it.
 
 ## Checks from a response, and prefer stable
 

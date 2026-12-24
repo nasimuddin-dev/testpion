@@ -6,9 +6,9 @@
  * A rewrite can learn the cases instead of the task. So with enough cases about a third are held back: the model never sees them,
  * and a rewrite that does better on the shown cases but worse on the held-back ones is not saved.
  */
-import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import type { EngineContext } from '../engine.js';
+import { sha256Hex } from '../util/hash.js';
 import { ApsError } from '../errors.js';
 import { capRunOptions, estimateEvaluation, formatEstimateUsd, spendPlan, type EvalEstimate, type SpendPlan } from '../eval/llm-estimate.js';
 import { evalCaseKey, failureOf } from '../eval/report.js';
@@ -112,7 +112,7 @@ export function optimizePlan(services: Parameters<typeof estimateEvaluation>[0],
 
 /** The keys held back: the same ones every time for the same cases, whatever their order. */
 export function heldBackKeys(keys: string[]): Set<string> {
-  const h = (k: string) => createHash('sha256').update(k).digest('hex');
+  const h = (k: string) => sha256Hex(k);
   return new Set([...keys].sort((a, b) => h(a).localeCompare(h(b))).slice(0, heldBackOf(keys.length)));
 }
 

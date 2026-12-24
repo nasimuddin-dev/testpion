@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { sha1Hex } from '../util/hash.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { kindOfPath, libraryOfPath } from '@testpion/shared';
@@ -32,7 +32,7 @@ const BINARY = /\.(sqlite3?|db3?|png|jpe?g|gif|webp|ico|pdf|zip|gz|xlsx?|parquet
 const ID = /^([0-9a-z]{9})-([0-9a-z]{9})-([0-9a-f]{12})$/;
 const stamp = (ms: number) => Math.max(0, Math.round(ms)).toString(36).padStart(9, '0');
 const base = (root: string) => join(root, '.local', 'saves');
-const dirOf = (root: string, file: string) => join(base(root), createHash('sha1').update(file).digest('hex').slice(0, 20));
+const dirOf = (root: string, file: string) => join(base(root), sha1Hex(file).slice(0, 20));
 
 /** Whether a workspace file has its earlier saves kept: the files that hold the user's work, as text. */
 export const keepsSaves = (file: string): boolean => !file.startsWith('.') && !BINARY.test(file) && !!(kindOfPath(file, { raw: true }) ?? libraryOfPath(file, { raw: true }));
@@ -58,7 +58,7 @@ export function keepSave(root: string, file: string, o: { force?: boolean; now?:
     const newest = ids[0] && ID.exec(ids[0]);
     if (newest && !o.force && now - parseInt(newest[1]!, 36) < saveBurst.ms) return undefined;
     const bytes = readFileSync(abs);
-    const hash = createHash('sha1').update(bytes).digest('hex').slice(0, 12);
+    const hash = sha1Hex(bytes).slice(0, 12);
     if (newest && newest[3] === hash) return ids[0];
     mkdirSync(dir, { recursive: true });
     // ids sort by time also when two are taken within one millisecond
@@ -140,8 +140,7 @@ function becomesSecret(path: string, next: Buffer): boolean {
   }
 }
 
-// registry: one entry per open workspace folder, removed when its last store closes
-const open = new Map<string, { users: number; off: () => void }>();
+const open = new Map<string, { users: number; off: () => void }>(); // registry: one entry per open workspace folder, removed when its last store closes
 
 /** Keep the earlier saves of a workspace while it is open (one listener per folder, however many stores have it open). */
 export function watchSaves(root: string): () => void {

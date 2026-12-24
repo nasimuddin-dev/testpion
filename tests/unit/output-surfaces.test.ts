@@ -35,6 +35,7 @@ const shared = (f: string) => f.startsWith('components/output/') || f === 'lib/f
 const ALLOWED: Record<string, string> = {
   // B-22: Export… of any item or section as a TestPion bundle (the backend's saveOrDownload, then finishSave)
   'components/ExportBundleDialog.tsx': 'definition: export of items as a bundle',
+  'components/BinaryBody.tsx': 'definition: the address an image, sound or video is played from (nothing is saved)',
   'components/KeyboardSettings.tsx': 'definition: key bindings export',
   'components/CiDialog.tsx': 'definition: a CI pipeline file',
   'components/FeedbackDialog.tsx': 'definition: a feedback report',
@@ -89,6 +90,7 @@ describe('output surfaces', () => {
     const REVIEWED: Record<string, string> = {
       'components/ResponseViewer.tsx': 'marked per tab',
       'components/JwtView.tsx': 'inside response.jwt',
+      'components/RunnableMarkdown.tsx': 'the answer under a block of a page being read; the request itself is one click away',
       'components/TraceView.tsx': 'inside response.trace',
       'components/TracePane.tsx': 'the one trace loader with its states, drawn inside a marked surface (response.trace, run.results) or a reviewed one (a RAG sample)',
       'views/RestView.tsx': 'the live event list (SseEvents is marked itself)',

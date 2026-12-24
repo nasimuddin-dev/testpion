@@ -105,7 +105,7 @@ export const WRITE_COMMANDS = new Set([
   'eval version-save',
   'eval version-use',
   'storage',
-  'workspace trust forget', 'workspace trust command',
+  'workspace trust forget', 'workspace trust command', 'workspace trust review',
   'agents-md',
   'history review',
   'rag metric example',
@@ -131,6 +131,7 @@ const WRITES_ONLY_WHEN: Record<string, (o: Record<string, unknown>) => boolean> 
   'rag trust-db': (o) => !o.list,
   'rag calibrate': (o) => o.apply === true,
   'agents-md': (o) => !o.stdout,
+  'workspace trust review': (o) => o.allow === true,
   'workspace share': (o) => !!(o.add || o.remove),
 };
 

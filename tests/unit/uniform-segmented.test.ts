@@ -26,6 +26,7 @@ describe('mode switchers are the shared Segmented control', () => {
   it('the response body’s modes are labelled words, in the shared control', () => {
     const text = readFileSync(join(src, 'components/ResponseViewer.tsx'), 'utf8');
     expect(text).toMatch(/<Segmented\s+label="Body view"/);
-    for (const l of ['Pretty', 'Table', 'Raw', 'Preview', 'Visualize']) expect(text).toContain(`label: '${l}'`);
+    expect(text).toContain("label: binary ? 'Preview' : 'Pretty'"); // a picture or a PDF has no text to lay out
+    for (const l of ['Table', 'Raw', 'Preview', 'Visualize']) expect(text).toContain(`label: '${l}'`);
   });
 });

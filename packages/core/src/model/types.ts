@@ -7,8 +7,7 @@
 export const SCHEMA_VERSION = '1.0';
 
 export type { KeyValue } from '@testpion/shared';
-import type { RunOverTime, SuiteLimits } from './run-limit-types.js';
-import type { KeyValue, RagJudgeSetup, RagTarget } from '@testpion/shared';
+import type { RunOverTime, SuiteLimits } from './run-limit-types.js'; import type { KeyValue, RagJudgeSetup, RagTarget } from '@testpion/shared';
 import type { AssertTest, ConditionTest, DelayTest, FlowTest, ForEachSpec, LogTest, ScriptTest, SetTest, UntilSpec } from './flow-types.js';
 // the flow blocks' types (a flow's own steps: delay, condition, script, sub-flow, log, set, assert) live in flow-types.ts
 export type * from './flow-types.js';

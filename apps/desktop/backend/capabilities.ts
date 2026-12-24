@@ -33,6 +33,7 @@ export const RPC_GROUPS: Readonly<Record<string, string>> = {
   asyncapi: 'AsyncAPI definitions',
   datasets: 'data files',
   http: 'send HTTP requests',
+  docs: 'runnable documentation (sends the requests of a page)',
   grpc: 'gRPC',
   history: 'request history',
   stats: 'statistics',
