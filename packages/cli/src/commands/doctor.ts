@@ -1,7 +1,7 @@
 /** `testpion doctor`: is this machine (and the workspace) ready to run TestPion? */
 import { accessSync, constants, existsSync } from 'node:fs';
 import { Command } from 'commander';
-import { gitIdentity, isInGitRepository, missingSecrets, WorkspaceManager, workspaceStorage, ENGINE_VERSION, collectDiagnostics, diagnosticsSummary } from '@testpion/core';
+import { gitIdentity, isInGitRepository, missingSecrets, WorkspaceManager, workspaceStorage, ENGINE_VERSION, collectDiagnostics, diagnosticsSummary, repairIntegrity, type IntegrityRepair } from '@testpion/core';
 import { cliSecrets, EXIT, green, red, yellow, dim, bold, printJson, findWorkspaceUp, withWorkspace, WORKSPACE_OPTION } from '../shared.js';
 
 interface Check {
@@ -15,9 +15,12 @@ export function registerDoctorCommand(program: Command): void {
     .command('doctor')
     .description('check that this machine and the workspace are ready: Node.js, SQLite, the app folder, secrets, proxy and certificates, and the workspace files (exit 1 on an error)')
     .option(...WORKSPACE_OPTION)
+    .option('--fix', 'repair the workspace files where there is one right answer (ids used twice, folders that are gone, a file that no longer reads and has an earlier save); testpion git undo takes it back')
+    .option('--dry-run', 'with --fix: change nothing, say what would be repaired')
     .option('--json', 'print the checks as JSON')
-    .action(async (o: { workspace?: string; json?: boolean }) => {
+    .action(async (o: { workspace?: string; fix?: boolean; dryRun?: boolean; json?: boolean }) => {
       const checks: Check[] = [];
+      let integrity: IntegrityRepair | undefined;
       const add = (name: string, status: Check['status'], detail: string) => checks.push({ name, status, detail });
 
       const [major, minor] = process.versions.node.split('.').map(Number) as [number, number];
@@ -73,6 +76,7 @@ export function registerDoctorCommand(program: Command): void {
       if (o.workspace || where) {
         try {
           await withWorkspace(o.workspace, async (store) => {
+            const files = (integrity = repairIntegrity(store, { dryRun: !o.fix || !!o.dryRun }));
             const cols = store.listCollections();
             const broken = cols.filter((c) => (c as { problem?: string }).problem);
             add('Workspace', 'ok', `${store.workspace.name} (${store.root})`);
@@ -83,6 +87,8 @@ export function registerDoctorCommand(program: Command): void {
                 ? `${broken.length} of ${cols.length} cannot be read: ${broken.map((c) => `${c.name}: ${(c as { problem?: string }).problem}`).join('; ')}`
                 : `${cols.length} collection${cols.length === 1 ? '' : 's'}`,
             );
+            const bad = files.findings.some((f) => f.severity === 'error');
+            add('Files', bad ? 'error' : files.findings.length ? 'warn' : 'ok', files.findings.length ? `${files.findings.length} problem${files.findings.length === 1 ? '' : 's'} in ${files.files} files` : `${files.files} files are whole`);
             const envs = store.listEnvironments();
             add('Environments', 'ok', envs.length ? envs.map((e) => e.name + (e.isProduction ? ' (production)' : '')).join(', ') : 'none');
             add('History index', store.meta.backend === 'sqlite' ? 'ok' : 'warn', store.meta.backend === 'sqlite' ? 'SQLite' : 'JSON lines (slower; needs Node.js 22.5+ for SQLite)');
@@ -106,10 +112,16 @@ export function registerDoctorCommand(program: Command): void {
       } else add('Workspace', 'warn', 'none here: pass -w <name or folder>, or run in a workspace folder');
 
       const failed = checks.some((c) => c.status === 'error');
-      if (o.json) printJson({ version: ENGINE_VERSION, ok: !failed, checks });
+      if (o.json) printJson({ version: ENGINE_VERSION, ok: !failed, checks, ...(integrity ? { files: integrity } : {}) });
       else {
         console.log(bold(`TestPion ${ENGINE_VERSION} doctor`));
         for (const c of checks) console.log(`${c.status === 'ok' ? green('✓') : c.status === 'warn' ? yellow('!') : red('✗')} ${c.name.padEnd(14)} ${c.status === 'ok' ? dim(c.detail) : c.detail}`);
+        for (const f of integrity?.findings ?? []) console.log(`  ${f.severity === 'error' ? red('✗') : yellow('!')} ${f.message}\n    ${dim(f.fix ? `--fix can ${f.fix}` : (f.todo ?? ''))}`);
+        if (integrity && !integrity.dryRun && integrity.repaired.length) {
+          console.log(green(`Repaired ${integrity.repaired.length}:`));
+          for (const f of integrity.repaired) console.log(`  ${f.message}: ${f.fix}`);
+          console.log(dim(`Take it back with: testpion git undo ${integrity.undoId}`));
+        }
       }
       process.exitCode = failed ? EXIT.CONFIG_ERROR : EXIT.SUCCESS;
     });

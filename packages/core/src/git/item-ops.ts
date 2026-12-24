@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { ApsError } from '../errors.js';
 import { atomicWrite } from '../storage/fsutil.js';
+import { listSaves, readSave, SAVE_REV, SAVES_DAYS } from '../storage/local-saves.js';
 import { canonicalText, stableValue } from '../storage/stable-files.js';
 import { assertGitRev, gitLog, gitShow, gitStage, gitStatus, gitUnstage, gitVersion, repoRoot, runGit, toRepoPath, type GitCommit } from './git.js';
 import { addNestedItem, addressOf, holdsNoItems, matchEol, readItem, removeNestedItem, sameText, workspaceFile, writeItem, type ItemAddress } from './item-address.js';
@@ -24,7 +25,12 @@ export async function requireRepo(ws: string): Promise<string> {
   return root;
 }
 
-const textAt = (ws: string, file: string, rev: string) => gitShow(ws, file, rev);
+/** A version of a file: a commit, or an earlier save on this computer (`save:<id>`, storage/local-saves.ts), which needs no git. */
+const isSave = (rev: string) => rev.startsWith(SAVE_REV);
+const textAt = async (ws: string, file: string, rev: string) => (isSave(rev) ? readSave(ws, file, rev.slice(SAVE_REV.length)) : gitShow(ws, file, rev));
+/** A version in words: a commit's short hash, or when the save was made. */
+const revName = (ws: string, file: string, rev: string) => (isSave(rev) ? `the save of ${saveTime(listSaves(ws, file).find((s) => s.id === rev.slice(SAVE_REV.length))?.savedAt)}` : rev.slice(0, 7));
+const saveTime = (iso: string | undefined) => (iso ? new Date(iso).toLocaleString() : 'another time');
 
 /** The file as the working folder has it; undefined when it is not there. */
 function workingText(ws: string, file: string): string | undefined {
@@ -82,6 +88,22 @@ interface Walker {
   versions: Array<{ commit: GitCommit; text: string | undefined }>;
 }
 
+/** The earlier saves in which the item differs from the save after it (and from now), as versions; newest first. */
+function walkSaves(ws: string, a: ItemAddress, limit: number): Walker {
+  const sig = (text: string | undefined) => (text === undefined ? undefined : a.mode === 'whole' ? toLf(text) : JSON.stringify(stableValue(readItem(a, text) ?? null)));
+  let last = sig(workingText(ws, a.file));
+  const versions: Walker['versions'] = [];
+  for (const s of listSaves(ws, a.file)) {
+    const text = readSave(ws, a.file, s.id);
+    const mine = sig(text);
+    if (text === undefined || mine === last || (a.mode !== 'whole' && readItem(a, text) === undefined)) continue;
+    last = mine;
+    versions.push({ commit: { hash: `${SAVE_REV}${s.id}`, short: saveTime(s.savedAt), author: 'this computer', email: '', date: s.savedAt, subject: 'Saved' }, text });
+    if (versions.length >= limit) break;
+  }
+  return { versions };
+}
+
 /** The commits that changed the item, each with the file as that commit had it. */
 async function walkVersions(ws: string, a: ItemAddress, limit: number): Promise<Walker> {
   const repo = await requireRepo(ws);
@@ -113,9 +135,9 @@ async function walkVersions(ws: string, a: ItemAddress, limit: number): Promise<
   return { versions: out };
 }
 
-/** The item's versions in git with what each one changed (newest first). */
-export async function itemHistory(ws: string, a: ItemAddress, limit = 30): Promise<ItemHistory> {
-  const { versions } = await walkVersions(ws, a, limit);
+/** The item's versions in git, or with `saves` its earlier saves on this computer, with what each one changed (newest first). */
+export async function itemHistory(ws: string, a: ItemAddress, limit = 30, o: { saves?: boolean } = {}): Promise<ItemHistory> {
+  const { versions } = o.saves ? walkSaves(ws, a, limit) : await walkVersions(ws, a, limit);
   // a name that is no item and no file (a plain word typed for an item) is an error, not an empty history
   if (!versions.length) {
     const now = workingText(ws, a.file);
@@ -133,7 +155,7 @@ export async function itemHistory(ws: string, a: ItemAddress, limit = 30): Promi
       a.mode === 'whole' && a.kind !== undefined && a.kind !== 'workspace'
         ? describeFile(a.file, older, v.text, older === undefined ? 'added' : 'changed').map((c) => `${c.title}${c.details.length ? `: ${c.details.join(', ')}` : ''}`)
         : older === undefined
-          ? ['created']
+          ? [o.saves ? 'the oldest save kept' : 'created']
           : parts.map((p) => p.part);
     return { commit: v.commit, changed: changed.length ? changed : ['formatting only'], parts };
   });
@@ -232,13 +254,18 @@ interface Prepared {
 
 const isBinary = (a: ItemAddress) => isBinaryPath(a.file);
 
+const notThere = (what: string, rev: string) =>
+  new ApsError('ValidationError', isSave(rev) ? `${what} is not in that save (saves are kept for ${SAVES_DAYS} days)` : `${what} is not in commit ${rev.slice(0, 7)}`);
+
 async function prepareRestore(ws: string, a: ItemAddress, rev: string): Promise<Prepared> {
-  assertGitRev(rev);
-  await requireRepo(ws);
+  if (!isSave(rev)) {
+    assertGitRev(rev);
+    await requireRepo(ws);
+  }
   const now = workingText(ws, a.file);
   if (a.mode === 'whole') {
     const target = isBinary(a) ? (await runGit(ws, ['cat-file', '-e', `${rev}:${toRepoPath((await requireRepo(ws)), ws, a.file)}`]).then(() => '', () => undefined)) : await textAt(ws, a.file, rev);
-    if (target === undefined) throw new ApsError('ValidationError', `${a.file} is not in commit ${rev.slice(0, 7)}`);
+    if (target === undefined) throw notThere(a.file, rev);
     const title = nameOf(a, target || now);
     if (isBinary(a)) {
       const same = existsSync(workspaceFile(ws, a.file)) && (await sameBlob(ws, a.file, rev));
@@ -249,7 +276,7 @@ async function prepareRestore(ws: string, a: ItemAddress, rev: string): Promise<
     return { text: next, plan: { op: 'restore', file: a.file, title, rev, changed: !same, action: same ? 'nothing' : 'replace-file', parts: diffTexts(a.file, undefined, now, target).parts.filter((p) => p.differs) } };
   }
   const old = readItem(a, await textAt(ws, a.file, rev));
-  if (old === undefined) throw new ApsError('ValidationError', `That item is not in commit ${rev.slice(0, 7)}`);
+  if (old === undefined) throw notThere('That item', rev);
   const text = writeItem(a, now, old);
   if (text === undefined) throw new ApsError('ValidationError', `${a.file} cannot be read: fix it first`);
   const next = matchEol(now, text);
@@ -296,7 +323,7 @@ async function prepareDiscard(ws: string, a: ItemAddress): Promise<Prepared> {
 
 async function apply(ws: string, a: ItemAddress, p: Prepared, dryRun: boolean): Promise<ItemWriteResult> {
   if (dryRun || !p.plan.changed) return { ...p.plan, applied: false };
-  const verb = p.plan.op === 'restore' ? `Restore ${p.plan.title} from ${p.plan.rev.slice(0, 7)}` : `Discard changes to ${p.plan.title}`;
+  const verb = p.plan.op === 'restore' ? `Restore ${p.plan.title} from ${revName(ws, a.file, p.plan.rev)}` : `Discard changes to ${p.plan.title}`;
   const entry = beginJournal(ws, p.plan.op, verb, [a.file]);
   const abs = workspaceFile(ws, a.file);
   if (p.delete) rmSync(abs, { force: true });

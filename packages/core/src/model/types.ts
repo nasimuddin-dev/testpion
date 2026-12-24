@@ -36,7 +36,7 @@ export interface HttpSettings {
   socketPath?: string; // connect to this unix socket (Windows: a named pipe, \\.\pipe\name) instead of the URL's host: http://localhost/v1.44/info with /var/run/docker.sock
   clientCert?: { certPath: string; keyPath: string; caPath?: string; passphrase?: string };
   /** Maximum number of body bytes kept in memory for preview. The full body is streamed to disk. */
-  maxPreviewBytes?: number;
+  maxPreviewBytes?: number; maxResponseBytes?: number; // maxResponseBytes: a longer body stops the download and fails the request (0 or unset: no limit)
   /** Retry a failed attempt this many times (0–5): network errors, timeouts, 429 and 5xx for safe methods; POST and PATCH only when the connection failed (the server may have acted otherwise). */
   retries?: number;
   /** First wait between attempts in ms (doubles each time, max 10 s; Retry-After wins). Default 500. */
@@ -118,7 +118,7 @@ export interface HttpResponseData {
   };
   /** Final URL (after redirects) with secrets redacted. */
   url: string;
-  redirected: boolean;
+  redirected: boolean; redirects?: Array<{ status: number; method: string; url: string; location: string; durationMs: number }>; // each hop that was followed, in order (addresses redacted)
   /** Parsed JSON body when the preview is complete and parses. */
   json?: unknown;
   /** Server-Sent Events of a text/event-stream response, in arrival order. */

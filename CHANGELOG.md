@@ -24,6 +24,13 @@
 - Messages no longer lie on the buttons of an open dialog, and pressing one leaves the dialog open. A collection and a folder show the git mark of a changed MCP server, gRPC call or connection inside.
 - **Stop** ends whatever is running, everywhere, an MCP tool call included. A failed gRPC call is explained like a failed HTTP request. A certificate turns red at 14 days in every view.
 
+### New
+
+- **Earlier saves.** TestPion keeps the version of a file before each save, on this computer, for 30 days, also without git and before a commit. An item's menu has **Earlier saves…** (in a git repository it is in the **Git** submenu): compare a version with now and restore just that item, with Undo. On the command line `testpion git history <item> --saves` and `git restore <item> --rev save:<id>`; for agents `git_history` with `saves`. A variable you make secret leaves no copy of its value behind.
+- **Repair.** `testpion doctor` now checks whether the workspace files are whole: files that do not read, conflict marks, ids used twice, items in a folder or collection that is gone. `doctor --fix`, **Repair files…** in Problems and the MCP tool `workspace_check` repair what has one right answer, and can be undone.
+- **Redirects.** The Timeline of a response lists each redirect that was followed, with its status and time; so do `testpion send --json` / `-i` and `send_request`.
+- **Maximum response size** in a request's settings (`settings.maxResponseBytes`) stops a longer download and fails the request.
+
 ### What behaves differently
 
 - **Values that come from outside are text.** A `{{placeholder}}` inside a response value, a webhook field, a dataset cell or a value a script set is no longer resolved, so a response or a data file cannot read your secrets. Variables you define yourself still nest ([a variable inside a variable](/api-testing/environments#nesting)); a script that built a value from a placeholder uses `tp.variables.replaceIn`.

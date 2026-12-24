@@ -102,7 +102,7 @@ See [Secrets](/security/secrets).
 
 ## Still stuck? Send what we need
 
-1. Run `testpion doctor` in a terminal. It checks Node.js, the app folder, proxy and certificate settings, and whether every collection can be read.
+1. Run `testpion doctor` in a terminal. It checks Node.js, the app folder, proxy and certificate settings, and whether the workspace files are whole; `testpion doctor --fix` repairs what has one right answer.
 2. In the app, open **Settings ▸ About ▸ Download** and choose the diagnostics bundle. It holds versions, settings without secrets and the last log lines.
 3. Use **Help ▸ Send Feedback or Report a Problem…** and attach the bundle if you wish.
 

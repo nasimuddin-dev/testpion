@@ -99,7 +99,7 @@ export interface ExecServices {
   /** The cache of page resources (steps with `resources:`): one run's, or under load one virtual user's. */
   resourceCache?: ResourceCache;
   /** Every HTTP response of a test, in full (e.g. `testpion send` prints the body of a saved request). */
-  onHttpResponse?: (r: { testId: string; status: number; statusText: string; headers: Array<[string, string]>; body: string; durationMs: number; url: string; timing?: ReturnType<typeof timingSummary> }) => void;
+  onHttpResponse?: (r: { testId: string; status: number; statusText: string; headers: Array<[string, string]>; body: string; durationMs: number; url: string; redirects?: HttpResponseData['redirects']; timing?: ReturnType<typeof timingSummary> }) => void;
   /** HTTPS: the server certificate a response came with (recorded per host for the workspace's certificate list). */
   onCertificate?: (url: string, certificate: NonNullable<NonNullable<HttpResponseData['connection']>['certificate']>) => void;
   /** The values of the OTHER environments of the workspace (several tenants): what a response must not hold (`no-leak` with `otherEnvironments: true`). Secret values stay inside: only the environment and the key are named. */
@@ -499,7 +499,7 @@ async function runHttp(test: HttpTest, scope: VariableScope, svc: ExecServices, 
       cookieJar: svc.cookieJar,
       variableNames: () => scope.names(),
     }, redirectGuard);
-    svc.onHttpResponse?.({ testId: test.id ?? test.name, status: response.status, statusText: response.statusText ?? '', headers: response.headers, body: response.bodyPreview, durationMs: response.durationMs, url: prepared.url, timing: timingSummary(response) });
+    svc.onHttpResponse?.({ testId: test.id ?? test.name, status: response.status, statusText: response.statusText ?? '', headers: response.headers, body: response.bodyPreview, durationMs: response.durationMs, url: prepared.url, ...(response.redirects ? { redirects: response.redirects } : {}), timing: timingSummary(response) });
     if (response.connection?.certificate) svc.onCertificate?.(prepared.url, response.connection.certificate);
     const deprecation = deprecationOf(response.headers);
     if (deprecation) svc.onDeprecation?.(prepared.method, prepared.url, response.headers);

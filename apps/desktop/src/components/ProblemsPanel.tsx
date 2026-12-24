@@ -1,15 +1,15 @@
-import { CheckCircle2 } from 'lucide-react';
+import { CheckCircle2, Wrench } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { jsonPretty, markdownTable, objectsToCsv, outputFileName } from '@testpion/shared';
 import { plural } from '../lib/format';
-import { useProblems, type Problem } from '../lib/problems';
+import { repairFiles, useProblems, type Problem } from '../lib/problems';
 import { useSticky } from '../lib/sticky';
 import { call } from '../api';
 import { ProblemList } from './ProblemList';
 import { OutputActions } from './output/OutputFrame';
 import { OutputHint } from './output/OutputToolbar';
 import type { OutputSpec } from './output/output-core';
-import { Bar, Empty, Segmented, Select } from './ui';
+import { Bar, Button, Empty, Segmented, Select } from './ui';
 
 const COLUMNS = ['severity', 'type', 'kind', 'group', 'message', 'at'] as const;
 /** A problem as a row of the exported list (its ref as JSON, for what it names). */
@@ -92,6 +92,11 @@ export function ProblemsPanel() {
           <button type="button" className="ml-2 hover:text-fg" onClick={() => setShowSnoozed((v) => !v)} title="Problems you set aside on this computer; they come back when the time passes or they change" data-problems-snoozed={snoozed.length}>
             {plural(snoozed.length, 'snoozed problem')} · {showSnoozed ? 'Hide' : 'Show'}
           </button>
+        )}
+        {all.some((p) => p.repair) && (
+          <Button size="sm" className="ml-2" icon={<Wrench size={12} />} onClick={() => void repairFiles()} title="Repair the workspace files where there is one right answer; you see what changes first" data-problems-repair>
+            Repair files…
+          </Button>
         )}
         <OutputActions spec={spec}>
           <OutputHint hint="F8 / Shift+F8: next / previous problem" />

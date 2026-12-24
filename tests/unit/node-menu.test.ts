@@ -110,6 +110,10 @@ describe('node menus', () => {
 
   it('the git group needs a repository; Copy as and Move to folder are submenus', () => {
     expect(buildNodeMenu('collection', { on: { gitMenu: [] } })).toEqual([]);
+    // without one: the saves this computer kept
+    const on = { gitMenu: [], earlierSaves: () => undefined };
+    expect(buildNodeMenu('collection', { on }).map((i) => i.label)).toEqual([LABEL.earlierSaves]);
+    expect(buildNodeMenu('collection', { on, repo: true }).map((i) => i.label)).toEqual([LABEL.gitMenu]);
     expect(buildNodeMenu('collection', { on: { gitMenu: [] }, repo: true }).map((i) => i.label)).toEqual([LABEL.gitMenu]);
     const sub = [{ label: 'cURL (bash)', onSelect: () => undefined }];
     expect(buildNodeMenu('request', { on: { copyAs: sub } })[0]).toMatchObject({ label: LABEL.copyAs, items: sub });

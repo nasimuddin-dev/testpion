@@ -1,3 +1,4 @@
+import { readSave, SAVE_REV } from '../storage/local-saves.js';
 import { readFileSync, statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
@@ -588,8 +589,10 @@ export interface PartChange {
  * `rev` is the version to compare with (the last commit by default); the other side is the file in the working folder.
  */
 export async function describeItemDiff(ws: string, file: string, itemId?: string, rev = 'HEAD'): Promise<{ title: string; parts: PartChange[] }> {
-  const big = isBinaryPath(file) || (await tooBig(ws, file, rev));
-  const before = big ? undefined : await gitShow(ws, file, rev);
+  // an earlier save on this computer (`save:<id>`) needs no git
+  const save = rev.startsWith(SAVE_REV);
+  const big = isBinaryPath(file) || (!save && (await tooBig(ws, file, rev)));
+  const before = big ? undefined : save ? readSave(ws, file, rev.slice(SAVE_REV.length)) : await gitShow(ws, file, rev);
   let after: string | undefined;
   try {
     after = big ? (statSync(join(ws, file)) && '') : readFileSync(join(ws, file), 'utf8');

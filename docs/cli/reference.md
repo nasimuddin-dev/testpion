@@ -406,6 +406,7 @@ What a workspace holds, for scripts and AI agents (`--json`), the same as the `l
 testpion collections                     # each collection: requests, gRPC calls, connections, owners (CODEOWNERS)
 testpion collections --owner @org/payments   # only the collections that team owns (or --owner payments)
 testpion doctor -w my-workspace          # Node.js, SQLite, secrets, proxy, certificates, workspace files (exit 1 on errors)
+testpion doctor --fix --dry-run          # what a repair of the workspace files would do; without --dry-run it repairs (git undo takes it back)
 testpion runs prune --dry-run --json    # delete runs beyond the retention (newest 500, none older than 90 days; --keep, --days)
 testpion diagnostics --json              # for a bug report: versions, settings without secrets, the last 500 log records, workspace size (masked)
 testpion storage -w my-workspace --delete-runs-older-than 30   # disk use; clean up old runs

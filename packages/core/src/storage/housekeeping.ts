@@ -2,6 +2,7 @@ import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { WorkspaceStore } from './workspace.js';
 import { expireTrash } from './trash.js';
+import { expireSaves } from './local-saves.js';
 import { pruneRuns, retentionOf } from './storage-usage.js';
 import { RUNNING_FILE, pidAlive, removeStaleMarker, runInProgress } from './run-marker.js';
 
@@ -87,6 +88,7 @@ export function sweepWorkspace(store: WorkspaceStore, o: { now?: number; keepRun
   const root = store.root;
   out.tmp = sweepTmp(root, now);
   out.trash = expireTrash(store, now);
+  expireSaves(root, now);
   out.pruned = pruneRuns(store, retentionOf(o.retention), { now, keep }).deleted;
 
   // Without the real history database (locked by another program, written by a newer version, damaged and set aside) no row

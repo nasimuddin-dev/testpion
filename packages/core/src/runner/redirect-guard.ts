@@ -30,6 +30,7 @@ export function redirectGuardOf(svc?: { redirectHostAllowed?: RedirectHostGuard 
 export async function executeHttpGuarded(request: HttpRequestSpec, o: Parameters<typeof executeHttp>[1], allowed: RedirectHostGuard | undefined): ReturnType<typeof executeHttp> {
   if (!allowed) return executeHttp(request, o);
   let current = request;
+  const redirects: NonNullable<Awaited<ReturnType<typeof executeHttp>>['response']['redirects']> = [];
   for (let hop = 0; ; hop++) {
     const at = buildUrl(current.url, current.params, current.pathVariables);
     if (hop > 0 && !allowed(at.hostname))
@@ -38,7 +39,12 @@ export async function executeHttpGuarded(request: HttpRequestSpec, o: Parameters
       });
     const x = await executeHttp({ ...current, settings: { ...current.settings, followRedirects: false } }, o);
     const location = REDIRECT_STATUS.has(x.response.status) ? x.response.headers.find(([k]) => k.toLowerCase() === 'location')?.[1] : undefined;
-    if (!location || request.settings?.followRedirects === false || hop >= (request.settings?.maxRedirects ?? 20)) return x;
-    current = afterRedirect(current, x.response.status, new URL(location, at).toString(), at.origin);
+    if (!location || request.settings?.followRedirects === false || hop >= (request.settings?.maxRedirects ?? 20)) {
+      if (redirects.length) Object.assign(x.response, { redirected: true, redirects });
+      return x;
+    }
+    const next = new URL(location, at).toString();
+    redirects.push({ status: x.response.status, method: current.method, url: x.response.url, location: o?.redactor?.redactString(next) ?? next, durationMs: x.response.durationMs });
+    current = afterRedirect(current, x.response.status, next, at.origin);
   }
 }

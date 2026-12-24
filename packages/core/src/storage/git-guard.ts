@@ -2,6 +2,7 @@ import { securityLint } from '../eval/security.js';
 import type { Collection, CollectionNode, Environment, KeyValue } from '../model/types.js';
 import type { WorkspaceStore } from './workspace.js';
 import { secretKeys, workspaceSecrets, type SecretStore } from './secrets.js';
+import { forgetSaves } from './local-saves.js';
 import { confidenceAtLeast, classifySecret, isSecretReference, secretKeyFields } from '../security/secrets.js';
 
 /**
@@ -234,6 +235,7 @@ export async function fixCommittableSecrets(store: WorkspaceStore, given: Secret
     } else result.skipped.push({ finding: f, reason: f.kind === 'provider' ? 'save the key in Settings ▸ Providers' : 'use a {{secret variable}} in the server settings' });
   }
   for (const c of collections.values()) store.saveCollection(c);
+  if (collections.size) forgetSaves(store.root, [...collections.keys()].map((id) => store.collectionFileOf(id))); // the values must not stay behind in earlier saves
   if (workspaceVars) store.updateWorkspace({ ...store.workspace, variables: workspaceVars });
   if (envVars.size) {
     const latest = store.listEnvironments().find((e) => e.id === env.id) ?? env;

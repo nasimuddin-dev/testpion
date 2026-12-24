@@ -98,6 +98,11 @@ export function RequestSettings({ settings: st, onChange }: { settings: NonNulla
           Drop the Referer header from redirected requests.
         </SettingRow>
 
+        {section('Response')}
+        <SettingRow title="Maximum response size (MB)" isDefault={!st.maxResponseBytes} control={<Input className="w-40" type="number" min={0} step="any" value={st.maxResponseBytes ? st.maxResponseBytes / 1048576 : ''} placeholder="No limit" aria-label="Maximum response size in megabytes" onChange={(e) => { const mb = num(e.target.value); set({ maxResponseBytes: mb ? Math.max(1, Math.round(mb * 1048576)) : undefined }); }} />}>
+          A longer body stops the download and fails the request: protects against an endpoint that returns far more than expected.
+        </SettingRow>
+
         {section('URL and cookies')}
         <SettingRow title="Encode URL automatically" isDefault={st.encodeUrl !== false} control={toggle(st.encodeUrl !== false, (v) => set({ encodeUrl: v ? undefined : false }))}>
           Percent-encode query parameters and path variables. Off sends them as typed (characters that can't be sent at all, like spaces, are still encoded).

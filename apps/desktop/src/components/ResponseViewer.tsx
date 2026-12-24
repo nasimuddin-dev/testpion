@@ -292,7 +292,7 @@ export function ResponseViewer({
         )}
         {tab === 'timeline' && (
           <div className="h-full min-h-0 overflow-auto" data-output="response.timeline">
-            <Timeline phases={response.timeline} url={response.url} connection={response.connection} />
+            <Timeline phases={response.timeline} url={response.url} connection={response.connection} redirects={response.redirects} />
           </div>
         )}
         {tab === 'tests' && (
@@ -368,7 +368,7 @@ function CertificateLine({ c }: { c: NonNullable<NonNullable<HttpResponseData['c
   );
 }
 
-function Timeline({ phases, url, connection }: { phases: Array<{ name: string; startMs: number; durationMs: number }>; url: string; connection?: HttpResponseData['connection'] }) {
+function Timeline({ phases, url, connection, redirects }: { redirects?: HttpResponseData['redirects']; phases: Array<{ name: string; startMs: number; durationMs: number }>; url: string; connection?: HttpResponseData['connection'] }) {
   const total = phases.find((p) => p.name === 'total')?.durationMs ?? 1;
   const connect = phases.filter((p) => CONNECT_PHASES.has(p.name)).reduce((n, p) => n + p.durationMs, 0);
   const peer = connection?.remoteAddress
@@ -376,6 +376,19 @@ function Timeline({ phases, url, connection }: { phases: Array<{ name: string; s
     : undefined;
   return (
     <div className="p-4 text-sm flex flex-col gap-2 max-w-3xl">
+      {!!redirects?.length && (
+        <ol className="text-xs flex flex-col gap-1" aria-label="Redirects" data-redirects={redirects.length}>
+          {redirects.map((r, i) => (
+            <li key={i} className="flex gap-2 min-w-0">
+              <span className="mono text-warn shrink-0">{r.status}</span>
+              <span className="mono text-muted break-all">
+                {r.method} {r.url}
+              </span>
+              <span className="text-muted ml-auto shrink-0">{formatMs(r.durationMs)}</span>
+            </li>
+          ))}
+        </ol>
+      )}
       <div className="text-muted text-xs mono break-all">{url}</div>
       {connection && (
         <div className="text-xs text-muted flex flex-wrap gap-x-3 gap-y-1">

@@ -47,6 +47,7 @@ export const CLI_CONFIRM: CliConfirm[] = [
   { tool: 'git_restore_item', command: 'git restore', when: real, args: (o, a) => ({ ref: a[0], rev: o.rev }) },
   { tool: 'git_discard_item', command: 'git discard-item', when: real, args: (_o, a) => ({ ref: a[0] }) },
   { tool: 'git_undo', command: 'git undo', when: (o) => o.list !== true, args: (_o, a) => ({ id: a[0] }) },
+  { tool: 'workspace_check', command: 'doctor', when: (o) => o.fix === true && real(o), args: () => ({ fix: true }) },
   { tool: 'git_share_session', command: 'git unshare-session', args: (_o, a) => ({ name: a[0], unshare: true }) },
   { tool: 'git_fix_setup', command: 'git fix', when: real, args: (o) => ({ hook: o.hook === true, untrack: o.untrack === true }) },
   { tool: 'git_track_large', command: 'git large', when: (o) => typeof o.track === 'string' && real(o), args: (o) => ({ file: o.track, mode: o.lfs ? 'lfs' : 'reference' }) },

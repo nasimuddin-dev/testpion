@@ -92,7 +92,7 @@ const steps = [
   s(
     'restore-previews-and-can-be-undone',
     `const d = top();
-     const versions = [...d.querySelectorAll('button, [role=radio]')].find((b) => b.textContent.trim() === 'Versions'); await __t.real.click(versions);
+     const versions = [...d.querySelectorAll('button, [role=radio]')].find((b) => b.textContent.trim() === 'Commits'); await __t.real.click(versions);
      const second = await __t.waitFor(() => [...d.querySelectorAll('[aria-label=Versions] [data-version]')][1], 4000); if (!second) return 'NO VERSION';
      await __t.real.click(second);
      await __t.waitFor(() => d.querySelector('[data-history-diff] table, [data-history-diff] [data-part]'), 6000);

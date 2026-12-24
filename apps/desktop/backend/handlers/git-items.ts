@@ -5,6 +5,7 @@ import {
   itemBlame,
   itemHistory,
   itemLastChange,
+  repairIntegrity,
   resolveItemTarget,
   runGit,
   type ItemLastChange,
@@ -34,7 +35,9 @@ export function gitItemHandlers(be: Backend): Handlers {
       return { ...a, title: (await describeItemDiff(ws(), a.file, a.itemId)).title };
     },
     /** The commits that changed one item, each with what it changed (parts side by side). */
-    'git.itemVersions': (p: ItemTargetInput & { limit?: number }) => itemHistory(ws(), target(p), p.limit),
+    'git.itemVersions': (p: ItemTargetInput & { limit?: number; saves?: boolean }) => itemHistory(ws(), target(p), p.limit, { saves: p.saves }),
+    /** Are the workspace files whole (ids used twice, folders that are gone, files that do not read)? With `fix`, repair what has one right answer (Undo: git.undo). */
+    'workspace.check': ({ fix, dryRun }: { fix?: boolean; dryRun?: boolean }) => (fix && !dryRun ? rewritten(() => repairIntegrity(be.ws)) : repairIntegrity(be.ws, { dryRun: true })),
     /** Who last changed an item and when, in one line (null: no commit has it yet). Asked on hover, so it is cached by HEAD. */
     'git.lastChange': async (p: ItemTargetInput) => {
       const a = target(p);

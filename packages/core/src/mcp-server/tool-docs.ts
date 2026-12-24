@@ -753,6 +753,11 @@ export const TOOL_DOCS: Record<string, ToolDoc> = {
     whenNot: 'It cannot undo a commit or a stash; use `git_stash` with "pop" for a stash.',
     example: { list: true },
   },
+  workspace_check: {
+    when: 'Use it when a workspace file does not open, after a merge or a copy of files, or before you report that something is missing.',
+    whenNot: 'For failing runs, monitors and certificates, use `what_needs_attention`.',
+    example: {},
+  },
   git_stash: {
     when: 'Use it to set the uncommitted changes aside under a name ("push") before pulling or switching, and to put them back ("pop").',
     whenNot: 'To throw changes away, use `git_discard_item`; to commit them, use `git_propose_commit`.',

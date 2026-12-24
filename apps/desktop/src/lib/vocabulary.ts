@@ -80,6 +80,8 @@ export const LABEL = {
   convertScriptsTp: 'Convert scripts to tp.*',
   settings: 'Settings…',
   historyInGit: 'History in git…',
+  /** The versions of an item this computer kept before each save (no git needed). */
+  earlierSaves: 'Earlier saves…',
   gitMenu: 'Git',
   stageInGit: 'Stage changes',
   discardInGit: 'Discard changes…',

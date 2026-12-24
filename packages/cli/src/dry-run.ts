@@ -33,8 +33,8 @@ interface DryRunReport {
   applied: false;
 }
 
-/** What is not copied into (or compared in) the sandbox: results, traces, the local database. */
-const SKIP = /(^|[\\/])(runs|traces|payloads|reports|trash|baselines|\.git|node_modules)([\\/]|$)|(^|[\\/])database\.sqlite[^\\/]*$|(^|[\\/])metadata\.jsonl$/;
+/** What is not copied into (or compared in) the sandbox: results, traces, the local database, the saves kept on this computer. */
+const SKIP = /(^|[\\/])\.local[\\/]saves([\\/]|$)|(^|[\\/])(runs|traces|payloads|reports|trash|baselines|\.git|node_modules)([\\/]|$)|(^|[\\/])database\.sqlite[^\\/]*$|(^|[\\/])metadata\.jsonl$/;
 
 interface State {
   sandbox: string;

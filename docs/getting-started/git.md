@@ -182,6 +182,21 @@ A **real conflict** is the same request (or the same collection setting) changed
 
 **Items open while files change.** When a pull, a branch switch or another editor changes something you have open (a REST, SOAP or GraphQL request, a saved gRPC call or connection, an MCP server's settings, a monitor being edited), the editor shows the new version by itself. If you have unsaved edits there, TestPion asks first, the same question everywhere: **Keep mine** (saving then replaces the new version with yours) or **Take the new version**. Several changes at once ask one question at a time.
 
+## Earlier saves, without git
+
+TestPion keeps the version of a file from before each save, on this computer, so a change can be taken back before any commit and in a workspace that is not in git at all. Right-click an item ▸ **Earlier saves…** (in a repository: **Git** ▸ **Earlier saves…**): the versions of that item, newest first, side by side with now. **Restore this version** writes just that item and has **Undo**.
+
+- Kept in `.local/saves/` (git ignores it, an export leaves it out): the newest 50 versions of a file, none older than 30 days. Saves within ten seconds count as one change, so the version from before them is kept.
+- Files over 8 MB, databases and images are not kept. A renamed test file starts a new list. A variable you make secret, and a value **Fix all** moves out of a file, takes the earlier versions of that file with it, so no copy of the secret stays behind.
+- Command line: `testpion git history <item> --saves`, then `testpion git restore <item> --rev save:<id>` (`--dry-run` shows what would change). AI agents: `git_history` with `saves: true`, then `git_restore_item`.
+
+## Are the files whole? Repair
+
+A merge settled by hand, a file copied in the file manager or a crash can leave files that no longer fit together. TestPion looks for files that do not read, conflict marks, ids used twice, and items that point at a folder or collection that is gone. They are in **Problems**; **Repair files…** there lists what it would do and then repairs what has one right answer, with **Undo**. The rest says what to do.
+
+- `testpion doctor -w <workspace>` lists them, `testpion doctor --fix` repairs them (`--dry-run` only says what). `testpion git undo <id>` takes a repair back.
+- AI agents: `workspace_check`, with `fix: true` and `confirm: true` to repair.
+
 ## History, restore, discard, stage and who changed what, for every item
 
 Every item of a versioned kind has a **Git** group in its menu (right-click, or the **⋯** button), and the same buttons sit on its row in the **Git view**:

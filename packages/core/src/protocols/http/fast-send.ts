@@ -76,6 +76,7 @@ export function fastHttpRefusal(spec: HttpRequestSpec): string | undefined {
   if (spec.body && (spec.body.type === 'multipart' || spec.body.type === 'binary')) return 'its body is read from files';
   if (s.retries) return 'it retries';
   if (s.followOriginalMethod || s.followAuthorizationHeader || s.removeRefererOnRedirect) return 'it has redirect options';
+  if (s.maxResponseBytes) return 'its response size is limited';
   // every hop is checked against the policy by executeHttp
   if (getNetworkPolicy().blockPrivateNetworks) return 'private networks are blocked (each address is checked)';
   return undefined;

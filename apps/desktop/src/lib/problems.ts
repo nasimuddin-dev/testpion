@@ -3,7 +3,9 @@ import { startAi } from '../components/ai/AiAction';
 import type { ItemRef } from '@testpion/shared';
 import { openRef } from './open-ref';
 import { call, on } from '../api';
-import { useApp } from '../store';
+import { attempt, confirmAction, useApp } from '../store';
+import { plural } from './format';
+import { toastWithUndo } from './git-items';
 import { touchesFiles, type DataChangedEvent, type FileKind } from './data-changed';
 
 /**
@@ -29,6 +31,8 @@ export interface Problem {
   tenant?: string;
   group: string;
   type: 'failure' | 'error' | 'warning';
+  /** Repair… can put it right (a problem of the workspace files). */
+  repair?: boolean;
   at?: string;
   message: string;
   ref: ItemRef & { monitorId?: string; runId?: string };
@@ -146,4 +150,18 @@ export function resetProblemsForTest(): void {
   offs = [];
   running = false;
   again = false;
+}
+
+/** Repair the workspace files where there is one right answer: what it would do first, then the write, with Undo. */
+export async function repairFiles(): Promise<void> {
+  type Finding = { message: string; fix?: string };
+  await attempt(async () => {
+    const plan = await call<{ repaired: Finding[] }>('workspace.check', { dryRun: true });
+    if (!plan.repaired.length) return useApp.getState().toast('Nothing to repair in the workspace files', 'info');
+    const lines = plan.repaired.slice(0, 8).map((f) => `${f.message}: ${f.fix}`);
+    const more = plan.repaired.length - lines.length;
+    if (!(await confirmAction({ title: 'Repair workspace files', message: `Repair ${plural(plan.repaired.length, 'problem')}?`, detail: [...lines, ...(more ? [`… and ${more} more`] : [])].join('\n'), confirmLabel: 'Repair' }))) return;
+    const done = await call<{ repaired: Finding[]; undoId?: string }>('workspace.check', { fix: true });
+    toastWithUndo(`Repaired ${plural(done.repaired.length, 'problem')} in the workspace files`, done.undoId);
+  });
 }

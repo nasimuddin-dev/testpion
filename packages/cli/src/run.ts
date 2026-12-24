@@ -581,7 +581,7 @@ export async function executeSend(
   // the workspace as every command finds it (-w, else the nearest one up from here), also for a URL: its
   // environments and variables resolve `{{baseUrl}}`; outside a workspace an ephemeral one is used
   const { store, ephemeral } = openWorkspace(o.workspace, undefined, new WorkspaceManager());
-  let response: { status: number; statusText: string; headers: Array<[string, string]>; body: string; durationMs: number; url: string; timing?: ReturnType<typeof timingSummary> } | undefined;
+  let response: { status: number; statusText: string; headers: Array<[string, string]>; body: string; durationMs: number; url: string; redirects?: Array<{ status: number; method: string; url: string; location: string; durationMs: number }>; timing?: ReturnType<typeof timingSummary> } | undefined;
   let checks: Array<{ name: string; passed: boolean; message?: string }> = [];
   let error: string | undefined;
   try {
@@ -595,7 +595,7 @@ export async function executeSend(
         const spec = ctx.vars.resolveDeep({ method: o.method.toUpperCase(), url: target, headers, body });
         assertProductionStep(ctx.services.production, { action: `${spec.method} ${spec.url}`, changesData: isDataChangingMethod(spec.method) }); // --allow-production
         const { response: r, prepared } = await executeHttp({ ...spec, settings: { timeoutMs: settings.defaultTimeoutMs } }, { redactor: ctx.redactor, maxPreviewBytes: 10 * 1024 * 1024, cookieJar: ctx.services.cookieJar });
-        response = { status: r.status, statusText: r.statusText, headers: r.headers, body: r.bodyPreview, durationMs: r.durationMs, url: prepared.url, timing: timingSummary(r) };
+        response = { status: r.status, statusText: r.statusText, headers: r.headers, body: r.bodyPreview, durationMs: r.durationMs, url: prepared.url, ...(r.redirects ? { redirects: r.redirects } : {}), timing: timingSummary(r) };
       } finally {
         await ctx.dispose();
       }
@@ -658,9 +658,10 @@ export async function executeSend(
     } catch {
       /* not JSON */
     }
-    printJson({ status: response.status, statusText: response.statusText, url: response.url, durationMs: response.durationMs, timing: response.timing, headers: Object.fromEntries(response.headers), body: saved ? undefined : body, ...(saved ? { saved } : {}), checks });
+    printJson({ status: response.status, statusText: response.statusText, url: response.url, durationMs: response.durationMs, ...(response.redirects ? { redirects: response.redirects } : {}), timing: response.timing, headers: Object.fromEntries(response.headers), body: saved ? undefined : body, ...(saved ? { saved } : {}), checks });
   } else {
     if (o.include) {
+      for (const r of response.redirects ?? []) console.log(`${yellow(String(r.status))} ${r.method} ${r.url} ${dim(`→ ${r.location} · ${formatDuration(r.durationMs)}`)}`);
       console.log(bold(`${response.status} ${response.statusText}`) + dim(`  ${response.url} · ${formatDuration(response.durationMs)}`));
       const t = response.timing;
       if (t) {

@@ -211,6 +211,11 @@ export const CONFIRM_TOOLS: Record<string, { when?(a: Args): boolean; describe(a
     preview: (a) => (a.unshare === true ? { ...a, unshare: false, name: undefined } : { ...a, dryRun: true }),
   },
   git_codeowners: { when: (a) => a.write === true, describe: () => 'write .github/CODEOWNERS (never over an existing one)', preview: (a) => ({ ...a, write: false }) },
+  workspace_check: {
+    when: (a) => a.fix === true && a.dryRun !== true,
+    describe: () => 'repair the workspace files: ids used twice, folders that are gone, a file that no longer reads (git_undo takes it back)',
+    preview: (a) => ({ ...a, dryRun: true }),
+  },
   git_undo: { when: (a) => a.list !== true, describe: (a) => `undo ${a.id ? `the operation ${q(a.id)}` : 'the last restore or discard'}: its files go back as they were before it` },
   git_stash: {
     when: (a) => ['push', 'apply', 'pop', 'drop'].includes(String(a.action)) && !(a.action === 'push' && a.dryRun === true),

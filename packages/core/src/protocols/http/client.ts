@@ -2,7 +2,7 @@ import { assertHostPath, assertUrlAllowed, getNetworkPolicy } from '../../net/po
 import { ENGINE_VERSION } from '../../version.js';
 import { currentNet, ensureProxyApplied } from '../../net/proxy.js';
 import { currentSourceAddress } from '../../net/source-address.js';
-import { createWriteStream, openAsBlob, readFileSync, mkdirSync, type WriteStream } from 'node:fs';
+import { createWriteStream, openAsBlob, readFileSync, mkdirSync, rmSync, type WriteStream } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { subscribe } from 'node:diagnostics_channel';
@@ -503,6 +503,8 @@ async function executeHttpAttemptOn(spec: HttpRequestSpec, opts: HttpExecOptions
   let curMethod = method;
   let curBody = body;
   let hops = 0;
+  const redirects: NonNullable<HttpResponseData['redirects']> = [];
+  let tHop = tSend;
   let digestAnswered = false;
   // DPoP: every request (and every redirect hop) carries a proof for its own method and address; a server's nonce is answered once
   const dpop = spec.auth?.type === 'oauth2' && spec.auth.dpop ? spec.auth : undefined;
@@ -611,6 +613,8 @@ async function executeHttpAttemptOn(spec: HttpRequestSpec, opts: HttpExecOptions
     if (!follow || !REDIRECT_CODES.has(res.status) || !location || hops >= (s.maxRedirects ?? 20)) break;
     await res.body?.cancel().catch(() => undefined);
     const next = new URL(location, current);
+    redirects.push({ status: res.status, method: curMethod, url: redact(current.toString()), location: redact(next.toString()), durationMs: round(performance.now() - tHop) });
+    tHop = performance.now();
     if (res.status === 303 ? curMethod !== 'HEAD' : (res.status === 301 || res.status === 302) && curMethod === 'POST' && !s.followOriginalMethod) {
       curMethod = curMethod === 'HEAD' ? 'HEAD' : 'GET';
       curBody = undefined;
@@ -647,6 +651,7 @@ async function executeHttpAttemptOn(spec: HttpRequestSpec, opts: HttpExecOptions
   opts.onResponseStart?.(res.status, res.headers);
 
   const tDown = performance.now();
+  const maxBytes = s.maxResponseBytes && s.maxResponseBytes > 0 ? s.maxResponseBytes : Infinity;
   const maxPreview = opts.maxPreviewBytes ?? s.maxPreviewBytes ?? DEFAULT_MAX_PREVIEW;
   const chunks: Buffer[] = [];
   let kept = 0;
@@ -708,6 +713,10 @@ async function executeHttpAttemptOn(spec: HttpRequestSpec, opts: HttpExecOptions
           }
         }
         size += value.byteLength;
+        if (size > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          throw tooLong(maxBytes, res.headers.get('content-length'));
+        }
         if (opts.discardBody) continue;
         const before = chunks.length;
         if (kept < maxPreview) {
@@ -728,6 +737,14 @@ async function executeHttpAttemptOn(spec: HttpRequestSpec, opts: HttpExecOptions
         }
         if (decoder) opts.onChunk!(decoder.decode(value, { stream: true }));
       }
+    } catch (e) {
+      // a download that failed keeps no half file
+      if (file && payloadPath) {
+        await endAndClose(file).catch(() => undefined);
+        file = undefined;
+        rmSync(payloadPath, { force: true });
+      }
+      throw e;
     } finally {
       reader.releaseLock();
       if (file) await endAndClose(file);
@@ -780,6 +797,7 @@ async function executeHttpAttemptOn(spec: HttpRequestSpec, opts: HttpExecOptions
     connection,
     url: redact(hops ? current.toString() : res.url || url.toString()),
     redirected: hops > 0 || res.redirected,
+    ...(redirects.length ? { redirects } : {}),
     httpVersion: !s.http1Only && alpnByOrigin.get(new URL(res.url || current.toString()).origin) === 'h2' ? '2' : '1.1',
     json,
   };
@@ -789,6 +807,13 @@ async function executeHttpAttemptOn(spec: HttpRequestSpec, opts: HttpExecOptions
   }
   if (streamStopped) response.streamStopped = true;
   return { response, prepared };
+}
+
+/** A body over the request's `maxResponseBytes`: the download was stopped. */
+function tooLong(max: number, declared: string | null): ApsError {
+  return new ApsError('ProtocolError', `The response is larger than the ${max.toLocaleString('en')} bytes this request allows${declared ? ` (the server announced ${Number(declared).toLocaleString('en')})` : ''}`, {
+    suggestions: ['Raise or clear Maximum response size in the request settings (settings.maxResponseBytes), or ask for less data.'],
+  });
 }
 
 /** A body that does not decode with its Content-Encoding (zlib's Z_DATA_ERROR …): say so, with the encoding. */

@@ -115,13 +115,13 @@ export function registerGitItemCommands(git: Command): void {
   const ITEM = 'the item: a link from the app (testpion://…), kind:id such as mcp-server:weather or environment:staging, or a file with the item id, mcp-servers.json#weather';
   const dry = (c: Command) => c.option('--dry-run', 'change nothing: print what would change');
 
-  wsOpt(git.command('history').description('the versions of one item in git, newest first, with what each one changed').argument('<item>', ITEM).option('-n, --limit <n>', 'how many versions', '30')).action((item: string, o) =>
+  wsOpt(git.command('history').description('the versions of one item in git, newest first, with what each one changed; --saves: its earlier saves on this computer (no git needed)').argument('<item>', ITEM).option('--saves', 'the earlier saves on this computer instead of commits (kept 30 days)').option('-n, --limit <n>', 'how many versions', '30')).action((item: string, o) =>
     withWorkspace(o.workspace, async (s) => {
-      const h = await itemHistory(s.root, resolveItemTarget(s, item), Math.max(1, Number(o.limit) || 30));
+      const h = await itemHistory(s.root, resolveItemTarget(s, item), Math.max(1, Number(o.limit) || 30), { saves: !!o.saves });
       out(o.json, h, () => {
         console.log(bold(h.title) + dim(`  ${h.file}${h.itemId ? `#${h.itemId}` : ''}`));
-        if (!h.versions.length) console.log(dim('No committed versions yet.'));
-        for (const v of h.versions) console.log(`${yellow(v.commit.short)} ${v.commit.subject} ${dim(`${v.commit.author}, ${when(v.commit.date)}`)}\n    ${v.changed.join(', ')}`);
+        if (!h.versions.length) console.log(dim(o.saves ? 'No earlier saves on this computer yet.' : 'No committed versions yet.'));
+        for (const v of h.versions) console.log(`${yellow(o.saves ? v.commit.hash : v.commit.short)} ${v.commit.subject} ${dim(`${v.commit.author}, ${when(v.commit.date)}`)}\n    ${v.changed.join(', ')}`);
       });
     }),
   );
@@ -138,7 +138,7 @@ export function registerGitItemCommands(git: Command): void {
   );
 
   dry(
-    wsOpt(git.command('restore').description('write an older version of just this item back (the rest of its file stays); the change is left for you to commit').argument('<item>', ITEM).requiredOption('--rev <commit>', 'the commit whose version to put back (see git history)')),
+    wsOpt(git.command('restore').description('write an older version of just this item back (the rest of its file stays); the change is left for you to commit').argument('<item>', ITEM).requiredOption('--rev <commit>', 'the commit whose version to put back (see git history), or save:<id> from git history --saves')),
   ).action((item: string, o) =>
     withWorkspace(o.workspace, async (s) => {
       const r = await restoreItemVersion(s.root, resolveItemTarget(s, item), String(o.rev), { dryRun: !!o.dryRun });

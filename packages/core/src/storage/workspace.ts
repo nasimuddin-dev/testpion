@@ -5,6 +5,7 @@ import type { Collection, Environment, Library, McpServerConfig, ProviderConfig,
 import { SCHEMA_VERSION } from '../model/types.js';
 import { ApsError } from '../errors.js';
 import { matchEnvironment } from '@testpion/shared';
+import { watchSaves } from './local-saves.js';
 import { safeFileName, shortId, slugify, uniqueId } from '../util/ids.js';
 import { sha1Hex } from '../util/hash.js';
 import { onOwnWrite, writeJsonAsync, atomicWriteAsync, atomicWrite, deepFreeze, readJson, readJsonShared, relativeInside, readTextCached, realPathOf, writeDerived, writeDerivedAsync, writeJson, removeOwned } from './fsutil.js';
@@ -72,7 +73,8 @@ export class WorkspaceStore {
     this.fileUpdatedAt = ws.updatedAt;
     for (const d of ['collections', 'environments', 'tests', 'datasets', 'traces', 'payloads', 'reports', 'runs', 'baselines']) mkdirSync(join(root, d), { recursive: true });
     this.meta = openMetaStore(root);
-    this.offOwnWrites = onOwnWrite((abs) => this.ownWrote(abs));
+    const offs = [onOwnWrite((abs) => this.ownWrote(abs)), watchSaves(root)]; // (the version before each save: local-saves.ts)
+    this.offOwnWrites = () => offs.forEach((off) => off());
   }
 
   /*

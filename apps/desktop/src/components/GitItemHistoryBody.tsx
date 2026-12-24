@@ -3,7 +3,8 @@ import { useEffect, useState } from 'react';
 import type { ItemRef } from '@testpion/shared';
 import { call } from '../api';
 import { confirmAction, toastError, useApp } from '../store';
-import { partsLines, toastWithUndo, type ItemWritePlan } from '../lib/git-items';
+import { gitSnapshot } from '../lib/git';
+import { partsLines, toastWithUndo, type GitItemTab, type ItemWritePlan } from '../lib/git-items';
 import { Button, cx, Empty, ErrorNote, Modal, Segmented, Spinner, Toggle, VirtualList } from './ui';
 import { asError } from '../api';
 import { PartsTable } from './PartsTable';
@@ -47,8 +48,10 @@ function ReadFailed({ what, message, onRetry }: { what: string; message: string;
  * changed and compared with now part by part, Restore this version (a reviewed change to commit, with Undo), and who last
  * changed each of its fields.
  */
-export function GitItemHistoryBody({ itemRef, name, tab: first = 'versions', onClose }: { itemRef: ItemRef; name: string; tab?: 'versions' | 'blame'; onClose(): void }) {
-  const [tab, setTab] = useState(first);
+export function GitItemHistoryBody({ itemRef, name, tab: first = 'versions', onClose }: { itemRef: ItemRef; name: string; tab?: GitItemTab; onClose(): void }) {
+  // without a repository there are only the saves this computer kept
+  const [repo] = useState(() => gitSnapshot().status?.repository === true);
+  const [tab, setTab] = useState<GitItemTab>(repo ? first : 'saves');
   const [target, setTarget] = useState<Target>();
   const [history, setHistory] = useState<{ title: string; versions: Version[] }>();
   const [blame, setBlame] = useState<Blame>();
@@ -59,11 +62,21 @@ export function GitItemHistoryBody({ itemRef, name, tab: first = 'versions', onC
   const [diff, setDiff] = useState<ItemDiff>();
   const [onlyDiffs, setOnlyDiffs] = useState(true);
   const key = JSON.stringify(itemRef);
+  const saves = tab === 'saves';
+  const list = tab !== 'blame';
   useEffect(() => {
     setFailed((f) => ({ ...f, versions: undefined }));
-    void call<Target>('git.target', { ref: itemRef }).then(setTarget, toastError);
-    void call<{ title: string; versions: Version[] }>('git.itemVersions', { ref: itemRef }).then(setHistory, (e) => setFailed((f) => ({ ...f, versions: asError(e).message })));
-  }, [key, attempt]);
+    if (!list) return;
+    let live = true; // (an answer that comes after the tab was changed is of the other list)
+    setHistory(undefined);
+    setSel(0);
+    void call<Target>('git.target', { ref: itemRef }).then((t) => live && setTarget(t), toastError);
+    void call<{ title: string; versions: Version[] }>('git.itemVersions', { ref: itemRef, ...(saves ? { saves: true } : {}) }).then(
+      (h) => live && setHistory(h),
+      (e) => live && setFailed((f) => ({ ...f, versions: asError(e).message })),
+    );
+    return () => void (live = false);
+  }, [key, attempt, tab]);
   useEffect(() => {
     if (tab !== 'blame' || blame) return;
     setFailed((f) => ({ ...f, blame: undefined }));
@@ -76,21 +89,23 @@ export function GitItemHistoryBody({ itemRef, name, tab: first = 'versions', onC
     void call<ItemDiff>('git.itemDiff', { file: target.file, itemId: target.itemId, rev: v.commit.hash }).then(setDiff, () => setDiff({ title: '', parts: [] }));
   }, [target?.file, target?.itemId, v?.commit.hash]);
   const title = history?.title || name;
+  /** A version in a sentence: a commit's short hash, or when the save was made. */
+  const named = v ? (saves ? `the save of ${v.commit.short}` : v.commit.short) : '';
   const restore = async () => {
-    if (!v) return;
+    if (!v || !list) return;
     try {
       // the preview first: what would change in the item
       const plan = await call<ItemWritePlan>('git.itemRestore', { ref: itemRef, rev: v.commit.hash, dryRun: true });
-      if (!plan.changed) return toastWithUndo(`${title} is already the same as in ${v.commit.short}`, undefined);
+      if (!plan.changed) return toastWithUndo(`${title} is already the same as in ${named}`, undefined);
       const ok = await confirmAction({
         title: 'Restore this version',
-        message: `Put ${title} back as it was in ${v.commit.short} (${v.commit.subject})?`,
-        detail: `Only this ${plan.itemId ? 'item' : 'file'} changes; the rest of ${plan.file} stays. Commit to keep it; Undo puts it back as it is now.\n\n${partsLines(plan.parts)}`,
+        message: `Put ${title} back as it was in ${saves ? named : `${named} (${v.commit.subject})`}?`,
+        detail: `Only this ${plan.itemId ? 'item' : 'file'} changes; the rest of ${plan.file} stays.${repo ? ' Commit to keep it;' : ''} Undo puts it back as it is now.\n\n${partsLines(plan.parts)}`,
         confirmLabel: 'Restore',
       });
       if (!ok) return;
       const done = await call<ItemWritePlan>('git.itemRestore', { ref: itemRef, rev: v.commit.hash });
-      toastWithUndo(`Restored ${title} from ${v.commit.short}`, done.undoId);
+      toastWithUndo(`Restored ${title} from ${named}`, done.undoId);
       onClose();
     } catch (e) {
       toastError(e);
@@ -105,13 +120,13 @@ export function GitItemHistoryBody({ itemRef, name, tab: first = 'versions', onC
       width={1000}
       footer={
         <>
-          {tab === 'versions' && (
+          {list && (
             <span className="mr-auto text-xs text-muted">
               <Toggle checked={onlyDiffs} onChange={setOnlyDiffs} label="Only the parts that differ from now" />
             </span>
           )}
           <Button onClick={onClose}>Close</Button>
-          {tab === 'versions' && (
+          {list && (
             <Button variant="primary" icon={<RotateCcw size={13} />} disabled={!v} reason="Choose a version first" onClick={() => void restore()}>
               Restore this version
             </Button>
@@ -125,15 +140,16 @@ export function GitItemHistoryBody({ itemRef, name, tab: first = 'versions', onC
           value={tab}
           onChange={setTab}
           options={[
-            { value: 'versions', label: 'Versions' },
-            { value: 'blame', label: 'Who changed what' },
+            ...(repo ? [{ value: 'versions' as const, label: 'Commits' }] : []),
+            { value: 'saves' as const, label: 'Earlier saves' },
+            ...(repo ? [{ value: 'blame' as const, label: 'Who changed what' }] : []),
           ]}
         />
-        {tab === 'versions' && failed?.versions ? (
+        {list && failed?.versions ? (
           <ReadFailed what="the versions" message={failed.versions} onRetry={() => setAttempt((n) => n + 1)} />
         ) : tab === 'blame' && failed?.blame ? (
           <ReadFailed what="who changed what" message={failed.blame} onRetry={() => setAttempt((n) => n + 1)} />
-        ) : !history && tab === 'versions' ? (
+        ) : !history && list ? (
           <div className="h-40 grid place-items-center" role="status">
             <Spinner />
           </div>
@@ -164,6 +180,8 @@ export function GitItemHistoryBody({ itemRef, name, tab: first = 'versions', onC
               </tbody>
             </table>
           )
+        ) : !history!.versions.length && saves ? (
+          <Empty title="No earlier saves yet">Each time TestPion saves this, the version before it is kept on this computer for 30 days.</Empty>
         ) : !history!.versions.length ? (
           <Empty title="No commits changed this yet" actions={[{ label: 'Open git', onClick: () => useApp.getState().setView('git') }]}>
             Its history starts with the first commit that changes it.
@@ -180,10 +198,16 @@ export function GitItemHistoryBody({ itemRef, name, tab: first = 'versions', onC
               keyOf={(x) => x.commit.hash}
               render={(x, i) => (
                 <button className={cx('w-full h-full text-left px-2 py-1 text-sm border-b border-line', i === sel ? 'bg-accent-soft' : 'hover:bg-hover')} onClick={() => setSel(i)} title={`${x.commit.subject}\n${x.changed.join(', ')}\n${new Date(x.commit.date).toLocaleString()}`} data-version={x.commit.short}>
-                  <div className="truncate">{x.commit.subject}</div>
+                  <div className="truncate">{saves ? x.commit.short : x.commit.subject}</div>
                   <div className="text-xs text-muted truncate">{x.changed.join(', ')}</div>
                   <div className="text-xs text-muted truncate">
-                    <span className="font-mono">{x.commit.short}</span> · {x.commit.author} · {new Date(x.commit.date).toLocaleString()}
+                    {saves ? (
+                      'on this computer'
+                    ) : (
+                      <>
+                        <span className="font-mono">{x.commit.short}</span> · {x.commit.author} · {new Date(x.commit.date).toLocaleString()}
+                      </>
+                    )}
                   </div>
                 </button>
               )}
@@ -198,7 +222,7 @@ export function GitItemHistoryBody({ itemRef, name, tab: first = 'versions', onC
                   rows={rows}
                   emptyText="This version is the same as now."
                   columns={[
-                    { key: 'then', label: `In ${v?.commit.short ?? ''}`, missing: 'not there' },
+                    { key: 'then', label: saves ? 'In this save' : `In ${v?.commit.short ?? ''}`, missing: 'not there' },
                     { key: 'now', label: 'Now', missing: 'deleted since', highlight: true },
                   ]}
                 />

@@ -37,6 +37,7 @@ When the workspace holds an API definition (**Import** an OpenAPI / Swagger docu
   | Automatically follow redirects, Maximum number of redirects | Follow 3xx responses, up to a limit (default 20) |
   | Follow original HTTP method | Keep POST (and its body) on a 301/302 instead of switching to GET; a 303 is always GET |
   | Follow Authorization header | Keep the request's credentials when a redirect goes to another origin (another scheme, host or port). By default they stay behind: the `Authorization` and `Proxy-Authorization` headers, the request's own `Cookie` header and Cookies tab, an API key header, the headers of *Custom headers* auth and the AWS session token. Cookies the jar holds for the new address are still sent. |
+  | Maximum response size (MB) | A longer body stops the download and fails the request. Empty: no limit (`settings.maxResponseBytes` in a test file, in bytes) |
   | Remove referer header on redirect | Drop the Referer header from redirected requests |
   | Encode URL automatically | Off sends query values and path variables as typed (spaces and non-ASCII are still escaped) |
   | Disable cookie jar | Neither send jar cookies nor store the response's cookies (the Cookies tab still applies) |

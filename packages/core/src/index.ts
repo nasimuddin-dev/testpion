@@ -9,6 +9,8 @@ export * from './errors.js';
 export * from './util/ids.js';
 export * from './errors-envelope.js';
 export * from './storage/housekeeping.js';
+export * from './storage/local-saves.js';
+export * from './storage/integrity.js';
 export * from './storage/housekeeping-async.js';
 export * from './storage/run-marker.js';
 export * from './storage/workspace-lock.js';

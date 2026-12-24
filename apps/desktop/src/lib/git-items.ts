@@ -15,7 +15,7 @@ import { plural } from './format';
  */
 
 /** What the History dialog shows first. */
-export type GitItemTab = 'versions' | 'blame';
+export type GitItemTab = 'versions' | 'blame' | 'saves';
 
 export const openGitItem = (ref: ItemRef, name: string, tab: GitItemTab = 'versions'): void => useApp.getState().set({ gitItem: { ref, name, tab } });
 
@@ -86,11 +86,13 @@ export function gitActions(_kind: NodeKind, c: NodeMenuCtx): { repo: boolean; on
   const snap = gitSnapshot();
   const repo = snap.status?.repository === true;
   const name = c.name ?? '';
+  const saves = () => openGitItem(ref, name, 'saves');
   const none = repo && !snap.marks.has(gitRefKey(ref)) ? 'No uncommitted changes' : undefined;
   const items: MenuItem[] = [
     { label: LABEL.historyInGit, icon: icon('history'), onSelect: () => openGitItem(ref, name) },
+    { label: LABEL.earlierSaves, icon: icon('history'), onSelect: saves },
     { label: LABEL.stageInGit, icon: icon('git-compare'), onSelect: () => void stageGitItem(ref), ...(none ? { disabled: true, title: none } : {}) },
     { label: LABEL.discardInGit, icon: icon('rotate-ccw'), onSelect: () => void discardGitItem(ref, name), ...(none ? { disabled: true, title: none } : {}) },
   ];
-  return { repo, on: { gitMenu: items }, disabled: {} };
+  return { repo, on: { gitMenu: items, earlierSaves: saves }, disabled: {} };
 }

@@ -3,6 +3,7 @@ import { opendir, readdir, rm as rmP, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { WorkspaceStore } from './workspace.js';
 import { expireTrash } from './trash.js';
+import { expireSaves } from './local-saves.js';
 import { retentionOf } from './storage-usage.js';
 import { RUNNING_FILE, runInProgress, removeStaleMarker } from './run-marker.js';
 import { DAY, HOUR, NOT_RUNS, TMP, TMP_FOLDERS, alive, type SweepResult } from './housekeeping.js';
@@ -104,6 +105,7 @@ export async function sweepWorkspaceAsync(store: WorkspaceStore, o: AsyncSweepOp
       if (existsSync(dir)) await walk(dir, f ? 0 : 4);
     }
     await tick();
+    expireSaves(root, now);
     out.trash = expireTrash(store, now); // a handful of entries
     await tick();
 

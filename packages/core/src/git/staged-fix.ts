@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { kindOfPath } from '@testpion/shared';
 import { ApsError } from '../errors.js';
 import { atomicWrite } from '../storage/fsutil.js';
+import { forgetSaves } from '../storage/local-saves.js';
 import { secretKeys, workspaceSecrets, type SecretStore } from '../storage/secrets.js';
 import type { WorkspaceStore } from '../storage/workspace.js';
 import type { Environment } from '../model/types.js';
@@ -103,6 +104,7 @@ export async function fixStagedFiles(store: WorkspaceStore, given: SecretStore |
     store.saveEnvironment({ ...latest, variables: vars });
   }
   for (const [file, text] of texts) atomicWrite(workspaceFile(store.root, file), text);
+  forgetSaves(store.root, texts.keys()); // the secret must not stay behind in an earlier save
   return { ...result, applied: true, undoId: undo.id };
 }
 

@@ -86,6 +86,7 @@ export function requestTools(d: ModuleToolDeps): Tool[] {
             ...(response.connection?.certificate ? { certificate: { subject: response.connection.certificate.subject, issuer: response.connection.certificate.issuer, validTo: response.connection.certificate.validTo, daysLeft: response.connection.certificate.daysLeft } } : {}),
             size: response.size,
             url: response.url,
+            ...(response.redirects ? { redirects: response.redirects } : {}),
             headers: Object.fromEntries(ctx.redactor.redact(response.headers)),
             body: clip(ctx.redactor.redactString(response.bodyPreview)),
             // Server-Sent Events, parsed (an endless stream stops at the timeout and keeps what arrived)

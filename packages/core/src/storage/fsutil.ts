@@ -345,6 +345,14 @@ export function writeOwned(path: string, data: string | Buffer, opts: { mode?: n
   forgetText(path);
 }
 
+/** Told just before an atomic write replaces a file (the earlier version is still there): storage/local-saves.ts keeps it. */
+// registry: one listener per open workspace folder, removed when it closes
+const beforeReplace = new Set<(path: string, next: Buffer) => void>();
+export function onBeforeReplace(listener: (path: string, next: Buffer) => void): () => void {
+  beforeReplace.add(listener);
+  return () => void beforeReplace.delete(listener);
+}
+
 /** Atomic write: write a temp file, fsync, then rename over the target. A crash never leaves a half-written file. */
 
 export function atomicWrite(path: string, data: string | Buffer, opts: { mode?: number } = {}): void {
@@ -382,6 +390,7 @@ export function stageAtomicWrite(path: string, data: string | Buffer, opts: { mo
     commit() {
       if (done) return;
       done = true;
+      for (const l of beforeReplace) l(path, bytes);
       try {
         renameWithRetry(tmp, path);
       } catch (e) {
@@ -493,6 +502,7 @@ export async function atomicWriteAsync(path: string, data: string | Buffer): Pro
   await fh.close();
   // the folder watcher hears of the rename before this function continues: the write must already be known as the app's own
   recordOwn(path, contentFingerprint(bytes));
+  for (const l of beforeReplace) l(path, bytes);
   try {
     await renameWithRetryAsync(tmp, path);
   } catch (e) {

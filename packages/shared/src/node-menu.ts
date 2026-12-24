@@ -55,6 +55,7 @@ export type MenuLabelKey =
   | 'explainScriptAi'
   | 'settings'
   | 'gitMenu'
+  | 'earlierSaves'
   | 'rename'
   | 'renameFolder'
   | 'duplicate'
@@ -309,6 +310,8 @@ export const STANDARD_ACTIONS = [
   { id: 'settings', group: 'tools', label: 'settings', icon: 'settings-2', appliesTo: isListItem, last: true },
   // one submenu (History in git…, Stage changes, Discard changes…): the menus stay within 18 items
   { id: 'gitMenu', group: 'git', label: 'gitMenu', icon: 'git-compare', cap: 'git-history', when: (c) => !!c.repo },
+  // without a repository: the versions this computer kept (in one, they are in the Git submenu)
+  { id: 'earlierSaves', group: 'git', label: 'earlierSaves', icon: 'history', cap: 'git-history', when: (c) => !c.repo },
   { id: 'rename', group: 'edit', label: (_c, k) => (isFolderNode(k) ? 'renameFolder' : 'rename'), icon: 'pencil', cap: 'rename', shortcut: 'F2' },
   { id: 'duplicate', group: 'edit', label: 'duplicate', icon: 'copy-plus', cap: 'duplicate' },
   // a dialog (Move to…), or a submenu of the list's folders, or of the collections a gRPC call or connection can be in

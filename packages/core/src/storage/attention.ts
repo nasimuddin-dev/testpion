@@ -7,6 +7,7 @@
 import { decodeJwt, matchEnvironment, variableTypeProblem, type ItemRef, type VariableType } from '@testpion/shared';
 import type { WorkspaceStore } from './workspace.js';
 import { listCertificates } from './certificates.js';
+import { checkIntegrity } from './integrity.js';
 import { listDeprecations } from './deprecations.js';
 import { deprecatedOperationCalls } from '../openapi/deprecated-calls.js';
 import { ownersOf, workspaceCodeowners } from '../git/owners.js';
@@ -35,6 +36,8 @@ export interface AttentionItem {
   at?: string;
   /** One line for people. */
   message: string;
+  /** The app's Repair, `testpion doctor --fix` and `workspace_check` can put it right. */
+  repair?: boolean;
   /** The owners of the file that holds it (the repository's CODEOWNERS), when a rule names it: the team the problem is for. */
   owners?: string[];
   /** The tenant (an environment group) it is about: the group of the environment its monitor runs in, or of the environment itself. */
@@ -189,6 +192,9 @@ export async function workspaceAttention(store: WorkspaceStore, opts: { certDays
   // files that can't be read: nothing in them works until they are fixed
   for (const e of store.listEnvironments())
     if (e.problem) out.push({ kind: 'file', severity: 'high', group: 'Workspace files', type: 'error', message: `Environment "${e.name}" can't be read: ${e.problem}`, ref: { kind: 'environment', environmentId: e.id } });
+  // what a bad merge or a copied file leaves behind (a file that does not read is listed above and below)
+  for (const f of checkIntegrity(store).findings)
+    if (f.code !== 'unreadable') out.push({ kind: 'file', severity: f.severity === 'error' ? 'high' : 'medium', group: 'Workspace files', type: f.severity, message: `${f.message}. ${f.fix ? `Repair can ${f.fix}` : (f.todo ?? '')}`, ...(f.fix ? { repair: true } : {}), ref: { kind: 'git-file', path: f.file } });
   // a typed variable whose value does not fit its type: a script would get text where it expects a number
   const typed = (where: string, vars: ReadonlyArray<{ key: string; value: string; enabled?: boolean; secret?: boolean; valueType?: VariableType }>, ref: (key: string) => ItemRef) => {
     for (const v of vars) {

@@ -99,7 +99,7 @@ const BY_TYPE: Record<string, TestKeyDoc[]> = {
     { key: 'body', description: 'The body: a text, or { type: json | text | form-urlencoded | multipart | xml, content / fields }.', shape: 'map' },
     { key: 'json', description: 'A JSON body, written as YAML (a shorthand for body: { type: json }).', shape: 'map' },
     { key: 'request', description: 'The request as one map (method, url, headers, body …) instead of the keys at the top.', shape: 'map' },
-    { key: 'settings', description: 'followRedirects, timeoutMs, insecure (TLS), http1 … of this request.', shape: 'map' },
+    { key: 'settings', description: 'followRedirects, timeoutMs, maxResponseBytes, insecure (TLS), http1 … of this request.', shape: 'map' },
   ],
   graphql: [
     { key: 'endpoint', description: 'The GraphQL endpoint (url works too).', shape: 'text' },

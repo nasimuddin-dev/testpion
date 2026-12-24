@@ -280,7 +280,7 @@ export interface RpcParamTypes {
   'git.itemDiscard': RpcCommonParams & { ref?: unknown; itemId?: string; file?: string; dryRun?: boolean };
   'git.itemRestore': RpcCommonParams & { rev: string; ref?: unknown; itemId?: string; file?: string; dryRun?: boolean };
   'git.itemStage': RpcCommonParams & { ref?: unknown; itemId?: string; file?: string; unstage?: boolean; dryRun?: boolean };
-  'git.itemVersions': RpcCommonParams & { ref?: unknown; itemId?: string; file?: string; limit?: number };
+  'git.itemVersions': RpcCommonParams & { ref?: unknown; itemId?: string; file?: string; limit?: number; saves?: boolean };
   'git.large': RpcCommonParams;
   'git.largeCheck': RpcCommonParams;
   'git.largeTrack': RpcCommonParams & { file: string; mode: string; source?: string; dryRun?: boolean };
@@ -631,6 +631,7 @@ export interface RpcParamTypes {
   'vars.setInEnvironment': RpcCommonParams & { environment: string; name: string; value: string; alsoIn?: string[]; copy?: boolean };
   'vars.unused': RpcCommonParams;
   'vars.usages': RpcCommonParams & { name: string };
+  'workspace.check': RpcCommonParams & { fix?: boolean; dryRun?: boolean };
   'workspace.revealFile': RpcCommonParams & { path: string };
   'ws.create': RpcCommonParams & { name: string };
   'ws.current': RpcCommonParams;
@@ -662,4 +663,4 @@ export interface RpcParamTypes {
   'wsock.send': RpcCommonParams & { id: string; data: string };
 }
 
-export const RPC_METHOD_COUNT = 645;
+export const RPC_METHOD_COUNT = 646;
