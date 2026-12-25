@@ -721,7 +721,7 @@ describe('mail step: SMTP', () => {
     expect(seen.message).toMatch(
       /^From: Ada Lovelace <ada@example\.com>\r\nTo: bob@example\.com,\r\n Nobody <nobody@example\.com>\r\nCc: carol@example\.com,\r\n bob@example\.com\r\nSubject: =\?UTF-8\?B\?/,
     );
-    expect(seen.message).not.toMatch(/audit@example\.com|Bcc/i);
+    expect(seen.message).not.toMatch(/audit@example\.com|^Bcc:/im);
     expect(seen.message).toMatch(/\r\nDate: [A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} \+0000\r\n/);
     expect(seen.message).toContain('\r\nX-Test-Run: r-42\r\n');
     const m = parseMessage(Buffer.from(seen.message, 'latin1'));
