@@ -1,7 +1,7 @@
-import { Database, Download, FileArchive } from 'lucide-react';
-import { useCallback, useState } from 'react';
+import { Database, Download, FileArchive, Square } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
 import type { LargeFile, LargeResult, ReferenceCheck, ReferenceFetch } from '@testpion/core';
-import { call } from '../api';
+import { asError, call, cancelCall, on } from '../api';
 import { useGitVersion, useWhenShown } from '../lib/git';
 import { confirmAction, promptText, toastError, useApp } from '../store';
 import { plural } from '../lib/format';
@@ -21,6 +21,13 @@ export function GitLargeFiles({ afterChange }: { afterChange(): void }) {
   const [busy, setBusy] = useState<string>();
   // data kept out of git (a .ref file) that this computer does not have
   const [missing, setMissing] = useState<ReferenceCheck[]>([]);
+  // the downloads under way: how to stop each, and how far it is
+  const [downloads, setDownloads] = useState<Record<string, { requestId: string; bytes: number }>>({});
+  const downloading = Object.keys(downloads).length > 0;
+  useEffect(
+    () => (downloading ? on<{ file: string; bytes: number }>('git.download', (p) => setDownloads((d) => (d[p.file] ? { ...d, [p.file]: { ...d[p.file]!, bytes: p.bytes } } : d))) : undefined),
+    [downloading],
+  );
   const load = useCallback(() => {
     void call<LargeFile[]>('git.large').then(setFiles, () => setFiles([]));
     void call<ReferenceCheck[]>('git.largeCheck', { quick: true }).then((r) => setMissing(r.filter((c) => c.state === 'missing')), () => setMissing([]));
@@ -33,15 +40,16 @@ export function GitLargeFiles({ afterChange }: { afterChange(): void }) {
   if (!offer.length && !warn.length && !missing.length) return null;
 
   const get = async (c: ReferenceCheck) => {
-    setBusy(c.file);
+    const requestId = `git-download-${crypto.randomUUID()}`;
+    setDownloads((d) => ({ ...d, [c.file]: { requestId, bytes: 0 } }));
     try {
-      const r = await call<ReferenceFetch>('git.largeFetch', { file: c.file });
+      const r = await call<ReferenceFetch>('git.largeFetch', { file: c.file }, { requestId });
       useApp.getState().toast(r.message, r.state === 'failed' ? 'error' : 'success');
       load();
     } catch (e) {
-      toastError(e);
+      if (asError(e).kind !== 'CancelledError') toastError(e);
     } finally {
-      setBusy(undefined);
+      setDownloads(({ [c.file]: _done, ...rest }) => rest);
     }
   };
 
@@ -121,6 +129,7 @@ export function GitLargeFiles({ afterChange }: { afterChange(): void }) {
           <div className="font-medium">{plural(missing.length, 'data file')} kept out of git {missing.length === 1 ? 'is' : 'are'} not on this computer</div>
           <ul className="rounded-md border border-line bg-panel" aria-label="Missing data files">
             {missing.map((c) => {
+              const now = downloads[c.file];
               const web = /^https?:\/\//i.test(c.expected?.source ?? '');
               return (
                 <li key={c.file} className="flex flex-wrap items-center gap-2 px-2 py-1 text-xs border-b border-line last:border-b-0" data-large-missing-file={c.file}>
@@ -132,14 +141,19 @@ export function GitLargeFiles({ afterChange }: { afterChange(): void }) {
                     size="sm"
                     className="ml-auto"
                     icon={<Download size={12} />}
-                    loading={busy === c.file}
+                    loading={!!now}
                     disabled={!web}
                     reason={c.expected?.source ? 'It is not kept at a web address: get it from there yourself' : 'Its reference does not say where it is kept'}
                     title="Download it from there; it is checked against the checksum in the repository"
                     onClick={() => void get(c)}
                   >
-                    Download
+                    {now ? `Downloading ${Math.floor((100 * now.bytes) / Math.max(1, c.expected?.bytes ?? 1))}%` : 'Download'}
                   </Button>
+                  {now && (
+                    <Button size="sm" icon={<Square size={12} />} onClick={() => void cancelCall(now.requestId).catch(toastError)} data-large-stop="">
+                      Stop
+                    </Button>
+                  )}
                 </li>
               );
             })}

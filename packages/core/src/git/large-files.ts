@@ -249,18 +249,20 @@ export interface ReferenceCheck {
   /** The data file it stands for. */
   file: string;
   state: 'ok' | 'missing' | 'different' | 'unreadable';
-  expected?: { bytes: number; sha256: string; source?: string };
+  /** `name`: what the file was called when the reference was made (a source that is a folder has it under that name). */
+  expected?: { bytes: number; sha256: string; source?: string; name?: string };
   actual?: { bytes: number; sha256?: string };
   message: string;
 }
 
-/** Every `*.ref` of the document folders against the data on this computer: present and matching, missing, or different. `quick`: sizes only (a file of the right size counts as ok; nothing is read through). */
-export async function checkReferences(ws: string, o: { quick?: boolean } = {}): Promise<ReferenceCheck[]> {
+/** Every `*.ref` of the document folders against the data on this computer: present and matching, missing, or different. `quick`: sizes only (a file of the right size counts as ok; nothing is read through). `file`: only this data file. */
+export async function checkReferences(ws: string, o: { quick?: boolean; file?: string } = {}): Promise<ReferenceCheck[]> {
   const refs: Array<{ file: string; bytes: number }> = [];
   for (const d of RAW_DIRS()) walk(join(ws, d), ws, refs, 0);
   const out: ReferenceCheck[] = [];
   for (const r of refs.filter((x) => x.file.endsWith('.ref'))) {
     const file = r.file.slice(0, -4);
+    if (o.file && file !== o.file) continue;
     let ref: DatasetReference;
     try {
       ref = JSON.parse(readFileSync(join(ws, r.file), 'utf8')) as DatasetReference;
@@ -269,10 +271,12 @@ export async function checkReferences(ws: string, o: { quick?: boolean } = {}): 
       out.push({ ref: r.file, file, state: 'unreadable', message: `${r.file} is not a TestPion reference file` });
       continue;
     }
-    const expected = { bytes: ref.bytes, sha256: ref.sha256, ...(ref.source ? { source: ref.source } : {}) };
+    // (the file is written by people and scripts too: what is no text is left out)
+    const source = typeof ref.source === 'string' && ref.source.trim() ? ref.source : undefined;
+    const expected = { bytes: ref.bytes, sha256: ref.sha256, ...(source ? { source } : {}), ...(typeof ref.name === 'string' && ref.name ? { name: ref.name } : {}) };
     const abs = join(ws, file);
     if (!existsSync(abs)) {
-      out.push({ ref: r.file, file, state: 'missing', expected, message: `${file} is not on this computer${ref.source ? `: get it from ${ref.source}` : ''}` });
+      out.push({ ref: r.file, file, state: 'missing', expected, message: `${file} is not on this computer${source ? `: get it from ${source}` : ''}` });
       continue;
     }
     const size = statSync(abs).size;

@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { addressOf, checkIntegrity, expireSaves, itemHistory, keepSave, listSaves, readSave, repairIntegrity, restoreItemVersion, saveBurst, undoJournal, WorkspaceStore } from '../../packages/core/src/index.js';
@@ -82,6 +82,27 @@ describe('earlier saves', () => {
       expect(keepSave(store.root, 'tests/c.yaml', { now })).toBeDefined();
     }
     expect(listSaves(store.root, 'tests/c.yaml')).toHaveLength(3);
+  });
+
+  it('a burst is still one version after the clock was set back', () => {
+    const now = Date.now();
+    const write = (text: string, t: number) => {
+      writeFileSync(abs('tests/d.yaml'), text);
+      return keepSave(store.root, 'tests/d.yaml', { now: t });
+    };
+    saveBurst.ms = 10_000;
+    try {
+      // made an hour ahead, before the clock was corrected
+      const id = write('name: before\n', now + 3_600_000)!;
+      const kept = readdirSync(join(store.root, '.local', 'saves'), { recursive: true }).map(String).find((f) => f.endsWith(id))!;
+      utimesSync(join(store.root, '.local', 'saves', kept), new Date(now + 3_600_000), new Date(now + 3_600_000));
+      for (let i = 0; i < 20; i++) write(`name: ${i}\n`, now + i);
+      expect(listSaves(store.root, 'tests/d.yaml').map((s) => readSave(store.root, 'tests/d.yaml', s.id))).toEqual(['name: 0\n', 'name: before\n']);
+      expect(write('name: later\n', now + 60_000)).toBeDefined();
+      expect(listSaves(store.root, 'tests/d.yaml')).toHaveLength(3);
+    } finally {
+      saveBurst.ms = 0;
+    }
   });
 
   it('a variable made secret leaves no copy of its value', () => {

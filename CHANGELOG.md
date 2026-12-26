@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Download** of data kept out of git, in the Git view, shows how far it is and has **Stop**. It is also in the status bar's list of what runs, and ends when you open another workspace.
+- A finished download is no longer thrown away when a virus scanner holds the new file for a moment. One that the app's end or a crash interrupts leaves no file that git would offer to commit.
+- Compressed datasets (`.csv.gz`) can be downloaded from servers that label them as compressed; they always failed the size check. A reference (`.ref`) that was renamed still finds its data under a folder address.
+- Downloading one file no longer reads through every other dataset kept by reference first.
+- A `.ref` file whose `source` is not text no longer replaces the Git view with an error.
+- An embedding model's answer without numbers is reported as an error and asked for again; it used to be kept, and every later similarity check with that text failed until the app was restarted.
+- After the computer's clock was set back, a burst of saves is one earlier version again, so it no longer pushes out the older ones.
+- A browser step no longer waits until its timeout after a `goto` to a place inside a page that has just finished loading.
+
 ## 0.61.0 — 2026-12-24
 
 **Whole-code review: fixes.** A review of the whole code found about a hundred problems, most of them small. These are the fixes, each with a test. The first section lists what behaves differently from 0.60.1.

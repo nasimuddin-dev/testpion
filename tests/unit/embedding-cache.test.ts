@@ -28,6 +28,17 @@ describe('embeddings asked for once', () => {
     expect(await embed(['one'])).toEqual([[3, 1]]);
     expect(sent).toEqual([['one', 'three'], ['seventy']]);
   });
+  it('an answer without its numbers is an error and is not kept: the next try asks again', async () => {
+    for (const bad of [[], undefined, [1, null], [Number.NaN]]) {
+      forgetEmbeddings();
+      let first = true;
+      const p = { config: { id: 'a', name: 'a', kind: 'mock' }, embed: (texts: string[]) => Promise.resolve(texts.map((t, i) => (first && i === 1 ? bad : [t.length]))) };
+      const again = () => guardedEmbed({ providers: { get: () => p, find: () => p.config } as never, provider: 'a', texts: ['one', 'three'], task: 't' });
+      await expect(again()).rejects.toThrow(/no usable vector for 1 of 2 texts/);
+      first = false;
+      expect((await again()).vectors).toEqual([[3], [5]]);
+    }
+  });
   it('another model or provider is another vector', async () => {
     await embed(['one']);
     await embed(['one'], 'a', 'other');

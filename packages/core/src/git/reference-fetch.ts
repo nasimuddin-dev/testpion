@@ -5,12 +5,15 @@
  * the address must open by itself (a signed link does).
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { createWriteStream, mkdirSync, renameSync, rmSync } from 'node:fs';
+import { createWriteStream, mkdirSync, rmSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { once } from 'node:events';
+import type { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import { ApsError } from '../errors.js';
 import { assertUrlAllowed, isPlainHttpAllowed } from '../net/policy.js';
-import { netFetch } from '../net/proxy.js';
+import { netGetRaw } from '../net/proxy.js';
+import { renameOwnedAsync } from '../storage/fsutil.js';
 import { workspaceFile } from './item-address.js';
 import { checkReferences, type ReferenceCheck } from './large-files.js';
 
@@ -36,75 +39,80 @@ function addressOf(source: string, name: string): URL | undefined {
   }
 }
 
-async function open(first: URL, signal?: AbortSignal): Promise<Response> {
+async function open(first: URL, signal?: AbortSignal) {
   let url = first;
   // every hop is asked about: a public address can redirect to this network
   for (let hop = 0; ; hop++) {
     if (!/^https?:$/.test(url.protocol)) throw new ApsError('ValidationError', `${url.protocol} is not a web address`);
     if (url.protocol === 'http:' && !isPlainHttpAllowed(url)) throw new ApsError('ConfigurationError', `${url.hostname} is not allowed over plain http: use an https:// address`);
     await assertUrlAllowed(url);
-    const res = await netFetch(url, { redirect: 'manual', signal });
-    if (res.status < 300 || res.status >= 400) {
-      if (res.ok && res.body) return res;
-      await res.body?.cancel().catch(() => undefined);
-      throw new ApsError('NetworkError', `${url.host} answered HTTP ${res.status}`);
-    }
-    const location = res.headers.get('location');
-    await res.body?.cancel().catch(() => undefined);
+    const res = await netGetRaw(url, { headers: { accept: '*/*', 'accept-encoding': 'identity', 'user-agent': 'TestPion' }, signal });
+    if (res.statusCode >= 200 && res.statusCode < 300) return res;
+    const location = [res.headers.location].flat()[0];
+    res.body.on('error', () => undefined).destroy();
+    if (res.statusCode < 300 || res.statusCode >= 400) throw new ApsError('NetworkError', `${url.host} answered HTTP ${res.statusCode}`);
     if (!location || hop >= MAX_REDIRECTS) throw new ApsError('NetworkError', `${url.host} redirects ${location ? 'too many times' : 'nowhere'}`);
     url = new URL(location, url);
   }
 }
 
-async function download(ws: string, c: ReferenceCheck, signal?: AbortSignal): Promise<number> {
+const UNPACK: Record<string, () => Transform> = { gzip: createGunzip, 'x-gzip': createGunzip, deflate: createInflate, br: createBrotliDecompress };
+
+/**
+ * What unpacks an answer, if anything does. The reference is of the file: one that is compressed itself (x.csv.gz) is often labelled
+ * `Content-Encoding: gzip` and is taken as it comes; a plain file that a store keeps compressed is unpacked.
+ */
+function unpacker(headers: Record<string, string | string[] | undefined>, name: string, bytes: number): Transform | undefined {
+  const coding = String(headers['content-encoding'] ?? '').trim().toLowerCase();
+  if (!Object.hasOwn(UNPACK, coding) || /\.(gz|tgz|br|zz)$/i.test(name) || Number(headers['content-length']) === bytes) return undefined;
+  return UNPACK[coding]!();
+}
+
+async function download(ws: string, c: ReferenceCheck, signal?: AbortSignal, onProgress?: (bytes: number) => void): Promise<number> {
   const want = c.expected!;
-  const url = addressOf(want.source!, c.file.split('/').pop()!)!;
+  const name = want.name ?? c.file.split('/').pop()!;
+  const url = addressOf(want.source!, name)!;
   const target = workspaceFile(ws, c.file);
-  const part = `${target}.${randomBytes(4).toString('hex')}.part`;
-  mkdirSync(dirname(target), { recursive: true });
+  // (the name of every unfinished write: git ignores it, and one a crash leaves is swept later)
+  const part = `${target}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
   const res = await open(url, signal);
-  const out = createWriteStream(part, { flags: 'wx' });
-  let broken: Error | undefined;
-  out.on('error', (e) => (broken = e));
   try {
+    mkdirSync(dirname(target), { recursive: true });
     const sum = createHash('sha256');
     let bytes = 0;
-    const reader = res.body!.getReader();
-    for (;;) {
-      const r = await reader.read();
-      if (r.done) break;
-      bytes += r.value.byteLength;
-      // the repository says how big it is: nothing longer is written to the disk
-      if (bytes > want.bytes) {
-        await reader.cancel().catch(() => undefined);
-        throw new ApsError('ValidationError', `what came is larger than the reference says (${want.bytes} bytes)`);
+    const check = async function* (chunks: AsyncIterable<Buffer>) {
+      for await (const chunk of chunks) {
+        bytes += chunk.byteLength;
+        // the repository says how big it is: nothing longer is written to the disk
+        if (bytes > want.bytes) throw new ApsError('ValidationError', `what came is larger than the reference says (${want.bytes} bytes)`);
+        sum.update(chunk);
+        onProgress?.(bytes);
+        yield chunk;
       }
-      sum.update(r.value);
-      if (broken) throw broken;
-      if (!out.write(r.value)) await Promise.race([once(out, 'drain'), once(out, 'close')]);
-    }
-    out.end();
-    await once(out, 'close');
-    if (broken) throw broken;
+    };
+    const unpack = unpacker(res.headers, name, want.bytes);
+    const out = createWriteStream(part, { flags: 'wx' });
+    await (unpack ? pipeline(res.body, unpack, check, out, { signal }) : pipeline(res.body, check, out, { signal }));
     if (bytes !== want.bytes) throw new ApsError('ValidationError', `what came has ${bytes} bytes; the reference says ${want.bytes}`);
     if (sum.digest('hex') !== want.sha256) throw new ApsError('ValidationError', 'what came has another checksum than the reference: it is not the same data');
-    renameSync(part, target);
+    signal?.throwIfAborted();
+    await renameOwnedAsync(part, target);
     return bytes;
   } catch (e) {
-    out.destroy();
-    if (!out.closed) await once(out, 'close').catch(() => undefined);
-    rmSync(part, { force: true });
+    res.body.on('error', () => undefined).destroy();
+    rmSync(part, { force: true, maxRetries: 5, retryDelay: 50 });
     throw e;
   }
 }
 
 /**
  * Download what is missing. `file`: only this data file (or its .ref). `replace`: also where other data is there now (it
- * is lost: git does not have it). One that fails does not stop the others.
+ * is lost: git does not have it). One that fails does not stop the others. `onProgress`: the bytes of a file that came so far.
  */
-export async function fetchReferences(ws: string, o: { file?: string; replace?: boolean; dryRun?: boolean; signal?: AbortSignal } = {}): Promise<ReferenceFetch[]> {
+export async function fetchReferences(ws: string, o: { file?: string; replace?: boolean; dryRun?: boolean; signal?: AbortSignal; onProgress?: (file: string, bytes: number) => void } = {}): Promise<ReferenceFetch[]> {
   const wanted = o.file?.replace(/\\/g, '/').replace(/\.ref$/, '');
-  const refs = (await checkReferences(ws)).filter((c) => !wanted || c.file === wanted);
+  // (only what was asked for is read through: the others can be gigabytes)
+  const refs = await checkReferences(ws, { file: wanted });
   if (wanted && !refs.length) throw new ApsError('ValidationError', `${wanted}.ref is not a reference file of this workspace`);
   const out: ReferenceFetch[] = [];
   for (const c of refs) {
@@ -117,7 +125,7 @@ export async function fetchReferences(ws: string, o: { file?: string; replace?: 
     else if (o.dryRun) out.push({ ...at, state: 'would', bytes: c.expected.bytes, message: `${c.file} would be downloaded from ${c.expected.source}` });
     else
       try {
-        const bytes = await download(ws, c, o.signal);
+        const bytes = await download(ws, c, o.signal, (n) => o.onProgress?.(c.file, n));
         out.push({ ...at, state: 'downloaded', bytes, message: `${c.file} was downloaded and matches its reference` });
       } catch (e) {
         if (o.signal?.aborted) throw new ApsError('CancelledError', 'Cancelled');

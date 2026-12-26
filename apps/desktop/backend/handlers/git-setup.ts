@@ -16,7 +16,9 @@ import {
   ApsError,
 } from '@testpion/core';
 import type { Backend, Handlers } from '../backend.js';
+import { linkedController } from '../request-context.js';
 import { gitHelpers } from './git-undoable.js';
+import { DOWNLOAD_ID } from './running.js';
 
 export function gitSetupHandlers(be: Backend): Handlers {
   const { ws, rewritten } = gitHelpers(be);
@@ -45,11 +47,26 @@ export function gitSetupHandlers(be: Backend): Handlers {
     'git.large': () => findLargeFiles(ws()),
     /** Every `.ref` file against the data on this computer. */
     'git.largeCheck': ({ quick }: { quick?: boolean } = {}) => checkReferences(ws(), { quick }),
-    /** Download the data a `.ref` file stands for from its source (a web address), checked against its checksum. */
+    /** Download the data a `.ref` file stands for from its source (a web address), checked against its checksum. How far it is comes as `git.download`. */
     'git.largeFetch': async ({ file, replace }: { file: string; replace?: boolean }) => {
-      const [r] = await fetchReferences(ws(), { file, replace });
-      if (r?.state === 'downloaded') be.host.emit('data.changed', { method: 'git', kinds: ['datasets'], paths: [r.file] });
-      return r;
+      // under its own name among what runs: listed and stopped there, stopped with the call, and when another workspace opens
+      const id = `${DOWNLOAD_ID}${file}`;
+      if (be.controllers.has(id)) throw new ApsError('ValidationError', `${file} is being downloaded already`);
+      const ctrl = linkedController();
+      be.controllers.set(id, ctrl);
+      let said = 0;
+      const onProgress = (f: string, bytes: number) => {
+        if (Date.now() - said < 250) return;
+        said = Date.now();
+        be.host.emit('git.download', { file: f, bytes });
+      };
+      try {
+        const [r] = await fetchReferences(ws(), { file, replace, signal: ctrl.signal, onProgress });
+        if (r?.state === 'downloaded') be.host.emit('data.changed', { method: 'git', kinds: ['datasets'], paths: [r.file] });
+        return r;
+      } finally {
+        be.controllers.delete(id);
+      }
     },
     /** Take a big file out of plain git: Git LFS, or by reference (`dryRun`: the plan only). */
     'git.largeTrack': ({ file, mode, source, dryRun }: { file: string; mode: 'lfs' | 'reference'; source?: string; dryRun?: boolean }) => {

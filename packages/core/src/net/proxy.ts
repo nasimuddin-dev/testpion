@@ -305,6 +305,12 @@ export async function netFetch(input: string | URL, init?: RequestInit): Promise
   return (await undiciFetch(input, { ...init, dispatcher: net.baseDispatcher() } as never)) as unknown as Response;
 }
 
+/** A GET whose body comes as it was sent: `fetch` unpacks a compressed answer, and a file that is checked against its checksum must stay as it is. Redirects are not followed. */
+export async function netGetRaw(url: URL, o: { headers?: Record<string, string>; signal?: AbortSignal } = {}): Promise<Dispatcher.ResponseData> {
+  const { request } = await import('undici');
+  return request(url, { dispatcher: currentNet().baseDispatcher(), headers: o.headers, signal: o.signal });
+}
+
 export function makeDispatcher(connect: Record<string, unknown> = {}, requestProxy?: string, pool: Record<string, unknown> = {}): Dispatcher {
   return currentNet().makeDispatcher(connect, requestProxy, pool);
 }

@@ -15,6 +15,9 @@ import { monitorApproved } from '../monitor-trust.js';
 
 export type RunningKind = 'run' | 'load' | 'fuzz' | 'mock' | 'graphql-mock' | 'grpc-mock' | 'ws-mock' | 'recorder' | 'debugger' | 'websocket' | 'socketio' | 'mqtt' | 'kafka' | 'mcp' | 'subscription' | 'webhooks' | 'scale' | 'terminal' | 'call' | 'monitor' | 'schedule';
 
+/** How the controller of a download of data kept out of git is named (the file follows). */
+export const DOWNLOAD_ID = 'download-';
+
 export interface RunningItem {
   kind: RunningKind;
   /** What stop() is given back. */
@@ -58,7 +61,8 @@ export function runningItems(be: Backend): RunningItem[] {
   if (webhooks) out.push({ kind: 'webhooks', id: 'webhooks', label: 'Webhooks of flows', detail: webhooks });
   for (const j of runningScaleJobs(be)) out.push({ kind: 'scale', id: j.id, label: j.kind === 'data' ? 'Data run in progress' : 'Run in several environments', detail: j.file });
   // a request, a gRPC call, an AI answer: listed while it is on its way (load tests have their own line above)
-  for (const [id, c] of be.controllers) if (!id.startsWith('load-') && !c.signal.aborted) out.push({ kind: 'call', id, label: 'Request or AI answer in progress' });
+  for (const [id, c] of be.controllers) if (!id.startsWith('load-') && !c.signal.aborted) 
+    out.push(id.startsWith(DOWNLOAD_ID) ? { kind: 'call', id, label: 'Data file download', detail: id.slice(DOWNLOAD_ID.length) } : { kind: 'call', id, label: 'Request or AI answer in progress' });
   for (const t of be.terminals.list()) if (t.exitCode === undefined) out.push({ kind: 'terminal', id: t.id, label: `Terminal: ${t.label}` });
   if (be.store) {
     const monitors = listMonitors(be.store);

@@ -321,6 +321,14 @@ export function renameOwned(from: string, to: string): void {
   noteOwnChange(to);
 }
 
+/** `renameOwned` that waits for a busy file with timers: for a big file, which is never copied on the thread that serves the window. */
+export async function renameOwnedAsync(from: string, to: string): Promise<void> {
+  await renameWithRetryAsync(from, to);
+  recordOwn(from, 'gone', true);
+  forgetText(from);
+  noteOwnChange(to);
+}
+
 /** Copy a file or folder as the app's own change. */
 export function copyOwned(from: string, to: string, opts: { recursive?: boolean } = {}): void {
   mkdirSync(dirname(to), { recursive: true });

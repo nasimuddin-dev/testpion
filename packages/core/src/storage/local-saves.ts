@@ -56,8 +56,13 @@ export function keepSave(root: string, file: string, o: { force?: boolean; now?:
     const dir = dirOf(root, file);
     const ids = idsIn(dir);
     const newest = ids[0] && ID.exec(ids[0]);
-    // (Math.abs: a clock that was set back must not stop the keeping until it has caught up)
-    if (newest && !o.force && Math.abs(now - parseInt(newest[1]!, 36)) < saveBurst.ms) return undefined;
+    if (newest && !o.force) {
+      // a clock that was set back: ids go on after the newest one, which lies in the future, so the copy's own time says when it was made
+      // (Math.abs: one made before the clock changed must not stop the keeping until it has caught up)
+      const stamped = parseInt(newest[1]!, 36);
+      const made = stamped > now ? statSync(join(dir, ids[0]!)).mtimeMs : stamped;
+      if (Math.abs(now - made) < saveBurst.ms) return undefined;
+    }
     const bytes = readFileSync(abs);
     const hash = sha1Hex(bytes).slice(0, 12);
     if (newest && newest[3] === hash) return ids[0];

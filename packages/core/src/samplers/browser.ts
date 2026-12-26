@@ -98,14 +98,16 @@ export function keyOf(text: string): { modifiers: number; key: string; code: str
   return { modifiers, key: c, code, vk: code ? c.toUpperCase().charCodeAt(0) : 0, ...(typed ? { text: c } : {}) };
 }
 
-/** A page in a private context, with its events followed. */
-class Page implements Closable {
+/** A page in a private context, with its events followed (exported for tests). */
+export class Page implements Closable {
   private world?: number;
   private frame = '';
   private off: () => void = () => undefined;
   private sessionId = '';
   private target = '';
   loading = false;
+  /** What the page last said about loading since `goto` asked it to open an address. */
+  private heard?: boolean;
   /** The page is a document of a server (its status), not the empty one it started with. */
   status = 0;
   headers: Array<[string, string]> = [];
@@ -162,8 +164,8 @@ class Page implements Closable {
   }
 
   private event(method: string, p: Record<string, any>): void {
-    if (method === 'Page.frameStartedLoading' && p.frameId === this.frame) this.loading = true;
-    else if (method === 'Page.frameStoppedLoading' && p.frameId === this.frame) this.loading = false;
+    if (method === 'Page.frameStartedLoading' && p.frameId === this.frame) this.loading = this.heard = true;
+    else if (method === 'Page.frameStoppedLoading' && p.frameId === this.frame) this.loading = this.heard = false;
     else if (method === 'Page.frameNavigated' && !p.frame.parentId) {
       this.world = undefined;
       this.frame = p.frame.id;
@@ -220,13 +222,14 @@ class Page implements Closable {
     // (set before the question: a quick page has stopped loading by the time its answer is read here)
     const before = this.loading;
     this.loading = true;
+    this.heard = undefined;
     const r = (await this.send('Page.navigate', { url })) as { errorText?: string; loaderId?: string };
     if (r.errorText && r.errorText !== 'net::ERR_ABORTED')
       throw new ApsError('NetworkError', `The browser could not open ${url}: ${r.errorText.replace(/^net::/, '')}`, {
         suggestions: /CERT|SSL/.test(r.errorText) ? ['For a self-signed certificate of your own server: insecure: true.'] : ['Check that the address is reachable from this computer.'],
       });
-    // (a jump inside the page loads nothing)
-    if (!r.loaderId) this.loading = before;
+    // (a jump inside the page loads nothing: what the page said meanwhile counts, else what was so before)
+    if (!r.loaderId) this.loading = this.heard ?? before;
     this.world = undefined;
   }
   async history(back: boolean): Promise<boolean> {

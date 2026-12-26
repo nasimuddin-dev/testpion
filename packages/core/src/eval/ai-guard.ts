@@ -141,6 +141,9 @@ export async function guardedEmbed(o: {
     );
     if (!Array.isArray(vectors) || vectors.length !== ask.length)
       throw new ApsError('ProtocolError', `The embedding model ${embedder} returned ${Array.isArray(vectors) ? vectors.length : 'no'} vectors for ${ask.length} texts`);
+    // an answer without its numbers would be kept, and every later comparison would say 0
+    const bad = vectors.filter((v) => !Array.isArray(v) || !v.length || !v.every(Number.isFinite)).length;
+    if (bad) throw new ApsError('ProtocolError', `The embedding model ${embedder} returned no usable vector for ${bad} of ${ask.length} texts`, { suggestions: ['Run it again. If it stays, check that this model embeds text.'] });
     noteAiCall(o.guard, { task: o.task, provider: p.config.name, model: o.model ?? '', ms: Date.now() - t0, outcome: 'ok', inputTokens: roughTokens(ask.map(([, t]) => t)) });
     ask.forEach(([k], i) => {
       known.set(k, vectors[i]!);
