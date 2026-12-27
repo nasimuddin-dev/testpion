@@ -8,6 +8,7 @@ Internal plans and backlogs for the next stages of TestPion. Not published with 
 | [cloud-teams.md](cloud-teams.md) | **The cloud plan (2026-11-13):** the cloud holds only accounts, teams, the workspace registry and permissions; content stays in git and everything runs on the user's computer. Backlog TC-… |
 | [cloud-platform.md](cloud-platform.md) | The earlier, larger cloud design (sync, cloud runners, server storage): replaced by cloud-teams.md, kept for reference |
 | [subscriptions.md](subscriptions.md) | Plans (Free, Pro, Team, Enterprise), what each includes, limits, billing and licensing |
+| [market-comparison-2026-12-27.md](market-comparison-2026-12-27.md) | Postman, Insomnia, Bruno, Fiddler, HTTP Debugger, JMeter, k6 and others against TestPion: what is missing, how to build it, in what order |
 | [roadmap.md](roadmap.md) | The order of the work across the three plans, milestones and dependencies |
 
 ## Ground rules (from the owner)
