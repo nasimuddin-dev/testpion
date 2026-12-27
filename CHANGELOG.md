@@ -8,6 +8,7 @@
 - Exporting a flow as Arazzo picks `/pets/mine` before `/pets/{petId}` whatever their order in the API definition, a path with a stray `%` no longer stops the export or the import, and values extracted by header, regular expression and the like no longer come out as `[object Object]`.
 - **Download** of data kept out of git, in the Git view, shows how far it is and has **Stop**. It is also in the status bar's list of what runs, and ends when you open another workspace.
 - A finished download is no longer thrown away when a virus scanner holds the new file for a moment. One that the app's end or a crash interrupts leaves no file that git would offer to commit.
+- A download that is refused at its first bytes no longer leaves its temporary file behind.
 - Compressed datasets (`.csv.gz`) can be downloaded from servers that label them as compressed; they always failed the size check. A reference (`.ref`) that was renamed still finds its data under a folder address.
 - Downloading one file no longer reads through every other dataset kept by reference first.
 - A `.ref` file whose `source` is not text no longer replaces the Git view with an error.

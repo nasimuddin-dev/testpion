@@ -5,7 +5,7 @@
  * the address must open by itself (a signed link does).
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { createWriteStream, mkdirSync, rmSync } from 'node:fs';
+import { createWriteStream, mkdirSync, rmSync, type WriteStream } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -76,6 +76,7 @@ async function download(ws: string, c: ReferenceCheck, signal?: AbortSignal, onP
   // (the name of every unfinished write: git ignores it, and one a crash leaves is swept later)
   const part = `${target}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
   const res = await open(url, signal);
+  let out: WriteStream | undefined;
   try {
     mkdirSync(dirname(target), { recursive: true });
     const sum = createHash('sha256');
@@ -91,7 +92,7 @@ async function download(ws: string, c: ReferenceCheck, signal?: AbortSignal, onP
       }
     };
     const unpack = unpacker(res.headers, name, want.bytes);
-    const out = createWriteStream(part, { flags: 'wx' });
+    out = createWriteStream(part, { flags: 'wx' });
     await (unpack ? pipeline(res.body, unpack, check, out, { signal }) : pipeline(res.body, check, out, { signal }));
     if (bytes !== want.bytes) throw new ApsError('ValidationError', `what came has ${bytes} bytes; the reference says ${want.bytes}`);
     if (sum.digest('hex') !== want.sha256) throw new ApsError('ValidationError', 'what came has another checksum than the reference: it is not the same data');
@@ -100,6 +101,8 @@ async function download(ws: string, c: ReferenceCheck, signal?: AbortSignal, onP
     return bytes;
   } catch (e) {
     res.body.on('error', () => undefined).destroy();
+    // a refusal can come before the file is there: opening it goes on, and it would appear after it was removed
+    if (out && !out.closed) await new Promise<void>((done) => out!.once('close', () => done()).destroy());
     rmSync(part, { force: true, maxRetries: 5, retryDelay: 50 });
     throw e;
   }

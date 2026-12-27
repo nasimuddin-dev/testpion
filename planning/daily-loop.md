@@ -43,4 +43,6 @@ Next to review: the second half of `import/arazzo.ts`, `runner/flow-edit*.ts`, `
 - End to end: plans 1–46 and seven that touch the change, 53 in all, on a build of 13:15, 52 passed; `output-download` failed on the size of the window (0x0, the window was minimised or the screen off) and passed when run again. Flaky while the unit tests ran beside them, passed the second time: `ai-agents`, `ai-bot-wizard` ("Model is disposed!" from the editor: look at it if it comes back), `ai-case-table`. The plans that touch the change were run again on later builds: `response-tools` failed once because the demo server on port 4010 had stopped, and passed alone.
 - `npm run screenshots` was not run: the picture of the JWT tab in the docs is still the old one.
 
+**After the push:** CI passed on Windows, was cancelled on macOS (no free Mac after 15 minutes) and failed on Ubuntu in one test, `git-reference-fetch` (code of d968f5e9): a refused download could leave its temporary file, because it was removed before it was fully created. Fixed in a local commit with its own test; the full regression was not run on it, so it was NOT pushed. **The next run starts with it.**
+
 **Also in this push:** the two commits that were waiting (d968f5e9 review fixes, 977cd87b clean-up).
