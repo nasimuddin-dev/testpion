@@ -1,4 +1,4 @@
-import { matchesSpec, passesChips } from '@testpion/shared';
+import { passesChips } from '@testpion/shared';
 import type { Rule } from '../DebuggerRules';
 import type { Exchange } from './model';
 
@@ -13,9 +13,6 @@ export interface QuickFilter {
   keep: boolean;
   match: Rule['match'];
 }
-
-/** The columns a quick rule can name (host, URL, method, program, server address) against one exchange. */
-export const matchesQuick = (e: Exchange, m: Rule['match']): boolean => matchesSpec(m, e);
 
 /** All "Capture only" chips together keep a row if any matches; each "Filter out" chip hides what it matches. */
 export const passesQuick = (e: Exchange, quick: QuickFilter[]) => passesChips(e, quick);

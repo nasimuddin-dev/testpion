@@ -34,8 +34,6 @@ export interface GatewayConfig {
 export const GATEWAY_PASSWORD_SECRET = 'debugger.gateway.password';
 export const clientCertSecret = (id: string): string => `debugger.clientcert.${id}.passphrase`;
 
-export const emptyGateway = (): GatewayConfig => ({ mode: 'none' });
-
 /** The proxy address as a URL, or a reason it cannot work (in words for the person who typed it). */
 export function checkGatewayUrl(raw: string | undefined): string | undefined {
   const text = (raw ?? '').trim();

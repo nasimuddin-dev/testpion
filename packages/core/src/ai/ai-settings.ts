@@ -9,11 +9,6 @@ import type { ProviderConfig } from '../model/types.js';
 
 /** How much of a context is sent: everything (redacted), shapes and names without bodies, or names only. */
 export type AiPrivacy = 'full' | 'metadata' | 'names';
-export const AI_PRIVACY_LEVELS: ReadonlyArray<{ id: AiPrivacy; label: string; text: string }> = [
-  { id: 'full', label: 'Full (redacted)', text: 'Requests, responses and results with secrets, tokens and personal data masked.' },
-  { id: 'metadata', label: 'Metadata only', text: 'Methods, URLs without query values, statuses, names and the shape of bodies; no body values.' },
-  { id: 'names', label: 'Names only', text: 'Only names, kinds and the structure: no URLs, bodies or values.' },
-];
 
 /** A task's tier: cheap and quick (explain, classify, a commit message) or generation (tests, flows, toolsets). */
 export type AiTier = 'small' | 'large';

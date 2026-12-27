@@ -124,6 +124,3 @@ export function pacedBody(body: Buffer | NodeJS.ReadableStream, kbps: number): P
   else body.pipe(p);
   return p;
 }
-
-/** Sleeps for the speed's latency. */
-export const latencyOf = (s: NetworkSpeed | undefined): number => s?.latencyMs ?? 0;

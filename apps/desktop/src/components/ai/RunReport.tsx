@@ -14,11 +14,6 @@ import { ReviewQueue } from './ReviewQueue';
 import { AiAction } from './AiAction';
 import { AI_TAB_NAME } from '../../lib/ui-names';
 
-/** The sentence a run is reduced to: "17 of 20 passed" (the same words the CLI and the MCP tools say). */
-export function runHeadline(s: { passed: number; total: number }): string {
-  return `${s.passed} of ${s.total} passed`;
-}
-
 /** The pass rates of the last runs as a small line, oldest left; the last point is this run. */
 function PassTrend({ trend }: { trend: EvalReport['trend'] }) {
   if (trend.length < 2) return null;

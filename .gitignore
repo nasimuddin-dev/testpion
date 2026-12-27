@@ -32,3 +32,6 @@ examples/public-workspace/baselines/
 
 # CLI results written outside a workspace
 testpion-results/
+
+# Test results written by vitest
+.vitest/

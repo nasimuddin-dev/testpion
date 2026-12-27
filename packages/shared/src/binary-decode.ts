@@ -241,16 +241,6 @@ export function decodeMessagePack(bytes: Bytes): { value: unknown; trailing: num
   return { value, trailing: bytes.length - at.i };
 }
 
-/** All MessagePack values back to back (SignalR's MessagePack protocol length-prefixes each; a stream of values also reads here). */
-export function decodeMessagePackStream(bytes: Bytes): unknown[] {
-  if (bytes.length > MAX_DECODE_BYTES) throw new DecodeError(`Over ${MAX_DECODE_BYTES / 1024} KB: not decoded`);
-  const out: unknown[] = [];
-  const at = { i: 0 };
-  const budget = new Budget();
-  while (at.i < bytes.length) out.push(mpRead(bytes, at, 0, budget));
-  return out;
-}
-
 /* ---------------------------------------------------------------- Protobuf (no schema) */
 
 export type ProtoValue = number | string | BinaryValue | ProtoField[];

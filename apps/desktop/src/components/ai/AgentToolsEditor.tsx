@@ -91,5 +91,3 @@ export function AgentToolsEditor({ tools, mcpServers, onChange }: { tools: MockT
     </div>
   );
 }
-
-export const AGENT_EXAMPLE_TOOLS = EXAMPLE_TOOLS;

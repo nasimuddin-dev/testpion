@@ -52,11 +52,6 @@ export function cancelled(why = 'The call was cancelled'): ApsError {
   return new ApsError('CancelledError', why);
 }
 
-/** Throws `CancelledError` when the signal has aborted. */
-export function throwIfCancelled(signal: AbortSignal | undefined): void {
-  if (signal?.aborted) throw cancelled();
-}
-
 /**
  * A controller for work a handler starts (a send, a run, an AI request), stopped when the call is cancelled. The handler
  * keeps registering it under its own id too (`http.cancel`, `run.cancel`): both ways stop the same work.

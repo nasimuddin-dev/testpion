@@ -15,9 +15,6 @@ import { atomicWrite } from '../../storage/fsutil.js';
 import type { McpDiscovery, McpSession } from './client.js';
 import { appOfTool, readMcpApp } from './apps.js';
 
-/** The MCP revisions this client can speak (the SDK's list), newest first. */
-export const MCP_KNOWN_REVISIONS = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05', '2024-10-07'] as const;
-
 export interface ConformanceFinding {
   level: 'error' | 'warn' | 'tip';
   code: string;

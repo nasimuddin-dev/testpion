@@ -66,13 +66,13 @@ const file = (name: string, p: unknown) => {
 describe('testpion test <pact file>', () => {
   it('puts the provider in the state, uses the authorization given, and holds the answer to the contract', async () => {
     const f = file('web-orders.json', pact());
-    const ok = await runCli(['test', f, '--var', `baseUrl=${base}`, '--var', `pactStateUrl=${base}/_state`, '--var', 'pactAuthorization=Bearer real']);
+    const ok = await runCli(['test', f, '--var', `baseUrl=${base}`, '--var', `pactStateUrl=${base}/_state`, '--var', 'pactAuthorization=Bearer real'], { cwd: tmp.dir });
     expect(ok.out + ok.err).toContain('an order (order exists)');
     expect(ok.status).toBe(0);
     expect(JSON.parse(seen[0]!.body)).toEqual({ consumer: 'web', state: 'order exists', params: { id: 10 }, action: 'setup' });
     expect(seen[1]).toMatchObject({ url: '/orders/10', auth: 'Bearer real' });
     broken = true;
-    const bad = await runCli(['test', f, '--var', `baseUrl=${base}`, '--var', `pactStateUrl=${base}/_state`]);
+    const bad = await runCli(['test', f, '--var', `baseUrl=${base}`, '--var', `pactStateUrl=${base}/_state`], { cwd: tmp.dir });
     broken = false;
     expect(bad.status).toBe(1);
     expect(bad.out + bad.err).toContain('$.id: expected a number like 1, got a string: "10"');
@@ -81,7 +81,7 @@ describe('testpion test <pact file>', () => {
 
   it('a state the provider cannot take fails the interaction, before its request is sent', async () => {
     const before = seen.length;
-    const r = await runCli(['test', file('odd.json', pact('impossible')), '--var', `baseUrl=${base}`, '--var', `pactStateUrl=${base}/_state`]);
+    const r = await runCli(['test', file('odd.json', pact('impossible')), '--var', `baseUrl=${base}`, '--var', `pactStateUrl=${base}/_state`], { cwd: tmp.dir });
     expect(r.status).not.toBe(0);
     expect(r.out + r.err).toContain('could not be put in the state "impossible"');
     expect(seen.slice(before).map((s) => s.url)).toEqual(['/_state']);
@@ -101,7 +101,7 @@ describe('testpion test <pact file>', () => {
     expect(made.status).toBe(0);
     expect(JSON.parse(readFileSync(out, 'utf8'))).toMatchObject({ consumer: { name: 'web' }, provider: { name: 'orders' } });
     orders.add(10);
-    expect((await runCli(['test', out, '--var', `baseUrl=${base}`])).status).toBe(0);
+    expect((await runCli(['test', out, '--var', `baseUrl=${base}`], { cwd: tmp.dir })).status).toBe(0);
     expect((await runCli(['lint-tests', out, '-w', ws])).status).toBe(0);
   }, 60_000);
 });

@@ -316,7 +316,6 @@ export function makeDispatcher(connect: Record<string, unknown> = {}, requestPro
 }
 export const baseDispatcher = (): Dispatcher => currentNet().baseDispatcher();
 export const websocketDispatcher = (): Dispatcher => currentNet().websocketDispatcher();
-export const proxyGeneration = (): number => currentNet().generation;
 export const getProxySettings = (): ProxySettings => currentNet().proxySettings();
 export const setProxySettings = (p: ProxySettings): void => currentNet().setProxy(p);
 export const trustedCa = (): string[] | undefined => currentNet().trustedCa();
@@ -403,4 +402,3 @@ export function proxyAgentFor(url: string): HttpAgent | undefined {
   (agent as unknown as { createConnection: typeof createConnection }).createConnection = createConnection;
   return agent;
 }
-

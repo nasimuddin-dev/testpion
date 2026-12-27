@@ -139,18 +139,6 @@ export function askAboutProblem(p: Problem): void {
   startAi({ task: 'triage-attention', title: 'What to do about this', context: { items: [{ severity: p.severity, kind: p.kind, type: p.type, message: p.message, ref: p.ref }] }, preflight: true });
 }
 
-/** Test hook: the list as a fresh start (the store is module state). */
-export function resetProblemsForTest(): void {
-  current = NONE;
-  signature = '';
-  clearTimeout(timer);
-  timer = undefined;
-  users = 0;
-  offs.forEach((o) => o());
-  offs = [];
-  running = false;
-  again = false;
-}
 
 /** Repair the workspace files where there is one right answer: what it would do first, then the write, with Undo. */
 export async function repairFiles(): Promise<void> {

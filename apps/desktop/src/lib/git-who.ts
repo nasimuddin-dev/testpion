@@ -81,9 +81,3 @@ async function ask(ref: ItemRef, key: string, el: HTMLElement) {
 }
 
 export const useWhoCard = (): WhoCard | undefined => useSyncExternalStore(subscribe, () => card);
-
-/** For tests. */
-export function resetWhoForTest(): void {
-  cache.clear();
-  whoLeave();
-}

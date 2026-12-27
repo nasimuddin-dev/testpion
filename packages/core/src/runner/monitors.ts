@@ -111,13 +111,6 @@ interface MonitorData {
   pausedTenants?: Record<string, { until?: string; reason?: string }>;
 }
 
-/** Whether a result changes the monitor's state (first failure, or passing again after failing). */
-export function monitorStateChanged(result: MonitorResult, previous?: MonitorResult): boolean {
-  const bad = result.status !== 'passed';
-  const wasBad = previous ? previous.status !== 'passed' : false;
-  return bad !== wasBad;
-}
-
 /** How many failures in a row a monitor waits for before it alerts (1 to 10; 1 when unset). */
 export const alertAfterOf = (m: Pick<Monitor, 'alertAfter'>): number => Math.min(10, Math.max(1, Math.floor(m.alertAfter ?? 1) || 1));
 

@@ -20,7 +20,7 @@ let base = '';
 
 const cli = async (...args: string[]) => {
   try {
-    const r = await run(process.execPath, [bin, ...args], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1', TESTPION_HOME: join(dir, 'home') } });
+    const r = await run(process.execPath, [bin, ...args], { encoding: 'utf8', cwd: dir, env: { ...process.env, NO_COLOR: '1', TESTPION_HOME: join(dir, 'home') } });
     return { status: 0, out: r.stdout, err: r.stderr };
   } catch (e) {
     const x = e as { code?: number; stdout?: string; stderr?: string };
