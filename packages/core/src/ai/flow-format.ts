@@ -41,10 +41,10 @@ export function checksReference(): string {
   const aliases = checkAliases();
   const other = checkTypes().filter((t) => !named.has(t) && !aliases[t]);
   return [
-    'Checks (assertions:): a list, each entry one map with a type:',
+    'Checks (assertions:): a list of maps with a type:',
     ...documented.map((d) => `- ${flowMap(d.example)} — ${d.fields}`),
     `Other types (AI, gRPC, GraphQL, MCP): ${other.join(', ')}.`,
-    'A response field is not a check: write { type: equals, path: $.field, expected: value }.',
+    'A response field is no check: write { type: equals, path: $.field, expected: value }.',
   ].join('\n');
 }
 

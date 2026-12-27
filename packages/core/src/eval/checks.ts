@@ -1,5 +1,7 @@
 import { compareSnapshot, describeDifference } from './snapshot.js';
 import { decodeJwt, describeExpiry, findJwts, type DecodedJwt } from '../util/jwt.js';
+import { verifyJwt } from '../security/jwt-verify.js';
+import { serverTimingOf } from '@testpion/shared';
 import type { CheckConfig, CheckResult } from '../model/types.js';
 import { deepEqual, exists, inferSchema, query, queryAll, tryParseJson } from '../util/jsonpath.js';
 import { cosine, lexicalCosine, tokenF1 } from './text.js';
@@ -174,8 +176,9 @@ registerCheck('snapshot', (cfg, ctx) => {
 });
 
 // a JWT in the response (at `path`, in `header`, or the first one found): decodes, is not expired (or has at least
-// `min` seconds left) and has the expected `claims` (equal values; a list claim like `aud` must contain the value)
-registerCheck('jwt', (cfg, ctx) => {
+// `min` seconds left) and has the expected `claims` (equal values; a list claim like `aud` must contain the value). With `key` its signature is
+// checked too (security/jwt-verify.ts: a secret, a public key, a key set or its address, or the issuer)
+registerCheck('jwt', async (cfg, ctx) => {
   let token: string | undefined;
   if (cfg.header) token = ctx.headers?.find(([k]) => k.toLowerCase() === String(cfg.header).toLowerCase())?.[1];
   else if (cfg.path) {
@@ -197,7 +200,15 @@ registerCheck('jwt', (cfg, ctx) => {
     return Array.isArray(got) ? !got.includes(v) : JSON.stringify(got) !== JSON.stringify(v);
   });
   if (wrong.length) return res(cfg, false, `claims differ: ${wrong.map(([k, v]) => `${k} is ${JSON.stringify(d.payload[k])}, expected ${JSON.stringify(v)}`).join('; ')}`, { expected: want, actual: d.payload });
-  return res(cfg, true, `valid JWT (${String(d.header.alg ?? '?')})${d.expiresInSec !== undefined ? `, expires ${describeExpiry(d.expiresInSec)}` : ', no expiry'}`, { actual: d.payload });
+  let signed = '';
+  // an empty key is a variable without a value (a secret this computer does not have): an error, never a check left out
+  if (cfg.key !== undefined && cfg.key !== null) {
+    // a JWK or a key set may be written as YAML in a test file
+    const v = await verifyJwt(token, typeof cfg.key === 'object' ? JSON.stringify(cfg.key) : String(cfg.key), { signal: ctx.services?.signal });
+    if (!v.valid) return res(cfg, false, v.message, { actual: d.payload });
+    signed = `, ${v.message}`;
+  }
+  return res(cfg, true, `valid JWT (${String(d.header.alg ?? '?')})${signed}${d.expiresInSec !== undefined ? `, expires ${describeExpiry(d.expiresInSec)}` : ', no expiry'}`, { actual: d.payload });
 });
 
 // HTTPS: the server's certificate is still valid for at least `min` days (default 14): catches expiry before users do
@@ -257,6 +268,19 @@ registerCheck('less-than', (cfg, ctx) => {
 });
 registerCheck('latency', (cfg, ctx) => numericCheck({ ...cfg, max: cfg.max ?? cfg.expected }, ctx.latencyMs, 'latency (ms)'));
 aliasCheck('response-time', 'latency');
+// what the server says one of its own steps took (the Server-Timing header): `metric` names the entry, max in ms
+registerCheck('server-timing', (cfg, ctx) => {
+  const list = serverTimingOf(ctx.headers ?? []);
+  const metric = String(cfg.metric ?? '').trim();
+  if (!metric) return res(cfg, false, 'the server-timing check needs metric: the name of an entry of the Server-Timing header');
+  // several entries of one name (three queries) are added up: a budget is for all of them
+  const mine = list.filter((t) => t.name.toLowerCase() === metric.toLowerCase());
+  const timed = mine.filter((t) => t.durationMs !== undefined);
+  if (!mine.length) return res(cfg, false, list.length ? `Server-Timing has no "${metric}" (it has ${short(list.map((t) => t.name).join(', '), 200)})` : 'the response has no Server-Timing header');
+  if (!timed.length) return res(cfg, false, `Server-Timing gives no duration for "${metric}"`);
+  const total = Math.round(timed.reduce((n, t) => n + t.durationMs!, 0) * 100) / 100;
+  return numericCheck({ ...cfg, max: cfg.max ?? cfg.expected }, total, `server time of ${metric}${timed.length > 1 ? ` (${timed.length} entries)` : ''} (ms)`);
+});
 // how long until the model started answering (a streamed answer; without streaming it is the whole latency)
 registerCheck('first-token', (cfg, ctx) => numericCheck({ ...cfg, max: cfg.max ?? cfg.expected }, ctx.firstTokenMs ?? ctx.latencyMs, 'time to first token (ms)'));
 aliasCheck('ttft', 'first-token');

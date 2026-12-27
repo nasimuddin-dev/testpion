@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createHmac } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { copyExample, runCli, runCliSync, tempDir, cliData } from '../helpers.js';
 
@@ -72,6 +74,22 @@ describe('CLI smoke', () => {
     expect((tests.written as unknown[]).length).toBeGreaterThan(0);
     const jwt = json(['jwt', 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ2ZXQiLCJleHAiOjQxMDI0NDQ4MDB9.c2ln', '--json']);
     expect(jwt).toHaveProperty('payload.sub', 'vet');
+    expect(jwt).not.toHaveProperty('signature');
+    // with a key: the verdict, and exit 1 when the signature is not valid; a secret is not taken as an argument
+    const head = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ2ZXQiLCJleHAiOjQxMDI0NDQ4MDB9';
+    const signed = `${head}.${createHmac('sha256', 'vet-secret').update(head).digest('base64url')}`;
+    const keyFile = join(dir, 'jwt-secret.txt');
+    writeFileSync(keyFile, 'vet-secret\n');
+    expect(json(['jwt', signed, '--key', `@${keyFile}`, '--json'])).toMatchObject({ payload: { sub: 'vet' }, signature: { valid: true, algorithm: 'HS256' } });
+    writeFileSync(keyFile, 'another');
+    const forged = run(['jwt', signed, '--key', `@${keyFile}`]);
+    expect(forged.status).toBe(1);
+    expect(forged.out).toContain('does not match the shared secret');
+    const typed = run(['jwt', signed, '--key', 'vet-secret']);
+    expect(typed.status).toBe(2);
+    expect(typed.err).toContain('--key-env');
+    expect(typed.err).not.toContain('vet-secret');
+    expect(run(['jwt', signed, '--key-env', 'TP_NO_SUCH_VARIABLE']).status).toBe(2);
   }, 120_000);
 
   it('a wrong argument is a configuration error (exit 2) with a message, never a stack trace', () => {

@@ -357,6 +357,7 @@ export interface RpcParamTypes {
   'http.saveBody': RpcCommonParams & { payloadPath: string; name?: string };
   'http.send': RpcCommonParams & { request: Record<string, unknown>; id?: string; name?: string; preRequestScript?: string; testScript?: string; assertions?: unknown[] };
   'http.unresolved': RpcCommonParams & { request: Record<string, unknown>; preRequestScript?: string };
+  'http.verifyJwt': RpcCommonParams & { token: string; key: string };
   'import.apply': RpcCommonParams & { sessionId: string; keepPm?: boolean; replaceSpec?: boolean };
   'import.cancel': RpcCommonParams & { sessionId: string };
   'import.list': RpcCommonParams;
@@ -695,4 +696,4 @@ export interface RpcParamTypes {
   'wsock.send': RpcCommonParams & { id: string; data: string };
 }
 
-export const RPC_METHOD_COUNT = 678;
+export const RPC_METHOD_COUNT = 679;

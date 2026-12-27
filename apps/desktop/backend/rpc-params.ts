@@ -525,6 +525,7 @@ export const RPC_PARAMS: Record<string, ParamSpec> = {
   'baselines.compare': { runId: 's', name: 's?', withRun: 's?', thresholds: 'o?' },
   'baselines.list': {},
   'certificates.list': {},
+  'http.verifyJwt': { token: 's', key: 's' },
   'ci.config': { provider: 's', workspaceDir: 's?', version: 's?', openapi: 's?', start: 's?', waitFor: 's?', waitSeconds: 'n?' },
   'ci.save': { provider: 's', workspaceDir: 's?', version: 's?', openapi: 's?', start: 's?', waitFor: 's?', waitSeconds: 'n?' },
   'col.list': {},

@@ -280,7 +280,13 @@ const METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'tr
 export function parseOperationPath(p: string): { source?: string; path: string; method: string } | undefined {
   const m = /^(?:\{\$sourceDescriptions\.([^.}]+)\.url\}|[^#]*)#\/paths\/([^/]+)\/([a-z]+)$/i.exec(p.trim());
   if (!m) return undefined;
-  return { source: m[1], path: decodeURIComponent(m[2]!).replace(/~1/g, '/').replace(/~0/g, '~'), method: m[3]!.toLowerCase() };
+  let path = m[2]!;
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    /* a stray %: the text as it is */
+  }
+  return { source: m[1], path: path.replace(/~1/g, '/').replace(/~0/g, '~'), method: m[3]!.toLowerCase() };
 }
 
 /** The base URL variable of a source: {{baseUrl}} for the first OpenAPI source, {{<name>_baseUrl}} for others. */

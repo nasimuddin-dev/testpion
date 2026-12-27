@@ -14,6 +14,7 @@ import {
   safeDownloadName,
   toCsv,
   urlNamePart,
+  serverTimingOf,
 } from '@testpion/shared';
 import type { CheckResult, HttpResponseData, Trace } from '../../types';
 import type { OutputFormatSpec, OutputSpec } from './output-core';
@@ -178,7 +179,7 @@ export function responseSpecs(r: HttpResponseData, ctx: ResponseContext): Record
       what: 'response timeline',
       name: name('timeline'),
       formats: [
-        { format: 'json', build: () => jsonPretty({ url: r.url, phases: r.timeline, connection: r.connection }) },
+        { format: 'json', build: () => jsonPretty({ url: r.url, phases: r.timeline, ...(serverTimingOf(r.headers).length ? { serverTiming: serverTimingOf(r.headers) } : {}), connection: r.connection }) },
         { format: 'har', label: 'HAR (with timings)', build: () => jsonPretty(harOf(r, ctx)) },
         {
           format: 'md',

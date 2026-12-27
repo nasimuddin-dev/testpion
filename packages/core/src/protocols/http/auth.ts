@@ -8,6 +8,7 @@ import { assertUrlAllowed } from '../../net/policy.js';
 import { listenForOAuthCallback, webAddress } from './oauth-callback.js';
 export { loopbackRedirect } from './oauth-callback.js';
 import { createDpopKey, dpopProof, readDpopKey, tokenExchange, tokenLifetimeSec, withDpop, type DpopKey } from './oauth-dpop.js';
+import { clearJwksCache } from '../../security/jwt-verify.js';
 import { clearDiscoveryCache, clientAssertionFields, DEVICE_GRANT, discoverEndpoints, pause, requestDeviceCode, type DeviceCodeNotice } from './oauth-more.js';
 
 export interface AuthContext {
@@ -53,6 +54,7 @@ export function clearTokenCache(): number {
   tokenCache.clear();
   dpopKeys.clear();
   clearDiscoveryCache();
+  clearJwksCache();
   return n;
 }
 

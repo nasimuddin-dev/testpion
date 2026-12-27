@@ -7,7 +7,7 @@ export interface CheckDef {
   type: string;
   label: string;
   group: string;
-  fields: Array<'path' | 'expected' | 'max' | 'min' | 'threshold' | 'header' | 'tool' | 'schema' | 'schemaFile' | 'criteria' | 'judge' | 'method' | 'values' | 'spec' | 'operationId' | 'snapshot'>;
+  fields: Array<'path' | 'expected' | 'max' | 'min' | 'threshold' | 'header' | 'tool' | 'schema' | 'schemaFile' | 'criteria' | 'judge' | 'method' | 'values' | 'spec' | 'operationId' | 'snapshot' | 'key' | 'metric'>;
   /** The placeholder of the expected-value field (how to write it). */
   hint?: string;
   /** One sentence beside the check: what it decides. */
@@ -20,14 +20,15 @@ export const CHECK_GROUP_LABEL: Record<string, string> = { RAG: 'Bot with source
 export const CHECK_DEFS: CheckDef[] = [
   { type: 'status', label: 'Status code', group: 'Response', fields: ['expected'], hint: '200, 2xx, [200,201], success, error', what: 'The response has the status code you expect.' },
   { type: 'latency', label: 'Latency ≤ (ms)', group: 'Response', fields: ['max'], what: 'The response arrives in no more than this many milliseconds.' },
+  { type: 'server-timing', label: 'Server step ≤ (ms)', group: 'Response', fields: ['metric', 'max'], what: 'A step the server reports in its Server-Timing header (such as db) takes no more than this many milliseconds.' },
   { type: 'header', label: 'Header', group: 'Response', fields: ['header', 'expected'], what: 'A response header is there and has the value you expect.' },
   {
     type: 'jwt',
     label: 'JWT valid',
     group: 'Response',
-    fields: ['path', 'header', 'min'],
+    fields: ['path', 'header', 'min', 'key'],
     hint: 'the token at path, in a header (e.g. authorization) or the first one in the body: decodes and is not expired (min: seconds it must still be valid); claims to compare in test files',
-    what: 'A login token in the response can be read and has not expired.',
+    what: 'A login token in the response can be read and has not expired; with a key, that it was signed by who it should be.',
   },
   {
     type: 'certificate',

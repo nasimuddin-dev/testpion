@@ -69,8 +69,8 @@ export const TOOL_DOCS: Record<string, ToolDoc> = {
     narrow: 'Lower `waitMs`, or subscribe to fewer topics in `subscribe`.',
   },
   decode_jwt: {
-    when: 'Use it to read the claims, scopes, audience and expiry of an access or id token.',
-    whenNot: 'It does not verify signatures; to check a token works, send a request with it via `send_request`.',
+    when: 'Use it to read the claims (scopes, audience) of an access or id token.',
+    whenNot: 'To try a token, use `send_request`.',
     example: { token: 'Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ2ZXQtMSJ9.c2ln' },
   },
   export_traces: {

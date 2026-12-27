@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Check who signed a token.** The **JWT** tab of a response has **Verify signature**: give a shared secret, a public key, the address of a key set (JWKS) or the issuer, and each token says whether its signature is valid and why not. The **JWT valid** check has the same `key`, `testpion jwt` has `--key` and `--key-env`, and the `decode_jwt` MCP tool has `key`. Unsigned tokens, and tokens forged with a public key as the secret, are never valid. `testpion jwt --json` now also exits with 1 for an expired token, as it does without `--json`.
+- **Where the server spent its time.** A `Server-Timing` header is shown under the response's Timeline (**Inside the server**), printed by `testpion send -i`, returned by `--json` and `send_request`, and the new check **Server step ≤ (ms)** (`server-timing`) sets a limit for one entry, such as `db`.
+- SQL metrics on PostgreSQL refuse a function whose name is written with Unicode escapes (`U&"…"`). It got past the check for functions that read files or sleep.
+- Exporting a flow as Arazzo picks `/pets/mine` before `/pets/{petId}` whatever their order in the API definition, a path with a stray `%` no longer stops the export or the import, and values extracted by header, regular expression and the like no longer come out as `[object Object]`.
 - **Download** of data kept out of git, in the Git view, shows how far it is and has **Stop**. It is also in the status bar's list of what runs, and ends when you open another workspace.
 - A finished download is no longer thrown away when a virus scanner holds the new file for a moment. One that the app's end or a crash interrupts leaves no file that git would offer to commit.
 - Compressed datasets (`.csv.gz`) can be downloaded from servers that label them as compressed; they always failed the size check. A reference (`.ref`) that was renamed still finds its data under a folder address.

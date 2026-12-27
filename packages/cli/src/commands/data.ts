@@ -4,7 +4,7 @@ import { exportMoreFormat, MORE_EXPORT_FORMATS } from './export-more.js';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { Command, Option } from 'commander';
-import { TEST_CODE_FORMATS, type TestCodeFormat, requireScriptTool, convertScriptText, convertCollectionScriptsFrom, WorkspaceManager, formatDuration, ciConfig, ciTargetOfRun, finishedRun, compareEnvironments, environmentMatrix, compareRequestAcrossEnvironments, collectionRequests, type CiProvider, convertCollectionScripts, Redactor, collectionMarkdown, collectionHtml, exportPostmanCollection, exportPostmanEnvironment, collectionToBru, type Environment, diffDefinitions, lintOpenApi, lintRulesOf, workspaceLintRules, type LintRuleset, OPENAPI_LINT_RULES, type OpenApiLintSeverity, type OpenApiLintResult, workspaceApiCoverage, apiCoverageMarkdown, securityLint, collectionSecurityFindings, type SecurityFinding, listSpecs, unusedVariables, definedVariableNames, findEnvironment, setEnvironmentVariables, addVariablesToEnvironments, unsetEnvironmentVariables, variableFlow, collectionToOpenApiText, variableUsages, renameVariable, collectionSavedItems, listWorkspaceDatasets, appendDatasetRow, readWorkspaceDataset, workspaceReportHtml, collectionVariableFlow, loadHistory, workspaceStorage, deleteRunsBefore, pruneRuns, retentionOf, listCertificates, workspaceAttention, decodeJwt, describeExpiry, recordCertificate, checkCertificate, splitSnoozed, copyVariableToEnvironment, problemsOwnedBy, problemsOfGroup, duplicateEnvironmentGroup, environmentsOfGroup, environmentRef, collectionOwners, ownedBy, isVariableType, type VariableType, catalogHtml, catalogSite, workspaceCatalog, workspaceSecrets } from '@testpion/core';
+import { TEST_CODE_FORMATS, type TestCodeFormat, requireScriptTool, convertScriptText, convertCollectionScriptsFrom, WorkspaceManager, formatDuration, ciConfig, ciTargetOfRun, finishedRun, compareEnvironments, environmentMatrix, compareRequestAcrossEnvironments, collectionRequests, type CiProvider, convertCollectionScripts, Redactor, collectionMarkdown, collectionHtml, exportPostmanCollection, exportPostmanEnvironment, collectionToBru, type Environment, diffDefinitions, lintOpenApi, lintRulesOf, workspaceLintRules, type LintRuleset, OPENAPI_LINT_RULES, type OpenApiLintSeverity, type OpenApiLintResult, workspaceApiCoverage, apiCoverageMarkdown, securityLint, collectionSecurityFindings, type SecurityFinding, listSpecs, unusedVariables, definedVariableNames, findEnvironment, setEnvironmentVariables, addVariablesToEnvironments, unsetEnvironmentVariables, variableFlow, collectionToOpenApiText, variableUsages, renameVariable, collectionSavedItems, listWorkspaceDatasets, appendDatasetRow, readWorkspaceDataset, workspaceReportHtml, collectionVariableFlow, loadHistory, workspaceStorage, deleteRunsBefore, pruneRuns, retentionOf, listCertificates, workspaceAttention, decodeJwt, verifyJwt, describeExpiry, recordCertificate, checkCertificate, splitSnoozed, copyVariableToEnvironment, problemsOwnedBy, problemsOfGroup, duplicateEnvironmentGroup, environmentsOfGroup, environmentRef, collectionOwners, ownedBy, isVariableType, type VariableType, catalogHtml, catalogSite, workspaceCatalog, workspaceSecrets } from '@testpion/core';
 import { EXIT, green, red, yellow, dim, bold, CliError, printJson, respond, findWorkspaceUp, withWorkspace, warnProblems, warnUnknownGroup, cliSecrets, cliContext, requireCollection, requireEnvironment, loadCollectionRef, readDefinition, WORKSPACE_OPTION, groupOptions, JSON_OPTION, JSON_RESULT_OPTION } from '../shared.js';
 import { requireInteractive } from '../contract.js';
 import { addPaging, pagedList, reportPage } from '../paging.js';
@@ -20,6 +20,26 @@ function lintRulesetFor(file: string | undefined, workspace: string | undefined,
   const beside = spec && !/^https?:/i.test(spec) && existsSync(spec) ? (statSync(spec).isDirectory() ? spec : dirname(spec)) : undefined;
   const root = workspace && existsSync(workspace) ? workspace : findWorkspaceUp(beside ?? process.cwd());
   return (root ? workspaceLintRules(root) : undefined) ?? (beside ? workspaceLintRules(beside) : undefined);
+}
+
+/** The key `testpion jwt` verifies with: an address, a file or an environment variable. A secret is not taken as an argument (it would stay in the shell history). */
+function jwtKey(o: { key?: string; keyEnv?: string }): string | undefined {
+  if (o.key !== undefined && o.keyEnv !== undefined) throw new CliError('Give --key or --key-env, not both', EXIT.CONFIG_ERROR);
+  if (o.keyEnv !== undefined) {
+    const v = process.env[o.keyEnv];
+    if (!v) throw new CliError(`The environment variable ${o.keyEnv} is not set`, EXIT.CONFIG_ERROR);
+    return v;
+  }
+  if (o.key === undefined) return undefined;
+  if (o.key.startsWith('@')) {
+    try {
+      return readFileSync(o.key.slice(1), 'utf8').replace(/\r?\n$/, '');
+    } catch (e) {
+      throw new CliError(`The key file ${o.key.slice(1)} can't be read: ${(e as Error).message}`, EXIT.CONFIG_ERROR);
+    }
+  }
+  if (!/^\s*(https?:\/\/|\{|-----BEGIN)/i.test(o.key)) throw new CliError('--key takes the address of a key set or issuer, a public key, or @file. Give a shared secret with --key-env <variable>: typed as an argument it would stay in the shell history', EXIT.CONFIG_ERROR);
+  return o.key;
 }
 
 export function registerDataCommands(program: Command): void {
@@ -327,10 +347,13 @@ export function registerDataCommands(program: Command): void {
     );
   program
     .command('jwt')
-    .description('decode a JSON Web Token (header, claims, expiry); the signature is not verified. Reads stdin when the token is -')
+    .description('decode a JSON Web Token (header, claims, expiry) and, with a key, verify its signature. Reads stdin when the token is -. Exits 1 when it has expired or the signature is not valid')
     .argument('<token>', 'the token (a "Bearer " prefix is fine), or - for stdin')
+    .option('-k, --key <key>', 'verify the signature with: the address of a key set (JWKS), the issuer, or @file with a public key (PEM, certificate, JWK, JWKS) or a secret')
+    .option('--key-env <variable>', 'verify the signature with the key or shared secret in this environment variable (base64:… for an encoded secret)')
     .option(...JSON_OPTION)
-    .action(async (token: string, o: { json?: boolean }) => {
+    .action(async (token: string, o: { key?: string; keyEnv?: string; json?: boolean }) => {
+      const key = jwtKey(o);
       let t = token;
       if (t === '-') {
         // from a terminal that would wait for someone to type the token
@@ -345,15 +368,17 @@ export function registerDataCommands(program: Command): void {
       } catch (e) {
         throw new CliError((e as Error).message, EXIT.CONFIG_ERROR);
       }
-      if (o.json) return printJson(d);
+      const signature = key === undefined ? undefined : await verifyJwt(t, key);
+      if (d.expired || signature?.valid === false) process.exitCode = EXIT.TEST_FAILURE;
+      if (o.json) return printJson(signature ? { ...d, signature } : d);
       console.log(bold('Header'), JSON.stringify(d.header));
       console.log(bold('Claims'));
       printJson(d.payload);
       if (d.issuedAt) console.log(dim(`issued at  ${d.issuedAt}`));
       if (d.expiresAt) console.log(`${dim('expires at')} ${d.expiresAt}  ${d.expired ? red(`expired ${describeExpiry(d.expiresInSec!)}`) : green(`expires ${describeExpiry(d.expiresInSec!)}`)}`);
       else console.log(yellow('no expiry (exp) claim'));
-      console.log(dim('The signature is not verified.'));
-      if (d.expired) process.exitCode = EXIT.TEST_FAILURE;
+      if (signature) console.log(signature.valid ? green(signature.message) : red(signature.message));
+      else console.log(dim('The signature is not verified (give --key or --key-env).'));
     });
   program
     .command('attention')

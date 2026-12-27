@@ -2,6 +2,8 @@ import { Plus, Trash2 } from 'lucide-react';
 import type { CheckConfig } from '../types';
 import { useState } from 'react';
 import { Button, cx, IconButton, Input, ListInput, Select, Textarea } from './ui';
+import { VarInput } from './VarInput';
+import { JWT_KEY_HINT } from './JwtView';
 import { expectedField, fieldText, jsonSchemaField, textField, typeInField, type FieldDraft, type Parsed } from './assertion-fields';
 import { CHECK_DEFS, CHECK_GROUP_LABEL, type CheckDef } from '../lib/check-defs';
 
@@ -58,12 +60,14 @@ export function AssertionEditor({ checks, onChange, groups }: { checks: CheckCon
             </Select>
             {def.fields.includes('path') && <input aria-label="Path" className="field h-7 min-h-7 mono w-44" placeholder="$.path (optional)" value={c.path ?? ''} onChange={(e) => set(i, { path: e.target.value || undefined })} />}
             {def.fields.includes('header') && <input aria-label="Header name" className="field h-7 min-h-7 mono w-40" placeholder="header name" value={String(c.header ?? '')} onChange={(e) => set(i, { header: e.target.value })} />}
+            {def.fields.includes('metric') && <input aria-label="Server-Timing entry" className="field h-7 min-h-7 mono w-40" placeholder="entry, e.g. db" value={String(c.metric ?? '')} onChange={(e) => set(i, { metric: e.target.value })} />}
             {def.fields.includes('tool') && <input aria-label="Tool name" className="field h-7 min-h-7 mono w-40" placeholder="tool name" value={String(c.tool ?? '')} onChange={(e) => set(i, { tool: e.target.value })} />}
             {def.fields.includes('expected') && (
               <DraftField className="mono flex-1 min-w-32" label="Expected value" placeholder={def.hint ?? 'expected (JSON or text)'} field={expectedField} value={c.expected} onValue={(expected) => set(i, { expected })} />
             )}
             {def.fields.includes('min') && <input aria-label="Minimum" className="field h-7 min-h-7 w-20" type="number" placeholder="min" value={String(c.min ?? '')} onChange={(e) => set(i, { min: e.target.value === '' ? undefined : Number(e.target.value) })} />}
             {def.fields.includes('max') && <input aria-label="Maximum" className="field h-7 min-h-7 w-24" type="number" placeholder="max" value={String(c.max ?? '')} onChange={(e) => set(i, { max: e.target.value === '' ? undefined : Number(e.target.value) })} />}
+            {def.fields.includes('key') && <VarInput className="flex-1 min-w-56 h-7 min-h-7" ariaLabel="Key to check the signature" placeholder={JWT_KEY_HINT} value={typeof c.key === 'object' ? JSON.stringify(c.key) : String(c.key ?? '')} onChange={(key) => set(i, { key: key || undefined })} />}
             {def.fields.includes('threshold') && (
               <input aria-label="Threshold" className="field h-7 min-h-7 w-24" type="number" step="0.05" placeholder="threshold" value={String(c.threshold ?? '')} onChange={(e) => set(i, { threshold: e.target.value === '' ? undefined : Number(e.target.value) })} />
             )}

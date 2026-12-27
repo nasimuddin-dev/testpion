@@ -933,12 +933,16 @@ testpion eval run "Intent v2" -q && testpion eval compare "Intent v2" --baseline
 
 ## `jwt`
 
-Decode a JSON Web Token: header, claims, when it was issued and when it expires. The signature is not verified. A `Bearer ` prefix is fine; `-` reads the token from standard input.
+Decode a JSON Web Token: header, claims, when it was issued and when it expires. A `Bearer ` prefix is fine; `-` reads the token from standard input. Exits `1` when it has expired.
+
+With a key its signature is verified too (`signature` in `--json`), and the exit code is `1` when it is not valid. `--key` takes the address of a key set (JWKS), the issuer, or `@file` with a public key (PEM, certificate, JWK, JWKS) or a secret; `--key-env <variable>` takes the key or shared secret from an environment variable (`base64:…` when it is encoded). A secret typed as an argument is refused, because it would stay in the shell history. RS, PS, ES, EdDSA and HS signatures are supported.
 
 ```bash
 testpion jwt eyJhbGciOiJIUzI1NiJ9...
 curl -s https://auth.example.com/token | jq -r .access_token | testpion jwt -
 testpion jwt "$TOKEN" --json
+testpion jwt "$TOKEN" --key https://auth.example.com          # the issuer: its keys are looked up
+JWT_SECRET=… testpion jwt "$TOKEN" --key-env JWT_SECRET
 ```
 
 ## `export` and `export-environment`

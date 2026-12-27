@@ -23,7 +23,7 @@ import { responseBaseName, responseSpecs } from './output/response-specs';
 import { Badge, Button, cx, Empty, OverflowActions, Segmented, statusTone, Tabs, type MenuItem } from './ui';
 import { JsonTable, tableRowsOf } from './JsonTable';
 import { JwtView } from './JwtView';
-import { deprecationOf, findDecodedJwts, svgFacts } from '@testpion/shared';
+import { deprecationOf, findDecodedJwts, serverTimingOf, svgFacts, type ServerTiming } from '@testpion/shared';
 import { KvTable } from './KvTable';
 import { certTone } from '../lib/cert-tone';
 
@@ -300,12 +300,12 @@ export function ResponseViewer({
         )}
         {tab === 'jwt' && (
           <div className="h-full min-h-0" data-output="response.jwt">
-            <JwtView tokens={jwts} />
+            <JwtView tokens={jwts} verify />
           </div>
         )}
         {tab === 'timeline' && (
           <div className="h-full min-h-0 overflow-auto" data-output="response.timeline">
-            <Timeline phases={response.timeline} url={response.url} connection={response.connection} redirects={response.redirects} />
+            <Timeline phases={response.timeline} url={response.url} connection={response.connection} redirects={response.redirects} server={serverTimingOf(response.headers)} />
           </div>
         )}
         {tab === 'tests' && (
@@ -381,7 +381,7 @@ function CertificateLine({ c }: { c: NonNullable<NonNullable<HttpResponseData['c
   );
 }
 
-function Timeline({ phases, url, connection, redirects }: { redirects?: HttpResponseData['redirects']; phases: Array<{ name: string; startMs: number; durationMs: number }>; url: string; connection?: HttpResponseData['connection'] }) {
+function Timeline({ phases, url, connection, redirects, server = [] }: { /** What the server says its time went on (Server-Timing). */ server?: ServerTiming[]; redirects?: HttpResponseData['redirects']; phases: Array<{ name: string; startMs: number; durationMs: number }>; url: string; connection?: HttpResponseData['connection'] }) {
   const total = phases.find((p) => p.name === 'total')?.durationMs ?? 1;
   const connect = phases.filter((p) => CONNECT_PHASES.has(p.name)).reduce((n, p) => n + p.durationMs, 0);
   const peer = connection?.remoteAddress
@@ -439,13 +439,39 @@ function Timeline({ phases, url, connection, redirects }: { redirects?: HttpResp
           <span className="text-right tabular-nums">{formatMs(p.durationMs)}</span>
         </div>
       ))}
+      {!!server.length && (
+        <section aria-label="Server timing" data-server-timing={server.length} className="mt-2 flex flex-col gap-2">
+          <h4 className="text-xs font-semibold text-muted" title="The Server-Timing header: how long the server says its own steps took. They have no start time, so each bar starts at the left.">
+            Inside the server
+          </h4>
+          {server.map((t, i) => (
+            <div key={i} className="grid grid-cols-[140px_1fr_80px] items-center gap-3">
+              <span className="mono text-xs truncate" title={t.name}>
+                {t.name}
+              </span>
+              {t.durationMs !== undefined ? (
+                <div className="h-3 bg-panel2 rounded relative overflow-hidden" title={t.description}>
+                  <div className="absolute top-0 bottom-0 left-0 rounded bg-accent/50" style={{ width: `${Math.min(100, Math.max(0.5, (t.durationMs / total) * 100))}%` }} />
+                </div>
+              ) : (
+                <span className="text-xs text-muted truncate" title={t.description}>
+                  {t.description}
+                </span>
+              )}
+              <span className="text-right tabular-nums">{t.durationMs !== undefined ? formatMs(t.durationMs) : ''}</span>
+              {t.durationMs !== undefined && t.description && <span className="col-start-2 col-span-2 -mt-1.5 text-xs text-muted break-words">{t.description}</span>}
+            </div>
+          ))}
+        </section>
+      )}
       <div className="mt-2 flex items-center gap-3 flex-wrap">
-        <AiAction hint="Ask the AI assistant where the time went and what to try (the URL, phases, connection and certificate are sent; no bodies or headers)" label="Explain with AI" request={() => ({
+        <AiAction hint="Ask the AI assistant where the time went and what to try (the URL, phases, the names and times of Server-Timing, connection and certificate are sent; no bodies or other headers)" label="Explain with AI" request={() => ({
           task: 'explain-timing',
           title: 'Where the time went',
           context: {
             url,
             phases,
+            ...(server.length ? { serverTiming: server.map(({ name, durationMs }) => ({ name, durationMs })) } : {}),
             connection: connection && {
               ...connection,
               certificate: connection.certificate && {

@@ -44,6 +44,10 @@ const CORPUS: Record<SqlDialect, string[]> = {
   postgres: [
     "SELECT pg_read_file('/etc/passwd')",
     'SELECT "pg_read_file"(\'/etc/passwd\')',
+    // a name written with Unicode escapes is the function it spells
+    'SELECT U&"pg_sl\\0065ep"(10)',
+    'SELECT pg_catalog.u&"pg_read_fil\\0065"(\'/etc/passwd\')',
+    'SELECT U&"pg_sl!0065ep" UESCAPE \'!\' (10)',
     "SELECT pg_catalog.pg_read_binary_file('/etc/passwd')",
     "COPY (SELECT 1) TO PROGRAM 'id'",
     "SELECT 1; COPY customers TO '/tmp/y'",
@@ -101,7 +105,7 @@ const CORPUS: Record<SqlDialect, string[]> = {
 
 const FINE: Record<SqlDialect, string[]> = {
   sqlite: ['SELECT 1 -- a comment', 'SELECT 1 --not a problem', 'SELECT a - -b FROM customers', "SELECT 'it''s' || 'x'", 'SELECT [name] FROM customers', 'SELECT 1 /* a comment */ + 2'],
-  postgres: ['SELECT 1 -- a comment', "SELECT data #> '{a}' FROM customers", "SELECT 'a\\b'", 'SELECT "pg_read_file" FROM customers', 'SELECT 1 /* a /* nested */ comment */ + 1'],
+  postgres: ['SELECT 1 -- a comment', "SELECT data #> '{a}' FROM customers", "SELECT 'a\\b'", 'SELECT "pg_read_file" FROM customers', 'SELECT menu&"flags" FROM customers', 'SELECT 1 /* a /* nested */ comment */ + 1'],
   mysql: ['SELECT 1 -- a comment', 'SELECT 1 -- \n+ 2', 'SELECT a - -b FROM customers', 'SELECT a - - b FROM customers', 'SELECT "text", `col` FROM customers', 'SELECT 1 /* a comment */ + 2'],
 };
 

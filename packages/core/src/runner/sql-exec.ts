@@ -87,6 +87,8 @@ function tokenize(sql: string, o: Reading): Tok[] | string {
       out.push({ k: c === "'" ? 'string' : 'name', v: sql.slice(i + 1, j) });
       i = j + 1;
     } else if (c === '"' || (c === '`' && o.backticks) || (c === '[' && o.brackets)) {
+      // PostgreSQL: U&"pg_sl\0065ep" is the name pg_sleep written with escapes, so what it names is not what is read here
+      if (c === '"' && o.dialect === 'postgres' && /(?:^|[^A-Za-z0-9_$\u0080-￿])u&$/i.test(sql.slice(Math.max(0, i - 3), i))) return 'a name written with Unicode escapes (U&"…") can hide what it names';
       const close = c === '[' ? ']' : c;
       let j = i + 1;
       for (;;) {
