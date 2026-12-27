@@ -76,6 +76,11 @@ describe('testpion git large --fetch', () => {
       expect(r).toMatchObject({ state: 'failed', message: expect.stringMatching(why) });
       expect(files()).toEqual(['big.csv.ref']);
     }
+    // refused at the first bytes, while the file is still being opened: it must not appear afterwards
+    answer = `${DATA}more`;
+    for (let i = 0; i < 40; i++) await fetchReferences(ws);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(files()).toEqual(['big.csv.ref']);
     ref({ source: `${base}/none.csv` });
     expect((await fetchReferences(ws))[0]!.message).toMatch(/HTTP 404/);
   });
