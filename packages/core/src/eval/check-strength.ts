@@ -145,8 +145,10 @@ export async function checkStrength(input: StrengthInput): Promise<CheckStrength
   // what takes part: the checks and tests that pass on the answer as it was
   const unused: CheckStrength['unused'] = [];
   const checks: CheckConfig[] = [];
-  const first = await runChecks(input.checks, contextOf(response));
-  input.checks.forEach((c, i) => (first[i]!.passed ? checks.push(c) : unused.push({ name: first[i]!.name, message: first[i]!.message ?? 'fails on the answer itself' })));
+  // nothing is sent: a token is judged by what it says, its signature's key is not fetched
+  const given = input.checks.map((c) => (c.type === 'jwt' && c.key !== undefined ? { ...c, key: undefined } : c));
+  const first = await runChecks(given, contextOf(response));
+  given.forEach((c, i) => (first[i]!.passed ? checks.push(c) : unused.push({ name: first[i]!.name, message: first[i]!.message ?? 'fails on the answer itself' })));
   const before = await script(response);
   if (before.error) unused.push({ name: 'test script', message: before.error });
   for (const t of before.tests) if (!t.passed) unused.push({ name: t.name, message: t.message ?? 'fails on the answer itself' });

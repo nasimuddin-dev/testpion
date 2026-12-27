@@ -164,18 +164,30 @@ function matchOperation(sources: ArazzoSource[], method: string, url: string): {
     }
     rest = rest.split('?')[0]!.split('#')[0]!;
     for (const prefix of serverPaths(s.doc)) {
-      if (prefix && !rest.startsWith(prefix)) continue;
+      if (prefix && rest !== prefix && !rest.startsWith(`${prefix}/`)) continue;
       const p = rest.slice(prefix.length) || '/';
+      // the path with the fewest parameters: /pets/mine before /pets/{petId}, wherever the document lists them
+      let best: { source: ArazzoSource; path: string; op: ArazzoJson; pathParams: Record<string, string> } | undefined;
       for (const [path, item] of Object.entries<any>(s.doc.paths ?? {})) {
         const op = item?.[m];
         if (!op) continue;
         const pathParams = matchPath(path, p);
-        if (pathParams) return { source: s, path, op, pathParams };
+        if (pathParams && (!best || Object.keys(pathParams).length < Object.keys(best.pathParams).length)) best = { source: s, path, op, pathParams };
       }
+      if (best) return best;
     }
   }
   return undefined;
 }
+
+/** A path segment decoded; one that is not valid percent-encoding (`100%`) is the text as it is. */
+const decoded = (v: string): string => {
+  try {
+    return decodeURIComponent(v);
+  } catch {
+    return v;
+  }
+};
 
 const escapePointer = (p: string) => p.replace(/~/g, '~0').replace(/\//g, '~1');
 
@@ -286,7 +298,7 @@ export function exportArazzo(text: string, opts: ArazzoExportOptions = {}): Araz
         const single = sources.filter((s) => s.doc).length === 1;
         if (match.op.operationId) step.operationId = single ? String(match.op.operationId) : `$sourceDescriptions.${match.source.name}.${match.op.operationId}`;
         else step.operationPath = `{$sourceDescriptions.${match.source.name}.url}#/paths/${escapePointer(match.path)}/${method.toLowerCase()}`;
-        for (const [name, value] of Object.entries(match.pathParams)) parameters.push({ name, in: 'path', value: valueOf(decodeURIComponent(value)) });
+        for (const [name, value] of Object.entries(match.pathParams)) parameters.push({ name, in: 'path', value: valueOf(decoded(value)) });
         const qs = url.split('?')[1];
         if (qs) for (const [name, value] of new URLSearchParams(qs)) parameters.push({ name, in: 'query', value: valueOf(value) });
         for (const [name, value] of kv(r.params ?? r.query)) parameters.push({ name, in: 'query', value: valueOf(value) });
@@ -348,7 +360,18 @@ export function exportArazzo(text: string, opts: ArazzoExportOptions = {}): Araz
     const outputs: ArazzoJson = {};
     for (const [name, path] of Object.entries(isRecord(t.extract) ? t.extract : {})) {
       const out = producer.get(name)!.output;
-      const p = String(path);
+      // the long form ({ jsonpath }, { header }, { regex, between, xpath … }): what Arazzo can say, else kept as it is
+      const only = isRecord(path) ? Object.keys(path).filter((k) => path[k] !== undefined) : [];
+      if (isRecord(path) && only.length === 1 && typeof path.header === 'string') {
+        outputs[out] = `$response.header.${path.header}`;
+        continue;
+      }
+      if (isRecord(path) && !(only.length === 1 && typeof path.jsonpath === 'string')) {
+        extras.extract = { ...(extras.extract as ArazzoJson | undefined), [name]: path };
+        notes.push(`${sid}: the value ${name} is extracted in a way Arazzo has no form for (${only.join(', ')}); it is kept under x-testpion, and other tools will not find the output ${out}`);
+        continue;
+      }
+      const p = String(isRecord(path) ? path.jsonpath : path);
       if (p === '$status') outputs[out] = '$statusCode';
       else if (p === '$text') outputs[out] = '$response.body';
       else {

@@ -279,6 +279,39 @@ workflows:
   });
 });
 
+describe('Arazzo export: which operation a request calls', () => {
+  const doc = {
+    openapi: '3.0.3',
+    info: { title: 'Pets', version: '1' },
+    servers: [{ url: 'https://pets.example.com/api' }],
+    paths: { '/pets/{petId}': { get: { operationId: 'getPet' } }, '/pets/mine': { get: { operationId: 'myPets' } }, '/files/{name}': { get: { operationId: 'getFile' } } },
+  };
+  const step = (url: string) => exportArazzo(`tests:\n  - id: one\n    method: GET\n    url: "${url}"\n`, { file: 'a.yaml', sources: [{ name: 'pets', type: 'openapi', url: 'pets.yaml', doc }] }).document.workflows[0].steps[0];
+
+  it('the path written out before the one with a parameter, whatever their order in the document', () => {
+    expect(step('https://pets.example.com/api/pets/mine').operationId).toBe('myPets');
+    expect(step('{{baseUrl}}/pets/7')).toMatchObject({ operationId: 'getPet', parameters: [{ name: 'petId', in: 'path', value: '7' }] });
+  });
+  it('a path with a stray % is kept as it is, not an error', () => {
+    expect(step('{{baseUrl}}/files/100%')).toMatchObject({ operationId: 'getFile', parameters: [{ value: '100%' }] });
+    expect(step('{{baseUrl}}/files/a%20b')).toMatchObject({ parameters: [{ value: 'a b' }] });
+  });
+  it('a value extracted in the long form is an output where Arazzo has one, else kept and said', () => {
+    const r = exportArazzo('tests:\n  - id: one\n    method: GET\n    url: "{{baseUrl}}/pets/7"\n    extract:\n      a: { jsonpath: $.id }\n      b: { header: ETag }\n      c: { regex: "id=(\\\\d+)" }\n      d: $.name\n', { file: 'a.yaml', sources: [{ name: 'pets', type: 'openapi', url: 'pets.yaml', doc }] });
+    const s = r.document.workflows[0].steps[0];
+    expect(s.outputs).toEqual({ a: '$response.body#/id', b: '$response.header.ETag', d: '$response.body#/name' });
+    expect(Object.keys(s['x-testpion'].extract)).toEqual(['c']);
+    expect(r.notes.join('\n')).toMatch(/one: the value c is extracted in a way Arazzo has no form for \(regex\)/);
+    expect(r.text).not.toContain('[object Object]');
+  });
+  it('an operationPath with a stray % is read, not an error', () => {
+    expect(parseOperationPath('{$sourceDescriptions.pets.url}#/paths/~1files~1100%/get')).toMatchObject({ path: '/files/100%', method: 'get' });
+  });
+  it('a path that only begins like the server path is not below it', () => {
+    expect(step('https://other.example.com/apipets/mine')).toHaveProperty('x-testpion-request');
+  });
+});
+
 describe('Arazzo export', () => {
   const source = { name: 'pets', url: './pets.json', type: 'openapi', doc: openapi };
 

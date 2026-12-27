@@ -15,12 +15,13 @@ import type { RunEvent } from '../../runner/runner.js';
 import { saveTest } from '../../runner/test-from-ref.js';
 import { recordCertificate } from '../../storage/certificates.js';
 import { recordDeprecation } from '../../storage/deprecations.js';
-import { deprecationOf } from '@testpion/shared';
+import { deprecationOf, serverTimingOf } from '@testpion/shared';
 import { requireEnvironment } from '../../storage/env-edit.js';
 import { compareHistory } from '../../storage/history-compare.js';
 import { exportOtlp } from '../../trace/otlp.js';
 import { shortId } from '../../util/ids.js';
 import { decodeJwt } from '../../util/jwt.js';
+import { verifyJwt } from '../../security/jwt-verify.js';
 import { str, limitArg } from '../tool.js';
 import { toItemRef } from '@testpion/shared';
 import type { Tool } from '../tool.js';
@@ -28,7 +29,7 @@ import type { ModuleToolDeps } from './deps.js';
 
 /** Sending a request (HTTP, gRPC, realtime), reading what came back, and saving requests and tests. */
 export function requestTools(d: ModuleToolDeps): Tool[] {
-  const { store, secrets, settings, redactor, collections, findCollection, findRequest, checkEnvironment, clip, summarizeResult, requestFrom } = d;
+  const { store, secrets, settings, redactor, collections, findCollection, findRequest, checkEnvironment, clip, summarizeResult, requestFrom, readOnly } = d;
   return [
     {
       name: 'send_request',
@@ -75,6 +76,7 @@ export function requestTools(d: ModuleToolDeps): Tool[] {
           recordCertificate(store, prepared.url, response.connection?.certificate);
           const deprecation = deprecationOf(response.headers);
           recordDeprecation(store, prepared.method, prepared.url, deprecation);
+          const serverTiming = serverTimingOf(response.headers);
           return {
             status: response.status,
             statusText: response.statusText,
@@ -82,6 +84,8 @@ export function requestTools(d: ModuleToolDeps): Tool[] {
             durationMs: response.durationMs,
             // DNS / TCP / TLS (on a new connection), time to first byte and download
             timing: timingSummary(response),
+            // where the server says its own time went (Server-Timing)
+            ...(serverTiming.length ? { serverTiming: ctx.redactor.redact(serverTiming) } : {}),
             // HTTPS: the server's certificate (subject, issuer, validity, days left)
             ...(response.connection?.certificate ? { certificate: { subject: response.connection.certificate.subject, issuer: response.connection.certificate.issuer, validTo: response.connection.certificate.validTo, daysLeft: response.connection.certificate.daysLeft } } : {}),
             size: response.size,
@@ -220,9 +224,28 @@ export function requestTools(d: ModuleToolDeps): Tool[] {
     },
     {
       name: 'decode_jwt',
-      description: 'Decode a JSON Web Token (a "Bearer " prefix is fine): header, claims, issued at, expires at and seconds left. The signature is NOT verified. Use it to see what a token says: scopes, audience, expiry.',
-      inputSchema: { type: 'object', properties: { token: str('The JWT') }, required: ['token'] },
-      run: (a) => decodeJwt(String(a.token)),
+      description: `Decode a JSON Web Token (a "Bearer " prefix is fine): header, claims, issue and expiry times.${readOnly ? ' The signature is NOT verified.' : ' `key` verifies the signature too.'}`,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          token: str('The JWT'),
+          ...(readOnly ? {} : { key: str('{{secret}}, PEM, JWK, JWKS address or issuer'), environment: str('Environment') }),
+        },
+        required: ['token'],
+      },
+      run: async (a) => {
+        const token = String(a.token);
+        if (a.key === undefined || a.key === '') return decodeJwt(token);
+        if (readOnly) throw new ApsError('ValidationError', 'This server is read-only: it decodes a token and does not read keys');
+        const key = String(a.key);
+        return withEngine({ store, secrets, settings }, { environment: checkEnvironment(a.environment) }, async (ctx) => {
+          // the whole key may be a secret; inside an address no secret is filled in (it would be sent to whoever is named)
+          const whole = /^\s*\{\{[^{}]+\}\}\s*$/.test(key);
+          const signature = await verifyJwt(token, whole ? ctx.vars.resolve(key.trim()) : ctx.vars.cloneWithoutSecrets().resolve(key));
+          // the token is what the agent gave, never a variable's value: the answer repeats it
+          return { ...decodeJwt(token), signature: ctx.redactor.redact(signature) };
+        });
+      },
     },
     {
       name: 'export_traces',

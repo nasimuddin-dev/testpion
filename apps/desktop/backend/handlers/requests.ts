@@ -42,6 +42,7 @@ import {
   deleteRunsBeforeAsync,
   listCertificates,
   checkCertificate,
+  verifyJwt,
   recordCertificate,
   collectionTiming, snoozeAttention, splitSnoozed, unsnoozeAttention } from '@testpion/core';
 import type { Backend, Handlers, HttpSendParams, GqlSendParams } from '../backend.js';
@@ -67,6 +68,15 @@ export function requestsHandlers(be: Backend): Handlers {
       return { left: summary(a), right: summary(b), diff: diffResponses(comparable(a), comparable(b)) };
     },
     ...docsRunHandlers(be),
+    /** Check the signature of a JWT of a response with a key (a secret, a public key, a key set's address or the issuer; {{variables}} resolved). */
+    'http.verifyJwt': async ({ token, key, environment, collectionId }: { token: string; key: string; environment?: string; collectionId?: string }) => {
+      const ctx = be.context({ environment, collectionId });
+      try {
+        return await verifyJwt(token, ctx.vars.resolve(key));
+      } finally {
+        void ctx.dispose();
+      }
+    },
     'http.cancel': ({ id }: { id: string }) => be.controllers.get(id)?.abort(),
     /** A grpcurl command for the call, with {{variables}} resolved (like Copy as cURL, secrets included). */
     'grpc.grpcurl': (p: { target: string; method: string; message?: string; metadata?: Array<{ key: string; value: string; enabled?: boolean }>; tls?: boolean; protoFiles?: string[]; timeoutMs?: number; environment?: string }) => {
