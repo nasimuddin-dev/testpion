@@ -858,8 +858,8 @@ export function TestsView() {
                       <span className="text-muted">Retries</span>
                       <Input type="number" min={0} value={opts.retries} onChange={(e) => setOpts({ ...opts, retries: Math.max(0, Number(e.target.value)) })} />
                     </label>
-                    <Input className="text-xs" aria-label="Only tests whose name contains" placeholder="grep name" value={opts.grep} onChange={(e) => setOpts({ ...opts, grep: e.target.value })} />
-                    <Input className="text-xs" aria-label="Only tests with these tags" placeholder="tags" value={opts.tags} onChange={(e) => setOpts({ ...opts, tags: e.target.value })} />
+                    <Input className="text-xs" aria-label="Only tests whose name contains" placeholder="Name contains" value={opts.grep} onChange={(e) => setOpts({ ...opts, grep: e.target.value })} />
+                    <Input className="text-xs" aria-label="Only tests with these tags" placeholder="Tags" value={opts.tags} onChange={(e) => setOpts({ ...opts, tags: e.target.value })} />
                   </div>
                   <Button variant="primary" icon={<Play size={13} />} onClick={() => run([], 'All tests')} data-tour="run-all">
                     Run all tests

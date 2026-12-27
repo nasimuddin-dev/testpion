@@ -126,10 +126,8 @@ export function TraceView({ trace }: { trace: Trace & { refs?: ItemRef[] } }) {
                 </span>
                 <span className="flex-1 relative h-full mr-3">
                   <span className="absolute top-2 h-4 rounded-sm opacity-80" style={{ left: `${left}%`, width: `${width}%`, background: s.status === 'error' ? 'var(--bad)' : spanColor(s) }} />
-                  <span className="absolute top-1.5 text-2xs text-muted tabular-nums" style={{ left: `min(${left + width}% + 4px, calc(100% - 60px))` }}>
-                    {formatMs(s.durationMs)}
-                  </span>
                 </span>
+                <span className="w-16 shrink-0 mr-3 text-right text-2xs text-muted tabular-nums" data-span-time="">{formatMs(s.durationMs)}</span>
               </TreeRowShell>
             );
           }}

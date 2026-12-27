@@ -45,8 +45,8 @@ function tags(text: string, name: string): Array<{ tag: string; line: number; at
 const stale = (allow: Record<string, string>, offenders: string[]) => Object.keys(allow).filter((f) => !offenders.some((o) => o.startsWith(`${f}:`) || o === f));
 
 describe('tab strips: one component, named, with arrow keys (C1, C2, J2)', () => {
-  it('a role="tab" is drawn only by the shared strips: Tabs (ui.tsx), DocTabStrip and the sidebar switch', () => {
-    const OWNERS = ['components/ui.tsx', 'components/DocTabStrip.tsx', 'components/SidebarShell.tsx'];
+  it('a role="tab" is drawn only by the shared strips: Tabs (ui.tsx), SideTabs, DocTabStrip and the sidebar switch', () => {
+    const OWNERS = ['components/ui.tsx', 'components/SideTabs.tsx', 'components/DocTabStrip.tsx', 'components/SidebarShell.tsx'];
     const off = sources.filter((s) => !OWNERS.includes(s.file) && /role="tab(list)?"/.test(code(s.text))).map((s) => s.file);
     expect(off).toEqual([]);
   });
@@ -72,7 +72,7 @@ describe('tab strips: one component, named, with arrow keys (C1, C2, J2)', () =>
     expect(tabKeyTarget('Enter', ids, 'a')).toBeUndefined();
     expect(tabKeyTarget('ArrowRight', [], undefined)).toBeUndefined();
     // and every strip uses them
-    for (const f of ['components/ui.tsx', 'components/DocTabStrip.tsx', 'components/SidebarShell.tsx']) expect(readFileSync(join(SRC, f), 'utf8'), f).toContain('tabKeyTarget(');
+    for (const f of ['components/ui.tsx', 'components/SideTabs.tsx', 'components/DocTabStrip.tsx', 'components/SidebarShell.tsx']) expect(readFileSync(join(SRC, f), 'utf8'), f).toContain('tabKeyTarget(');
   });
 });
 

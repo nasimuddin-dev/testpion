@@ -15,7 +15,7 @@ import { JsonTree } from '../../components/JsonView';
 import { DiffText } from '../../components/DiffText';
 import { unifiedDiff } from '@testpion/shared';
 import { CheckList, ErrorPanel } from '../../components/Results';
-import { Button, Empty, LinkButton, Metric, SharedNote, Split, Tabs, Toggle } from '../../components/ui';
+import { Button, Empty, LinkButton, Metric, MetricGrid, SharedNote, Split, Tabs, Toggle } from '../../components/ui';
 import { SharedSourcesDialog, SharedWaitingNotice } from '../../components/SharedSourcesDialog';
 import { LABEL } from '../../lib/vocabulary';
 import { useSharedPrompts } from '../../lib/shared-prompts';
@@ -317,7 +317,7 @@ export function Playground({ providers, onSetUp }: { providers: ProviderConfig[]
               <ErrorPanel error={result.error!} context={{ provider: d.provider, model: d.model }} />
             ) : runningHere || r ? (
               <>
-                <div className="flex gap-2 p-2 flex-wrap border-b border-line">
+                <MetricGrid compact className="p-2 border-b border-line">
                   <Metric label="Latency" value={r ? formatMs(r.timing.totalMs) : '…'} />
                   <Metric label="Time to first token" value={r?.timing.firstTokenMs !== undefined ? formatMs(r.timing.firstTokenMs) : '–'} />
                   <Metric label="Tokens in / out" value={r ? `${r.usage.inputTokens} / ${r.usage.outputTokens}` : '…'} sub={r?.usageEstimated ? 'estimated' : undefined} />
@@ -340,7 +340,7 @@ export function Playground({ providers, onSetUp }: { providers: ProviderConfig[]
                     }
                   />
                   {r && d.format !== 'text' && <Metric label="Structured output" value={r.schemaValid === false ? 'invalid' : r.isJson ? 'valid' : 'not JSON'} tone={r.schemaValid === false || !r.isJson ? 'bad' : 'ok'} />}
-                </div>
+                </MetricGrid>
                 <Tabs label="Result"
                   value={resTab}
                   onChange={setResTab}
@@ -350,25 +350,22 @@ export function Playground({ providers, onSetUp }: { providers: ProviderConfig[]
                     { id: 'evaluation', label: 'Evaluation', badge: r?.checks.length },
                     { id: 'prompt', label: 'Rendered Prompt' },
                   ]}
-                  right={
-                    <OutputActions spec={spec}>
-                    {r && (
-                      <span className="flex items-center gap-3 text-xs text-muted pr-2">
-                        <LinkButton icon={<CopyPlus size={12} />} title="Keep this answer as an evaluation case: the inputs and the answer as expected" onClick={() => void addToDataset(r)}>
-                          Add to dataset
-                        </LinkButton>
-                        <LinkButton icon={<GitBranch size={12} />} title="Keep this prompt as a version of a saved evaluation, to run and compare it with the others" onClick={() => setSavingVersion(true)} data-save-as-version>
-                          Save as a prompt version…
-                        </LinkButton>
-                        {savingVersion && <SavePromptVersionDialog prompt={d.prompt} system={d.system} onClose={() => setSavingVersion(false)} />}
-                        <span>
-                          {providers.find((p) => p.id === r.provider)?.name ?? r.provider} · {r.model} · {r.finishReason}
-                        </span>
-                      </span>
-                    )}
-                    </OutputActions>
-                  }
+                  right={<OutputActions spec={spec} />}
                 />
+                {r && (
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-1.5 border-b border-line text-xs text-muted">
+                    <LinkButton icon={<CopyPlus size={12} />} title="Keep this answer as an evaluation case: the inputs and the answer as expected" onClick={() => void addToDataset(r)}>
+                      Add to dataset
+                    </LinkButton>
+                    <LinkButton icon={<GitBranch size={12} />} title="Keep this prompt as a version of a saved evaluation, to run and compare it with the others" onClick={() => setSavingVersion(true)} data-save-as-version>
+                      Save as a prompt version…
+                    </LinkButton>
+                    {savingVersion && <SavePromptVersionDialog prompt={d.prompt} system={d.system} onClose={() => setSavingVersion(false)} />}
+                    <span className="ml-auto truncate min-w-0">
+                      {providers.find((p) => p.id === r.provider)?.name ?? r.provider} · {r.model} · {r.finishReason}
+                    </span>
+                  </div>
+                )}
                 <div className="flex-1 min-h-0 overflow-auto">
                   {resTab === 'output' && r && previous[tabs.active.id] !== undefined && !runningHere && (
                     <div className="px-3 pt-2">

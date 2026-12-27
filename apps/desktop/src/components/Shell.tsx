@@ -9,7 +9,6 @@ import {
   Bot,
   Boxes,
   CheckCircle2,
-  Cpu,
   FolderTree,
   GitBranch,
   HelpCircle,
@@ -226,22 +225,16 @@ export function StatusBar() {
       <RunningSegment mcp={mcp} />
       <GitSegment />
       <DebuggerSegment />
-      <span className="flex items-center gap-1.5">
-        {acts.length ? (
-          <>
-            <Spinner size={11} /> {acts[0]}
-            {acts.length > 1 ? ` (+${acts.length - 1})` : ''}
-          </>
-        ) : (
-          <>
-            <Cpu size={12} /> Idle
-          </>
-        )}
+      {acts.length > 0 && (
+        <span className="flex items-center gap-1.5 min-w-0">
+          <Spinner size={11} /> <span className="truncate">{acts[0]}</span>
+          {acts.length > 1 ? ` (+${acts.length - 1})` : ''}
+        </span>
+      )}
+      {/* encrypted is the normal case, said in one word; anything else (memory only …) is named in full */}
+      <span className="ml-auto flex items-center gap-1 whitespace-nowrap" title={`Secrets are stored with ${info?.secretBackend}. History and runs are kept in ${info?.metaBackend === 'sqlite' ? 'SQLite' : info?.metaBackend}.`} data-status="secrets">
+        <KeyRound size={12} /> {info?.secretBackend?.startsWith('encrypted') ? 'Secrets encrypted' : info?.secretBackend}
       </span>
-      <span className="ml-auto flex items-center gap-1" title={`Secrets are stored with ${info?.secretBackend}`}>
-        <KeyRound size={12} /> {info?.secretBackend}
-      </span>
-      <span title="Metadata storage">{info?.metaBackend === 'sqlite' ? 'SQLite' : info?.metaBackend}</span>
       <StatusBarTools />
       {(['console', 'logs'] as const).map((t) => (
         <button

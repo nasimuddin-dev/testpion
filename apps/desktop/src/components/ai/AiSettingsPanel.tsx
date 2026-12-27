@@ -29,7 +29,7 @@ export function AiSettingsPanel({ s, set, providers }: { s: AppSettings; set(p: 
           </Select>
           {t?.provider && (
             <Input
-              className="mono flex-1"
+              className="mono flex-1 min-w-0"
               value={t.model ?? ''}
               placeholder="model"
               onChange={(e) => put({ [key]: { provider: t.provider, model: e.target.value || undefined } })}
@@ -45,7 +45,7 @@ export function AiSettingsPanel({ s, set, providers }: { s: AppSettings; set(p: 
       <div data-ai-prefer-stable>
         <Toggle checked={!!ai.preferStable} onChange={(v) => put({ preferStable: v })} label="Prefer stable checks" />
       </div>
-      <p className="text-xs text-muted -mt-2 pl-1">
+      <p className="text-xs text-muted -mt-2">
         Suggested checks assert types, formats and presence instead of literal ids, times and tokens, and a check that pins a value the server makes up is offered in its stable form. The CLI and MCP tools have the same switch (prefer-stable).
       </p>
       <Field as="group" label="Completion in scripts" hint="Grey text after the cursor in the script editors; Tab takes it. It uses the model for small tasks, with the script, its request and the response on screen.">
@@ -66,7 +66,7 @@ export function AiSettingsPanel({ s, set, providers }: { s: AppSettings; set(p: 
         {tier('large', 'Large tasks', 'Tests, flows, checks, toolsets: the most capable model.')}
       </div>
       <Toggle checked={!!ai.localOnly} onChange={(v) => put({ localOnly: v })} label="Local only: AI never leaves this computer" />
-      <p className="text-xs text-muted -mt-2 pl-1">
+      <p className="text-xs text-muted -mt-2">
         Only Ollama, LM Studio or another server on 127.0.0.1 may be used; a cloud model is refused before anything is sent. CLI and CI: TESTPION_AI_LOCAL_ONLY=1.
       </p>
       <Field as="group" label="What is sent by default" hint="You can change it per action in “What will be sent…”. Secrets, tokens and keys are always masked.">

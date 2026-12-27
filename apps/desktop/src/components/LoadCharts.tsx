@@ -12,10 +12,10 @@ export interface LoadPoint {
 
 type Field = 'rps' | 'p95' | 'errors' | 'vus';
 const FIELDS: Array<{ field: Field; label: string; color: string; format(v: number): string }> = [
-  { field: 'rps', label: 'Requests / second', color: 'var(--accent)', format: (v) => String(Math.round(v)) },
+  { field: 'rps', label: 'Requests / s', color: 'var(--accent)', format: (v) => Math.round(v).toLocaleString() },
   { field: 'p95', label: 'p95 latency', color: 'var(--judge)', format: (v) => formatMs(v) },
-  { field: 'errors', label: 'Errors / second', color: 'var(--bad)', format: (v) => String(Math.round(v)) },
-  { field: 'vus', label: 'Virtual users', color: 'var(--ok)', format: (v) => String(Math.round(v)) },
+  { field: 'errors', label: 'Errors / s', color: 'var(--bad)', format: (v) => Math.round(v).toLocaleString() },
+  { field: 'vus', label: 'Virtual users', color: 'var(--ok)', format: (v) => Math.round(v).toLocaleString() },
 ];
 
 const H = 120;

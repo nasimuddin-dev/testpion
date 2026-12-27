@@ -4,7 +4,10 @@ import { OutputActions } from './output/OutputFrame';
 import { SectionTitle } from './ui';
 import type { OutputSpec } from './output/output-core';
 import { chartPng, chartSvg } from './output/chart-image';
+import { axisMs, niceMax } from '../lib/axis';
 import { plural } from '../lib/format';
+
+export { axisMs, niceMax };
 
 /** Width of an element, kept current (charts draw at their real size: round markers, crisp text). */
 export function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] {
@@ -98,17 +101,6 @@ export function chartKeys(count: number, hover: number | undefined, setHover: (i
     className: 'outline-none focus-visible:ring-2 focus-visible:ring-accent/50 rounded',
   };
 }
-
-/** A round number at or above v (1, 2, 5 × 10ⁿ) for an axis maximum. */
-export const niceMax = (v: number) => {
-  if (v <= 0) return 1;
-  const p = 10 ** Math.floor(Math.log10(v));
-  const f = v / p;
-  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p;
-};
-
-/** A duration for an axis tick: 250 ms, 1 s, 2.5 s (no trailing zeros). */
-export const axisMs = (ms: number) => (ms < 1000 ? `${Math.round(ms)} ms` : `${Number((ms / 1000).toFixed(2))} s`);
 
 /**
  * How long something took next to the others in a list, as a thin bar (log scale, so a few slow
@@ -264,7 +256,9 @@ export function StackedColumns<T>({
   const [hover, setHover] = useState<number>();
   const H = height;
   const pad = { l: 48, r: 6, t: 8, b: labelOf ? 20 : 8 };
-  const max = Math.max(2, niceMax(Math.max(1, ...items.map((d) => ok(d) + bad(d)))));
+  const top = Math.max(2, niceMax(Math.max(1, ...items.map((d) => ok(d) + bad(d)))));
+  // whole numbers only, with the middle line in the middle: an odd top (5) goes one up
+  const max = top % 2 ? top + 1 : top;
   const innerW = Math.max(0, width - pad.l - pad.r);
   const slot = items.length ? innerW / items.length : 0;
   const bw = Math.max(2, Math.min(maxBar, slot * 0.72));
@@ -275,7 +269,7 @@ export function StackedColumns<T>({
   return (
     <div ref={ref} {...chartKeys(items.length, hover, setHover)} className="relative outline-none focus-visible:ring-2 focus-visible:ring-accent/50 rounded" onMouseLeave={() => setHover(undefined)}>
       <svg width={width} height={H} role="img" aria-label={label}>
-        {[0, Math.round(max / 2), max].map((t) => (
+        {[0, max / 2, max].map((t) => (
           <g key={t}>
             <line x1={pad.l} x2={width - pad.r} y1={base - h(t)} y2={base - h(t)} stroke="var(--line)" strokeWidth={1} />
             <text x={pad.l - 6} y={base - h(t) + 3} textAnchor="end" fontSize={10} fill="var(--muted)">

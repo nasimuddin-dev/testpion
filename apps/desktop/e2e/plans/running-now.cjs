@@ -15,7 +15,7 @@ const steps = [
       const item = await __t.waitFor(() => [...document.querySelectorAll('[role=menuitem]')].find((m) => /^Stop: Mock server of /.test(m.textContent.trim())), 5000);
       // an open menu renders its button anew (closed, it is only the button): look the segment up each time
       const segNow = () => document.querySelector('[data-running]')?.textContent.trim() ?? '';
-      const says = await __t.waitFor(() => (/1 more running/.test(segNow()) ? segNow() : null), 3000);
+      const says = await __t.waitFor(() => (/1 (more )?running/.test(segNow()) ? segNow() : null), 3000);
       if (!item) return 'NO MOCK IN THE LIST | segment: ' + segNow();
       const named = item.textContent.includes(window.__runningCol);
       item.click(); await __t.sleep(800);

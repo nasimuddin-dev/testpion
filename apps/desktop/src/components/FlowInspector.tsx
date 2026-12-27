@@ -86,7 +86,7 @@ export function FlowInspector({
     <div className="h-full overflow-y-auto overflow-x-hidden min-w-0 text-sm" data-flow-inspector>
       {pause && <PausePanel key={`${pause.runId}:${pause.stepId}`} pause={pause} stepName={flow.steps.find((s) => s.id === pause.stepId)?.name ?? pause.stepId} onResume={onResume} />}
       {viewRun && (
-        <div className="grid gap-3 p-3 border-b border-line" data-flow-run-view={viewRun.runId}>
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-3 p-3 border-b border-line" data-flow-run-view={viewRun.runId}>
           <div className="flex items-center gap-2 text-xs">
             <History size={13} className="text-muted shrink-0" />
             <span className="flex-1 truncate">
@@ -154,7 +154,7 @@ export function FlowInspector({
                 <Button size="sm" icon={<CopyPlus size={12} />} onClick={() => onDuplicate(one.id)} title="Ctrl+D">
                   Duplicate
                 </Button>
-                <Button size="sm" variant="danger" icon={<Trash2 size={12} />} onClick={onRemove} title="Delete">
+                <Button size="sm" variant="ghost" className="text-bad! hover:text-bad!" icon={<Trash2 size={12} />} onClick={onRemove} title="Delete">
                   Delete step
                 </Button>
               </>

@@ -15,11 +15,12 @@ import { useUnsaved } from '../lib/unsaved-work';
 import type { AppSettings, PriceEntry, ProviderConfig } from '../types';
 import { checkForUpdates } from '../updates';
 import { NETWORK_DISCLOSURES } from '../lib/network-disclosures';
-import { Badge, Button, ErrorNote, Field, HelpLink, IconButton, Input, ListInput, NamedOptions, Segmented, Select, Tabs, Textarea, Toggle } from '../components/ui';
+import { SideTabs } from '../components/SideTabs';
+import { Badge, Bar, Button, ErrorNote, Field, HelpLink, IconButton, Input, ListInput, NamedOptions, Segmented, Select, Textarea, Toggle } from '../components/ui';
 import { OutputActions } from '../components/output/OutputFrame';
 import { SettingsSearch } from '../components/SettingsSearch';
 import { SettingsTransfer } from '../components/SettingsTransfer';
-import { SETTINGS_SCOPE, SETTINGS_TABS, type SettingsTabId } from '../lib/settings-index';
+import { SETTINGS_GROUPS, SETTINGS_SCOPE, SETTINGS_TABS, type SettingsTabId } from '../lib/settings-index';
 import { diagnosticsOutputSpec } from '../components/output/diagnostics-specs';
 
 type Tab = SettingsTabId;
@@ -82,20 +83,20 @@ export function SettingsView() {
   };
   const setPrice = (i: number, p: Partial<PriceEntry>) => set({ pricing: s.pricing.map((x, j) => (j === i ? { ...x, ...p } : x)) });
   return (
-    <div className="h-full flex flex-col">
-      <Tabs label="Settings"
-        value={tab}
-        onChange={setTab}
-        tabs={SETTINGS_TABS.map((t) => ({ ...t }))}
-        right={
-          tab !== 'agents' && tab !== 'keyboard' && (
+    <div className="h-full flex min-h-0">
+      <div className="w-52 shrink-0 border-r border-line bg-panel">
+        <SideTabs label="Settings" value={tab} onChange={setTab} groups={SETTINGS_GROUPS} />
+      </div>
+      <div className="flex-1 min-w-0 flex flex-col">
+        <Bar className="px-6">
+          <h2 className="text-sm font-semibold truncate mr-auto">{SETTINGS_TABS.find((t) => t.id === tab)!.label}</h2>
+          {tab !== 'agents' && tab !== 'keyboard' && (
             <Button size="sm" variant="primary" icon={<Save size={12} />} onClick={() => void save()} disabled={!changed} reason="Nothing changed yet" title="Save settings (Ctrl+S)">
               Save settings
             </Button>
-          )
-        }
-      />
-      <div className="flex-1 overflow-auto p-5">
+          )}
+        </Bar>
+      <div className="flex-1 overflow-auto px-6 py-5">
         <div className="max-w-3xl flex flex-col gap-4">
           <SettingsSearch onGo={setTab} />
           <p className="text-xs text-muted -mt-2" data-settings-scope="">
@@ -351,6 +352,7 @@ export function SettingsView() {
             </div>
           )}
         </div>
+      </div>
       </div>
     </div>
   );

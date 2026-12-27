@@ -179,7 +179,7 @@ The app is built from layered surfaces, so it is clear at a glance where you are
   <text x="86" y="446" fill="#9ba4be" font-size="10" font-family="JetBrains Mono, monospace">12:03  GET  http://127.0.0.1:4010/patients  200  65 ms   (secrets redacted)</text>
   <!-- status bar -->
   <rect x="0" y="492" width="960" height="28" rx="0" fill="#060a1a"/>
-  <text x="14" y="510" fill="#9ba4be" font-size="10">● Development   0 MCP connected   Idle</text>
+  <text x="14" y="510" fill="#9ba4be" font-size="10">● Development   Nothing running</text>
   <text x="946" y="510" fill="#9ba4be" font-size="10" text-anchor="end">⊗ 0 problems · Tools · Terminal · Console · Logs</text>
   <!-- popover -->
   <rect x="600" y="150" width="230" height="110" rx="12" fill="#141a2f" stroke="#333c58"/>
@@ -234,6 +234,7 @@ Shared primitives live in `apps/desktop/src/components/ui.tsx` (Radix UI + Tailw
 | `Button` (primary, default, soft, ghost, danger) | Primary uses the brand gradient; one per area. Danger is only for destructive confirmations. |
 | `Badge` | Status and counts: `ok`, `warn`, `bad`, `accent`, `judge` (AI evaluations). |
 | `Tabs` | Sections of a view; the active tab has the gradient underline and counts in a pill. |
+| `SideTabs` | The sections of a view with too many for one strip (Settings), listed at its side in groups; the same roles and keys as `Tabs`. |
 | `Menu` | Dropdown and right-click menus. Every item has an icon and one word per action from `src/lib/vocabulary.ts` (**Open**, **Open in new tab**, **Delete…** …); groups follow one order (create · open · run · test · configure · copy · organize · delete), and destructive items are red and last, after a separator. The same menu opens from **⋯** and from a right-click. |
 | Names of places | The rail items, the AI Quality and RAG tabs, the Settings tabs and every sentence that points at one (*Settings ▸ AI Assistant*) read their names from `src/lib/ui-names.ts` (`VIEW_NAME`, `AI_TAB_NAME`, `RAG_TAB_NAME`, `SETTINGS_TAB_NAME`, `where()`, `inSettings()`). Rename a place there and everything follows; `tests/unit/ui-names.test.ts` fails when code spells one out elsewhere. Navigation names are in Title Case (*RAG*); buttons and sentences stay in sentence case. |
 | Application menu | The native File / Edit / View / Window / Help menus and the text-field right-click menu use the same lucide icons, prerendered to PNG (`npm run menu-icons -w @testpion/desktop` after changing `scripts/make-menu-icons.cjs`): template images on macOS, a light or dark ink on Windows and Linux that follows the system theme. |

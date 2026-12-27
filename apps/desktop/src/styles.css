@@ -60,7 +60,7 @@
   --elev-sm: 0 1px 2px oklch(0.2 0.02 275 / 0.06);
   --elev-md: 0 4px 14px -3px oklch(0.2 0.02 275 / 0.12), 0 2px 4px -2px oklch(0.2 0.02 275 / 0.06);
   --elev-lg: 0 20px 44px -12px oklch(0.2 0.03 275 / 0.3), 0 4px 12px -4px oklch(0.2 0.02 275 / 0.1);
-  --glow: 0 4px 14px -4px color-mix(in oklch, var(--brand-to) 55%, transparent);
+  --glow: 0 1px 2px color-mix(in oklch, var(--brand-to) 30%, transparent);
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   /* HTTP method colours */
   --m-get: oklch(0.55 0.15 150);
@@ -122,7 +122,7 @@
   --elev-sm: 0 1px 2px oklch(0 0 0 / 0.35);
   --elev-md: 0 8px 20px -6px oklch(0 0 0 / 0.55);
   --elev-lg: 0 24px 52px -12px oklch(0 0 0 / 0.7), 0 0 0 1px oklch(1 0 0 / 0.05);
-  --glow: 0 4px 18px -4px color-mix(in oklch, var(--brand-to) 60%, transparent);
+  --glow: 0 1px 3px color-mix(in oklch, var(--brand-to) 35%, transparent);
   --caret: #1ff0ff;
   --m-get: oklch(0.8 0.16 150);
   --m-post: oklch(0.8 0.14 60);

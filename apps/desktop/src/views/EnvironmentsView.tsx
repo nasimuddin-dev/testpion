@@ -436,7 +436,7 @@ export function EnvironmentsView() {
             <div className="flex-1 min-h-0">
             {draft ? (
               <div className="h-full overflow-auto p-3 flex flex-col gap-3">
-                <div className="flex items-end gap-3 flex-wrap">
+                <div className="flex items-start gap-3 flex-wrap">
                   <Field label="Name">
                     <Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
                   </Field>

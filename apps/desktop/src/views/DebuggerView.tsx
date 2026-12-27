@@ -558,6 +558,7 @@ export function DebuggerView() {
 
   return (
     <div className="h-full flex flex-col min-h-0">
+      <div className="px-3 py-2.5 shrink-0">
       <PageHeader
         help="api-testing/http-debugger"
         icon={<Bug size={18} />}
@@ -708,6 +709,7 @@ export function DebuggerView() {
           </>
         }
       />
+      </div>
       <LibraryTabStrip
         label="Open sessions"
         view="debugger"

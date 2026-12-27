@@ -929,7 +929,8 @@ export function SectionTitle({ children, right, size = 'md', as: Tag = 'div', cl
   return (
     <Tag className={cx('flex items-center justify-between gap-2', SECTION_LABEL, size === 'md' ? 'h-10 px-3 shrink-0' : undefined, className)} {...rest}>
       <span className="min-w-0 truncate">{children}</span>
-      {right}
+      {/* what stands at the right (a switch, a link) is ordinary text, not part of the small capitals */}
+      {right && <span className="flex items-center gap-2 shrink-0 normal-case tracking-normal font-normal">{right}</span>}
     </Tag>
   );
 }
@@ -1028,9 +1029,9 @@ export function MetricGrid({ children, className, compact }: { children: ReactNo
 
 export function Metric({ label, value, tone, sub }: { label: string; value: ReactNode; tone?: 'ok' | 'bad' | 'warn'; sub?: ReactNode }) {
   return (
-    <div className="rounded-xl border border-line bg-bg shadow-sm px-4 py-3 min-w-0">
+    <div className="rounded-xl border border-line bg-bg shadow-sm px-3 py-2.5 min-w-0">
       <div className="text-xs text-muted font-medium truncate" title={label}>{label}</div>
-      <div className={cx('text-xl font-semibold tabular-nums tracking-tight mt-0.5 truncate', tone === 'ok' && 'text-ok', tone === 'bad' && 'text-bad', tone === 'warn' && 'text-warn')}>{value}</div>
+      <div title={typeof value === 'string' ? value : undefined} className={cx('text-lg font-semibold tabular-nums tracking-tight mt-0.5 truncate', tone === 'ok' && 'text-ok', tone === 'bad' && 'text-bad', tone === 'warn' && 'text-warn')}>{value}</div>
       {sub && <div className="text-2xs text-muted">{sub}</div>}
     </div>
   );

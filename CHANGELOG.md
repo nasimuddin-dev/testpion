@@ -11,6 +11,17 @@
 - After the computer's clock was set back, a burst of saves is one earlier version again, so it no longer pushes out the older ones.
 - A browser step no longer waits until its timeout after a `goto` to a place inside a page that has just finished loading.
 
+**A calmer, clearer interface**
+
+- **Home** is shorter: smaller start cards with one line each, in one colour, and the items you worked on last come before the statistics.
+- **Settings** lists its sections at the side, in groups, instead of thirteen tabs in a row.
+- **The status bar** shows what matters while you work. Technical details (how secrets and history are stored) are in a tooltip, and "0 MCP servers connected" and "Idle" are gone.
+- A flow step's panel no longer cuts off its fields at the right edge, and **Delete step** stands out less than the everyday actions beside it.
+- Charts no longer label two lines with the same number ("1 ms" twice), and large numbers have thousands separators.
+- In a trace, each step's time has its own column instead of lying on the bars.
+- The result of a prompt has even tiles, and its actions are on a line of their own. The Debugger's header has room around it, and its notes no longer break in the middle of a word.
+- In an environment, Name, Group and Color are on one line.
+
 ## 0.61.0 — 2026-12-24
 
 **Whole-code review: fixes.** A review of the whole code found about a hundred problems, most of them small. These are the fixes, each with a test. The first section lists what behaves differently from 0.60.1.

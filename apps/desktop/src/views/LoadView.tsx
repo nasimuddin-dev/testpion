@@ -998,7 +998,7 @@ export function LoadView() {
             )}
             <MetricGrid>
               <Metric label="Requests" value={s.requests.toLocaleString()} />
-              <Metric label="Throughput" value={`${s.throughput}/s`} />
+              <Metric label="Throughput" value={`${Number(s.throughput) >= 100 ? Math.round(Number(s.throughput)).toLocaleString() : s.throughput}/s`} />
               {s.model === 'arrivals' && <Metric label="Dropped arrivals" value={(s.dropped ?? 0).toLocaleString()} tone={s.dropped ? 'bad' : 'ok'} sub="every user was busy" />}
               <Metric label="Error rate" value={`${(s.errorRate * 100).toFixed(2)}%`} tone={s.errorRate > 0.01 ? 'bad' : 'ok'} sub={`${s.connectionFailures} connection failures`} />
               {s.apdex && <Metric label="APDEX" value={s.apdex.score.toFixed(2)} tone={s.apdex.score >= 0.85 ? 'ok' : s.apdex.score < 0.7 ? 'bad' : undefined} sub={`${apdexRating(s.apdex.score)}, satisfied within ${formatMs(s.apdex.t)}`} />}

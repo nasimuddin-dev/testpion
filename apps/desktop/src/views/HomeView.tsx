@@ -35,7 +35,7 @@ import { TreeBadge } from '../components/TreeParts';
 import { ITEM_KIND_LABEL, itemRefKey, outputFileName, COLLECTION_CALL_LIBRARIES, environmentRef } from '@testpion/shared';
 import { VIEW_NAME } from '../lib/ui-names';
 import { mayDropUnsaved } from '../lib/unsaved-work';
-import { environmentOf, isActiveEnvironment } from '../lib/active-environment';
+import { isActiveEnvironment } from '../lib/active-environment';
 import { certTone } from '../lib/cert-tone';
 
 /** The newest history entry and the count: whether requests were sent since Home last loaded. */
@@ -56,21 +56,15 @@ interface HistoryItem {
 /** Hue per quick action so the grid is easy to scan. */
 /** How many open comments Home shows (For you first); All N opens every one. */
 const ASKED_SHOWN = 5;
-const HUES = { blue: 'oklch(0.62 0.19 255)', violet: 'oklch(0.6 0.22 295)', teal: 'oklch(0.66 0.13 190)', green: 'oklch(0.64 0.16 150)', orange: 'oklch(0.7 0.16 55)', pink: 'oklch(0.64 0.21 350)', indigo: 'oklch(0.58 0.2 270)', slate: 'oklch(0.6 0.03 260)', red: 'oklch(0.62 0.2 25)', amber: 'oklch(0.74 0.15 75)' };
-
-function Action({ icon, title, text, onClick, hue }: { icon: ReactNode; title: string; text: string; onClick(): void; hue: keyof typeof HUES }) {
-  const c = HUES[hue];
+/** Something to start from Home: what it is and one short line, all the same height and colour (the title tells them apart). */
+function Action({ icon, title, text, onClick }: { icon: ReactNode; title: string; text: string; onClick(): void }) {
   return (
-    <button
-      onClick={onClick}
-      style={{ '--hue': c } as React.CSSProperties}
-      className="group flex flex-col justify-start text-left rounded-2xl border border-line bg-bg p-4 shadow-sm transition-[border-color,box-shadow,transform] duration-200 hover:-translate-y-0.5 hover:shadow-md hover:border-[color-mix(in_oklch,var(--hue)_45%,var(--line))] active:translate-y-0"
-    >
-      <div className="flex items-center gap-3">
-        <span className="grid place-items-center h-9 w-9 rounded-xl text-[var(--hue)] bg-[color-mix(in_oklch,var(--hue)_14%,transparent)] ring-1 ring-[color-mix(in_oklch,var(--hue)_22%,transparent)] transition-transform duration-200 group-hover:scale-105">{icon}</span>
-        <span className="font-medium">{title}</span>
-      </div>
-      <p className="text-xs text-muted mt-2.5 leading-relaxed">{text}</p>
+    <button onClick={onClick} className="group flex items-start gap-3 text-left rounded-xl border border-line bg-bg px-3.5 py-3 shadow-sm transition-colors hover:border-accent/50 hover:bg-hover">
+      <span className="grid place-items-center h-8 w-8 shrink-0 rounded-lg bg-accent-soft text-accent">{icon}</span>
+      <span className="min-w-0">
+        <span className="block text-sm font-medium">{title}</span>
+        <span className="block text-xs text-muted mt-0.5">{text}</span>
+      </span>
     </button>
   );
 }
@@ -359,10 +353,9 @@ export function HomeView() {
   return (
     <div className="h-full overflow-auto">
       <div className="max-w-[1400px] mx-auto px-8 py-8 flex flex-col gap-6">
-        <div className="relative overflow-hidden rounded-3xl border border-line bg-panel px-7 py-6 shadow-sm">
-          <div aria-hidden className="pointer-events-none absolute -top-24 -right-16 h-64 w-64 rounded-full bg-[image:var(--brand-gradient)] opacity-20 blur-3xl" />
-          <div aria-hidden className="pointer-events-none absolute -bottom-28 left-1/3 h-56 w-56 rounded-full bg-[var(--brand-from)] opacity-10 blur-3xl" />
-          <p className="relative text-sm font-medium text-accent">{greeting()} 👋</p>
+        <div className="relative overflow-hidden rounded-2xl border border-line bg-panel px-6 py-5 shadow-sm">
+          <div aria-hidden className="pointer-events-none absolute -top-24 -right-16 h-64 w-64 rounded-full bg-[image:var(--brand-gradient)] opacity-15 blur-3xl" />
+          <p className="relative text-sm text-muted">{greeting()}</p>
           <h1 className="relative text-hero font-semibold tracking-tight mt-1">{ws ? ws.name : 'Welcome to TestPion'}</h1>
           {ws?.description?.trim() && !inExamples ? (
             <p className="relative text-sm mt-1.5 max-w-3xl whitespace-pre-wrap" data-workspace-note-text>
@@ -403,12 +396,6 @@ export function HomeView() {
               </LinkButton>
             </p>
           )}
-          {env && (
-            <p className="relative mt-4 flex w-fit items-center gap-2 rounded-full border border-line bg-bg/70 px-3 py-1 text-xs text-muted">
-              <span className="w-2 h-2 rounded-full" style={{ background: environmentOf(ws?.environments, env)?.color ?? 'var(--ok)' }} />
-              Active environment: <span className="text-fg font-medium">{env}</span>
-            </p>
-          )}
         </div>
 
         <StartupProblem />
@@ -428,40 +415,22 @@ export function HomeView() {
         )}
         <Walkthroughs inExamples={inExamples} />
         <GuidedTour progress={loop} />
-        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3.5">
-          <Action icon={<Network size={16} />} hue="blue" title="New HTTP request" text="Send a request, paste cURL or fetch from the browser, write tp.* scripts (scripts written for Postman run unchanged)." onClick={() => open('rest', { newTab: true })} />
-          <Action icon={<GitBranch size={16} />} hue="pink" title="New GraphQL query" text="Explore a schema with autocomplete and run queries." onClick={() => open('graphql', { reset: true })} />
-          <Action icon={<Upload size={16} />} hue="teal" title="Import" text="Postman, Insomnia, Bruno or Hoppscotch collections, OpenAPI, HAR or cURL." onClick={() => open('collections', { import: true })} />
-          <Action icon={<Upload size={16} />} hue="violet" title="Migrate from…" text="Coming from Postman, Insomnia, Bruno, Hoppscotch, Thunder Client, Yaak, HTTPie or Apidog? How to export, then a preview of what comes over and what does not." onClick={() => openImport({ migrate: true, tool: 'postman' })} />
-          <Action icon={<FolderPlus size={16} />} hue="orange" title="New collection" text="Group requests, share auth and scripts, run and mock them." onClick={() => void newCollection()} />
-          <Action icon={<Bug size={16} />} hue="red" title="Debug HTTP traffic" text="See what a browser or an app sends: capture through a proxy, inspect, change with rules, replay." onClick={() => setView('debugger')} />
-          <Action icon={<Gauge size={16} />} hue="amber" title="Load test an API" text="Virtual users, ramp-up, latency percentiles and errors, live." onClick={() => setView('load')} />
-          <Action icon={<Plug size={16} />} hue="green" title="Test an MCP server" text="Connect over stdio or HTTP and call tools with generated forms." onClick={() => setView('mcp')} />
-          <Action icon={<Sparkles size={16} />} hue="violet" title="Try an AI prompt" text="Compare models, check structured output, track tokens and cost." onClick={() => open('ai', { reset: true })} />
-          <Action icon={<FlaskConical size={16} />} hue="teal" title="Check an AI answer" text="Run many test cases through a prompt or chatbot and see which answers are good." onClick={() => setView('evaluations')} />
-          {aiOn && <Action icon={<Bot size={16} />} hue="indigo" title="Ask the assistant" text="Explain an error, draft tests or ask how to do something." onClick={() => askAssistant()} />}
-          <Action icon={<BookOpen size={16} />} hue="slate" title="Read the docs" text="Guides for requests, scripts, the runner, mocks and the CLI." onClick={() => openDocs()} />
+        <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+          <Action icon={<Network size={16} />} title="New HTTP request" text="Type a URL, or paste a cURL command." onClick={() => open('rest', { newTab: true })} />
+          <Action icon={<GitBranch size={16} />} title="New GraphQL query" text="Explore a schema and run queries." onClick={() => open('graphql', { reset: true })} />
+          <Action icon={<Upload size={16} />} title="Import" text="A collection, OpenAPI, HAR or cURL." onClick={() => open('collections', { import: true })} />
+          <Action icon={<Upload size={16} />} title="Migrate from…" text="Postman, Insomnia, Bruno and others." onClick={() => openImport({ migrate: true, tool: 'postman' })} />
+          <Action icon={<FolderPlus size={16} />} title="New collection" text="Group requests that belong together." onClick={() => void newCollection()} />
+          <Action icon={<Bug size={16} />} title="Debug HTTP traffic" text="See what a browser or an app sends." onClick={() => setView('debugger')} />
+          <Action icon={<Gauge size={16} />} title="Load test an API" text="Virtual users, latency and errors, live." onClick={() => setView('load')} />
+          <Action icon={<Plug size={16} />} title="Test an MCP server" text="Connect to it and call its tools." onClick={() => setView('mcp')} />
+          <Action icon={<Sparkles size={16} />} title="Try an AI prompt" text="Compare models, tokens and cost." onClick={() => open('ai', { reset: true })} />
+          <Action icon={<FlaskConical size={16} />} title="Check an AI answer" text="Run test cases and see which pass." onClick={() => setView('evaluations')} />
+          {aiOn && <Action icon={<Bot size={16} />} title="Ask the assistant" text="Explain an error or draft tests." onClick={() => askAssistant()} />}
+          <Action icon={<BookOpen size={16} />} title="Read the docs" text="Guides for every part of TestPion." onClick={() => openDocs()} />
         </div>
 
         <AttentionCard />
-
-        {activity && (
-          <section aria-label="Activity" className="rounded-2xl border border-line bg-bg shadow-sm p-4 flex flex-col gap-3" data-output="workspace.report">
-            <header className="flex items-center gap-2 text-sm font-semibold">
-              <span className="grid place-items-center h-7 w-7 rounded-lg bg-panel2 text-muted">
-                <ActivityIcon size={15} />
-              </span>
-              Activity
-              <OutputActions spec={reportSpec}>
-                <span className="text-xs font-normal text-muted" data-share-report-label>
-                  Share report
-                </span>
-              </OutputActions>
-              <Segmented label="Period" value={days} onChange={pickDays} options={[7, 14, 30].map((n) => ({ value: n, label: `${n} days` }))} />
-            </header>
-            <ActivityCharts activity={activity} />
-          </section>
-        )}
 
         {team && (
           <Card title="Your team's changes" icon={<GitBranch size={15} />} action={<LinkButton className="text-xs" icon={<ArrowRight size={12} />} onClick={() => setView('git')}>Git</LinkButton>}>
@@ -637,6 +606,24 @@ export function HomeView() {
           </div>
         )}
 
+
+        {activity && (
+          <section aria-label="Activity" className="rounded-2xl border border-line bg-bg shadow-sm p-4 flex flex-col gap-3" data-output="workspace.report">
+            <header className="flex items-center gap-2 text-sm font-semibold">
+              <span className="grid place-items-center h-7 w-7 rounded-lg bg-panel2 text-muted">
+                <ActivityIcon size={15} />
+              </span>
+              Activity
+              <OutputActions spec={reportSpec}>
+                <span className="text-xs font-normal text-muted" data-share-report-label>
+                  Share report
+                </span>
+              </OutputActions>
+              <Segmented label="Period" value={days} onChange={pickDays} options={[7, 14, 30].map((n) => ({ value: n, label: `${n} days` }))} />
+            </header>
+            <ActivityCharts activity={activity} />
+          </section>
+        )}
 
         {certs.length > 0 && (
           // HTTPS hosts called from here (app, runs, monitors, agents): the certificates that expire first

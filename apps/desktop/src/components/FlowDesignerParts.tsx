@@ -206,7 +206,7 @@ export function StepInspector({
   };
 
   return (
-    <div className="grid gap-3 p-3" data-step-inspector={step.id}>
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-3 p-3" data-step-inspector={step.id}>
       <div className="flex items-center gap-2">
         <Badge>{step.type}</Badge>
         <span className="mono text-xs text-muted truncate" title="The step's id: what dependsOn names">

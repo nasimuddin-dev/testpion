@@ -18,6 +18,17 @@ export const SETTINGS_TABS: ReadonlyArray<{ id: SettingsTabId; label: string }> 
   { id: 'about', label: SETTINGS_TAB_NAME.about },
 ];
 
+const inGroup = (...ids: SettingsTabId[]) => ids.map((id) => SETTINGS_TABS.find((t) => t.id === id)!);
+
+/** The same tabs in the groups Settings shows at its side (every tab is in one: tests/unit/finishing-ux.test.ts). */
+export const SETTINGS_GROUPS: ReadonlyArray<{ title: string; tabs: ReadonlyArray<{ id: SettingsTabId; label: string }> }> = [
+  { title: 'General', tabs: inGroup('appearance', 'keyboard', 'storage') },
+  { title: 'Requests', tabs: inGroup('requests', 'proxy', 'certificates', 'load') },
+  { title: 'AI', tabs: inGroup('assistant', 'agents', 'pricing') },
+  { title: 'Team and security', tabs: inGroup('git', 'privacy') },
+  { title: 'TestPion', tabs: inGroup('about') },
+];
+
 /** The line under a tab: what its settings apply to. Settings belong to the app on this computer, so most are for every workspace. */
 export const SETTINGS_SCOPE: Record<SettingsTabId, string> = {
   appearance: 'Applies to: all workspaces on this computer.',

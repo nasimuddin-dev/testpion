@@ -49,8 +49,8 @@ export function RunningSegment({ mcp }: { mcp: number }) {
       items={menu}
       trigger={
         <button className="flex items-center gap-1 hover:text-fg" title="What runs now: click to see each, with Stop" onClick={load} data-running={items.length}>
-          <Plug size={12} /> {plural(mcp, 'MCP server')} connected
-          {others > 0 && <span className="text-accent">{` · ${others} more running`}</span>}
+          <Plug size={12} /> {mcp > 0 ? `${plural(mcp, 'MCP server')} connected` : others > 0 ? null : 'Nothing running'}
+          {others > 0 && <span className="text-accent">{mcp > 0 ? ` · ${others} more running` : `${others} running`}</span>}
         </button>
       }
     />

@@ -182,7 +182,7 @@ function PropertyTable({ groups }: { groups: Array<{ title: string; rows: Array<
                   .map(([k, v]) => (
                   <tr key={k} className="border-b border-line/60 hover:bg-hover" data-summary-row={k}>
                     <td className="pl-6 pr-2 py-1 w-2/5 text-muted whitespace-nowrap">{k}</td>
-                    <td className="px-2 py-1 mono break-all">{v ?? ''}</td>
+                    <td className={cx('px-2 py-1 [overflow-wrap:anywhere]', k !== 'In words' && 'mono')}>{v ?? ''}</td>
                   </tr>
                 ))}
             </Fragment>

@@ -41,7 +41,7 @@ Hover a workspace and click **⋯**, or right-click it:
 
 On Windows and Linux, **Settings ▸ Appearance ▸ Keep running when I close the window** leaves TestPion running with an icon beside the clock: monitors keep their schedule and mock servers keep answering. Click the icon to open the window again; right-click it to quit. On macOS the app keeps running without a window anyway.
 
-What runs now is in the status bar (**MCP servers connected · more running**): runs, mock servers, webhooks of flows, the recorder, a capture, connections, terminals, calls in progress and the monitors on a schedule, each with **Stop** or a way to its view.
+What runs now is in the status bar (**MCP servers connected · more running**, or **Nothing running**): runs, mock servers, webhooks of flows, the recorder, a capture, connections, terminals, calls in progress and the monitors on a schedule, each with **Stop** or a way to its view.
 
 ### Deleting a workspace
 
