@@ -22,6 +22,7 @@ export const SETTING_SPECS: Record<string, Spec> = {
   responseLayout: { kind: { oneOf: ['auto', 'side', 'below'] }, doc: 'Where the response goes in the request editors.' },
   reducedMotion: { kind: 'boolean', doc: 'Turn off animations.' },
   density: { kind: { oneOf: ['comfortable', 'compact'] }, doc: 'Row heights and spacing.' },
+  screenPrivacy: { kind: 'boolean', doc: 'Cover secret values, tokens and cookies on the app\'s screen until they are clicked (for a shared screen).' },
   logLevel: { kind: { oneOf: ['ERROR', 'WARN', 'INFO', 'DEBUG', 'TRACE'] }, doc: 'How much the app writes to its log.' },
   redactFields: { kind: 'list', doc: 'Field names always hidden in logs, traces, reports and exports.' },
   envVariables: { kind: 'list', doc: 'OS environment variables that {{$env.NAME}} may read in the app and in the MCP server (none unless listed here; the CLI run commands read every variable unless this is set). A SECURITY setting.' },

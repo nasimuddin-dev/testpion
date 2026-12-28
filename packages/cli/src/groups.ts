@@ -49,6 +49,7 @@ const MOVES: Move[] = [
   { from: 'debug-replay', group: 'debug', as: 'replay' },
   { from: 'debug-snippet', group: 'debug', as: 'snippet' },
   { from: 'debug-programs', group: 'debug', as: 'programs' },
+  { from: 'debug-unreadable', group: 'debug', as: 'unreadable' },
   { from: 'debug-export', group: 'debug', as: 'export' },
   { from: 'debug-farx', group: 'debug', as: 'farx' },
   { from: 'debug-diff', group: 'debug', as: 'diff' },
@@ -64,7 +65,7 @@ const GROUP_TEXT: Record<string, string> = {
   a2a: 'talk to an agent that speaks Agent2Agent: read and check its card (`a2a card`), send it a message (`a2a send`)',
   lint: 'review things before they cause trouble: a collection (the default: `lint <collection>`), test files (`lint tests`), OpenAPI documents (`lint openapi`), which broken answers the checks would let through (`lint checks`)',
   mock: "serve a fake API on localhost until Ctrl+C: a collection's saved examples (the default: `mock <collection>`), a fake MCP server (`mock mcp`), typed data for a GraphQL schema (`mock graphql`) or for a gRPC service (`mock grpc`), a WebSocket conversation (`mock ws`)",
-  debug: 'the HTTP Debugger from the terminal: a capture (the default: `debug` alone; `--system-proxy` for the whole computer, `--decrypt` for HTTPS) the root certificate HTTPS decryption needs (`debug certificate`), automatic breakpoints (`debug breakpoints`), notes and marks on a HAR (`debug annotate`), a body read as the window shows it (`debug show <har> <id> --view xml|image|form|graphql|ai|msgpack|protobuf|caching|tls`) and the ready-made rules (`debug presets`), host remapping (`debug remap`) JavaScript rule scripts (`debug script test|add|list`) and any rule from JSON: map local, rewrite, faults, WebSocket frames (`debug rule`). the entries of a HAR selected, grouped and with header columns (`debug exchanges --where`), sent again many times (`debug replay`), as code (`debug snippet`) and the running programs to capture (`debug programs`). `debug --throttle 3g` paces the traffic. `debugger` is the same word',
+  debug: 'the HTTP Debugger from the terminal: a capture (the default: `debug` alone; `--system-proxy` for the whole computer, `--decrypt` for HTTPS) the root certificate HTTPS decryption needs (`debug certificate`), automatic breakpoints (`debug breakpoints`), notes and marks on a HAR (`debug annotate`), a body read as the window shows it (`debug show <har> <id> --view xml|image|form|graphql|ai|msgpack|protobuf|caching|tls`) and the ready-made rules (`debug presets`), host remapping (`debug remap`) JavaScript rule scripts (`debug script test|add|list`) and any rule from JSON: map local, rewrite, faults, WebSocket frames (`debug rule`). the entries of a HAR selected, grouped and with header columns (`debug exchanges --where`), sent again many times (`debug replay`), as code (`debug snippet`) and the running programs to capture (`debug programs`), the ones whose HTTPS could not be read (`debug unreadable <har>`). `debug --throttle 3g` paces the traffic. `debugger` is the same word',
   openapi: 'OpenAPI / Swagger tools: diff two versions, list operations, apply an overlay, drift against real traffic, coverage by your runs, fuzz (`lint openapi` checks a document)',
 };
 

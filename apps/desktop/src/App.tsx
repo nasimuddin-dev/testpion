@@ -1,5 +1,5 @@
 import { GitItemHistory } from './components/GitItemHistory';
-import { AlarmClock, BarChart3, Bot, Code2, Keyboard, Columns2, CopyX, Disc, GitCompare, ScanSearch, TerminalSquare, Variable, Download, FileDown, FlaskConical, FolderOpen, FolderPlus, FolderTree, Gauge, GitBranch, KeyRound, Layers, ListChecks, ListX, Network, Play, Plug, Radio, RefreshCw, RotateCcw, Rows3, ScrollText, Search, Settings, Sparkles, SquareTerminal, Upload, Waypoints, Workflow, X, type LucideIcon } from 'lucide-react';
+import { AlarmClock, BarChart3, Bot, Code2, Keyboard, Columns2, CopyX, Disc, Eye, EyeOff, GitCompare, ScanSearch, TerminalSquare, Variable, Download, FileDown, FlaskConical, FolderOpen, FolderPlus, FolderTree, Gauge, GitBranch, KeyRound, Layers, ListChecks, ListX, Network, Play, Plug, Radio, RefreshCw, RotateCcw, Rows3, ScrollText, Search, Settings, Sparkles, SquareTerminal, Upload, Waypoints, Workflow, X, type LucideIcon } from 'lucide-react';
 import { ImportHost, openImport } from './components/ImportHost';
 import { pickAndShareSession } from './lib/git-share';
 import { askAssistant } from './components/ai/AiAction';
@@ -49,6 +49,7 @@ import { railShortcut } from './lib/rail';
 import { goToRail, resetRail, useRail } from './lib/use-rail';
 import { handleGlobalKey } from './lib/key-commands';
 import { applyDensity } from './lib/density';
+import { applyHideSecrets } from './lib/hide-secrets';
 import { saveUiPrefs } from './lib/ui-prefs';
 import { keyLabel, useBindings } from './lib/keybindings';
 import { copyRunCommand, runInCi } from './lib/run-ci';
@@ -164,6 +165,7 @@ function useThemeEffect() {
       document.documentElement.dataset.reducedMotion = String(!!settings?.reducedMotion);
       document.documentElement.style.setProperty('--font-size', `${settings?.fontSize ?? 14}px`);
       if (settings) applyDensity(settings.density);
+      if (settings) applyHideSecrets(settings.screenPrivacy);
     };
     apply();
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
@@ -475,6 +477,7 @@ export default function App() {
   const shellCapable = useShellCapable();
   const rail = useRail();
   const bindings = useBindings();
+  const screenPrivacy = useApp((s) => !!s.settings?.screenPrivacy);
   const commands = useMemo<PaletteCommand[]>(() => {
     const s = useApp.getState();
     const cmds: PaletteCommand[] = [
@@ -561,6 +564,7 @@ export default function App() {
     // "Go to" commands use the navigation's own icons, with the rail's shortcut when the view is on the rail
     for (const n of NAV) cmds.push({ id: `go-${n.id}`, label: `Go to ${n.label}`, icon: n.icon, hint: railShortcut(rail.visible, n.id, modKey), aliases: GO_ALIASES[n.id], run: () => goToRail(n.id) });
     cmds.push({ id: 'density', label: 'Density: Switch compact / comfortable', icon: createElement(Rows3, { size: 16 }), hint: 'View', run: () => void saveUiPrefs({ density: useApp.getState().settings?.density === 'compact' ? 'comfortable' : 'compact' }) });
+    cmds.push({ id: 'hide-secrets', label: screenPrivacy ? 'Show secrets on the screen' : 'Hide secrets on the screen', icon: createElement(screenPrivacy ? Eye : EyeOff, { size: 16 }), hint: 'View', aliases: ['mask secrets', 'screen sharing', 'streamer mode'], run: () => void saveUiPrefs({ screenPrivacy: !useApp.getState().settings?.screenPrivacy }) });
     cmds.push({ id: 'rail-all', label: 'Rail: Show every view', icon: createElement(Rows3, { size: 16 }), hint: 'View', run: () => void resetRail(true) });
     cmds.push({ id: 'rail-reset', label: 'Rail: Reset to the default views', icon: createElement(RotateCcw, { size: 16 }), hint: 'View', run: () => void resetRail() });
     for (const e of (workspace?.environments ?? []).filter((x) => !x.problem))
@@ -571,7 +575,7 @@ export default function App() {
       if (aliases.length) c.aliases = [...(c.aliases ?? []), ...aliases];
     }
     return cmds;
-  }, [workspace, shellCapable, rail, bindings, aiOn]);
+  }, [workspace, shellCapable, rail, bindings, aiOn, screenPrivacy]);
   // what is on screen offers its own commands (Quick Open's @, and first among the > commands): a request's script
   // editor (Insert Snippet…, Ctrl+Shift+I there), the flow designer's canvas …
   const hereCommands = useMemo<PaletteCommand[]>(() => {

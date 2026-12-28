@@ -571,6 +571,8 @@ export const RPC_PARAMS: Record<string, ParamSpec> = {
   'debug.status': {},
   'debug.stop': {},
   'env.list': {},
+  'debug.unreadable': {},
+  'secrets.prints': {},
   'env.matrix': {},
   'env.reorder': { ids: 'sa' },
   'feedback.context': { appVersion: 's?', screen: 's?', theme: 's?' },

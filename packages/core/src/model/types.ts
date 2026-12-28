@@ -7,6 +7,8 @@
 export const SCHEMA_VERSION = '1.0';
 
 export type { KeyValue } from '@testpion/shared';
+import { DEFAULT_REDACT_FIELDS } from '@testpion/shared';
+export { DEFAULT_REDACT_FIELDS };
 import type { RunOverTime, SuiteLimits } from './run-limit-types.js'; import type { KeyValue, RagJudgeSetup, RagTarget } from '@testpion/shared';
 import type { AssertTest, ConditionTest, DelayTest, FlowTest, ForEachSpec, LogTest, ScriptTest, SetTest, UntilSpec } from './flow-types.js';
 // the flow blocks' types (a flow's own steps: delay, condition, script, sub-flow, log, set, assert) live in flow-types.ts
@@ -827,30 +829,14 @@ export interface AppSettings {
   rail?: { order?: string[]; shown?: string[] };
   /** Row heights, paddings and text sizes of the desktop app: comfortable (default) or compact. */
   density?: 'comfortable' | 'compact';
+  /** Cover secret values, tokens and cookies on the app's screen until they are clicked (for a shared screen). Default off. */
+  screenPrivacy?: boolean;
   /** Rebound keyboard shortcuts of the desktop app: command id → key combination ("Mod+Shift+P"; "" turns it off). */
   keybindings?: Record<string, string>;
   /** Settings layout revision, used for one-time migrations of defaults. */
   settingsRevision?: number;
 }
 
-export const DEFAULT_REDACT_FIELDS = [
-  'password',
-  'token',
-  'access_token',
-  'refresh_token',
-  'apiKey',
-  'api_key',
-  'x-api-key',
-  'api-key',
-  'authorization',
-  'proxy-authorization',
-  'cookie',
-  'set-cookie',
-  'secret',
-  'client_secret',
-  'ssn',
-  'creditCard',
-];
 
 export function defaultSettings(): AppSettings {
   return {

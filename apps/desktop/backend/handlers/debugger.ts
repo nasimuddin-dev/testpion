@@ -18,7 +18,7 @@ import {
   CAPTURE_SESSIONS_DIR,
   captureSessionFileName,
   recordCaptureSession,
-  removeOwned, recordDeprecation, deprecationOf } from '@testpion/core';
+  removeOwned, unreadablePrograms, recordDeprecation, deprecationOf } from '@testpion/core';
 import {
   ensureRootCertificate,
   installedBrowsers,
@@ -276,6 +276,7 @@ function authOf(be: Backend, e: DebuggerExchange): { scheme: string; user?: stri
 export function debuggerHandlers(be: Backend): Handlers {
   const state: DebuggerState = (be.debugger ??= newDebuggerState());
   const deepSearch = new DeepSearchCache();
+  const unreadable = (s: DebuggerState) => unreadablePrograms(s.exchanges, { kept: (host) => hostMatches(state.noDecrypt, host) });
   const status = () => ({
     /** The saved session on screen (a Debugger tab), when not the live capture. */
     viewing,
@@ -294,6 +295,8 @@ export function debuggerHandlers(be: Backend): Handlers {
     autosave: !!state.autosave,
     decrypt: !!state.decrypt,
     noDecrypt: state.noDecrypt ?? [],
+    /** Programs that refused the certificate (HTTPS ▸ Programs that could not be read). */
+    unreadable: unreadable(state).length,
   });
   /**
    * The session on screen (WF-19 Debugger tabs): the live capture, or a saved session opened in its own tab — read from
@@ -630,6 +633,12 @@ export function debuggerHandlers(be: Backend): Handlers {
       }
       if (noDecrypt) state.noDecrypt = noDecrypt.map((h) => h.trim()).filter(Boolean);
       return status();
+    },
+    /** The programs whose HTTPS could not be read, with the likely reason and what to do (of the session on screen). */
+    'debug.unreadable': () => {
+      const programs = unreadable(shown());
+      // (asking for the root makes one when there is none: only when somebody needs it)
+      return { decrypt: !!state.decrypt, ...(programs.length ? { rootFile: certificateOf(be, state).path } : {}), programs };
     },
     /** The root certificate: what it is, whether this computer trusts it, install / remove / export / regenerate. */
     'debug.certificate': async ({ action }: { action?: 'info' | 'install' | 'remove' | 'regenerate' | 'export' } = {}) => {

@@ -23,7 +23,7 @@ function Table({ head, rows, name }: { head: [string, string]; rows: Array<[stri
         {rows.map(([k, v], i) => (
           <tr key={`${k}-${i}`} className="hover:bg-hover">
             <td className={`${cell} whitespace-nowrap align-top`}>{k}</td>
-            <td className={`${cell} mono break-all`}>{v}</td>
+            <td className={`${cell} mono break-all`} data-secret-of={k}>{v}</td>
           </tr>
         ))}
       </tbody>

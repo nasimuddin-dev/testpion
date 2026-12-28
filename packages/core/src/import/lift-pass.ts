@@ -10,11 +10,20 @@ import type { ImportDocument } from './model.js';
 export function liftDocumentTests(doc: ImportDocument, apply: boolean): number {
   let total = 0;
   const same = (a: CheckConfig, b: CheckConfig) => JSON.stringify({ ...a, name: undefined }) === JSON.stringify({ ...b, name: undefined });
+  // the same script on many requests (the usual case) is read once; each request gets assertions of its own
+  const read = new Map<string, ReturnType<typeof liftTests>>();
+  const lift = (code: string) => {
+    const known = read.get(code);
+    if (known) return { ...known, assertions: apply ? (JSON.parse(JSON.stringify(known.assertions)) as CheckConfig[]) : known.assertions };
+    const r = liftTests(code, apply);
+    read.set(code, r);
+    return r;
+  };
   const walk = (nodes: CollectionNode[]): CollectionNode[] =>
     nodes.map((n) => {
       if (n.kind === 'folder') return { ...n, items: walk(n.items) };
       if (!n.testScript?.trim()) return n;
-      const r = liftTests(n.testScript, apply);
+      const r = lift(n.testScript);
       total += r.lifted;
       if (!apply || !r.lifted) return n;
       const assertions = [...(n.assertions ?? [])];

@@ -15,12 +15,17 @@ features, review, regression, documents, push to main. No releases.
 | `openapi/fuzz.ts`, `fuzz-stateful.ts` | 2026-12-28 | false findings for fields of several types, a huge `maxItems` used up the memory, a body with `type: text` misread in generated tests; nothing in `fuzz-stateful` |
 | `openapi/overlay.ts`, `util/json-ref.ts` | 2026-12-28 | YAML anchors: a change reached every place that shares one; a `%` in a schema name stopped the reader |
 
-Next to review: `runner/flow-edit*.ts`, `import/jmx-import.ts`, `ai/tasks`, AsyncAPI, `openapi/spec-patch.ts` and `design.ts`.
+| `runner/flow-edit*.ts` | 2026-12-28 | removing or copying several steps without a name took the wrong ones, their followers waited for another step afterwards, a `when:` left without its condition, two pasted steps with one id |
+| `openapi/spec-patch.ts` | 2026-12-28 | a second `200` response for an enum value, null lost when a type changed, Swagger 2 responses in the form of OpenAPI 3, `components/responses` not found |
 
-**End-to-end plans**, in the order of the file names (`ls apps/desktop/e2e/plans`, without `_`): 1–46 (`a11y-names` … `datasets`) on 2026-12-27; 47–96 (`debugger-ai` … `git-identity`) on 2026-12-28. Next: from 97, `git-item-ops`; the new plan `response-hints` moves the later numbers by one.
+Next to review: `import/jmx-import.ts`, `ai/tasks`, AsyncAPI, `openapi/design.ts` (it uses the same editor as `spec-patch.ts`; YAML aliases are not looked at in either).
+
+**End-to-end plans**, in the order of the file names (`ls apps/desktop/e2e/plans`, without `_`): 1–46 (`a11y-names` … `datasets`) on 2026-12-27; 47–96 (`debugger-ai` … `git-identity`) and `git-item-ops` … `pact-contract` on 2026-12-28. Next: from `perf-console` to the end of the list.
 
 **Candidates** (source, why):
 
+- Hide secrets: a value broken over two lines of the terminal, a visualizer page and pictures are not covered; a list of what was covered would help before a recording.
+- The Debugger often does not find the name of a program that hangs up at once (its connection is gone before the process list is read): a faster owner lookup on Windows (`GetExtendedTcpTable` instead of `netstat`) would name them. Seen in the plan `debugger-unreadable`.
 - `jq` filters for a response, beside JSONPath and JMESPath: 33 votes in Insomnia's issue list, 20 in Bruno's. Needs a package (owner) or an own subset.
 - Prompt for a variable from a list when a request is sent: Bruno, 17 votes ("prompt variable dropdown").
 - GraphQL schema imported as a collection of requests: Insomnia, 25 votes. Check what `import/graphql-sdl.ts` leaves out first.
@@ -29,9 +34,25 @@ Next to review: `runner/flow-edit*.ts`, `import/jmx-import.ts`, `ai/tasks`, Asyn
 - An Arazzo parameter that is a list is sent as JSON text; the usual form is one `name=value` per entry.
 - An Arazzo export does not say that a step waits for nothing, so steps that were independent come back one after another.
 - The check reference sent to AI models is at its token budget (1,700): `jwt` and `server-timing` are named there without fields or an example.
+- The main bundle of the desktop app is 1.5 KB under its limit (8.2 MB): the next feature in the engine has to load something later first.
 - The verbose MCP tool list is at its limit (330 KB, 228 tools): the next tool or parameter has to shorten older descriptions first.
 - A secret typed straight into the `key` of a `jwt` check: the commit check for typed secrets should know the field.
 - Socket.IO, MQTT, gRPC-Web, HAR import, `.env` and MCP are wanted elsewhere too; TestPion has them.
+
+## 2026-12-28, 13:55 (the 13:00 run)
+
+**Built** (gaps 5 and 8 of the market comparison)
+- Hide secrets on the screen: `shared/secret-cover.ts` finds them (secret values, shapes, names), `apps/desktop/src/lib/hide-secrets.ts` covers them in one place for every view with a CSS highlight, `hide-secrets-editor.ts` in the code editors. The window gets fingerprints of the values, never the values (`backend/secret-cover.ts`). Setting `screenPrivacy` (not `hideSecrets`: a test keeps "secret" out of the names of settings). The secret detector moved from core to shared.
+- Programs whose HTTPS could not be read: `core/debugger/unreadable.ts`, the HTTPS menu and its number, `debugger unreadable <har>`, `debugger_no_decrypt` answers `unreadable`.
+- A new cell that shows a value beside its name says so with `data-secret-of={name}`.
+
+**Fixed:** the faults in the table above (tests: `flow-edit-numbered`, `spec-patch-review`). Importing a collection again is about 20% faster.
+
+**CI of 28477505** failed on Windows in one test: `import-perf`, applying a re-import took 5,103 ms against 3,000. The same run planned that import in 388 ms, and the new imports beside it took under 1,000 ms, so the disk most likely stood still for a moment. The work itself is less now; the test was not changed. It is the only one in its file that takes one sample against an unscaled limit, so it can fail again: **the owner decides** whether it may use `expectWithin` like the others.
+
+**Regression** on the final code: unit, AI and integration 7,600 passed, 7 skipped, 1 failed: `cli-fast-path` "starts fast". Alone it failed three times out of four (382 ms against 293 ms, for example). It is not this change: the command line of before it and of after it, 25 runs each in turn, took 535 and 557 ms (median), 485 and 470 ms (fastest). The test is at its limit on this computer; in CI it has another limit. Typecheck, dependency audit and docs build clean. End to end: 60 plans (`git-item-ops` … `pact-contract` and eleven that touch the change) passed before five small corrections (a renamed setting, shorter texts, `backend/call-events.ts`), and 11 plans on the final build, the speed plans among them, alone. With hiding on, `perf-debugger` was as fast as without.
+
+**Not done:** gaps 9 and 11 (next). `npm run screenshots` was not run: the docs have no picture of the two features.
 
 ## 2026-12-28, 12:00 (the 01:00 run, started late)
 

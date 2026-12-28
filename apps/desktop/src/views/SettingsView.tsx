@@ -122,6 +122,12 @@ export function SettingsView() {
                   ]}
                 />
               </Field>
+              <Toggle
+                checked={!!s.screenPrivacy}
+                onChange={(screenPrivacy) => set({ screenPrivacy })}
+                label="Hide secrets on the screen"
+                title="Secret values, tokens and cookies are covered until you click one (it shows for ten seconds). For a shared screen. Also in the status bar."
+              />
               <Field label="Response layout" hint="Where the response goes in the HTTP, GraphQL, gRPC and MCP editors. Auto puts it beside the request when there is room. Also: the layout button at the right of the tabs.">
                 <Select value={s.responseLayout ?? 'auto'} onChange={(e) => set({ responseLayout: e.target.value as AppSettings['responseLayout'] })}>
                   <option value="auto">Auto (side by side when there is room)</option>

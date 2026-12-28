@@ -52,6 +52,26 @@ export function ensureId(ctx: Ctx, i: number): string {
   return id;
 }
 
+/**
+ * A step without a name and an id is known by its place in the file ("flow #3"). Before steps are put in or taken out, each one
+ * that something names (a dependsOn, a place on the canvas, a frame) gets an id of its own: its number is about to change.
+ * Returns the ids that changed.
+ */
+export function keepNumbered(ctx: Ctx): Map<string, string> {
+  const changed = new Map<string, string>();
+  const blank = (v: unknown) => v === undefined || v === null || v === '';
+  const numbered = items(ctx).flatMap((m, i) => (blank(valueOf(m, 'id')) && blank(valueOf(m, 'name')) ? [i] : []));
+  if (!numbered.length) return changed;
+  const named = new Set(items(ctx).flatMap(depsOf));
+  for (const p of layoutMap(ctx, false)?.items ?? []) named.add(keyOf(p as Pair));
+  for (const f of extras(ctx, 'frames', false)?.items ?? []) for (const s of isMap(f) && Array.isArray(valueOf(f, 'steps')) ? (valueOf(f, 'steps') as unknown[]) : []) named.add(String(s));
+  for (const i of numbered) {
+    const old = idsOf(ctx)[i]!;
+    if (named.has(old)) changed.set(old, ensureId(ctx, i));
+  }
+  return changed;
+}
+
 export function layoutMap(ctx: Ctx, create: true): YAMLMap;
 
 export function layoutMap(ctx: Ctx, create: false): YAMLMap | undefined;

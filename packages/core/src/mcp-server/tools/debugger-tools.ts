@@ -8,6 +8,7 @@ import { annotate, AUTO_BREAKPOINT_LABEL, autoBreakpointMode, cleanAnnotation, p
 import { shortId } from '../../util/ids.js';
 import { debuggerCertDir, ensureRootCertificate, installRootCertificate, leafSigner, removeRootCertificate, rootCertificateTrust, rootStanding, trustInstructions } from '../../debugger/certificate.js';
 import { disengageSystemProxy, engageSystemProxy, type SystemProxySnapshot } from '../../debugger/system-proxy.js';
+import { unreadablePrograms } from '../../debugger/unreadable.js';
 import { adviceFor, aiCallOf, cachingOf, compileWhere, cookiesOf, EXCHANGE_VIEWS, exchangeView, graphqlOf, hostMatches, parseWhere, paramsOf, tlsFindings, type ExchangeViewName } from '@testpion/shared';
 import { generateCode } from '../../codegen/codegen.js';
 import { debuggerReplayTools } from './debugger-replay-tools.js';
@@ -254,11 +255,12 @@ export function debuggerTools(d: { redactor: Redactor; store?: WorkspaceStore; /
     {
       name: 'debugger_no_decrypt',
       write: true,
-      description: 'Hosts kept as HTTPS tunnels while decrypting: list or set (globs).',
+      description: 'Hosts kept as HTTPS tunnels (globs); programs that refused decryption.',
       inputSchema: { type: 'object', properties: { action: { type: 'string', enum: ['list', 'set'] }, hosts: { type: 'array', items: { type: 'string' }} }, required: ['action'] },
       run: (a) => {
         if (a.action === 'set') noDecrypt = (Array.isArray(a.hosts) ? a.hosts : []).map((h) => String(h).trim()).filter(Boolean).slice(0, 200);
-        return { hosts: noDecrypt };
+        const unreadable = unreadablePrograms(session, { kept: (h) => noDecrypt.some((p) => hostMatches(p, h)) });
+        return { hosts: noDecrypt, ...(unreadable.length ? { unreadable } : {}) };
       },
     },
     {

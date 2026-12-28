@@ -181,7 +181,7 @@ const TableRow = memo(function TableRow({ row, columns }: { row: Row; columns: s
       {columns.map((c) => {
         const v = row[c];
         return (
-          <td key={c} title={cell(v)} className={cx('border-b border-r border-line/60 px-2 py-1 max-w-80 truncate', typeof v === 'number' && 'text-right tabular-nums', v === null || v === undefined ? 'text-muted' : typeof v === 'boolean' && 'text-accent')}>
+          <td key={c} title={cell(v)} data-secret-of={c} className={cx('border-b border-r border-line/60 px-2 py-1 max-w-80 truncate', typeof v === 'number' && 'text-right tabular-nums', v === null || v === undefined ? 'text-muted' : typeof v === 'boolean' && 'text-accent')}>
             {cell(v)}
           </td>
         );

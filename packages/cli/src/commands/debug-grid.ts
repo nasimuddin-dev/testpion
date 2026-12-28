@@ -3,6 +3,7 @@
  *   debugger exchanges <har>   list the entries; --where selects (Select matching), --column adds headers, --group-by groups (FG-3, FG-12, FG-17)
  *   debugger replay <har> …    send entries again many times, some at once (FG-2)
  *   debugger snippet <har> <e> an entry as cURL / PowerShell / fetch / HTTPie … (Q7)
+ *   debugger unreadable <har>  the programs whose HTTPS could not be read, and what to do
  *   debugger programs          the running programs with connections, for a Capture only rule (FG-16)
  */
 import { readFileSync } from 'node:fs';
@@ -19,6 +20,7 @@ import {
   listRunningPrograms,
   parseWhere,
   replayMany,
+  unreadablePrograms,
   requestOfExchange,
   type DebuggerExchange,
   type HttpRequestSpec,
@@ -167,6 +169,22 @@ export function registerDebugGridCommands(program: Command): void {
       const text = generateCode({ method: e.method, url: mask(e, redactor).url, headers, body: e.requestBody && redactor.redactString(e.requestBody) }, o.lang);
       if (o.json) return printJson({ language: o.lang, text });
       console.log(text);
+    });
+
+  program
+    .command('debug-unreadable')
+    .description('the programs whose HTTPS could not be read in a saved session, one line each: why (the root certificate is not trusted, or the program accepts only its own), the hosts and what to do')
+    .argument('<har>', 'the HAR file (a saved Debugger session)')
+    .option(...JSON_RESULT_OPTION)
+    .action((file: string, o: { json?: boolean }) => {
+      const programs = unreadablePrograms(readEntries(file));
+      if (o.json) return printJson({ file, programs });
+      if (!programs.length) return console.log(green('No program refused the certificate in this session'));
+      for (const p of programs) {
+        console.log(`${red(p.program ?? '(unknown program)')}  ${p.reason === 'pinned' ? 'accepts only its own certificate' : 'does not trust the root certificate'}  ${dim(`${p.refused} refused, ${p.read} read`)}`);
+        console.log(`  hosts: ${p.hosts.slice(0, 8).map((h) => h.host).join(', ')}${p.hosts.length > 8 ? ` and ${p.hosts.length - 8} more` : ''}`);
+        for (const a of p.advice) console.log(dim(`  - ${a}`));
+      }
     });
 
   program

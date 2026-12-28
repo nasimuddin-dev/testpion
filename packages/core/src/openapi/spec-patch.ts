@@ -115,8 +115,10 @@ function responseSchemaPath(doc: OpenApiDoc, op: { path: string; method: string;
   const responses = isRecord(op.operation.responses) ? op.operation.responses : {};
   const key = [status, `${status[0]}XX`, `${status[0]}xx`, 'default'].find((k) => isRecord(responses[k]));
   if (!key) return undefined;
-  const base: Array<string | number> = ['paths', op.path, op.method, 'responses', key];
-  const resp = responses[key] as Json;
+  // (a response of components/responses: patched where it is written)
+  const found = follow(doc, ['paths', op.path, op.method, 'responses', key]);
+  if (!found) return undefined;
+  const { path: base, schema: resp } = found;
   if (isRecord(resp.content)) {
     const media = Object.keys(resp.content).find((k) => /json/.test(k)) ?? Object.keys(resp.content)[0];
     return media ? [...base, 'content', media, 'schema'] : undefined;
@@ -149,7 +151,7 @@ export function planPatch(doc: OpenApiDoc, f: Pick<DriftFinding, 'kind' | 'opera
     const path: Array<string | number> = ['paths', op.path, op.method, 'responses'];
     const json = isRecord(sample) || Array.isArray(sample);
     return {
-      ops: [{ op: 'add-response', at: path, status, description: 'Observed in traffic', ...(json ? { media: 'application/json', schema: inferSchemaOf(sample) } : {}) }],
+      ops: [{ op: 'add-response', at: path, status, description: 'Observed in traffic', ...(json ? { ...(doc.swagger ? {} : { media: 'application/json' }), schema: inferSchemaOf(sample) } : {}) }],
       summary: `document the ${status} response of ${f.operation}${json ? ' with the shape that was observed' : ''}`,
     };
   }
@@ -184,7 +186,7 @@ export function planPatch(doc: OpenApiDoc, f: Pick<DriftFinding, 'kind' | 'opera
   const distinct = [...new Set(types.map((t) => (t === 'integer' ? 'number' : t)))];
   const seen = distinct.length === 1 ? [distinct[0] === 'number' && types.every((t) => t === 'integer') ? 'integer' : distinct[0]!] : distinct;
   if (f.kind === 'nullable') {
-    const style = doc.swagger ? 'x-nullable' : String(doc.openapi ?? '').startsWith('3.1') ? 'type-list' : 'nullable';
+    const style = doc.swagger ? 'x-nullable' : /^3\.[1-9]/.test(String(doc.openapi ?? '')) ? 'type-list' : 'nullable';
     return { ops: [{ op: 'make-nullable', at: node.path, style, ...(typeof node.schema.type === 'string' ? { type: node.schema.type } : {}) }], summary: `allow null for \`${f.pointer}\` in the schema of ${where}` };
   }
   if (f.kind === 'type-change') {
@@ -304,7 +306,8 @@ function yamlEditor(text: string): Editor {
     mapText: (fn) => {
       visit(doc, { Scalar: (k, n) => void (k !== 'key' && typeof n.value === 'string' && (n.value = fn(n.value))) });
     },
-    push: (p, v) => {
+    push: (p0, v) => {
+      const p = at(p0);
       const node = doc.getIn(p, true);
       if (isSeq(node)) node.add(doc.createNode(v));
       else doc.setIn(p, doc.createNode([v]));
@@ -324,10 +327,12 @@ export function applyPatchOps(text: string, json: boolean, ops: PatchOp[]): stri
       case 'add-property':
         if (ed.get([...o.at, 'properties', o.name]) === undefined) ed.set([...o.at, 'properties', o.name], o.schema);
         break;
-      case 'set-type':
-        ed.set([...o.at, 'type'], o.type);
-        // a nullable the old type carried stays (the type changed, not whether null is allowed)
+      case 'set-type': {
+        // a null the old type allowed stays (the type changed, not whether null is allowed): `nullable` is a key of its own, a list names it
+        const was = ed.get([...o.at, 'type']);
+        ed.set([...o.at, 'type'], Array.isArray(was) && was.includes('null') ? [o.type, 'null'] : o.type);
         break;
+      }
       case 'make-nullable':
         if (o.style === 'nullable') ed.set([...o.at, 'nullable'], true);
         else if (o.style === 'x-nullable') ed.set([...o.at, 'x-nullable'], true);
@@ -336,6 +341,11 @@ export function applyPatchOps(text: string, json: boolean, ops: PatchOp[]): stri
           if (Array.isArray(cur)) {
             if (!cur.includes('null')) ed.push([...o.at, 'type'], 'null');
           } else ed.set([...o.at, 'type'], [typeof cur === 'string' ? cur : (o.type ?? 'object'), 'null']);
+        }
+        // a list of allowed values has to name null as well
+        if (o.style !== 'x-nullable') {
+          const values = ed.get([...o.at, 'enum']);
+          if (Array.isArray(values) && !values.includes(null)) ed.push([...o.at, 'enum'], null);
         }
         break;
       case 'remove-required': {
@@ -356,7 +366,7 @@ export function applyPatchOps(text: string, json: boolean, ops: PatchOp[]): stri
       }
       case 'add-response':
         if (ed.get([...o.at, o.status]) === undefined && ed.get([...o.at, `'${o.status}'`]) === undefined)
-          ed.set([...o.at, o.status], { description: o.description, ...(o.media && o.schema ? { content: { [o.media]: { schema: o.schema } } } : {}) });
+          ed.set([...o.at, o.status], { description: o.description, ...(o.media && o.schema ? { content: { [o.media]: { schema: o.schema } } } : o.schema ? { schema: o.schema } : {}) });
         break;
     }
   }

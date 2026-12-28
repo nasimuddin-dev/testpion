@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { bytesOfBase64, formatBytes, imageFacts } from '@testpion/shared';
 import { call, visualizationUrl } from '../api';
 import type { HttpResponseData } from '../types';
+import { useHoldsSecret } from '../lib/hide-secrets';
 import { hexDumpOf } from '../lib/hex-dump';
 import { ImagePane } from './ImagePane';
 import { Button, Empty } from './ui';
@@ -93,6 +94,7 @@ export function MediaBody({ response, kind }: { response: HttpResponseData; kind
 export function HexBody({ response }: { response: HttpResponseData }) {
   const path = response.payloadPath;
   const text = path ? undefined : response.bodyPreview;
+  const covered = useHoldsSecret(response.bodyPreview);
   const [dump, setDump] = useState<{ of: HttpResponseData; text: string; shown: number; total: number }>();
   const [failed, setFailed] = useState<string>();
   const more = async (from: number, before: string) => {
@@ -123,7 +125,8 @@ export function HexBody({ response }: { response: HttpResponseData }) {
   if (!dump || dump.of !== response) return <div className="p-3 text-sm text-muted">Reading…</div>;
   return (
     <div className="h-full overflow-auto" data-view="hex">
-      <pre className="p-3 mono text-xs whitespace-pre">{dump.text}</pre>
+      {covered && <p className="px-3 pt-2 text-xs text-muted">Hidden: these bytes hold a secret (Secrets hidden, in the status bar).</p>}
+      <pre className="p-3 mono text-xs whitespace-pre" data-secret-covered={covered || undefined}>{dump.text}</pre>
       {dump.shown < dump.total && (
         <div className="px-3 pb-3 flex items-center gap-2 text-xs text-muted">
           {formatBytes(dump.shown)} of {formatBytes(dump.total)}

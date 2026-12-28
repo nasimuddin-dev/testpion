@@ -202,7 +202,7 @@ function Section({ title, headers, body }: { title: string; headers: Array<[stri
           {headers.map(([k, v], i) => (
             <tr key={i}>
               <td className="pr-3 text-muted align-top whitespace-nowrap">{k}</td>
-              <td className="break-all">{v}</td>
+              <td className="break-all" data-secret-of={k}>{v}</td>
             </tr>
           ))}
         </tbody>

@@ -184,7 +184,7 @@ export function CookiesModal({ initialDomain, onClose }: { initialDomain?: strin
                             {c.httpOnly && <span className="ml-1.5 text-2xs text-muted">HttpOnly</span>}
                             {c.secure && <span className="ml-1.5 text-2xs text-muted">Secure</span>}
                           </td>
-                          <td className="mono truncate max-w-64" title={c.value}>
+                          <td className="mono truncate max-w-64" title={c.value} data-secret-of="cookie">
                             {c.value}
                           </td>
                           <td className="mono text-muted">{c.path}</td>
@@ -219,7 +219,7 @@ export function CookiesModal({ initialDomain, onClose }: { initialDomain?: strin
                     <Input autoFocus value={editing.draft.name} onChange={(e) => setEditing({ ...editing, draft: { ...editing.draft, name: e.target.value } })} className="mono" />
                   </Field>
                   <Field label="Value">
-                    <Input value={editing.draft.value} onChange={(e) => setEditing({ ...editing, draft: { ...editing.draft, value: e.target.value } })} className="mono" />
+                    <Input data-secret-of="cookie" value={editing.draft.value} onChange={(e) => setEditing({ ...editing, draft: { ...editing.draft, value: e.target.value } })} className="mono" />
                   </Field>
                   <Field label="Path">
                     <Input value={editing.draft.path} onChange={(e) => setEditing({ ...editing, draft: { ...editing.draft, path: e.target.value } })} className="mono" />

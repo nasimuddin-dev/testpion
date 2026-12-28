@@ -18,6 +18,20 @@ Everything written to logs, traces, history, results, reports and exports passes
 1. **Sensitive field names:** `password`, `token`, `apiKey`, `authorization`, `cookie`, `secret`, `ssn`, `creditCard` and more. These are configurable in Settings and matched case-insensitively, including as suffixes (`accessToken`, `x-api-key`).
 2. **Known secret values:** every secret resolved during a run is registered, and any occurrence inside any string is masked (URLs, bodies, error messages). Tokens obtained at runtime (OAuth, `extract:` into sensitive names) are registered too.
 
+## Hide secrets on the screen {#hide-secrets}
+
+Before you share your screen or record it, click **Hide secrets** in the status bar (also in **Settings ▸ Appearance** and in the command palette). Until you click it again:
+
+- the values of secret variables are covered wherever the window shows them, also inside a longer text;
+- so are tokens and keys that are recognised by their form, cookies, and values whose name says what they are (`Authorization`, `password`, `api_key` and the field names under **Redaction**);
+- fields show dots until you type in them, tooltips show a mask, and an HTML preview or a list of bytes that holds a secret is blurred.
+
+Click a covered value to read it for ten seconds. The next start of the app keeps the switch as it was.
+
+What it does not do: it changes only the picture. Copying a value, a download and an export work as before. Pictures, pages drawn by a visualizer script, and a value that is broken over two lines in the terminal are not covered. A secret variable with a value shorter than four characters is not looked for.
+
+The window finds the values by fingerprints; the values themselves stay in the part of the app that keeps the secrets.
+
 ## Exports
 
 A workspace export (a bundle, `<name>.testpion.zip`: **Export ▸ Workspace…** or `testpion workspace export`) is meant to be shared, so it **never contains a secret value**:

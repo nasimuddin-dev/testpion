@@ -209,6 +209,7 @@ export interface RpcParamTypes {
   'debug.systemProxy': RpcCommonParams & { on: boolean };
   'debug.testGateway': RpcCommonParams & { url?: string };
   'debug.testScript': RpcCommonParams & { rule: Record<string, unknown>; id: string };
+  'debug.unreadable': RpcCommonParams;
   'debug.view': RpcCommonParams & { session?: string };
   'diagnostics.bundle': RpcCommonParams;
   'diagnostics.get': RpcCommonParams;
@@ -580,6 +581,7 @@ export interface RpcParamTypes {
   'search.fields': RpcCommonParams;
   'search.query': RpcCommonParams & { query: Record<string, unknown>; scope?: string[] };
   'secrets.allow': RpcCommonParams & { environment: string; refs?: string[] };
+  'secrets.prints': RpcCommonParams;
   'secrets.refresh': RpcCommonParams;
   'secrets.refs': RpcCommonParams & { environment: string };
   'secrets.team': RpcCommonParams;
@@ -696,4 +698,4 @@ export interface RpcParamTypes {
   'wsock.send': RpcCommonParams & { id: string; data: string };
 }
 
-export const RPC_METHOD_COUNT = 679;
+export const RPC_METHOD_COUNT = 681;

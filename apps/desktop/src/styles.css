@@ -524,6 +524,31 @@ input[type='range'] {
   background: #fb8f44;
   color: #000;
 }
+/* Hide secrets (lib/hide-secrets.ts): the text stays where it is and is not readable; a click shows it for a while */
+::highlight(tp-secret) {
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  fill: transparent;
+  text-shadow: none;
+  text-decoration: none;
+  background-color: var(--secret-cover);
+}
+:root[data-hide-secrets] {
+  --secret-cover: color-mix(in srgb, var(--muted) 55%, var(--bg));
+}
+:root[data-hide-secrets] .monaco-editor .secret-covered {
+  color: transparent !important;
+  background: var(--secret-cover);
+  border-radius: 2px;
+  cursor: pointer;
+}
+:root[data-hide-secrets] :is(input, textarea)[data-secret-covered]:not(:focus) {
+  -webkit-text-security: disc;
+}
+:root[data-hide-secrets] :is(iframe, pre)[data-secret-covered] {
+  filter: blur(14px);
+  pointer-events: none;
+}
 .spin {
   animation: spin 0.8s linear infinite;
 }

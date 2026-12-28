@@ -18,6 +18,7 @@ export function normalizeUiPrefs<T extends Partial<AppSettings>>(s: T): T {
     else delete out.rail;
   }
   if ('density' in out && out.density !== 'compact' && out.density !== 'comfortable') delete out.density;
+  if ('screenPrivacy' in out && typeof out.screenPrivacy !== 'boolean') delete out.screenPrivacy;
   if ('keybindings' in out) {
     const k = out.keybindings as unknown;
     const kept = plain(k) ? Object.entries(k).filter((e): e is [string, string] => typeof e[1] === 'string') : [];

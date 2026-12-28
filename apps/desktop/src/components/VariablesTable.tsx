@@ -18,7 +18,7 @@ export function VariablesTable({ vars, changed, empty = 'No variables.' }: { var
           return (
             <tr key={k} className={cx('border-b border-line/50 align-top', on && 'bg-accent-soft')} data-var-row={k} data-changed={on || undefined}>
               <td className={cx('mono px-2 py-1 w-1/3 break-all', on ? 'text-accent font-semibold' : 'text-muted')}>{k}</td>
-              <td className="mono px-2 py-1 break-all whitespace-pre-wrap" data-var-value>
+              <td className="mono px-2 py-1 break-all whitespace-pre-wrap" data-var-value data-secret-of={k}>
                 {valueText(vars[k])}
               </td>
             </tr>

@@ -133,7 +133,7 @@ export function AuthEditor({
       {a.type === 'bearer' && (
         <>
           <Field label="Token" hint="Tip: reference a secret environment variable, e.g. {{accessToken}}">
-            <Input className="mono" value={a.token} onChange={(e) => set({ token: e.target.value })} />
+            <Input data-secret-of="token" className="mono" value={a.token} onChange={(e) => set({ token: e.target.value })} />
           </Field>
           <Field label="Prefix">
             <Input value={a.prefix ?? 'Bearer'} onChange={(e) => set({ prefix: e.target.value })} />
@@ -151,7 +151,7 @@ export function AuthEditor({
             <Input value={a.key} onChange={(e) => set({ key: e.target.value })} />
           </Field>
           <Field label="Value">
-            <Input className="mono" value={a.value} onChange={(e) => set({ value: e.target.value })} />
+            <Input data-secret-of="api key" className="mono" value={a.value} onChange={(e) => set({ value: e.target.value })} />
           </Field>
           <Field label="Add to">
             <Select value={a.in} onChange={(e) => set({ in: e.target.value })}>
@@ -326,7 +326,7 @@ export function AuthEditor({
               <Input className="mono" type="password" value={a.consumerSecret} onChange={(e) => set({ consumerSecret: e.target.value })} />
             </Field>
             <Field label="Access token">
-              <Input className="mono" value={a.token ?? ''} onChange={(e) => set({ token: e.target.value || undefined })} />
+              <Input data-secret-of="token" className="mono" value={a.token ?? ''} onChange={(e) => set({ token: e.target.value || undefined })} />
             </Field>
             <Field label="Token secret">
               <Input className="mono" type="password" value={a.tokenSecret ?? ''} onChange={(e) => set({ tokenSecret: e.target.value || undefined })} />
@@ -425,7 +425,7 @@ export function AuthEditor({
         <>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Client token">
-              <Input className="mono" value={a.clientToken} onChange={(e) => set({ clientToken: e.target.value })} />
+              <Input data-secret-of="token" className="mono" value={a.clientToken} onChange={(e) => set({ clientToken: e.target.value })} />
             </Field>
             <Field label="Client secret" hint="Reference a secret variable">
               <Input className="mono" type="password" value={a.clientSecret} onChange={(e) => set({ clientSecret: e.target.value })} />

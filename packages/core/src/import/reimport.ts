@@ -165,8 +165,13 @@ function locator(nodes: CollectionNode[]): (id: string) => Located | undefined {
   return (id) => at.get(id);
 }
 
+interface UpdateTarget {
+  collection: Collection;
+  record: CollectionRecord;
+}
+
 /** The workspace collection an import of `doc`'s collection `c` would update, with its record, or undefined. */
-function findUpdateTarget(store: WorkspaceStore, doc: ImportDocument, c: Collection): { collection: Collection; record: CollectionRecord } | undefined {
+function findUpdateTarget(store: WorkspaceStore, doc: ImportDocument, c: Collection): UpdateTarget | undefined {
   const s = read(store);
   const key = collectionKey(doc, c);
   const live = new Map(store.listCollections().filter((x) => !x.problem).map((x) => [x.id, x]));
@@ -177,8 +182,10 @@ function findUpdateTarget(store: WorkspaceStore, doc: ImportDocument, c: Collect
 /** What importing `c` again would do to the collection that came from the same source. */
 export function planReimport(store: WorkspaceStore, doc: ImportDocument, c: Collection): ReimportPlan | undefined {
   const target = findUpdateTarget(store, doc, c);
-  if (!target) return undefined;
-  const { collection: ex, record } = target;
+  return target && planFor(target, doc, c);
+}
+
+function planFor({ collection: ex, record }: UpdateTarget, doc: ImportDocument, c: Collection): ReimportPlan {
   const items: ReimportItem[] = [];
   const keys = nodeKeys(doc, c);
   const seen = new Set<string>();
@@ -255,9 +262,9 @@ interface ReimportResult {
 
 /** Update the collection from a new parse of its source. `decisions` (by item key) override the plan's actions. */
 export function applyReimport(store: WorkspaceStore, doc: ImportDocument, c: Collection, decisions: Record<string, ReimportAction> = {}): ReimportResult | undefined {
-  const plan = planReimport(store, doc, c);
-  if (!plan) return undefined;
-  const target = findUpdateTarget(store, doc, c)!;
+  const target = findUpdateTarget(store, doc, c); // read once: the plan and the update are of the same state
+  if (!target) return undefined;
+  const plan = planFor(target, doc, c);
   const before = JSON.parse(JSON.stringify(target.collection)) as Collection;
   const next = JSON.parse(JSON.stringify(target.collection)) as Collection;
   const record = target.record;
@@ -310,8 +317,6 @@ export function applyReimport(store: WorkspaceStore, doc: ImportDocument, c: Col
   // records: what was applied is now in sync with the source; a skipped conflict keeps its old record, so it stays a conflict
   const s = read(store);
   const nodes: Record<string, NodeRecord> = {};
-  const savedKeys = nodeKeys({ ...doc, sourceIds: undefined }, saved);
-  void savedKeys;
   const locateSaved = locator(saved.items);
   const hashAt = (id: string) => {
     const f = locateSaved(id);

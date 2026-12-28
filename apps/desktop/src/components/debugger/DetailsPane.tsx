@@ -5,6 +5,7 @@ import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Badge, Button, Empty, FilterInput, SectionTitle, Tabs } from '../ui';
 import { JsonTree, RawView } from '../JsonView';
 import { JwtView } from '../JwtView';
+import { useHoldsSecret } from '../../lib/hide-secrets';
 import { hexDump, type Exchange } from './model';
 import { copyText } from '../../lib/clipboard';
 
@@ -118,7 +119,7 @@ export function DetailsPane({
               {rows(headers).map(([k, v]) => (
                 <tr key={k} className="border-b border-line/60 hover:bg-hover">
                   <td className="px-2 py-1 whitespace-nowrap align-top">{k}</td>
-                  <td className="px-2 py-1 mono break-all">{v}</td>
+                  <td className="px-2 py-1 mono break-all" data-secret-of={k}>{v}</td>
                 </tr>
               ))}
               {trailers && Object.keys(trailers).length > 0 && (
@@ -131,7 +132,7 @@ export function DetailsPane({
                   {rows(trailers).map(([k, v]) => (
                     <tr key={`t-${k}`} className="border-b border-line/60 hover:bg-hover">
                       <td className="px-2 py-1 whitespace-nowrap align-top">{k}</td>
-                      <td className="px-2 py-1 mono break-all">{v}</td>
+                      <td className="px-2 py-1 mono break-all" data-secret-of={k}>{v}</td>
                     </tr>
                   ))}
                 </>
@@ -161,9 +162,10 @@ export function DetailsPane({
 
 export const HexView = memo(function HexView({ text }: { text?: string }) {
   const dump = useLaidOut(text, hexDump);
+  const covered = useHoldsSecret(text);
   return (
     <div className="p-3 grid gap-2">
-      <pre className="text-xs mono whitespace-pre rounded border border-line p-2 bg-panel overflow-auto">{dump ?? '(no body kept)'}</pre>
+      <pre className="text-xs mono whitespace-pre rounded border border-line p-2 bg-panel overflow-auto" data-secret-covered={covered || undefined}>{dump ?? '(no body kept)'}</pre>
       <p className="text-xs text-muted">Binary bodies are counted, not kept; text bodies are shown as their UTF-8 bytes.</p>
     </div>
   );

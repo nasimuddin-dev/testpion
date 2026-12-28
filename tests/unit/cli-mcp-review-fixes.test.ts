@@ -50,7 +50,7 @@ const READS = new Set([
   'generate gaps', 'flows', 'flow', 'flow runs', 'flow report', 'ai tasks', 'ai proposals', 'ai usage', 'kinds', 'bundle inspect',
   'rag metrics', 'rag presets', 'rag metric show', 'rag metric list', 'rag metric validate', 'rag compare', 'rag matrix', 'rag label list', 'rag trend', 'rag probes list', 'rag personas', 'rag targets',
   'item comment list', 'item comment open', 'item owners', 'settings get', 'lint collection', 'lint tests', 'lint checks', 'secrets team status', 'secrets team key', 'lint openapi', 'openapi diff', 'openapi overlay', 'openapi ops', 'openapi coverage',
-  'debug show', 'debug exchanges', 'debug snippet', 'debug programs', 'debug diff', 'debug open', 'debug gateway',
+  'debug show', 'debug exchanges', 'debug snippet', 'debug programs', 'debug unreadable', 'debug diff', 'debug open', 'debug gateway',
 ]);
 
 /** Commands that send, run or serve what was named: what they keep is the record of that (runs, history, results), as the app keeps it; a copy of the workspace would not show what they do. */

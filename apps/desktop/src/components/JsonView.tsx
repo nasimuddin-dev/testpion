@@ -312,7 +312,7 @@ export function JsonTree({ data: full, query, onAssert: assertOnFull, onSaveVari
                   )}
                 </span>
               ) : (
-                <Scalar v={r.value} />
+                <Scalar v={r.value} of={r.key} />
               )}
             </div>
           );
@@ -324,12 +324,12 @@ export function JsonTree({ data: full, query, onAssert: assertOnFull, onSaveVari
   );
 }
 
-function Scalar({ v }: { v: unknown }) {
+function Scalar({ v, of }: { v: unknown; /** The field it is the value of. */ of?: string | number }) {
   if (v === null) return <span className="syn-keyword">null</span>;
   if (typeof v === 'string') {
     const s = v.length > 500 ? v.slice(0, 500) + '…' : v;
     return (
-      <span className="syn-string" title={v.length > 500 ? `${v.length} chars` : undefined}>
+      <span className="syn-string" data-secret-of={typeof of === 'string' ? of : undefined} title={v.length > 500 ? `${v.length} chars` : undefined}>
         "{s}"
       </span>
     );

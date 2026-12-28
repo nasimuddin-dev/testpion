@@ -7,7 +7,7 @@ export function KvTable({ rows }: { rows: Array<[string, string]> }) {
           {rows.map(([k, v], i) => (
             <tr key={i} className="border-b border-line">
               <td className="px-3 py-1 mono text-muted w-1/3 align-top break-all">{k}</td>
-              <td className="px-3 py-1 mono break-all">{v}</td>
+              <td className="px-3 py-1 mono break-all" data-secret-of={k}>{v}</td>
             </tr>
           ))}
         </tbody>

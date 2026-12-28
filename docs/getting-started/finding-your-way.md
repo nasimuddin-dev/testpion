@@ -236,6 +236,7 @@ Deletes that can't be taken back still ask first: **Delete for good** in Recentl
 ## The window
 
 - **The rail** on the left: by default Home, Collections (the request editors — REST, GraphQL, gRPC, WebSocket, MCP — open from its explorer and its **New** menu), Tests, AI quality, Environments and History; **More…** lists the other views (Debugger, Monitors, Load, Traces, Git). See [Choose what the rail shows](#choose-what-the-rail-shows).
+- **Hide secrets** in the status bar covers secret values, tokens and cookies in the whole window, for a shared screen; a click on one shows it for ten seconds ([what is covered](/security/privacy#hide-secrets)).
 - **Density**: **Settings ▸ Appearance ▸ Density** ▸ **Compact** fits more on screen (smaller spacing, fields, row heights and small text everywhere, light and dark); **Comfortable** is the default. It is this computer's (`settings.json` `density`) and applies from the first paint; <kbd>Ctrl</kbd>+<kbd>K</kbd> ▸ **Density: Switch Compact / Comfortable** toggles it (see the picture below).
 - **The bottom panel**: **Console**, **Logs**, **Terminal** (a shell in the workspace folder, see [Terminal](/getting-started/terminal)) and **Problems**.
 - **The status bar**: the environment and what runs now on the left; how secrets are kept (its tooltip names the store), the Problems count, **Terminal**, **Tools**, **Console** and **Logs** on the right.

@@ -212,7 +212,7 @@ describe('one start button, one place per action', () => {
 describe('what the window says about its own menus', () => {
   // every "Menu ▸ Item" in a string of the window names a menu and an item that exist
   const MENUS: Record<string, string[]> = {
-    HTTPS: ['See inside HTTPS', 'Stop decrypting HTTPS', 'Root certificate', 'Keep hosts encrypted'],
+    HTTPS: ['See inside HTTPS', 'Stop decrypting HTTPS', 'Root certificate', 'Programs that could not be read', 'Keep hosts encrypted'],
     Capture: ['Proxy port', 'Stop capturing everything', 'Capture traffic for one API', 'Connections', 'A program'],
     Session: ['Save session', 'Clear the session', 'Export as HAR', 'Import a HAR file', 'Export as a Fiddler session', 'Import Fiddler rules', 'Compare with an earlier session', 'Share as a bundle', 'Open a bundle'],
     Debugger: ['Save session'],

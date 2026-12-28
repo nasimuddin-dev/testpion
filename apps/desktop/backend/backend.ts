@@ -88,6 +88,8 @@ import {
 } from '@testpion/core';
 import { trustShared } from './shared-trust.js';
 import { appSecrets, reportStartupProblem, closeStoreAfterRuns, noteProblem, noteSlowCall, recordBestEffort, reportMetaProblem, scheduleSweep, settleWithin, DISPOSE } from './backend-health.js';
+import { SecretCover } from './secret-cover.js';
+import { afterCall } from './call-events.js';
 import { appHandlers } from './handlers/app.js';
 import { workspaceHandlers } from './handlers/workspace.js';
 import { collectionsHandlers } from './handlers/collections.js';
@@ -151,8 +153,6 @@ import { Calls, linkedController, raceAbort, requireCapability, type CallMeta, t
 const SCHEDULERS_DELAY_MS = 3000;
 /** What the window reads at start-up: nothing of it goes over the network, so it never waits for the HTTP stack to load. */
 const LOCAL_READS = /^(app\.info|settings\.get|ws\.(current|list|examplesAdded)|col\.(list|tree|get)|env\.list|lib\.get|mcp\.servers|openapi\.specs|datasets\.list|stats\.\w+|debug\.status|git\.(status|changes|log)|monitor\.list|history\.list|runs\.list|traces\.list|terminal\.\w+|rpc\.cancel)$/;
-/** RPC methods that change what the workspace lists (collections, saved items, environments, monitors, MCP servers). */
-const DATA_CHANGING = /^(col\.(save|delete|import\w*|move\w*|duplicate\w*)|lib\.save|env\.(save|delete|reorder|import\w*)|vars\.setInEnvironment|monitor\.(save|delete)|mcp\.(saveServers|connect|disconnect)|trash\.restore|debug\.saveToCollection|ws\.(open|import\w*|openExamples))$/;
 
 export interface BackendHost extends WindowHost {
   appDir: string;
@@ -211,6 +211,8 @@ export class Backend {
   settings: AppSettings;
   store?: WorkspaceStore;
   currentValues?: CurrentValues;
+  /** Hide secrets on the screen (secret-cover.ts). */
+  readonly cover = new SecretCover(this);
   cookieStore?: CookieJarStore;
   search?: WorkspaceSearch;
   secrets: SecretStore;
@@ -550,15 +552,7 @@ export class Backend {
     const h = typeof method === 'string' && Object.hasOwn(this.handlers, method) ? this.handlers[method] : undefined;
     if (!h) throw new ApsError('ConfigurationError', `Unknown backend method ${String(method).slice(0, 80)}`);
     const t0 = performance.now();
-    // the workspace files this call wrote (any handler, through fsutil): said in its data.changed, like the watcher would
-    let written: OwnWriteBatch | undefined;
-    const changed = () => {
-      if (!written && !DATA_CHANGING.test(method)) return;
-      // the Collections explorer (and anything else listing workspace items) refreshes on this
-      // (a save names its collection: the window then reads that one, not every collection again)
-      const one = method === 'col.save' ? { collectionId: (params as { id?: string } | undefined)?.id } : {};
-      this.host.emit('data.changed', { method, ...one, ...(written ?? {}) });
-    };
+    let written: OwnWriteBatch | undefined; // the workspace files this call wrote
     try {
       requireCapability(ctx, method, this.host.serverMode); // the caller's permission for the method's group (capabilities.ts)
       params = checkRpcParams(method, params); // "<method>: missing <param>" before anything runs
@@ -578,10 +572,10 @@ export class Backend {
       const ms = Math.round(performance.now() - t0);
       this.logger.trace(`rpc ${method}`, { ms });
       noteSlowCall(this, method, ms);
-      changed();
+      afterCall(this, method, params, written);
       return r;
     } catch (e) {
-      if (written) changed(); // what it wrote before it failed is on disk
+      if (written) afterCall(this, method, params, written); // what it wrote before it failed is on disk
       const err = normalizeError(e);
       if (err.kind !== 'CancelledError') this.logger.warn(`rpc ${method} failed: ${err.message}`);
       throw err;

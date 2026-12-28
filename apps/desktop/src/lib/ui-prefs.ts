@@ -2,7 +2,7 @@ import { toastError, useApp } from '../store';
 import type { AppSettings } from '../types';
 
 /** The per-computer UI preferences kept in the app's settings (settings.json): the rail, density and key bindings. */
-export type UiPrefs = Pick<AppSettings, 'rail' | 'density' | 'keybindings'>;
+export type UiPrefs = Pick<AppSettings, 'rail' | 'density' | 'screenPrivacy' | 'keybindings'>;
 
 let pending: Promise<unknown> = Promise.resolve();
 

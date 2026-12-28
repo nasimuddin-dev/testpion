@@ -39,6 +39,11 @@ export class Redactor {
     this.generation++;
   }
 
+  /** Every registered value: for the app's Hide secrets, which sends the window fingerprints of them, never the values. */
+  knownSecrets(): readonly string[] {
+    return [...this.values];
+  }
+
   private regex(): RegExp | undefined {
     if (this.valuesChanged) {
       this.valuesChanged = false;

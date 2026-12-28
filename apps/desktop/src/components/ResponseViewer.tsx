@@ -304,7 +304,7 @@ export function ResponseViewer({
                 {response.cookies.map((c, i) => (
                   <tr key={i} className="border-t border-line">
                     <td className="px-3 py-1 mono">{c.name}</td>
-                    <td className="mono break-all">{c.value}</td>
+                    <td className="mono break-all" data-secret-of="cookie">{c.value}</td>
                     <td className="text-muted text-xs">
                       {Object.entries(c.attributes)
                         .map(([k, v]) => (v === 'true' ? k : `${k}=${v}`))

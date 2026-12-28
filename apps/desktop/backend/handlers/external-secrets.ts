@@ -40,6 +40,8 @@ export function externalSecretsHandlers(be: Backend): Handlers {
     // values the team shares in git, encrypted (their own module)
     ...teamSecretsHandlers(be),
     /** An environment's references: the manager, the command that reads them, whether they're allowed and read. */
+    /** Hide secrets on the screen: fingerprints of the secret values, to find them in what the window shows (never the values). */
+    'secrets.prints': () => be.cover.prints(),
     'secrets.refs': ({ environment }: { environment: string }) =>
       envOf(environment)
         .variables.filter((v) => environmentSecretRefs({ variables: [v] }).length)

@@ -56,6 +56,7 @@ export interface SettingsEntry {
 export const SETTINGS_INDEX: readonly SettingsEntry[] = [
   { tab: 'appearance', label: 'Theme', words: 'dark light mode colour color' },
   { tab: 'appearance', label: 'Density', words: 'compact comfortable spacing rows' },
+  { tab: 'appearance', label: 'Hide secrets on the screen', words: 'mask cover tokens passwords share screen recording demo' },
   { tab: 'appearance', label: 'Response layout', words: 'side by side below split' },
   { tab: 'appearance', label: 'Font size', words: 'text zoom bigger smaller' },
   { tab: 'appearance', label: 'Reduce motion', words: 'animation animations' },

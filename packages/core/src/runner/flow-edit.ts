@@ -16,7 +16,7 @@ import { parseWebhook } from './flow-webhook-config.js';
 import { freeSpot, type FlowNote, type FlowStep } from '@testpion/shared';
 export { collectionSteps, stepFromSavedRequest, suggestedExtracts } from './flow-steps-from-requests.js';
 import { type Ctx, GAP_X, REQUEST_KEYS, conditionIds, depsOf, dropStrayWhen, fail, finish, flowStepsOfText, idsOf, indexOf, items, keyOf, open, pairOf, setDeps, setKey, uniqueId, uniqueName, valueOf } from './flow-edit-ctx.js';
-import { RESERVED, annotate, dropEmptyLayout, ensureId, layoutMap, place, placedBoxes, pruneFrames, renameRefs, uncoverSteps } from './flow-edit-layout.js';
+import { RESERVED, annotate, dropEmptyLayout, ensureId, keepNumbered, layoutMap, place, placedBoxes, pruneFrames, renameRefs, uncoverSteps } from './flow-edit-layout.js';
 export { flowStepsOfText } from './flow-edit-ctx.js';
 
 /** A step as written in a test file: name, type, method, url, extract, assertions … (the keys of a test). */
@@ -173,7 +173,7 @@ function mergeDefaultVars(ctx: Ctx, vars: Record<string, unknown>) {
   const d = defaults.value as YAMLMap;
   const have = (valueOf(d, 'vars') ?? {}) as Record<string, unknown>;
   const merged = { ...have };
-  for (const [k, v] of Object.entries(vars)) if (!(k in merged)) merged[k] = v;
+  for (const [k, v] of Object.entries(vars)) if (!Object.hasOwn(merged, k)) merged[k] = v;
   setKey(ctx, d, 'vars', merged);
 }
 
@@ -263,6 +263,10 @@ function addOne(ctx: Ctx, input: FlowStepInput, after: string | undefined, at: [
     deps.unshift(ensureId(ctx, i));
     pos = i + 1;
     // after the steps that already follow it right away (a chain of adds keeps its order)
+  }
+  if (pos < ctx.seq.items.length) {
+    const changed = keepNumbered(ctx);
+    if (changed.size) deps.forEach((d, i) => (deps[i] = changed.get(d) ?? d));
   }
   const value: Record<string, unknown> = { id, name, ...(type ? { type } : {}), ...rest };
   if (deps.length) value.dependsOn = [...new Set(deps)];
@@ -373,13 +377,18 @@ export function applyFlowEdit(text: string, op: FlowEditOp, opts: { file?: strin
         setDeps(ctx, items(ctx)[indexOf(ctx, ref)]!, own);
         for (const d of own) if (waitsFor(ctx, d, self)) fail(`"${self}" cannot wait for "${d}": "${d}" already waits for "${self}" (a cycle)`);
       }
+      // it no longer waits for the condition, or is no condition any more: no branch is left to name
+      if (dependsOn !== undefined || 'type' in rest) dropStrayWhen(ctx);
       break;
     }
     case 'removeStep': {
       const refs = Array.isArray(op.id) ? op.id : [op.id];
-      const ids = refs.map((r) => idsOf(ctx)[indexOf(ctx, r)]!);
-      for (const id of ids) {
-        const at = idsOf(ctx).indexOf(id);
+      // the steps themselves, not their ids: a step without a name is known by its number, which changes with the first one that goes
+      const gone = new Set(refs.map((r) => items(ctx)[indexOf(ctx, r)]!));
+      keepNumbered(ctx);
+      for (const step of gone) {
+        const at = items(ctx).indexOf(step);
+        const id = idsOf(ctx)[at]!;
         ctx.seq.items.splice(at, 1);
         for (const m of items(ctx)) {
           const d = depsOf(m);
@@ -458,9 +467,10 @@ export function applyFlowEdit(text: string, op: FlowEditOp, opts: { file?: strin
     }
     case 'duplicateStep': {
       added = [];
-      for (const ref of Array.isArray(op.id) ? op.id : [op.id]) {
-        const i = indexOf(ctx, ref);
-        const src = items(ctx)[i]!;
+      const sources = (Array.isArray(op.id) ? op.id : [op.id]).map((ref) => items(ctx)[indexOf(ctx, ref)]!);
+      keepNumbered(ctx);
+      for (const src of sources) {
+        const i = items(ctx).indexOf(src);
         const copy = src.toJSON() as Record<string, unknown>;
         const srcId = idsOf(ctx)[i]!;
         const name = uniqueName(ctx, `${String(copy.name ?? 'step')} copy`);
@@ -602,7 +612,16 @@ export function editFlowFile(store: WorkspaceStore, file: string, op: FlowEditOp
     const ids = idsOf(ctx);
     const picked = (op.ids ?? []).map((ref) => indexOf(ctx, ref));
     // a step without an id of its own gets one from its name; dependsOn among the pasted steps follows
-    const newIds = new Map(picked.map((i) => [ids[i]!, String(items(ctx)[i]!.toJSON().id ?? '') || slugify(String(valueOf(items(ctx)[i]!, 'name') ?? 'step'))]));
+    // (two names that read alike as an id, "Get pet" and "get-pet", get two)
+    const given = new Set(picked.map((i) => String(items(ctx)[i]!.toJSON().id ?? '')).filter(Boolean));
+    const newIds = new Map(
+      picked.map((i) => {
+        const own = String(items(ctx)[i]!.toJSON().id ?? '');
+        const id = own || uniqueId(ctx, slugify(String(valueOf(items(ctx)[i]!, 'name') ?? 'step')), given);
+        given.add(id);
+        return [ids[i]!, id];
+      }),
+    );
     const steps = picked.map((i) => {
       const raw = items(ctx)[i]!.toJSON() as Record<string, unknown>;
       const deps = depsOf(items(ctx)[i]!).map((d) => newIds.get(d) ?? d);

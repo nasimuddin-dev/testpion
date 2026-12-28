@@ -112,7 +112,7 @@ export function KeyValueEditor({
                 <td className={cx(!noToggle && 'border-l border-line')}>
                   <input className="cell-input mono" list={listId} readOnly={fixedKeys} aria-label={isNew ? `New ${keyPlaceholder.toLowerCase()}` : `${keyPlaceholder} ${i + 1}`} placeholder={isNew ? keyPlaceholder : ''} value={r.key} onChange={(e) => update(i, { key: e.target.value })} />
                 </td>
-                <td className="border-l border-line">
+                <td className="border-l border-line" data-secret-of={r.key}>
                   <div className="flex items-center">
                     {masked || r.kind === 'file' ? (
                       <input

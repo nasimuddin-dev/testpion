@@ -1,9 +1,10 @@
 import { LABEL } from '../lib/vocabulary';
-import { AlertTriangle, CheckCircle2, Cookie, Disc, Replace, ShieldCheck, SquareTerminal, Wrench } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Cookie, Disc, Eye, EyeOff, Replace, ShieldCheck, SquareTerminal, Wrench } from 'lucide-react';
 import { openReverseProxyCapture } from '../lib/capture';
 import { useApp } from '../store';
 import { useProblems } from '../lib/problems';
 import { focusTerminal, useShellCapable } from '../lib/terminal';
+import { saveUiPrefs } from '../lib/ui-prefs';
 import { modKey } from '../api';
 import { Menu, cx, type MenuItem } from './ui';
 
@@ -22,6 +23,7 @@ function toggleBottom(tab: 'problems' | 'terminal') {
 export function StatusBarTools() {
   const problems = useProblems();
   const shell = useShellCapable();
+  const hidden = useApp((s) => !!s.settings?.screenPrivacy);
   const open = useApp((s) => s.logsOpen);
   const tab = useApp((s) => s.bottomTab);
   const bad = problems.filter((p) => p.type !== 'warning').length;
@@ -33,6 +35,15 @@ export function StatusBarTools() {
   ];
   return (
     <>
+      <button
+        data-status="hide-secrets"
+        aria-pressed={hidden}
+        className={cx('flex items-center gap-1 whitespace-nowrap hover:text-fg', hidden && 'text-accent')}
+        title={hidden ? 'Secrets are covered on the screen: click one to read it for ten seconds. Click here to show them all.' : 'Cover secret values, tokens and cookies on the screen, for example before you share it'}
+        onClick={() => void saveUiPrefs({ screenPrivacy: !hidden })}
+      >
+        {hidden ? <EyeOff size={12} /> : <Eye size={12} />} {hidden ? 'Secrets hidden' : 'Hide secrets'}
+      </button>
       <button
         data-status="problems"
         className={cx('flex items-center gap-1 hover:text-fg', open && tab === 'problems' && 'text-fg', bad > 0 && 'text-bad')}

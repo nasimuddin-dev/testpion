@@ -154,7 +154,7 @@ export function ExamplesPanel({
                   {current.headers.map((h, i) => (
                     <tr key={i} className="border-t border-line">
                       <td className="px-3 py-1 mono text-muted w-1/3">{h.key}</td>
-                      <td className="mono break-all pr-3">{h.value}</td>
+                      <td className="mono break-all pr-3" data-secret-of={h.key}>{h.value}</td>
                     </tr>
                   ))}
                 </tbody>

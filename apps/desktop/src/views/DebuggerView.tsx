@@ -27,7 +27,7 @@ import {
   Users,
 } from 'lucide-react';
 import { openReverseProxyCapture } from '../lib/capture';
-import { Database, Disc, FolderPlus, Plus, Settings2 } from 'lucide-react';
+import { AlertTriangle, Database, Disc, FolderPlus, Plus, Settings2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { call } from '../api';
 import { persisted, promptText, toastError, useApp, attempt, confirmAction } from '../store';
@@ -68,6 +68,7 @@ import { useLibraryTabs } from '../lib/library-tabs';
 import { LibraryTabStrip } from '../components/LibraryTabStrip';
 import { copyText } from '../lib/clipboard';
 import { plural } from '../lib/format';
+import { UnreadablePrograms } from '../components/debugger/UnreadablePrograms';
 import { useDebuggerSession } from '../components/debugger/use-debugger-session';
 import { useGridTools } from '../components/debugger/use-grid-tools';
 import type { Status } from '../components/debugger/use-debugger-session';
@@ -125,7 +126,7 @@ export function DebuggerView() {
   /** Compare: the first exchange picked; the next row clicked is the other one. */
   const [compareA, setCompareA] = useState<Exchange>();
   const [comparePair, setComparePair] = useState<{ a: string; b: string }>();
-  const [dialog, setDialog] = useState<'certificate' | 'lan'>();
+  const [dialog, setDialog] = useState<'certificate' | 'lan' | 'unreadable'>();
   /** Create a flow: from these exchanges, or from every one since a recording started. */
   const [flowFrom, setFlowFrom] = useState<{ ids?: string[]; since?: string }>();
   /** Save to collection (WF-12): these exchanges as saved requests. */
@@ -258,15 +259,15 @@ export function DebuggerView() {
       toastError(err);
     }
   };
-  const keepEncrypted = async (e: Exchange) => {
-    const host = e.host.replace(/:\d+$/, '');
+  const keepHostsEncrypted = async (hosts: string[]) => {
     try {
-      setStatus(await call<Status>('debug.decrypt', { noDecrypt: [...new Set([...(status?.noDecrypt ?? []), host])] }));
-      toast(`${host} stays encrypted from now on (HTTPS menu ▸ Keep hosts encrypted lists them)`);
+      setStatus(await call<Status>('debug.decrypt', { noDecrypt: [...new Set([...(status?.noDecrypt ?? []), ...hosts])] }));
+      toast(`${hosts.length === 1 ? `${hosts[0]} stays` : `${plural(hosts.length, 'host')} stay`} encrypted from now on (HTTPS menu ▸ Keep hosts encrypted lists them)`);
     } catch (err) {
       toastError(err);
     }
   };
+  const keepEncrypted = (e: Exchange) => keepHostsEncrypted([e.host.replace(/:\d+$/, '')]);
   const ask = (e: Exchange) => {
     const { auth: _a, ...exchange } = e;
     startAi({ task: 'explain-exchange', title: `Explain ${e.method} ${e.host}`, context: { exchange } });
@@ -672,6 +673,12 @@ export function DebuggerView() {
                 },
                 { label: 'Root certificate…', icon: <Lock size={14} />, onSelect: () => setDialog('certificate') },
                 {
+                  label: `Programs that could not be read…${status?.unreadable ? ` (${status.unreadable})` : ''}`,
+                  icon: <AlertTriangle size={14} />,
+                  title: 'Programs that refused the TestPion certificate: why, and what to do',
+                  onSelect: () => setDialog('unreadable'),
+                },
+                {
                   label: `Keep hosts encrypted…${status?.noDecrypt.length ? ` (${status.noDecrypt.length})` : ''}`,
                   onSelect: async () => {
                     const v = await promptText('Hosts kept encrypted', {
@@ -689,7 +696,7 @@ export function DebuggerView() {
                   title={status?.decrypt ? 'HTTPS is decrypted for programs that trust the TestPion root certificate' : 'HTTPS shows as tunnels by host; decrypt it to see the requests inside'}
                   aria-label={status?.decrypt ? 'HTTPS (decrypted)' : 'HTTPS (tunnels)'}
                 >
-                  HTTPS <ChevronDown size={12} />
+                  HTTPS{!!status?.unreadable && <Badge tone="warn" title={`${plural(status.unreadable, 'program')} could not be read: HTTPS ▸ Programs that could not be read…`}>{status.unreadable}</Badge>} <ChevronDown size={12} />
                 </Button>
               }
             />
@@ -1050,6 +1057,7 @@ export function DebuggerView() {
       )}
       {openBreakpoint && <BreakpointDialog bp={openBreakpoint} onDone={() => setOpenBreakpoint(undefined)} />}
       {ent.dialogs}
+      {dialog === 'unreadable' && <UnreadablePrograms version={status} onKeep={keepHostsEncrypted} onCertificate={() => setDialog('certificate')} onClose={() => setDialog(undefined)} />}
       {dialog === 'certificate' && <CertificateDialog onClose={() => setDialog(undefined)} />}
       {ruleDraft && (
         <RuleDialog
