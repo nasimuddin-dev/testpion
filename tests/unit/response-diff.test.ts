@@ -24,8 +24,8 @@ describe('response history: comparing two responses', () => {
   });
 
   it('treats responses that differ only in volatile headers as identical', () => {
-    const a = { status: 200, headers: [['date', 'Mon']] as Array<[string, string]>, body: json({ ok: true }) };
-    const b = { status: 200, headers: [['date', 'Tue']] as Array<[string, string]>, body: json({ ok: true }) };
+    const a = { status: 200, headers: [['date', 'Mon'], ['X-RateLimit-Remaining', '9'], ['anthropic-ratelimit-tokens-remaining', '9']] as Array<[string, string]>, body: json({ ok: true }) };
+    const b = { status: 200, headers: [['date', 'Tue'], ['X-RateLimit-Remaining', '8'], ['anthropic-ratelimit-tokens-remaining', '7']] as Array<[string, string]>, body: json({ ok: true }) };
     const d = diffResponses(a, b);
     expect(d.different).toBe(false);
     expect(d.body.identical).toBe(true);

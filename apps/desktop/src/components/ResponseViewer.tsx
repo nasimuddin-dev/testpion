@@ -23,7 +23,7 @@ import { responseBaseName, responseSpecs } from './output/response-specs';
 import { Badge, Button, cx, Empty, OverflowActions, Segmented, statusTone, Tabs, type MenuItem } from './ui';
 import { JsonTable, tableRowsOf } from './JsonTable';
 import { JwtView } from './JwtView';
-import { deprecationOf, findDecodedJwts, serverTimingOf, svgFacts, type ServerTiming } from '@testpion/shared';
+import { deprecationOf, findDecodedJwts, rateLimitOf, rateLimitText, serverTimingOf, svgFacts, type ServerTiming } from '@testpion/shared';
 import { KvTable } from './KvTable';
 import { certTone } from '../lib/cert-tone';
 
@@ -188,6 +188,7 @@ export function ResponseViewer({
     ) : undefined;
   // Deprecation / Sunset / Warning 299 headers: the endpoint is going away
   const deprecation = useMemo(() => deprecationOf(response.headers), [response.headers]);
+  const rateLimit = useMemo(() => rateLimitOf(response.headers), [response.headers]);
   return (
     <div className="h-full flex flex-col min-h-0">
       {/* one line, whatever the width: the numbers never break, and the actions fold into a ⋯ menu when the panel is narrow */}
@@ -212,6 +213,11 @@ export function ResponseViewer({
         {deprecation && (
           <Badge tone="warn" title={`This endpoint is going away: ${deprecation.text}${deprecation.link ? `. See ${deprecation.link}` : ''} (Deprecation / Sunset headers). It is listed under Needs attention until the server stops saying so.`} data-response-deprecated>
             going away
+          </Badge>
+        )}
+        {rateLimit?.low && (
+          <Badge tone="warn" title={`Rate limit: ${rateLimit.text}. See the Headers tab.`} data-response-rate-limit>
+            {rateLimit.retryAfterSeconds !== undefined ? 'asked to wait' : 'few calls left'}
           </Badge>
         )}
         {response.truncated && (
@@ -263,8 +269,23 @@ export function ResponseViewer({
           </div>
         )}
         {tab === 'headers' && (
-          <div className="h-full min-h-0" data-output="response.headers">
-            <KvTable rows={response.headers} />
+          <div className="h-full min-h-0 flex flex-col" data-output="response.headers">
+            {rateLimit && (
+              <section aria-label="Rate limit" data-rate-limit={rateLimit.limits.length} className="shrink-0 max-h-32 overflow-auto px-3 py-2 border-b border-line text-xs flex flex-col gap-1">
+                <h4 className="font-semibold text-muted" title="What the response's rate limit headers say (RateLimit, X-RateLimit-…, Retry-After), counted from the moment it was sent">
+                  Rate limit
+                </h4>
+                {rateLimit.retryAfterSeconds !== undefined && <p className="text-warn">The server asks to wait {formatMs(rateLimit.retryAfterSeconds * 1000)} before the next call.</p>}
+                {rateLimit.limits.map((l, i) => (
+                  <p key={i} className="break-words tabular-nums">
+                    {rateLimitText(l)}
+                  </p>
+                ))}
+              </section>
+            )}
+            <div className="flex-1 min-h-0">
+              <KvTable rows={response.headers} />
+            </div>
           </div>
         )}
         {tab === 'history' && requestId && <ResponseHistory requestId={requestId} latestId={historyId} />}

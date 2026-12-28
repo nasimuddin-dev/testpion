@@ -9,6 +9,7 @@ export * from './guards.js';
 export * from './jwt.js';
 export * from './deprecation.js';
 export * from './server-timing.js';
+export * from './rate-limit.js';
 export * from './env-groups.js';
 export * from './collection-calls.js';
 export * from './format.js';

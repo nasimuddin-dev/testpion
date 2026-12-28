@@ -4,6 +4,7 @@ import { importOpenApi, sampleFromSchema } from '../import/importers.js';
 import { isLocalHost } from '../load/load.js';
 import type { AuthConfig, CollectionNode, HttpRequestSpec, KeyValue } from '../model/types.js';
 import { executeHttp, type HttpExecOptions } from '../protocols/http/client.js';
+import { jsonBody } from '../util/body-config.js';
 import { slugify, uniqueId } from '../util/ids.js';
 import { deref, operationParameters, typeOf } from '../util/json-ref.js';
 import { loadOpenApi } from './contract.js';
@@ -70,8 +71,12 @@ function objectSchema(doc: Json, s0: any): { properties: Json; required: string[
   return { properties: (s.properties as Json) ?? {}, required: (s.required as string[]) ?? [] };
 }
 
+/** `type: [string, integer]`: what is wrong for the first may be right for another, so no wrong type is made up. */
+const severalTypes = (s: any): boolean => Array.isArray(s?.type) && s.type.filter((t: unknown) => t !== 'null').length > 1;
+
 /** A value of the wrong JSON type for a schema. */
 function wrongType(s: any): unknown {
+  if (severalTypes(s)) return undefined;
   switch (typeOf(s)) {
     case 'string':
       return 12345;
@@ -90,7 +95,7 @@ function wrongType(s: any): unknown {
 }
 
 /** Values that break a rule other than the type: enum, length, range, format. */
-function ruleBreakers(s: any): Array<{ mutation: FuzzMutation; value: unknown; why: string }> {
+function ruleBreakers(doc: Json, s: any): Array<{ mutation: FuzzMutation; value: unknown; why: string }> {
   const out: Array<{ mutation: FuzzMutation; value: unknown; why: string }> = [];
   if (!s || typeof s !== 'object') return out;
   if (Array.isArray(s.enum) && s.enum.length && typeOf(s) !== 'boolean')
@@ -99,8 +104,8 @@ function ruleBreakers(s: any): Array<{ mutation: FuzzMutation; value: unknown; w
   if (typeof s.minLength === 'number' && s.minLength > 0) out.push({ mutation: 'too-short', value: 'x'.repeat(s.minLength - 1), why: `shorter than minLength ${s.minLength}` });
   if (typeof s.maximum === 'number') out.push({ mutation: 'out-of-range', value: s.maximum + (typeOf(s) === 'integer' ? 1 : 0.5), why: `above maximum ${s.maximum}` });
   if (typeof s.minimum === 'number') out.push({ mutation: 'out-of-range', value: s.minimum - (typeOf(s) === 'integer' ? 1 : 0.5), why: `below minimum ${s.minimum}` });
-  if (typeof s.maxItems === 'number' && typeOf(s) === 'array')
-    out.push({ mutation: 'too-long', value: Array.from({ length: s.maxItems + 1 }, () => sampleFromSchema(s.items, {})), why: `more than maxItems ${s.maxItems}` });
+  if (typeof s.maxItems === 'number' && s.maxItems < 10_000 && typeOf(s) === 'array')
+    out.push({ mutation: 'too-long', value: Array.from({ length: s.maxItems + 1 }, () => sampleFromSchema(s.items, doc)), why: `more than maxItems ${s.maxItems}` });
   const badFormat: Record<string, string> = { email: 'not-an-email', uuid: 'not-a-uuid', 'date-time': 'not-a-date-time', date: 'not-a-date', uri: 'not a uri', ipv4: '999.1.1.1' };
   if (typeOf(s) === 'string' && typeof s.format === 'string' && badFormat[s.format]) out.push({ mutation: 'format', value: badFormat[s.format], why: `not a valid ${s.format}` });
   return out;
@@ -190,6 +195,7 @@ export function fuzzCases(
       add('the valid example', 'valid', build());
       for (const p of pathParams) {
         const s = deref(doc, p.schema) ?? p;
+        if (severalTypes(s)) continue;
         if (typeOf(s) === 'integer' || typeOf(s) === 'number') add(`path {${p.name}} not a number`, 'bad-path', build({ path: { [p.name]: 'not-a-number' } }));
         else if (s?.format === 'uuid') add(`path {${p.name}} not a uuid`, 'bad-path', build({ path: { [p.name]: 'not-a-uuid' } }));
       }
@@ -199,9 +205,9 @@ export function fuzzCases(
       for (const p of query) {
         const s = deref(doc, p.schema) ?? p;
         const others = requiredQuery.filter((x) => x !== p).map((x) => ({ key: String(x.name), value: paramValue(doc, x), enabled: true }));
-        const wrong = typeOf(s) === 'integer' || typeOf(s) === 'number' ? 'not-a-number' : typeOf(s) === 'boolean' ? 'not-a-boolean' : undefined;
+        const wrong = severalTypes(s) ? undefined : typeOf(s) === 'integer' || typeOf(s) === 'number' ? 'not-a-number' : typeOf(s) === 'boolean' ? 'not-a-boolean' : undefined;
         if (wrong) add(`query "${p.name}" of the wrong type`, 'bad-query', build({ query: [...others, { key: String(p.name), value: wrong, enabled: true }] }));
-        for (const r of ruleBreakers(s).slice(0, 2)) add(`query "${p.name}" ${r.why}`, 'bad-query', build({ query: [...others, { key: String(p.name), value: String(r.value), enabled: true }] }));
+        for (const r of ruleBreakers(doc, s).slice(0, 2)) add(`query "${p.name}" ${r.why}`, 'bad-query', build({ query: [...others, { key: String(p.name), value: String(r.value), enabled: true }] }));
       }
       if (bodySchema) {
         add('a body that is not JSON', 'not-json', build({ body: { raw: '{"unfinished": ' } }));
@@ -217,7 +223,7 @@ export function fuzzCases(
             const ps = deref(doc, ps0);
             const wrong = wrongType(ps);
             if (wrong !== undefined) add(`body "${k}" of the wrong type`, 'wrong-type', build({ body: { json: { ...valid, [k]: wrong } } }));
-            for (const r of ruleBreakers(ps)) add(`body "${k}" ${r.why}`, r.mutation, build({ body: { json: { ...valid, [k]: r.value } } }));
+            for (const r of ruleBreakers(doc, ps)) add(`body "${k}" ${r.why}`, r.mutation, build({ body: { json: { ...valid, [k]: r.value } } }));
           }
         } else {
           const wrong = wrongType(deref(doc, bodySchema));
@@ -372,7 +378,7 @@ export function fuzzFindingsToTests(report: FuzzReport, opts: { baseUrl?: string
     let body: unknown;
     if (content !== undefined)
       try {
-        body = JSON.parse(content);
+        body = jsonBody(JSON.parse(content));
       } catch {
         body = { type: 'json', content };
       }

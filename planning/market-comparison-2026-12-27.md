@@ -65,8 +65,8 @@ Ordered by value for the effort. None needs the cloud.
 | 10 | **Ask for a value when sending** | Bruno, Kreya, Insomnia | Not found | S–M | Medium |
 | 11 | **"Save to variable" from any selected text** | Bruno | Only on a field of a JSON answer | S | Medium |
 | 12 | **HTTP Message Signatures (RFC 9421) and `Content-Digest`** | Few | Not found | M | Medium |
-| 13 | **`RateLimit` headers explained** | Few | Not found | S | Medium |
-| 14 | **Path of the field under the cursor in an answer** | Yaak, Kreya | "Copy JSONPath" in a menu | S | Medium |
+| 13 | **`RateLimit` headers explained** | Few | **Built 2026-12-28** | S | Medium |
+| 14 | **Path of the field under the cursor in an answer** | Yaak, Kreya | **Built 2026-12-28** | S | Medium |
 | 15 | **`jq` filters** | Much voted for in Insomnia and Bruno | JSONPath and JMESPath | M | Medium |
 | 16 | **Alerts by mail** | Postman | Slack, Teams, Discord and any webhook | S | Low–medium |
 | 17 | **Monitor from several entries of the history** | Postman | "Monitor on a schedule…" on one item | S | Low–medium |

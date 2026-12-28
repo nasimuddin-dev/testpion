@@ -3,7 +3,8 @@ import { basename, isAbsolute, join, resolve } from 'node:path';
 import { parseYaml, yaml } from '../util/lazy-yaml.js';
 import { ApsError } from '../errors.js';
 import { isInside } from '../storage/fsutil.js';
-import { slugify } from '../util/ids.js';
+import { jsonBody } from '../util/body-config.js';
+import { slugify, uniqueId } from '../util/ids.js';
 import { deref } from '../util/json-ref.js';
 
 /**
@@ -83,11 +84,20 @@ const parseDoc = (v: string | ArazzoJson | undefined): ArazzoJson | undefined =>
 };
 
 /** A variable name from parts (step id and output name): letters, digits and _. */
-const arazzoVarName = (...parts: string[]) =>
+export const arazzoVarName = (...parts: string[]) =>
   parts
     .join('_')
     .replace(/[^A-Za-z0-9_]/g, '_')
     .replace(/^(\d)/, '_$1');
+
+/** The keys of a step that Arazzo has no form for: an export keeps them under `x-testpion`, an import reads them back. */
+export const ARAZZO_KEPT_KEYS = ['if', 'when', 'repeat', 'forEach', 'until', 'finally', 'parallel', 'skip', 'timeout', 'vars', 'preRequestScript', 'tags'];
+
+/** An own extension of a step (`x-testpion`, `x-testpion-request` …) when it is an object. */
+const kept = (st: ArazzoJson, key: string): ArazzoJson => (st[key] && typeof st[key] === 'object' && !Array.isArray(st[key]) ? st[key] : {});
+
+/** Whether a value has a key of this name at any depth. */
+const hasKey = (v: unknown, key: string): boolean => (Array.isArray(v) ? v.some((x) => hasKey(x, key)) : !!v && typeof v === 'object' && (Object.hasOwn(v, key) || Object.values(v).some((x) => hasKey(x, key))));
 
 /** A JSON Pointer (/a/0/b) → a JSONPath ($.a[0].b). */
 export function pointerToJsonPath(ptr: string): string {
@@ -393,10 +403,11 @@ function setPointer(obj: unknown, ptr: string, value: unknown): boolean {
     .map((p) => p.replace(/~1/g, '/').replace(/~0/g, '~'));
   let cur = obj as ArazzoJson;
   for (let i = 0; i < parts.length - 1; i++) {
-    if (!cur || typeof cur !== 'object') return false;
+    // only what the payload itself has: __proto__ would lead to the object every other one inherits from
+    if (!cur || typeof cur !== 'object' || !Object.hasOwn(cur, parts[i]!)) return false;
     cur = cur[parts[i]!];
   }
-  if (!cur || typeof cur !== 'object') return false;
+  if (!cur || typeof cur !== 'object' || parts.at(-1) === '__proto__') return false;
   cur[parts.at(-1)!] = value;
   return true;
 }
@@ -430,7 +441,10 @@ const toolName = (id: string) =>
   ).slice(0, 64);
 
 /** The file a workflow goes to. */
-const arazzoFlowPath = (folder: string, workflowId: string) => `${folder.replace(/\/+$/, '')}/${slugify(workflowId)}.yaml`;
+const arazzoFlowPath = (folder: string, name: string) => `${folder.replace(/\/+$/, '')}/${name}.yaml`;
+
+/** A value inside a URL's path: encoded, but for its {{variables}}. */
+const pathText = (v: string) => v.replace(/\{\{[^{}]*\}\}|(?:(?!\{\{)[^])+/g, (part) => (/^\{\{[^{}]*\}\}$/.test(part) ? part : encodeURIComponent(part)));
 
 /** Header comments of an imported flow file: export reads them back (the workflow id and the sources). */
 export const ARAZZO_WORKFLOW_MARK = 'arazzo-workflow:';
@@ -453,7 +467,9 @@ export function importArazzo(text: string, opts: ArazzoImportOptions = {}): Araz
   for (const s of sources.filter((x) => x.type !== 'openapi' && x.type !== 'arazzo')) notes.push(`source ${s.name} is ${s.type}: only OpenAPI operations become requests`);
   const components = d.components as ArazzoJson | undefined;
   const workflows: ArazzoJson[] = d.workflows;
-  const fileOf = new Map(workflows.map((w) => [String(w.workflowId), arazzoFlowPath(folder, String(w.workflowId))]));
+  // (ids that differ only in case or punctuation still get a file each)
+  const names = new Set<string>();
+  const fileOf = new Map(workflows.map((w) => [String(w.workflowId), arazzoFlowPath(folder, uniqueId(names, slugify(String(w.workflowId))))]));
   const flows: ArazzoFlowFile[] = [];
 
   for (const wf of workflows) {
@@ -468,7 +484,9 @@ export function importArazzo(text: string, opts: ArazzoImportOptions = {}): Araz
       for (const [name, expr] of Object.entries<any>(st.outputs ?? {})) {
         // a sub-flow step's $outputs.x is the sub-flow's own output variable x
         const sub = typeof expr === 'string' ? /^\$outputs\.([A-Za-z0-9_-]+)$/.exec(expr) : null;
-        map.set(name, st.workflowId && sub ? sub[1]! : arazzoVarName(sid, name));
+        // a step exported by TestPion says which variable an output is
+        const own = kept(st, 'x-testpion').variables?.[name];
+        map.set(name, st.workflowId && sub ? sub[1]! : typeof own === 'string' && /^[A-Za-z_][\w.-]{0,99}$/.test(own) ? own : arazzoVarName(sid, name));
       }
       ex.outputs.set(sid, map);
     }
@@ -482,21 +500,44 @@ export function importArazzo(text: string, opts: ArazzoImportOptions = {}): Araz
     for (const st of steps) {
       const sid = String(st.stepId);
       const where = `step ${sid}`;
-      const kept: string[] = [];
+      const unsaid: string[] = [];
       const keep = (s: string) => {
-        kept.push(s);
+        unsaid.push(`Arazzo, not imported: ${s}`);
+        note(`${where}: ${s}`);
+      };
+      // imported, but someone else wrote it: what runs code is said, and what starts a program waits for a person
+      const careful = (from: ArazzoJson, step: ArazzoJson) => {
+        const s = from.type === 'command' || (from.type !== 'redis' && hasKey(from, 'command')) ? 'it starts a program on this computer: read it, then remove `skip` to let it run' : ['testScript', 'preRequestScript', 'script'].some((k) => hasKey(from, k)) ? 'it has a script: read it before you run the flow' : undefined;
+        if (!s) return;
+        if (s.includes('`skip`')) step.skip = true;
+        unsaid.push(`Read first: ${s}`);
         note(`${where}: ${s}`);
       };
       const t: ArazzoJson = { id: sid, name: st.description ? String(st.description).split('\n')[0]!.slice(0, 120) : sid };
       if (st.description && String(st.description).length > t.name.length) t.description = String(st.description);
-      if (prev) t.dependsOn = prev;
+      const own = kept(st, 'x-testpion');
+      const deps = Array.isArray(st['x-testpion-dependsOn']) ? st['x-testpion-dependsOn'].map(String).filter((d) => steps.some((x) => String(x.stepId) === d)) : [];
+      // steps that run side by side, or whatever happened before, do not wait for the one above
+      if (deps.length) t.dependsOn = deps.length === 1 ? deps[0] : deps;
+      else if (prev && own.finally === undefined && own.parallel === undefined) t.dependsOn = prev;
+      const whole = kept(st, 'x-testpion-step');
+      if (typeof whole.type === 'string') {
+        // a step of another kind (SQL, a model, a delay …), as TestPion wrote it
+        const { id: _id, dependsOn: _deps, ...rest } = whole;
+        const step: ArazzoJson = { ...t, ...rest };
+        careful(whole, step);
+        tests.push(step);
+        comments.push(unsaid);
+        if (own.finally === undefined) prev = sid;
+        continue;
+      }
       const params: ArazzoJson[] = [...wfParams, ...(Array.isArray(st.parameters) ? st.parameters : [])]
         .map((p) => resolveReusable(p, components))
         .filter((p): p is ArazzoJson => {
           if (!p) keep('a parameter reference was not found in components');
           return !!p;
         });
-      const extract: Record<string, string> = {};
+      const extract: Record<string, unknown> = {};
       const scriptLines: string[] = [];
       for (const [name, expr] of Object.entries<any>(st.outputs ?? {})) {
         const v = ex.outputs.get(sid)!.get(name)!;
@@ -513,7 +554,7 @@ export function importArazzo(text: string, opts: ArazzoImportOptions = {}): Araz
         }
         const ref = typeof expr === 'string' ? responseRef(expr) : undefined;
         if (ref && 'path' in ref) extract[v] = ref.path;
-        else if (ref && 'header' in ref) scriptLines.push(`tp.variables.set('${v}', tp.response.headers.get('${ref.header.replace(/'/g, "\\'")}'));`);
+        else if (ref && 'header' in ref) scriptLines.push(`tp.variables.set('${v}', tp.response.headers.get('${ref.header.replace(/[\\']/g, '\\$&')}'));`);
         else keep(`output ${name} (${JSON.stringify(expr)}) is not a response value; not imported`);
       }
 
@@ -549,7 +590,7 @@ export function importArazzo(text: string, opts: ArazzoImportOptions = {}): Araz
             const inn = String(p.in ?? declared.find((x) => x?.name === name)?.in ?? '');
             const value = ex.value(p.value, `${where} parameter ${name}`);
             const text = typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value ?? '');
-            if (inn === 'path') pathValues.set(name, text);
+            if (inn === 'path') pathValues.set(name, pathText(text));
             else if (inn === 'query') query[name] = text;
             else if (inn === 'header') headers[name] = text;
             else if (inn === 'cookie') cookies[name] = text;
@@ -572,7 +613,7 @@ export function importArazzo(text: string, opts: ArazzoImportOptions = {}): Araz
           payload = ex.value(payload, `${where} request body`);
           const ct = String(rb.contentType ?? (typeof payload === 'object' ? 'application/json' : 'text/plain'));
           if (payload !== undefined) {
-            if (/json/i.test(ct) && typeof payload === 'object') t.body = payload;
+            if (/json/i.test(ct) && typeof payload === 'object') t.body = jsonBody(payload);
             else if (/x-www-form-urlencoded/i.test(ct) && payload && typeof payload === 'object' && !Array.isArray(payload))
               t.body = { type: 'form-urlencoded', fields: Object.entries(payload).map(([key, value]) => ({ key, value: typeof value === 'object' ? JSON.stringify(value) : String(value ?? '') })) };
             else if (/multipart/i.test(ct) && payload && typeof payload === 'object' && !Array.isArray(payload))
@@ -587,8 +628,17 @@ export function importArazzo(text: string, opts: ArazzoImportOptions = {}): Araz
         keep('an AsyncAPI channel step is not imported (TestPion tests channels as websocket steps)');
         t.type = 'log';
         t.message = `AsyncAPI channel ${String(st.channelPath)}`;
+      } else if (typeof kept(st, 'x-testpion-request').url === 'string') {
+        // a request no API definition describes, as TestPion wrote it
+        const r = kept(st, 'x-testpion-request');
+        for (const k of ['method', 'url', 'params', 'headers', 'cookies', 'auth', 'body']) if (r[k] !== undefined) t[k] = r[k];
       } else keep('the step has no operationId, operationPath or workflowId');
 
+      for (const k of ARAZZO_KEPT_KEYS) if (own[k] !== undefined) t[k] = own[k];
+      for (const k of ['auth', 'body']) if (own[k] !== undefined && !t.type) t[k] = own[k];
+      if (typeof own.testScript === 'string') scriptLines.push(own.testScript);
+      careful(own, t);
+      Object.assign(extract, kept(own, 'extract'));
       if (Object.keys(extract).length) t.extract = extract;
       if (scriptLines.length) t.testScript = scriptLines.join('\n');
       if (st.successCriteria?.length) {
@@ -597,6 +647,8 @@ export function importArazzo(text: string, opts: ArazzoImportOptions = {}): Araz
         for (const u of unsupported) keep(`${u} is not a check here`);
         if (t.type === 'flow' && checks.length) keep('success criteria of a sub-flow step are not imported');
       }
+      const more = (Array.isArray(st['x-testpion-assertions']) ? st['x-testpion-assertions'] : []).filter((c: unknown) => typeof (c as ArazzoJson | null)?.type === 'string');
+      if (more.length && t.type !== 'flow') t.assertions = [...(t.assertions ?? []), ...more];
       // actions: retry → retries; end on failure is what a flow does anyway; goto is kept as a comment
       for (const a0 of Array.isArray(st.onFailure) ? st.onFailure : []) {
         const a = resolveReusable(a0, components);
@@ -614,8 +666,8 @@ export function importArazzo(text: string, opts: ArazzoImportOptions = {}): Araz
         else keep(`on success ${[a.type, a.stepId ?? a.workflowId].filter(Boolean).join(' ')} ("${a.name}") is not supported`);
       }
       tests.push(t);
-      comments.push(kept);
-      prev = sid;
+      comments.push(unsaid);
+      if (own.finally === undefined) prev = sid;
     }
 
     const file: ArazzoJson = { name: wf.summary ? String(wf.summary) : wid };
@@ -645,7 +697,7 @@ export function importArazzo(text: string, opts: ArazzoImportOptions = {}): Araz
     doc.commentBefore = header.join('\n');
     const seq = doc.get('tests', true) as unknown as { items: Array<{ commentBefore?: string }> };
     comments.forEach((c, i) => {
-      if (c.length && seq.items[i]) seq.items[i]!.commentBefore = c.map((x) => ` Arazzo, not imported: ${x}`.replace(/\n/g, ' ')).join('\n');
+      if (c.length && seq.items[i]) seq.items[i]!.commentBefore = c.map((x) => ` ${x}`.replace(/\n/g, ' ')).join('\n');
     });
     flows.push({ workflowId: wid, path: fileOf.get(wid)!, text: doc.toString({ lineWidth: 0 }), steps: tests.length });
   }

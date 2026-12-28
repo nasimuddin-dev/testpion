@@ -554,7 +554,7 @@ Agents use the MCP tools `flow_data_run`, `flow_env_matrix`, `flow_scale_result`
 | workflow `inputs` (JSON Schema) | `expose.inputs` (with `default` and `required`), so the flow is also an MCP tool |
 | workflow `outputs` | `output:` |
 
-What a flow file cannot say (a `goto` action, `||` conditions, `xpath` criteria, `retryAfter`, a cross-workflow `dependsOn`) is kept as a `# Arazzo, not imported: …` comment on the step and listed in the import summary. An `operationId` whose OpenAPI document was not found becomes a skipped step (`skip: true`) to fill in.
+What a flow file cannot say (a `goto` action, `||` conditions, `xpath` criteria, `retryAfter`, a cross-workflow `dependsOn`) is kept as a `# Arazzo, not imported: …` comment on the step and listed in the import summary. An `operationId` whose OpenAPI document was not found becomes a skipped step (`skip: true`) to fill in. In a file that TestPion exported, the keys that start with `x-testpion` are read back: waits, loops, scripts, other kinds of steps. A step that starts a program is skipped until you have read it.
 
 **Export.** Right-click a flow in the **Tests** tree ▸ **Export as Arazzo…**, or:
 

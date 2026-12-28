@@ -4,12 +4,21 @@
  */
 type Json = Record<string, any>;
 
+/** Percent-decoded when it can be: a name with a stray % ("Discount%") is taken as it is written. */
+const decodePart = (s: string): string => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
+
 /** The value a JSON pointer (`#/components/schemas/Pet` or `/components/schemas/Pet`) points at; undefined when a step is missing. */
 export function jsonPointerGet(doc: unknown, pointer: string): unknown {
   const p = pointer.startsWith('#') ? pointer.slice(1) : pointer;
   let cur: any = doc;
   for (const seg of p.replace(/^\//, '').split('/')) {
-    cur = cur?.[decodeURIComponent(seg.replace(/~1/g, '/').replace(/~0/g, '~'))];
+    cur = cur?.[decodePart(seg.replace(/~1/g, '/').replace(/~0/g, '~'))];
     if (cur === undefined) return undefined;
   }
   return cur;

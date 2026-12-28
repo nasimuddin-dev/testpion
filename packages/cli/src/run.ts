@@ -16,6 +16,7 @@ import {
   createBaseline,
   executeHttp,
   timingSummary,
+  rateLimitOf,
   serverTimingOf,
   serverTimingText,
   formatDuration,
@@ -674,6 +675,7 @@ export async function executeSend(
   // --out: the body goes to the file (the same writer as the app's Save as…), not to the screen
   const saved = o.out ? await saveResponseBody(response.body, { out: o.out, format: o.format }) : undefined;
   const serverTiming = serverTimingOf(response.headers);
+  const rateLimit = rateLimitOf(response.headers);
   if (o.json) {
     let body: unknown = response.body;
     try {
@@ -681,7 +683,7 @@ export async function executeSend(
     } catch {
       /* not JSON */
     }
-    printJson({ status: response.status, statusText: response.statusText, url: response.url, durationMs: response.durationMs, ...(response.redirects ? { redirects: response.redirects } : {}), timing: response.timing, ...(serverTiming.length ? { serverTiming } : {}), headers: Object.fromEntries(response.headers), body: saved ? undefined : body, ...(saved ? { saved } : {}), checks });
+    printJson({ status: response.status, statusText: response.statusText, url: response.url, durationMs: response.durationMs, ...(response.redirects ? { redirects: response.redirects } : {}), timing: response.timing, ...(serverTiming.length ? { serverTiming } : {}), ...(rateLimit ? { rateLimit } : {}), headers: Object.fromEntries(response.headers), body: saved ? undefined : body, ...(saved ? { saved } : {}), checks });
   } else {
     if (o.include) {
       for (const r of response.redirects ?? []) console.log(`${yellow(String(r.status))} ${r.method} ${r.url} ${dim(`→ ${r.location} · ${formatDuration(r.durationMs)}`)}`);
@@ -693,6 +695,7 @@ export async function executeSend(
         if (serverTiming.length) console.log(dim(`server timing: ${serverTimingText(serverTiming)}`));
         if (t.certificateDaysLeft !== undefined) console.log(dim(`certificate: ${t.tlsProtocol ?? 'TLS'} · `) + (t.certificateDaysLeft < 0 ? red('expired') : t.certificateDaysLeft < 14 ? yellow(`${t.certificateDaysLeft} days left`) : dim(`${t.certificateDaysLeft} days left`)));
       }
+      if (rateLimit) console.log(dim('rate limit: ') + (rateLimit.low ? yellow(rateLimit.text) : dim(rateLimit.text)));
       for (const [k, v] of response.headers) console.log(`${dim(k + ':')} ${v}`);
       console.log('');
     }

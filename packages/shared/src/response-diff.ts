@@ -47,7 +47,7 @@ export interface ResponseDiff {
   summary: string;
 }
 
-const VOLATILE = /^(date|age|expires|last-modified|etag|x-request-id|x-correlation-id|request-id|traceparent|x-amzn-requestid|x-amzn-trace-id|cf-ray|x-served-by|x-cache|x-timer|server-timing|set-cookie|x-runtime|x-response-time)$/i;
+const VOLATILE = /^(date|age|expires|last-modified|etag|x-request-id|x-correlation-id|request-id|traceparent|x-amzn-requestid|x-amzn-trace-id|cf-ray|x-served-by|x-cache|x-timer|server-timing|set-cookie|x-runtime|x-response-time|retry-after|(x-)?rate-?limit(-.+)?|[a-z]+-ratelimit-.+)$/i;
 
 function parseJson(s: string | undefined): { ok: true; value: unknown } | { ok: false } {
   if (s === undefined || !/^\s*[[{"\d-tfn]/.test(s)) return { ok: false };

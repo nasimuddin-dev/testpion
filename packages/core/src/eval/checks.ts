@@ -1,7 +1,7 @@
 import { compareSnapshot, describeDifference } from './snapshot.js';
 import { decodeJwt, describeExpiry, findJwts, type DecodedJwt } from '../util/jwt.js';
 import { verifyJwt } from '../security/jwt-verify.js';
-import { serverTimingOf } from '@testpion/shared';
+import { rateLimitOf, rateLimitText, serverTimingOf } from '@testpion/shared';
 import type { CheckConfig, CheckResult } from '../model/types.js';
 import { deepEqual, exists, inferSchema, query, queryAll, tryParseJson } from '../util/jsonpath.js';
 import { cosine, lexicalCosine, tokenF1 } from './text.js';
@@ -280,6 +280,19 @@ registerCheck('server-timing', (cfg, ctx) => {
   if (!timed.length) return res(cfg, false, `Server-Timing gives no duration for "${metric}"`);
   const total = Math.round(timed.reduce((n, t) => n + t.durationMs!, 0) * 100) / 100;
   return numericCheck({ ...cfg, max: cfg.max ?? cfg.expected }, total, `server time of ${metric}${timed.length > 1 ? ` (${timed.length} entries)` : ''} (ms)`);
+});
+// what the response says is left of its rate limits (RateLimit, X-RateLimit-*, …): at least `min` (default 1) of each, or of the one `metric` names
+registerCheck('rate-limit', (cfg, ctx) => {
+  const info = rateLimitOf(ctx.headers ?? []);
+  const limits = info?.limits ?? [];
+  const metric = String(cfg.metric ?? '').trim();
+  const mine = metric ? limits.filter((l) => l.name?.toLowerCase() === metric.toLowerCase()) : limits;
+  if (!limits.length) return res(cfg, false, `the response does not say what is left of a rate limit${info ? ` (${info.text})` : ''}`);
+  if (!mine.length) return res(cfg, false, `the response has no rate limit "${metric}" (it has ${short(limits.map((l) => l.name ?? 'one without a name').join(', '), 200)})`);
+  const known = mine.filter((l) => l.remaining !== undefined);
+  if (!known.length) return res(cfg, false, `the response gives a limit but not what is left of it (${short(mine.map(rateLimitText).join(' · '), 200)})`);
+  const least = known.reduce((a, b) => (b.remaining! < a.remaining! ? b : a));
+  return numericCheck({ ...cfg, min: cfg.min ?? 1 }, least.remaining!, `left of the rate limit${least.name ? ` "${least.name}"` : ''}`);
 });
 // how long until the model started answering (a streamed answer; without streaming it is the whole latency)
 registerCheck('first-token', (cfg, ctx) => numericCheck({ ...cfg, max: cfg.max ?? cfg.expected }, ctx.firstTokenMs ?? ctx.latencyMs, 'time to first token (ms)'));

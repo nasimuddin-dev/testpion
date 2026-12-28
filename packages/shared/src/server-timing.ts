@@ -3,6 +3,8 @@
  * `cache;desc=HIT`). It divides the wait for the first byte, which from the outside is one number.
  */
 
+import { splitOutsideQuotes as split, unquote } from './header-parts.js';
+
 export interface ServerTiming {
   name: string;
   /** Milliseconds; absent when the entry only says something (`cache;desc=HIT`). */
@@ -11,24 +13,6 @@ export interface ServerTiming {
 }
 
 const MAX_ENTRIES = 100;
-
-/** Splits at `sep` outside quoted texts. */
-function split(text: string, sep: string): string[] {
-  const out: string[] = [];
-  let part = '';
-  let quoted = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i]!;
-    if (quoted && c === '\\' && i + 1 < text.length) part += c + text[++i]!;
-    else if (c === '"') (quoted = !quoted), (part += c);
-    else if (c === sep && !quoted) out.push(part), (part = '');
-    else part += c;
-  }
-  out.push(part);
-  return out;
-}
-
-const unquote = (v: string) => (v.startsWith('"') ? v.replace(/^"|"$/g, '').replace(/\\(.)/g, '$1') : v);
 
 /** The entries of every Server-Timing header of a response, in order (at most 100); none when it has no such header. */
 export function serverTimingOf(headers: Iterable<[string, string]>): ServerTiming[] {

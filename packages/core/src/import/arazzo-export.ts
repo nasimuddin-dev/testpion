@@ -4,7 +4,7 @@ import { parseYaml, stringifyYaml } from '../util/lazy-yaml.js';
 import { ApsError } from '../errors.js';
 import type { WorkspaceStore } from '../storage/workspace.js';
 import { listSpecs } from '../openapi/spec-files.js';
-import { ARAZZO_SOURCE_MARK, ARAZZO_WORKFLOW_MARK, jsonPathToPointer, readSourceFile, type ArazzoSource, type ArazzoJson } from './arazzo.js';
+import { ARAZZO_KEPT_KEYS, arazzoVarName, ARAZZO_SOURCE_MARK, ARAZZO_WORKFLOW_MARK, jsonPathToPointer, readSourceFile, type ArazzoSource, type ArazzoJson } from './arazzo.js';
 import { isRecord } from '@testpion/shared';
 
 /**
@@ -287,7 +287,7 @@ export function exportArazzo(text: string, opts: ArazzoExportOptions = {}): Araz
     const deps = asList(t.dependsOn);
     if (deps.length && !(deps.length === 1 && deps[0] === prev)) step['x-testpion-dependsOn'] = deps;
     const extras: ArazzoJson = {};
-    for (const k of ['if', 'when', 'repeat', 'forEach', 'until', 'finally', 'parallel', 'skip', 'timeout', 'vars', 'preRequestScript', 'tags']) if (t[k] !== undefined) extras[k] = t[k];
+    for (const k of ARAZZO_KEPT_KEYS) if (t[k] !== undefined) extras[k] = t[k];
     if (type === 'http') {
       const r = isRecord(t.request) ? { ...t, ...t.request } : t;
       const method = String(r.method ?? 'GET').toUpperCase();
@@ -406,6 +406,15 @@ export function exportArazzo(text: string, opts: ArazzoExportOptions = {}): Araz
     steps.push(step);
     prev = sid;
   }
+
+  // what is kept as TestPion writes it names its variables ({{petId}}), so the steps say which variable each output is
+  if (steps.some((s) => s['x-testpion'] || s['x-testpion-step'] || s['x-testpion-request'] || s['x-testpion-assertions']))
+    for (const [name, p] of producer) {
+      if (name === arazzoVarName(p.step, p.output)) continue;
+      const step = steps.find((s) => s.stepId === p.step)!;
+      const kept = (step['x-testpion'] ??= {}) as ArazzoJson;
+      (kept.variables ??= {})[p.output] = name;
+    }
 
   // inputs: the flow's exposed inputs and any other variable a step reads that no step extracts
   const properties: ArazzoJson = {};

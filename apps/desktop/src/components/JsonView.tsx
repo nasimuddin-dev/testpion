@@ -1,6 +1,6 @@
 import { detectLanguage, highlight as syntaxTokens, type CodeLanguage } from '../lib/highlight';
 import { Camera, ChevronDown, ChevronRight, ChevronUp, CircleCheck, Copy, Equal, ListChecks, ListOrdered, Shapes, Variable, WrapText } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { JSONPath } from 'jsonpath-plus';
 import { cx, FilterInput, IconButton, Menu, type MenuItem, SECTION_LABEL, useDebounced, VirtualList } from './ui';
 import { SuggestInput } from './SuggestInput';
@@ -102,6 +102,18 @@ function assertionItems(r: { path: string; value: unknown; expandable: boolean }
 /** The tree's own path of a child: `[i]` in an array, `.key` in an object (what expanding and walking both use). */
 const childPath = (parent: string, value: unknown, key: string) => (Array.isArray(value) ? `${parent}[${key}]` : `${parent}.${key}`);
 
+/** The JSONPath of the row under the pointer (or with the keyboard focus), over the list's lower right corner. Its own state: moving over a big tree draws only this line. */
+function PathLine({ show }: { show: MutableRefObject<(path?: string) => void> }) {
+  const [path, setPath] = useState<string>();
+  show.current = setPath;
+  if (!path) return null;
+  return (
+    <div data-json-path={path} className="absolute bottom-0 right-0 max-w-full truncate pointer-events-none rounded-tl-md border-l border-t border-line bg-panel px-2 py-0.5 text-xs text-muted mono">
+      {path.length > 160 ? `…${path.slice(-160)}` : path}
+    </div>
+  );
+}
+
 export function JsonTree({ data: full, query, onAssert: assertOnFull, onSaveVariable, pickItems: pickOnFull, hint }: { data: unknown; query?: string; onAssert?(a: TreeAssertion): void; onSaveVariable?(v: TreeVariable): void; /** More items for a key's menu (Connect a RAG system: "This is the answer" …); like checks, only offered unfiltered. */ pickItems?(row: { path: string; key: string; value: unknown }): MenuItem[]; /** The toolbar's hint when a menu is offered. */ hint?: string }) {
   // "Filter with JSONPath": show only what the expression selects (evaluated a moment after typing stops: a big body
   // is not searched on every keystroke); the field suggests the body's own paths (lib/json-paths.ts)
@@ -162,6 +174,9 @@ export function JsonTree({ data: full, query, onAssert: assertOnFull, onSaveVari
     return out;
   }, [data, expanded]);
 
+  const showPath = useRef<(path?: string) => void>(() => {});
+  // the rows of new data are others: the path of a row that is gone does not stay
+  useEffect(() => showPath.current(), [data]);
   const q = query?.toLowerCase();
   const toggle = (p: string) => {
     const s = new Set(expanded);
@@ -188,6 +203,9 @@ export function JsonTree({ data: full, query, onAssert: assertOnFull, onSaveVari
     for (const p of everyNode()) if (!expanded.has(p)) return false;
     return true;
   }, [data, expanded]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // a filter's matches are a list of its own, and JSON inside a text has no path in the document
+  const pathOf = (r: TreeRow) => (filtered || r.embedded || r.key === undefined ? undefined : r.path);
 
   return (
     <div className="h-full flex flex-col min-h-0 overflow-x-clip">
@@ -226,6 +244,7 @@ export function JsonTree({ data: full, query, onAssert: assertOnFull, onSaveVari
               : 'Click a key to copy its JSONPath'
         }
       />
+      <div className="relative flex-1 min-h-0 flex flex-col" onMouseLeave={() => showPath.current()} onBlur={() => showPath.current()}>
       <VirtualList
         className="flex-1 mono text-[0.9em]"
         items={rows}
@@ -239,7 +258,7 @@ export function JsonTree({ data: full, query, onAssert: assertOnFull, onSaveVari
             );
           const isHit = q && ((r.key ?? '').toLowerCase().includes(q) || (!r.expandable && String(r.value).toLowerCase().includes(q)));
           return (
-            <div className={cx('flex items-center leading-5 whitespace-nowrap hover:bg-hover', isHit && 'search-hit')} style={{ paddingLeft: r.depth * 14 + 4 }}>
+            <div className={cx('flex items-center leading-5 whitespace-nowrap hover:bg-hover', isHit && 'search-hit')} style={{ paddingLeft: r.depth * 14 + 4 }} onMouseEnter={() => showPath.current(pathOf(r))} onFocus={() => showPath.current(pathOf(r))}>
               <span className="w-3.5 inline-flex">
                 {r.expandable && (
                   <button aria-label={expanded.has(r.path) ? 'Collapse' : 'Expand'} onClick={() => toggle(r.path)} className="text-muted">
@@ -299,6 +318,8 @@ export function JsonTree({ data: full, query, onAssert: assertOnFull, onSaveVari
           );
         }}
       />
+      <PathLine show={showPath} />
+      </div>
     </div>
   );
 }

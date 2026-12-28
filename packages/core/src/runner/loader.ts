@@ -9,6 +9,7 @@ import { docsOf, listOf } from '../eval/rag/lists.js';
 import { turnsOf } from '../eval/rag/record.js';
 import { ApsError } from '../errors.js';
 import { parseRequires, runDurationMs } from './run-limit-keys.js';
+import { isBodyConfig } from '../util/body-config.js';
 import { slugify } from '../util/ids.js';
 import { docBlocks, docTests, isDocFile } from './doc-blocks.js';
 import { isPact, pactTests } from '../contracts/pact.js';
@@ -43,8 +44,8 @@ function kvList(v: unknown): KeyValue[] | undefined {
 
 function bodyOf(v: unknown, contentType?: string): BodyConfig | undefined {
   if (v === undefined || v === null) return undefined;
-  if (typeof v === 'object' && v && 'type' in (v as object) && typeof (v as { type: unknown }).type === 'string' && ['none', 'json', 'xml', 'text', 'html', 'form-urlencoded', 'multipart', 'binary'].includes((v as { type: string }).type))
-    return v as BodyConfig;
+  if (typeof v === 'object' && v && 'type' in (v as object) && isBodyConfig(v))
+    return v;
   if (typeof v === 'string') return { type: /json/.test(contentType ?? '') ? 'json' : /xml/.test(contentType ?? '') ? 'xml' : 'text', content: v };
   return { type: 'json', content: JSON.stringify(v, null, 2) };
 }

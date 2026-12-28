@@ -41,7 +41,7 @@ export function checksReference(): string {
   const aliases = checkAliases();
   const other = checkTypes().filter((t) => !named.has(t) && !aliases[t]);
   return [
-    'Checks (assertions:): a list of maps with a type:',
+    'Checks (assertions:), maps with a type:',
     ...documented.map((d) => `- ${flowMap(d.example)} — ${d.fields}`),
     `Other types (AI, gRPC, GraphQL, MCP): ${other.join(', ')}.`,
     'A response field is no check: write { type: equals, path: $.field, expected: value }.',
@@ -76,7 +76,7 @@ export function flowFormatReference(): string {
   const http = testKeys('test', 'http');
   const keys = STEP_KEYS.map((k) => http.find((d) => d.key === k)).filter((d): d is NonNullable<typeof d> => !!d);
   return [
-    'TestPion test file format (YAML): name:, optional defaults: (keys every step starts with, e.g. auth), and tests: (the steps). Step keys:',
+    'TestPion test file format (YAML): name:, optional defaults: (keys of every step, e.g. auth), tests: (the steps). Step keys:',
     // the type: its values say it all
     ...keys.map((k) => `- ${k.key}: ${k.key === 'type' && k.values ? k.values.join(' | ') : firstSentence(k.description)}`),
     checksReference(),

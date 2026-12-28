@@ -1258,7 +1258,7 @@ testpion flow export checkout.yaml --spec specs/shop.openapi.yaml --json -w my-w
 | `-o, --out <file>` | Write the document (`.yaml`, or `.json`); without it the YAML is printed. |
 | `--json` | Print `{ file, out, document, notes, sources }`. |
 
-What Arazzo cannot say (checks other than status, body and header ones, `if`, `forEach`, scripts, non-HTTP steps, a request no OpenAPI operation describes) is kept under `x-testpion-*` keys and listed as notes (on stderr without `--json`).
+What Arazzo cannot say (checks other than status, body and header ones, `if`, `forEach`, scripts, non-HTTP steps, a request no OpenAPI operation describes) is kept under `x-testpion-*` keys and listed as notes (on stderr without `--json`). Importing the file into TestPion again reads those keys, so nothing is lost; a step that starts a program comes back with `skip: true`, for you to read first.
 
 ## `serve flows`
 

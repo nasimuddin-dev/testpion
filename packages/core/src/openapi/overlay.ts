@@ -83,6 +83,12 @@ export function loadOverlay(text: string): OverlayDoc {
   return { overlay: String(d.overlay), ...(info ? { info } : {}), ...(typeof d.extends === 'string' ? { extends: d.extends } : {}), actions };
 }
 
+/** A copy in which no object is reached by two ways (what a YAML anchor and its aliases are). */
+function unshared<T>(v: T): T {
+  if (Array.isArray(v)) return v.map(unshared) as T;
+  return isObject(v) ? (Object.fromEntries(Object.entries(v).map(([k, x]) => [k, unshared(x)])) as T) : v;
+}
+
 /** A field named `__proto__` anywhere in a value: assigning it would change what the object inherits from, not add a field. */
 function hasProtoKey(v: unknown): boolean {
   if (Array.isArray(v)) return v.some(hasProtoKey);
@@ -154,7 +160,9 @@ export function applyOverlayActions(doc: unknown, overlay: OverlayDoc): { doc: u
 export function applyOverlay(specText: string, overlayText: string, opts: { strict?: boolean } = {}): OverlayResult {
   const overlay = loadOverlay(overlayText);
   const format: OverlayResult['format'] = /^\s*[{[]/.test(specText) ? 'json' : 'yaml';
-  const r = applyOverlayActions(parse(specText, 'The definition'), overlay);
+  // YAML anchors make several places one object: each gets a copy of its own, or changing one operation would change the others
+  const spec = parse(specText, 'The definition');
+  const r = applyOverlayActions(isObject(spec) ? unshared(spec) : spec, overlay);
   if (opts.strict && r.warnings.length)
     throw new ApsError('ValidationError', r.warnings.join('; '), { suggestions: ['Check the JSONPath of the target against the definition, or run without --strict to apply the rest.'] });
   const text = format === 'json' ? `${JSON.stringify(r.doc, null, 2)}\n` : stringifyYaml(r.doc, { lineWidth: 0 });

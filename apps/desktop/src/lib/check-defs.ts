@@ -10,6 +10,8 @@ export interface CheckDef {
   fields: Array<'path' | 'expected' | 'max' | 'min' | 'threshold' | 'header' | 'tool' | 'schema' | 'schemaFile' | 'criteria' | 'judge' | 'method' | 'values' | 'spec' | 'operationId' | 'snapshot' | 'key' | 'metric'>;
   /** The placeholder of the expected-value field (how to write it). */
   hint?: string;
+  /** The name and the placeholder of the `metric` field. */
+  metricField?: [label: string, placeholder: string];
   /** One sentence beside the check: what it decides. */
   what: string;
 }
@@ -20,7 +22,8 @@ export const CHECK_GROUP_LABEL: Record<string, string> = { RAG: 'Bot with source
 export const CHECK_DEFS: CheckDef[] = [
   { type: 'status', label: 'Status code', group: 'Response', fields: ['expected'], hint: '200, 2xx, [200,201], success, error', what: 'The response has the status code you expect.' },
   { type: 'latency', label: 'Latency ≤ (ms)', group: 'Response', fields: ['max'], what: 'The response arrives in no more than this many milliseconds.' },
-  { type: 'server-timing', label: 'Server step ≤ (ms)', group: 'Response', fields: ['metric', 'max'], what: 'A step the server reports in its Server-Timing header (such as db) takes no more than this many milliseconds.' },
+  { type: 'server-timing', label: 'Server step ≤ (ms)', group: 'Response', fields: ['metric', 'max'], metricField: ['Server-Timing entry', 'entry, e.g. db'], what: 'A step the server reports in its Server-Timing header (such as db) takes no more than this many milliseconds.' },
+  { type: 'rate-limit', label: 'Rate limit left ≥', group: 'Response', fields: ['metric', 'min'], metricField: ['Rate limit name', 'which one (optional)'], what: 'The response says at least this many calls (or tokens) are left before the server starts refusing; 1 when you give no number.' },
   { type: 'header', label: 'Header', group: 'Response', fields: ['header', 'expected'], what: 'A response header is there and has the value you expect.' },
   {
     type: 'jwt',

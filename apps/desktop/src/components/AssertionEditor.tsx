@@ -60,7 +60,7 @@ export function AssertionEditor({ checks, onChange, groups }: { checks: CheckCon
             </Select>
             {def.fields.includes('path') && <input aria-label="Path" className="field h-7 min-h-7 mono w-44" placeholder="$.path (optional)" value={c.path ?? ''} onChange={(e) => set(i, { path: e.target.value || undefined })} />}
             {def.fields.includes('header') && <input aria-label="Header name" className="field h-7 min-h-7 mono w-40" placeholder="header name" value={String(c.header ?? '')} onChange={(e) => set(i, { header: e.target.value })} />}
-            {def.fields.includes('metric') && <input aria-label="Server-Timing entry" className="field h-7 min-h-7 mono w-40" placeholder="entry, e.g. db" value={String(c.metric ?? '')} onChange={(e) => set(i, { metric: e.target.value })} />}
+            {def.fields.includes('metric') && <input aria-label={def.metricField?.[0] ?? 'Metric'} className="field h-7 min-h-7 mono w-40" placeholder={def.metricField?.[1] ?? 'metric'} value={String(c.metric ?? '')} onChange={(e) => set(i, { metric: e.target.value || undefined })} />}
             {def.fields.includes('tool') && <input aria-label="Tool name" className="field h-7 min-h-7 mono w-40" placeholder="tool name" value={String(c.tool ?? '')} onChange={(e) => set(i, { tool: e.target.value })} />}
             {def.fields.includes('expected') && (
               <DraftField className="mono flex-1 min-w-32" label="Expected value" placeholder={def.hint ?? 'expected (JSON or text)'} field={expectedField} value={c.expected} onValue={(expected) => set(i, { expected })} />

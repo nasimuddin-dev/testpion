@@ -30,6 +30,7 @@ All checks share `type`, an optional `name`, and usually `path` (JSONPath such a
 | `asyncapi` | Realtime tests: `spec` (an AsyncAPI 2 / 3 file, or the document inline), `channel` (WebSocket), `allowUnknownChannels`. See [AsyncAPI checks](/api-testing/websocket#check-messages-against-an-asyncapi-document). |
 | `type`, `length`, `threshold`, `greater-than`, `less-than` | `path`, `expected` / `min` / `max` |
 | `server-timing` | A step the server reports in its `Server-Timing` header takes at most `max` ms: `{ type: server-timing, metric: db, max: 100 }`. Several entries of that name are added up. Fails when the header or the entry is missing. |
+| `rate-limit` | The response says at least `min` (default 1) calls are left before the server starts refusing: `{ type: rate-limit, min: 100 }`. With several limits every one must have that many; `metric: tokens` looks at the one of that name. Fails when the response has no rate limit headers. |
 | `latency`, `tokens`, `cost` | `max` (`tokens` also takes `field: input\|output\|total`) |
 | `first-token` (alias `ttft`) | LLM: `max` milliseconds until the first token of a streamed answer (without streaming, the whole latency) |
 | `header` | `header`, `expected` |

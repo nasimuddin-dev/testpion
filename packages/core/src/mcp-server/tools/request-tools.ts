@@ -15,7 +15,7 @@ import type { RunEvent } from '../../runner/runner.js';
 import { saveTest } from '../../runner/test-from-ref.js';
 import { recordCertificate } from '../../storage/certificates.js';
 import { recordDeprecation } from '../../storage/deprecations.js';
-import { deprecationOf, serverTimingOf } from '@testpion/shared';
+import { deprecationOf, rateLimitOf, serverTimingOf } from '@testpion/shared';
 import { requireEnvironment } from '../../storage/env-edit.js';
 import { compareHistory } from '../../storage/history-compare.js';
 import { exportOtlp } from '../../trace/otlp.js';
@@ -77,6 +77,7 @@ export function requestTools(d: ModuleToolDeps): Tool[] {
           const deprecation = deprecationOf(response.headers);
           recordDeprecation(store, prepared.method, prepared.url, deprecation);
           const serverTiming = serverTimingOf(response.headers);
+          const rateLimit = rateLimitOf(response.headers);
           return {
             status: response.status,
             statusText: response.statusText,
@@ -86,6 +87,8 @@ export function requestTools(d: ModuleToolDeps): Tool[] {
             timing: timingSummary(response),
             // where the server says its own time went (Server-Timing)
             ...(serverTiming.length ? { serverTiming: ctx.redactor.redact(serverTiming) } : {}),
+            // what is left of the server's rate limits (RateLimit, X-RateLimit-*, Retry-After)
+            ...(rateLimit ? { rateLimit: ctx.redactor.redact(rateLimit) } : {}),
             // HTTPS: the server's certificate (subject, issuer, validity, days left)
             ...(response.connection?.certificate ? { certificate: { subject: response.connection.certificate.subject, issuer: response.connection.certificate.issuer, validTo: response.connection.certificate.validTo, daysLeft: response.connection.certificate.daysLeft } } : {}),
             size: response.size,

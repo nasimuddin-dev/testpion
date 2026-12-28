@@ -125,7 +125,7 @@ export * from './storage/deprecations.js';
 export * from './git/owners.js';
 export { environmentLabel, groupEnvironments, environmentsOfGroup, matchEnvironment, nameIsShared, environmentRef, type GroupedEnvironment } from '@testpion/shared';
 export * from './openapi/deprecated-calls.js';
-export { deprecationOf, type DeprecationInfo, serverTimingOf, serverTimingText, type ServerTiming } from '@testpion/shared';
+export { deprecationOf, type DeprecationInfo, serverTimingOf, serverTimingText, type ServerTiming, rateLimitOf, rateLimitText, type RateLimit, type RateLimitInfo } from '@testpion/shared';
 export { VARIABLE_TYPES, isVariableType, typedVariableValue, variableTypeProblem, type VariableType } from '@testpion/shared';
 export * from './mock/mock-state.js';
 export * from './report/monitors-status.js';
