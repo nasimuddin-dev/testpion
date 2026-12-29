@@ -1,44 +1,22 @@
 # Changelog
 
-## Unreleased
+## 0.62.0 — 2026-12-29
 
+Safer screen sharing, requests that ask for what they need, and a calmer interface.
+
+**New**
+
+- **Hide secrets while you share your screen.** One click on **Hide secrets** in the status bar covers secret values, tokens and cookies everywhere in the window: answers, headers, fields, code editors, tooltips. Click a covered value to read it for ten seconds. Values of secret variables are found wherever they appear, also in the middle of a text. The switch is in **Settings ▸ Appearance** and the command palette too, and the next start keeps it.
 - **Ask for a value when sending.** Write `{{?One-time code}}` in a request and TestPion asks for it as you send; `{{?Page|1}}` starts with a value and `{{?Country|NL|DE|US}}` gives a list. It works in HTTP, GraphQL and gRPC requests, and inside a variable. A question that names a secret hides what you type and keeps it out of the history and the logs. `testpion send` asks on the terminal, or takes `--var "?Page=2"`; an AI agent gives the answer in `variables` of `send_request`. Runs use the default, and say what is asked when there is none. Bruno's `{{?Prompt}}` works as it is, and Insomnia's `{% prompt %}` is now asked for instead of becoming a variable to set by hand.
-- AI suggestions: a check that a field is `null` works (it always failed), a test the model writes is no longer put inside a second test that always passes, and a good answer is no longer lost when the model's attempt to improve it is cut off or comes back in the wrong form.
-- The **Design** tab of an API definition opens when a schema has a `%` in its name; renaming a schema also changes the references that spell its name another way (`Order line` and `Order%20line`), and it can no longer be deleted while such a reference uses it; and moving an operation to another path keeps the shared parameters of the old one.
-- The preview of an AsyncAPI document shows every message of a channel (of several without a name only the first was there), names them after their key, and shows what the application does on a channel with a `/` in its id. Importing such a channel brings its messages along; they were missing.
-- **Security:** the package that makes the Debugger's certificates (`node-forge`) is updated to 1.5.0, which fixes seven published weaknesses, two of them rated high.
 - **The headers you did not write.** The **Headers** tab lists what TestPion adds to a request by itself (`User-Agent`, `Accept`, `Accept-Encoding` …) with the values, and a tick to leave each one out; for a folder or a whole collection too. cURL commands with `-H 'User-Agent:'` and Postman collections with switched-off system headers bring the choice along. `testpion send … -H "User-Agent:"` and `send_request` with `null` do the same.
 - **Save any selected text to a variable.** Select a part of an answer, a header or a cookie, right-click and choose **Save to variable…**. The test script gets a line that finds the same place in the next answer, tried on this one first.
-- Code made from a request (cURL and the other languages) keeps the `User-Agent` you wrote; it was left out.
-- A cURL command with `-H 'X-Name;'` (a header without a value) keeps that header, and `-H 'X-Name:'` no longer adds an empty one.
-- Importing a JMeter plan: assertions and extractors on response headers work (they never found anything), a negated assertion with several texts fails when any of them is there, patterns that start with `(?i)` and texts with `${variables}` work, *expected null* is kept, values the plan holds encoded are not encoded twice, and a request rate that was imported is no longer reported as missing. A pattern JavaScript cannot read is named in the import report instead of failing on every request.
-- **Hide secrets while you share your screen.** One click on **Hide secrets** in the status bar covers secret values, tokens and cookies everywhere in the window: answers, headers, fields, code editors, tooltips. Click a covered value to read it for ten seconds. Values of secret variables are found wherever they appear, also in the middle of a text. The switch is in **Settings ▸ Appearance** and the command palette too, and the next start keeps it.
-- **Why can the Debugger not read this program?** **HTTPS ▸ Programs that could not be read…** lists each program that refused TestPion's certificate once, instead of a failed row per connection: whether it does not trust the certificate or accepts only its own, which hosts, and what to do for that program (Firefox, Node.js, Python, Java, Git …). **Keep encrypted** lets it work while you capture. The HTTPS button shows how many there are. `testpion debugger unreadable <har>` and the `debugger_no_decrypt` MCP tool give the same list.
-- In the flow designer, removing or duplicating several steps without a name could remove or copy the wrong ones; and what waited for such a step waited for another one after a step was added before it. Both are fixed.
-- A flow step that no longer waits for a condition no longer keeps the condition's branch (`when:`).
-- Updating an API definition from real traffic: a new enum value goes into the right response when its status is written without quotes (it made a second one), a type that allowed null still does, `null` is added to the allowed values as well, a new response of a Swagger 2 file is written in Swagger 2's form, and a response kept in `components` is updated there.
-- Importing a big collection again to update it is about a fifth faster.
 - **Check who signed a token.** The **JWT** tab of a response has **Verify signature**: give a shared secret, a public key, the address of a key set (JWKS) or the issuer, and each token says whether its signature is valid and why not. The **JWT valid** check has the same `key`, `testpion jwt` has `--key` and `--key-env`, and the `decode_jwt` MCP tool has `key`. Unsigned tokens, and tokens forged with a public key as the secret, are never valid. `testpion jwt --json` now also exits with 1 for an expired token, as it does without `--json`.
-- **Where the server spent its time.** A `Server-Timing` header is shown under the response's Timeline (**Inside the server**), printed by `testpion send -i`, returned by `--json` and `send_request`, and the new check **Server step ≤ (ms)** (`server-timing`) sets a limit for one entry, such as `db`.
+- **Why can the Debugger not read this program?** **HTTPS ▸ Programs that could not be read…** lists each program that refused TestPion's certificate once, instead of a failed row per connection: whether it does not trust the certificate or accepts only its own, which hosts, and what to do for that program (Firefox, Node.js, Python, Java, Git …). **Keep encrypted** lets it work while you capture. The HTTPS button shows how many there are. `testpion debugger unreadable <har>` and the `debugger_no_decrypt` MCP tool give the same list.
 - **How many calls are left.** When a response has rate limit headers, its **Headers** tab says in plain words what is left and when it is full again ("12 of 5,000 left, full again in 58 min"), and a mark beside the status warns when a tenth or less is left or the server asks to wait. It reads the headers of GitHub, GitLab, Kong, OpenAI, Anthropic and the coming `RateLimit` standard. `testpion send -i` prints it, `--json` and `send_request` return it as `rateLimit`, and the new check **Rate limit left ≥** (`rate-limit`) fails before the server starts refusing.
+- **Where the server spent its time.** A `Server-Timing` header is shown under the response's Timeline (**Inside the server**), printed by `testpion send -i`, returned by `--json` and `send_request`, and the new check **Server step ≤ (ms)** (`server-timing`) sets a limit for one entry, such as `db`.
 - **Where am I in this JSON?** Pointing at a field of a JSON answer shows its path (`$.items[0].name`) in the lower right corner.
 - **A flow survives the trip through Arazzo.** What Arazzo has no form for (waits, loops, conditions, scripts, SQL and AI steps, requests that no API definition describes) was written to the file but ignored when it was imported again. Now it comes back, with the same variable names. A step that starts a program comes back switched off, and one with a script says so, because the file may be someone else's.
-- Comparing two responses no longer counts the headers of a rate limit as a difference; they change with every call.
-- Importing an Arazzo file: two workflows whose ids differ only in case no longer overwrite each other's file, a value with a slash or a space in a path is encoded, JSON with a `type` of its own (`{ "type": "text" }`) is sent as it is, and a file that is not well meant can no longer change the objects of the app itself or add lines to a script.
-- API fuzzing no longer reports a field that may be a text or a number as wrongly accepted, and a very large `maxItems` no longer uses up the memory. Tests made from its findings keep a body that has a `type` of its own.
-- An OpenAPI overlay on a definition with YAML anchors changes only the place it names, not every place that shares the anchor.
-- An API definition with a `%` in the name of a schema can be opened and checked.
-- SQL metrics on PostgreSQL refuse a function whose name is written with Unicode escapes (`U&"…"`). It got past the check for functions that read files or sleep.
-- Exporting a flow as Arazzo picks `/pets/mine` before `/pets/{petId}` whatever their order in the API definition, a path with a stray `%` no longer stops the export or the import, and values extracted by header, regular expression and the like no longer come out as `[object Object]`.
 - **Download** of data kept out of git, in the Git view, shows how far it is and has **Stop**. It is also in the status bar's list of what runs, and ends when you open another workspace.
-- A finished download is no longer thrown away when a virus scanner holds the new file for a moment. One that the app's end or a crash interrupts leaves no file that git would offer to commit.
-- A download that is refused at its first bytes no longer leaves its temporary file behind.
-- Compressed datasets (`.csv.gz`) can be downloaded from servers that label them as compressed; they always failed the size check. A reference (`.ref`) that was renamed still finds its data under a folder address.
-- Downloading one file no longer reads through every other dataset kept by reference first.
-- A `.ref` file whose `source` is not text no longer replaces the Git view with an error.
-- An embedding model's answer without numbers is reported as an error and asked for again; it used to be kept, and every later similarity check with that text failed until the app was restarted.
-- After the computer's clock was set back, a burst of saves is one earlier version again, so it no longer pushes out the older ones.
-- A browser step no longer waits until its timeout after a `goto` to a place inside a page that has just finished loading.
 
 **A calmer, clearer interface**
 
@@ -50,6 +28,35 @@
 - In a trace, each step's time has its own column instead of lying on the bars.
 - The result of a prompt has even tiles, and its actions are on a line of their own. The Debugger's header has room around it, and its notes no longer break in the middle of a word.
 - In an environment, Name, Group and Color are on one line.
+
+**Fixed**
+
+- **Security:** the package that makes the Debugger's certificates (`node-forge`) is updated to 1.5.0, which fixes seven published weaknesses, two of them rated high.
+- AI suggestions: a check that a field is `null` works (it always failed), a test the model writes is no longer put inside a second test that always passes, and a good answer is no longer lost when the model's attempt to improve it is cut off or comes back in the wrong form.
+- The **Design** tab of an API definition opens when a schema has a `%` in its name; renaming a schema also changes the references that spell its name another way (`Order line` and `Order%20line`), and it can no longer be deleted while such a reference uses it; and moving an operation to another path keeps the shared parameters of the old one.
+- The preview of an AsyncAPI document shows every message of a channel (of several without a name only the first was there), names them after their key, and shows what the application does on a channel with a `/` in its id. Importing such a channel brings its messages along; they were missing.
+- Code made from a request (cURL and the other languages) keeps the `User-Agent` you wrote; it was left out.
+- A cURL command with `-H 'X-Name;'` (a header without a value) keeps that header, and `-H 'X-Name:'` no longer adds an empty one.
+- Importing a JMeter plan: assertions and extractors on response headers work (they never found anything), a negated assertion with several texts fails when any of them is there, patterns that start with `(?i)` and texts with `${variables}` work, *expected null* is kept, values the plan holds encoded are not encoded twice, and a request rate that was imported is no longer reported as missing. A pattern JavaScript cannot read is named in the import report instead of failing on every request.
+- In the flow designer, removing or duplicating several steps without a name could remove or copy the wrong ones; and what waited for such a step waited for another one after a step was added before it. Both are fixed.
+- A flow step that no longer waits for a condition no longer keeps the condition's branch (`when:`).
+- Updating an API definition from real traffic: a new enum value goes into the right response when its status is written without quotes (it made a second one), a type that allowed null still does, `null` is added to the allowed values as well, a new response of a Swagger 2 file is written in Swagger 2's form, and a response kept in `components` is updated there.
+- Importing a big collection again to update it is about a fifth faster.
+- Comparing two responses no longer counts the headers of a rate limit as a difference; they change with every call.
+- Importing an Arazzo file: two workflows whose ids differ only in case no longer overwrite each other's file, a value with a slash or a space in a path is encoded, JSON with a `type` of its own (`{ "type": "text" }`) is sent as it is, and a file that is not well meant can no longer change the objects of the app itself or add lines to a script.
+- API fuzzing no longer reports a field that may be a text or a number as wrongly accepted, and a very large `maxItems` no longer uses up the memory. Tests made from its findings keep a body that has a `type` of its own.
+- An OpenAPI overlay on a definition with YAML anchors changes only the place it names, not every place that shares the anchor.
+- An API definition with a `%` in the name of a schema can be opened and checked.
+- SQL metrics on PostgreSQL refuse a function whose name is written with Unicode escapes (`U&"…"`). It got past the check for functions that read files or sleep.
+- Exporting a flow as Arazzo picks `/pets/mine` before `/pets/{petId}` whatever their order in the API definition, a path with a stray `%` no longer stops the export or the import, and values extracted by header, regular expression and the like no longer come out as `[object Object]`.
+- A finished download is no longer thrown away when a virus scanner holds the new file for a moment. One that the app's end or a crash interrupts leaves no file that git would offer to commit.
+- A download that is refused at its first bytes no longer leaves its temporary file behind.
+- Compressed datasets (`.csv.gz`) can be downloaded from servers that label them as compressed; they always failed the size check. A reference (`.ref`) that was renamed still finds its data under a folder address.
+- Downloading one file no longer reads through every other dataset kept by reference first.
+- A `.ref` file whose `source` is not text no longer replaces the Git view with an error.
+- An embedding model's answer without numbers is reported as an error and asked for again; it used to be kept, and every later similarity check with that text failed until the app was restarted.
+- After the computer's clock was set back, a burst of saves is one earlier version again, so it no longer pushes out the older ones.
+- A browser step no longer waits until its timeout after a `goto` to a place inside a page that has just finished loading.
 
 ## 0.61.0 — 2026-12-24
 
