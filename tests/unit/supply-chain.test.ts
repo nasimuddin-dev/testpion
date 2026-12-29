@@ -65,12 +65,12 @@ describe('supply chain', () => {
       qs: '6.17.0',
       'ip-address': '10.7.4',
       'fast-uri': '3.1.9',
-      'node-forge': '1.4.2', // GHSA-86w9-cpqp-85rv
+      'node-forge': '1.5.0', // GHSA-9qhm-wq3j-j774 (host name check) and GHSA-q5xr-2c22-5qfr (base64 padding), 2026-12-29; GHSA-86w9-cpqp-85rv before them
     };
     for (const [name, floor] of Object.entries(floors)) expect(atLeast(installed(name), floor), `${name} ${installed(name)} < ${floor}`).toBe(true);
     const core = JSON.parse(read('packages/core/package.json')).dependencies as Record<string, string>;
     expect(core.undici).toMatch(/^\^8\.(1[2-9]|[2-9]\d)\./);
-    expect(core['node-forge']).toMatch(/^\^1\.4\.[2-9]/);
+    expect(core['node-forge']).toMatch(/^\^1\.([5-9]|\d\d)\./);
     // the lockfile pins the same: a fresh `npm ci` gets the fixed versions
     const lock = JSON.parse(read('package-lock.json')).packages as Record<string, { version: string }>;
     for (const [name, floor] of Object.entries(floors)) expect(atLeast(lock[`node_modules/${name}`]!.version, floor), `lock ${name}`).toBe(true);

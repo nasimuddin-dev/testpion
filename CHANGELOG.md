@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Security:** the package that makes the Debugger's certificates (`node-forge`) is updated to 1.5.0, which fixes seven published weaknesses, two of them rated high.
 - **The headers you did not write.** The **Headers** tab lists what TestPion adds to a request by itself (`User-Agent`, `Accept`, `Accept-Encoding` …) with the values, and a tick to leave each one out; for a folder or a whole collection too. cURL commands with `-H 'User-Agent:'` and Postman collections with switched-off system headers bring the choice along. `testpion send … -H "User-Agent:"` and `send_request` with `null` do the same.
 - **Save any selected text to a variable.** Select a part of an answer, a header or a cookie, right-click and choose **Save to variable…**. The test script gets a line that finds the same place in the next answer, tried on this one first.
 - Code made from a request (cURL and the other languages) keeps the `User-Agent` you wrote; it was left out.
