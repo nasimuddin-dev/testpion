@@ -21,6 +21,8 @@ export const LAZY_ENGINE = {
   // importing and exporting other tools' files
   // (convert-api.js stays: the MCP server lists its tool names in a schema at the start)
   import: dirModules('import', ['convert-api.js']),
+  // a load test as a JMeter plan
+  jmx: ['load/jmx-export.js', 'load/jmx-export-load.js'],
 };
 
 const HOST = "globalThis[Symbol.for('testpion.engine')]";

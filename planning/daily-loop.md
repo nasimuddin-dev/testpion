@@ -17,10 +17,11 @@ features, review, regression, documents, push to main. No releases.
 
 | `runner/flow-edit*.ts` | 2026-12-28 | removing or copying several steps without a name took the wrong ones, their followers waited for another step afterwards, a `when:` left without its condition, two pasted steps with one id |
 | `openapi/spec-patch.ts` | 2026-12-28 | a second `200` response for an enum value, null lost when a type changed, Swagger 2 responses in the form of OpenAPI 3, `components/responses` not found |
+| `import/jmx-import.ts` | 2026-12-29 | assertions and extractors on headers read `{}`; "not" with several texts passed when one was there; `(?i)` stopped the script; `${x}` in a text was never filled in; encoded values encoded twice; an imported rate reported as missing; *expect null* lost; `${PROTO}` in lower case |
 
-Next to review: `import/jmx-import.ts`, `ai/tasks`, AsyncAPI, `openapi/design.ts` (it uses the same editor as `spec-patch.ts`; YAML aliases are not looked at in either).
+Next to review: `ai/tasks`, AsyncAPI, `openapi/design.ts` (it uses the same editor as `spec-patch.ts`; YAML aliases are not looked at in either).
 
-**End-to-end plans**, in the order of the file names (`ls apps/desktop/e2e/plans`, without `_`): 1–46 (`a11y-names` … `datasets`) on 2026-12-27; 47–96 (`debugger-ai` … `git-identity`) and `git-item-ops` … `pact-contract` on 2026-12-28. Next: from `perf-console` to the end of the list.
+**End-to-end plans**, in the order of the file names (`ls apps/desktop/e2e/plans`, without `_`): 1–46 (`a11y-names` … `datasets`) on 2026-12-27; 47–96 (`debugger-ai` … `git-identity`) and `git-item-ops` … `pact-contract` on 2026-12-28. `perf-console` … `test-file-intel` on 2026-12-29. Next: from `tests-tabs` to the end of the list, then again from the start.
 
 **Candidates** (source, why):
 
@@ -34,10 +35,28 @@ Next to review: `import/jmx-import.ts`, `ai/tasks`, AsyncAPI, `openapi/design.ts
 - An Arazzo parameter that is a list is sent as JSON text; the usual form is one `name=value` per entry.
 - An Arazzo export does not say that a step waits for nothing, so steps that were independent come back one after another.
 - The check reference sent to AI models is at its token budget (1,700): `jwt` and `server-timing` are named there without fields or an example.
-- The main bundle of the desktop app is 1.5 KB under its limit (8.2 MB): the next feature in the engine has to load something later first.
+- The main bundle of the desktop app is about 38 KB under its limit (8.2 MB) since the JMeter export loads at first use (`scripts/lazy-engine.mjs`); more groups can go the same way.
 - The verbose MCP tool list is at its limit (330 KB, 228 tools): the next tool or parameter has to shorten older descriptions first.
 - A secret typed straight into the `key` of a `jwt` check: the commit check for typed secrets should know the field.
 - Socket.IO, MQTT, gRPC-Web, HAR import, `.env` and MCP are wanted elsewhere too; TestPion has them.
+
+## 2026-12-29, 12:09 (the 01:00 run, started late)
+
+**NOT PUSHED.** The dependency audit fails since today: `node-forge` 1.4.5 has new advisories, two of them high (GHSA-9qhm-wq3j-j774, the host name check of `forge.http`; GHSA-q5xr-2c22-5qfr, certificates changed through misplaced base64 padding), fixed in 1.5.0. It is not this change: `package-lock.json` is as on origin, so CI fails the same way. An update is a download the loop may not make, and an exception in `audit-allow.json` would weaken the gate. **The owner decides**; afterwards run the audit and the Debugger's certificate tests, then push.
+
+**Built** (gaps 9 and 11 of the market comparison: with these, 5, 8, 9 and 11 are all built)
+- Automatic headers: `shared/automatic-headers.ts` is the one list (a test compares it with what goes over the wire). `settings.omitHeaders` on a request, folder or collection; `components/AutomaticHeaders.tsx` on the Headers tabs; cURL and Postman both ways; `send -H "User-Agent:"`; `null` in the `headers` of `send_request` and `save_request`. fetch cannot be told to leave its own headers out, so `withoutHeaders` in `client.ts` drops them on the way to the connection.
+- Save to variable from selected text: `shared/selection-value.ts` finds the rule and tries it on the answer first; `components/SelectionMenu.tsx`. There is no command for it: it is a gesture of the window, and an agent writes the script line itself.
+
+**Fixed:** the faults in the table above (test: `jmx-import-review`, which runs the generated scripts); code snippets dropped a `User-Agent` the person wrote; `-H 'X-Name;'` and `-H 'X-Name:'` of cURL.
+
+**CI of 7523bd16** passed on Windows and Ubuntu; macOS got no machine.
+
+**Regression** on the final code: unit and AI 7,186 passed, 6 skipped, 1 failed (`cli-fast-path` "starts fast", see below); integration 460 passed, 1 skipped; typecheck and docs build clean; dependency audit **failed** (above). End to end: 63 plans (`perf-console` … `test-file-intel` without the speed plans, and what touches the change) passed on the build before two last small changes (the text of generated JMeter scripts, shorter tool descriptions); on the final build the four speed plans, `automatic-headers` and `response-tools`. `perf-debugger` failed once (a frame of 405 ms) and passed three times alone with 17 ms.
+
+`cli-fast-path`: the bundle of before this change and of after it, 25 runs each in turn, take 316 and 313 ms (median). The test is at its limit on this computer, as before.
+
+**Not done:** `npm run screenshots` was not run: the docs have no picture of the two features. The conversion of `omitHeaders` to Insomnia, Bruno and JMeter files is not written.
 
 ## 2026-12-28, 13:55 (the 13:00 run)
 

@@ -360,6 +360,7 @@ testpion send "Veterinary API/Authentication/Get access token" -e Development -i
 testpion send "Get patient" -e Development --fail          # a unique name is enough
 testpion send "{{baseUrl}}/patients?limit=2" -e Development --json   # a URL uses this folder's workspace (or -w) for its environments
 testpion send https://api.example.com/items -X POST -H "Content-Type: application/json" -d '{"name":"Rex"}'
+testpion send https://api.example.com/items -H "User-Agent:"   # leaves out a header TestPion adds by itself, as with curl
 ```
 
 | Option | Description |

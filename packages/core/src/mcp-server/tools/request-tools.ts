@@ -3,7 +3,7 @@ import { createEngineContext } from '../../engine.js';
 import { blockedEnvNotice, withEngine } from './server-kit.js';
 import { ApsError } from '../../errors.js';
 import { addRequestToCollection, externalizeSecrets } from '../../import/save-request.js';
-import type { Collection, HttpRequestSpec, TestResult } from '../../model/types.js';
+import type { Collection, HttpRequestSpec, HttpSettings, TestResult } from '../../model/types.js';
 import { assertProductionStep, isDataChangingMethod, isGrpcReadMethod } from '../../net/production-guard.js';
 import { describeRoot, executeGrpc, grpcRoot, parseGrpcTarget } from '../../protocols/grpc/grpc.js';
 import { reflectServer } from '../../protocols/grpc/reflection.js';
@@ -27,6 +27,12 @@ import { toItemRef } from '@testpion/shared';
 import type { Tool } from '../tool.js';
 import type { ModuleToolDeps } from './deps.js';
 
+/** What an ad-hoc request may set about its own sending (the settings of a pasted command that open other ways out, as its proxy, are not taken over). */
+function adhocSettings(own: HttpSettings | undefined, defaultTimeoutMs: number | undefined): HttpSettings {
+  const { timeoutMs, followRedirects, maxRedirects, omitHeaders } = own ?? {};
+  return { timeoutMs: timeoutMs || defaultTimeoutMs, followRedirects, maxRedirects, omitHeaders };
+}
+
 /** Sending a request (HTTP, gRPC, realtime), reading what came back, and saving requests and tests. */
 export function requestTools(d: ModuleToolDeps): Tool[] {
   const { store, secrets, settings, redactor, collections, findCollection, findRequest, checkEnvironment, clip, summarizeResult, requestFrom, readOnly } = d;
@@ -41,11 +47,11 @@ export function requestTools(d: ModuleToolDeps): Tool[] {
         properties: {
           collection: str('Collection of a saved request (name or id)'),
           request: str('Saved request name or id'),
-          method: str('HTTP method for an ad-hoc request (default GET)'),
+          method: str('Method of an ad-hoc request (default GET)'),
           url: str('URL for an ad-hoc request; may use {{variables}}'),
-          headers: { type: 'object', additionalProperties: { type: 'string' }, description: 'Headers for an ad-hoc request' },
-          body: str('Raw body for an ad-hoc request (JSON is detected)'),
-          snippet: str('Or: a cURL / fetch / PowerShell command to send as an ad-hoc request'),
+          headers: { type: 'object', additionalProperties: { type: ['string', 'null'] }, description: 'Its headers; null leaves out an automatic one (User-Agent …)' },
+          body: str('Its raw body (JSON is detected)'),
+          snippet: str('Or: a cURL / fetch / PowerShell command to send'),
           environment: str('Environment name'),
         },
       },
@@ -72,7 +78,7 @@ export function requestTools(d: ModuleToolDeps): Tool[] {
         return withEngine({ store, secrets, settings }, { environment }, async (ctx) => {
           const spec: HttpRequestSpec = ctx.vars.resolveDeep(requestFrom(a).request);
           assertProductionStep(ctx.services.production, { action: `${spec.method} ${spec.url}`, changesData: isDataChangingMethod(spec.method) });
-          const { response, prepared } = await executeHttp({ ...spec, settings: { timeoutMs: settings.defaultTimeoutMs } }, { redactor: ctx.redactor, maxPreviewBytes: 1024 * 1024, cookieJar: ctx.services.cookieJar });
+          const { response, prepared } = await executeHttp({ ...spec, settings: adhocSettings(spec.settings, settings.defaultTimeoutMs) }, { redactor: ctx.redactor, maxPreviewBytes: 1024 * 1024, cookieJar: ctx.services.cookieJar });
           recordCertificate(store, prepared.url, response.connection?.certificate);
           const deprecation = deprecationOf(response.headers);
           recordDeprecation(store, prepared.method, prepared.url, deprecation);

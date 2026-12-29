@@ -13,6 +13,8 @@ export interface SnippetRequest {
   body?: string;
   /** multipart fields (files are referenced by path) */
   form?: Array<{ key: string; value: string; file?: boolean }>;
+  /** Automatic headers the request leaves out (lowercase): cURL is told not to add its own. */
+  omit?: string[];
 }
 
 export interface CodeLanguage {
@@ -146,6 +148,9 @@ const hasBody = (r: SnippetRequest) => (r.body !== undefined && r.body !== '') |
 const skipHeader = (k: string) => /^(content-length|host)$/i.test(k);
 const hdrs = (r: SnippetRequest) => r.headers.filter(([k]) => !skipHeader(k) && !(r.form && /^content-type$/i.test(k)));
 
+/** The headers cURL would add by itself although the request leaves them out. */
+const curlOmits = (r: SnippetRequest) => ['User-Agent', 'Accept', ...(hasBody(r) && !r.form ? ['Content-Type'] : [])].filter((k) => r.omit?.includes(k.toLowerCase()) && !r.headers.some(([h]) => h.toLowerCase() === k.toLowerCase()));
+
 /** A JSON body as a Python literal (True / False / None outside strings); undefined when it isn't JSON, or would not be sent as it is written. */
 function pyLiteral(body: string): string | undefined {
   const parsed = losslessJson(body);
@@ -175,6 +180,7 @@ const generators: Record<string, (r: SnippetRequest) => string> = {
   curl(r) {
     const lines = [`curl --location --request ${word(r.method, sq)} ${sq(r.url)}`];
     for (const [k, v] of hdrs(r)) lines.push(`  --header ${sq(`${k}: ${v}`)}`);
+    for (const k of curlOmits(r)) lines.push(`  --header ${sq(`${k}:`)}`);
     for (const f of r.form ?? []) lines.push(`  --form ${sq(`${f.key}=${f.file ? '@' : ''}${f.value}`)}`);
     if (r.body && !r.form) lines.push(`  --data-raw ${sq(r.body)}`);
     return lines.join(' \\\n');
@@ -183,6 +189,7 @@ const generators: Record<string, (r: SnippetRequest) => string> = {
     const esc = cmdq;
     const lines = [`curl --location --request ${word(r.method, esc)} ${esc(r.url)}`];
     for (const [k, v] of hdrs(r)) lines.push(`  --header ${esc(`${k}: ${v}`)}`);
+    for (const k of curlOmits(r)) lines.push(`  --header ${esc(`${k}:`)}`);
     for (const f of r.form ?? []) lines.push(`  --form ${esc(`${f.key}=${f.file ? '@' : ''}${f.value}`)}`);
     if (r.body && !r.form) lines.push(`  --data-raw ${esc(r.body)}`);
     return lines.join(' ^\n');

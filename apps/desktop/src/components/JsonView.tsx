@@ -9,6 +9,7 @@ import { ExpandCollapseToggle } from './ExpandCollapseToggle';
 import { jsonPathProblem, jsonPaths, rootedJsonPath, suggestJsonPaths } from '../lib/json-paths';
 import { copyText } from '../lib/clipboard';
 import { plural } from '../lib/format';
+import { variableNameOf } from '@testpion/shared';
 
 const ROW = 20;
 
@@ -44,8 +45,9 @@ function embeddedJson(v: unknown): unknown {
 /** A response field to keep in a variable: the test script sets it after every send. */
 export interface TreeVariable {
   name: string;
-  access: string;
   value: unknown;
+  /** The JavaScript expression that reads it from `tp.response`; without one the value is kept as it is now. */
+  read?: string;
 }
 
 function summary(v: unknown): string {
@@ -68,8 +70,6 @@ export interface TreeAssertion {
   mode?: 'shape' | 'values';
 }
 
-/** A variable name for a key: `access_token` stays, `user-id` → `userId`, an index → `item0`. */
-const variableName = (key: string) => (/^\d+$/.test(key) ? `item${key}` : key.replace(/[^A-Za-z0-9_]+(.)?/g, (_, c: string | undefined) => (c ? c.toUpperCase() : '')) || 'value');
 
 const typeName = (v: unknown) => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v);
 const short = (v: unknown) => {
@@ -258,7 +258,7 @@ export function JsonTree({ data: full, query, onAssert: assertOnFull, onSaveVari
             );
           const isHit = q && ((r.key ?? '').toLowerCase().includes(q) || (!r.expandable && String(r.value).toLowerCase().includes(q)));
           return (
-            <div className={cx('flex items-center leading-5 whitespace-nowrap hover:bg-hover', isHit && 'search-hit')} style={{ paddingLeft: r.depth * 14 + 4 }} onMouseEnter={() => showPath.current(pathOf(r))} onFocus={() => showPath.current(pathOf(r))}>
+            <div data-line-text className={cx('flex items-center leading-5 whitespace-nowrap hover:bg-hover', isHit && 'search-hit')} style={{ paddingLeft: r.depth * 14 + 4 }} onMouseEnter={() => showPath.current(pathOf(r))} onFocus={() => showPath.current(pathOf(r))}>
               <span className="w-3.5 inline-flex">
                 {r.expandable && (
                   <button aria-label={expanded.has(r.path) ? 'Collapse' : 'Expand'} onClick={() => toggle(r.path)} className="text-muted">
@@ -280,7 +280,7 @@ export function JsonTree({ data: full, query, onAssert: assertOnFull, onSaveVari
                     items={() => [
                       { label: 'Copy JSONPath', icon: <Copy size={14} />, onSelect: () => void copyText(r.path, 'the JSONPath') },
                       ...(onSaveVariable
-                        ? [{ label: 'Save to variable…', icon: <Variable size={14} />, onSelect: () => onSaveVariable({ name: variableName(r.key!), access: r.access ?? '', value: r.value }) }]
+                        ? [{ label: 'Save to variable…', icon: <Variable size={14} />, onSelect: () => onSaveVariable({ name: variableNameOf(r.key!), read: `tp.response.json()${r.access ?? ''}`, value: r.value }) }]
                         : []),
                       ...(onAssert ? assertionItems(r, onAssert).map((it, i) => (i === 0 ? { ...it, separator: true } : it)) : []),
                       ...(pickItems ? pickItems({ path: r.path, key: r.key!, value: r.value }).map((it, i) => (i === 0 ? { ...it, separator: true } : it)) : []),
@@ -451,7 +451,7 @@ export function RawView({ text, language }: { text: string; language?: string })
           render={(l, i) => (
             <div className="flex leading-5 whitespace-pre">
               <span className="w-12 shrink-0 text-right pr-3 text-muted select-none opacity-60">{i + 1}</span>
-              <span>{highlight(l, i === activeLine)}</span>
+              <span data-line-text>{highlight(l, i === activeLine)}</span>
             </div>
           )}
         />

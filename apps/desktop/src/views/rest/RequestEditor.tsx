@@ -19,7 +19,8 @@ import { LinkButton, Field, Input, Tabs, Textarea, useDebounced } from '../../co
 import { RequestSettings } from '../../components/RequestSettings';
 import { RestTab } from './types';
 import { switchBodyType, type BodyStash } from '../../lib/body';
-import { useInheritedAuth } from '../../lib/inherited-auth';
+import { AutomaticHeaders } from '../../components/AutomaticHeaders';
+import { useInheritedAuth, useInheritedHeaderChoices } from '../../lib/inherited-auth';
 
 export function RequestEditor({
   tab,
@@ -48,6 +49,7 @@ export function RequestEditor({
   const inheritedAuth = useInheritedAuth(tab.collectionId, tab.requestId, tab.request.auth?.type === 'inherit');
   const [sub, setSub] = useState<'params' | 'auth' | 'headers' | 'body' | 'cookies' | 'scripts' | 'tests' | 'examples' | 'docs' | 'settings'>('params');
   const r = tab.request;
+  const inheritedHeaders = useInheritedHeaderChoices(tab.collectionId, tab.requestId, sub === 'headers');
   const count = (a?: Array<{ enabled?: boolean }>) => a?.filter((x) => x.enabled !== false).length || undefined;
   const answer = useMemo(() => answerFor(response, tab.examples), [response, tab.examples]);
   return (
@@ -88,6 +90,7 @@ export function RequestEditor({
         {sub === 'headers' && (
           <div className="p-2">
             <KeyValueEditor rows={r.headers ?? []} onChange={(headers) => setReq({ headers })} keyPlaceholder="Header" suggestions={COMMON_HEADERS} valueSuggestions={HEADER_VALUES} />
+            <AutomaticHeaders request={r} inherited={inheritedHeaders} onSettings={(settings) => setReq({ settings })} />
           </div>
         )}
         {sub === 'body' && <BodyEditor stashKey={tab.id} body={r.body ?? { type: 'none' }} onChange={(body) => setReq({ body })} method={r.method} url={r.url} />}

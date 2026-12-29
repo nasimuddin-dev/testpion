@@ -3,7 +3,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, relative, isAbsolute } from 'node:path';
 import { Command, Option } from 'commander';
-import { formatUsd } from '@testpion/shared';
+import { formatUsd, splitOmitted } from '@testpion/shared';
 import {
   ApsError,
   collectionRequests,
@@ -613,11 +613,11 @@ export async function executeSend(
     if (isUrl) {
       const ctx = cliContext(store, o.environment);
       try {
-        const headers = (o.header ?? []).map((h) => ({ ...headerOption(h), enabled: true }));
+        const { headers, omitHeaders } = splitOmitted((o.header ?? []).map((h) => ({ ...headerOption(h), enabled: true }))); // -H "User-Agent:" leaves it out, as with cURL
         const body = o.data === undefined ? undefined : /^\s*[{[]/.test(o.data) ? { type: 'json' as const, content: o.data } : { type: 'text' as const, content: o.data };
         const spec = ctx.vars.resolveDeep({ method: o.method.toUpperCase(), url: target, headers, body });
         assertProductionStep(ctx.services.production, { action: `${spec.method} ${spec.url}`, changesData: isDataChangingMethod(spec.method) }); // --allow-production
-        const { response: r, prepared } = await executeHttp({ ...spec, settings: { timeoutMs: settings.defaultTimeoutMs } }, { redactor: ctx.redactor, maxPreviewBytes: 10 * 1024 * 1024, cookieJar: ctx.services.cookieJar });
+        const { response: r, prepared } = await executeHttp({ ...spec, settings: { timeoutMs: settings.defaultTimeoutMs, omitHeaders } }, { redactor: ctx.redactor, maxPreviewBytes: 10 * 1024 * 1024, cookieJar: ctx.services.cookieJar });
         response = { status: r.status, statusText: r.statusText, headers: r.headers, body: r.bodyPreview, durationMs: r.durationMs, url: prepared.url, ...(r.redirects ? { redirects: r.redirects } : {}), timing: timingSummary(r) };
       } finally {
         await ctx.dispose();

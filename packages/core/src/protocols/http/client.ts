@@ -8,6 +8,7 @@ import { basename, join } from 'node:path';
 import { subscribe } from 'node:diagnostics_channel';
 import { STATUS_CODES } from 'node:http';
 import { endAndClose } from '../../storage/fsutil.js';
+import { omittedHeaders } from '@testpion/shared';
 import type { Dispatcher } from 'undici';
 import type { BodyConfig, HttpRequestSpec, HttpResponseData, KeyValue, TimelinePhase } from '../../model/types.js';
 import { ApsError, normalizeError } from '../../errors.js';
@@ -301,10 +302,14 @@ export async function prepareHttpRequest(spec: HttpRequestSpec, opts: HttpExecOp
   // the request's own cookies win over jar cookies with the same name
   const explicitCookie = headers.get('cookie') ?? undefined;
   if (opts.cookieJar) setJarCookies(headers, opts.cookieJar, url, explicitCookie);
-  if (!headers.has('user-agent')) headers.set('user-agent', `TestPion/${ENGINE_VERSION}`);
-  if (!headers.has('accept')) headers.set('accept', '*/*');
+  const omit = omittedHeaders(spec.settings?.omitHeaders);
+  if (!headers.has('user-agent') && !omit.includes('user-agent')) headers.set('user-agent', `TestPion/${ENGINE_VERSION}`);
+  if (!headers.has('accept') && !omit.includes('accept')) headers.set('accept', '*/*');
   await applyAuth(spec.auth, headers, url, opts);
+  // what a header row or the authorization wrote is sent: only the client's own additions are left out
+  const leaveOut = omit.filter((n) => !headers.has(n));
   const { body, preview } = await buildBody(spec.body, headers);
+  if (leaveOut.includes('content-type')) headers.delete('content-type'); // (before anything is signed)
   const method = (spec.method || 'GET').toUpperCase();
   const sent = method === 'GET' || method === 'HEAD' ? undefined : body;
   if (spec.auth?.type === 'oauth1') {
@@ -328,7 +333,20 @@ export async function prepareHttpRequest(spec: HttpRequestSpec, opts: HttpExecOp
     headers.set('authorization', edgeGridAuthorization(method, url, headers, signable, spec.auth));
     opts.redactor?.addSecret(headers.get('authorization') ?? undefined);
   }
-  return { url, headers, body: sent, bodyPreview: preview, method, explicitCookie };
+  return { url, headers, body: sent, bodyPreview: preview, method, explicitCookie, leaveOut };
+}
+
+/**
+ * A way to the connections that drops these headers (lowercase names) as a request goes out: fetch adds some of its own
+ * (Accept-Language, Sec-Fetch-Mode, Accept-Encoding, a User-Agent, the type of a text body) and has no way to be told not to.
+ */
+function withoutHeaders(to: Dispatcher | undefined, names: string[]): Dispatcher | undefined {
+  if (!to || !names.length) return to;
+  const drop = new Set(names);
+  return {
+    dispatch: (o: Dispatcher.DispatchOptions, handler: Dispatcher.DispatchHandler) =>
+      to.dispatch({ ...o, headers: Object.fromEntries(Object.entries((o.headers ?? {}) as Record<string, string>).filter(([k]) => !drop.has(k.toLowerCase()))) }, handler),
+  } as unknown as Dispatcher;
 }
 
 function setJarCookies(headers: Headers, jar: CookieJar, url: URL, explicitCookie: string | undefined): void {
@@ -486,7 +504,7 @@ async function executeHttpAttemptOn(spec: HttpRequestSpec, opts: HttpExecOptions
   const timeline: TimelinePhase[] = [];
   const mark = (name: string, start: number) => timeline.push({ name, startMs: round(start - t0), durationMs: round(performance.now() - start) });
 
-  const { url, headers, body, bodyPreview, method, explicitCookie } = await prepareHttpRequest(spec, opts);
+  const { url, headers, body, bodyPreview, method, explicitCookie, leaveOut } = await prepareHttpRequest(spec, opts);
   mark('prepare', t0);
   const redact = (s: string) => opts.redactor?.redactUrl(s) ?? s;
   const prepared: PreparedRequest = {
@@ -555,7 +573,7 @@ async function executeHttpAttemptOn(spec: HttpRequestSpec, opts: HttpExecOptions
         body: (ntlmStage === 1 ? undefined : curBody) as never,
         redirect: 'manual',
         signal: opts.signal,
-        dispatcher: pool ?? dispatcherFor(spec, undefined, opts.poolConnections),
+        dispatcher: withoutHeaders(pool ?? dispatcherFor(spec, undefined, opts.poolConnections), leaveOut),
         // duplex is required by undici for streamed (Blob/FormData) bodies
         ...({ duplex: 'half' } as object),
       });

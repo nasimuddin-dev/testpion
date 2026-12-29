@@ -12,6 +12,7 @@ import { runTests, type RunEvent } from '../../runner/runner.js';
 import { capRunOptions } from '../../eval/llm-estimate.js';
 import { resultSourceRefs } from '../../runner/result-source.js';
 import { recordRun } from '../../runner/run-records.js';
+import { splitOmitted } from '@testpion/shared';
 import { detectRequestSnippet, parseRequestSnippet } from '../../import/snippet.js';
 
 /** What the tools share (the server builds them once per workspace): flattening a collection, finding a request, clipping text, reading a request from a snippet, summarizing and recording runs. */
@@ -52,12 +53,14 @@ export const requestFrom = (a: Record<string, unknown>): { request: HttpRequestS
   }
   if (!a.url) throw new ApsError('ValidationError', 'Give snippet, or url (+ method, headers, body)');
   const body = typeof a.body === 'string' && a.body ? { type: /^\s*[{[]/.test(a.body) ? ('json' as const) : ('text' as const), content: a.body } : undefined;
+  const { headers, omitHeaders } = splitOmitted(Object.entries((a.headers as Record<string, string | null>) ?? {}).map(([key, value]) => ({ key, value: String(value ?? '') })));
   return {
     request: {
       method: String(a.method ?? 'GET').toUpperCase(),
       url: String(a.url),
-      headers: Object.entries((a.headers as Record<string, string>) ?? {}).map(([key, value]) => ({ key, value: String(value) })),
+      headers,
       body,
+      ...(omitHeaders ? { settings: { omitHeaders } } : {}),
     },
   };
 };

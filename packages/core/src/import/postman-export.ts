@@ -1,3 +1,4 @@
+import { omittedHeaders } from '@testpion/shared';
 import { toPostmanScript } from '../scripts/aliases.js';
 import type { AuthConfig, BodyConfig, CheckConfig, Collection, CollectionNode, Environment, HttpSettings, KeyValue, SavedExample, SavedGraphQLRequest, SavedHttpRequest } from '../model/types.js';
 import { inheritedHeaders, withInheritedHeaders } from '../runner/folder-defaults.js';
@@ -199,6 +200,7 @@ function pmBehavior(s: HttpSettings | undefined): Record<string, unknown> | unde
     ...(s.followAuthorizationHeader ? { followAuthorizationHeader: true } : {}),
     ...(s.removeRefererOnRedirect ? { removeRefererHeaderOnRedirect: true } : {}),
     ...(s.encodeUrl === false ? { disableUrlEncoding: true } : {}),
+    ...(omittedHeaders(s.omitHeaders).length ? { disabledSystemHeaders: Object.fromEntries(omittedHeaders(s.omitHeaders).map((n) => [n, true])) } : {}),
   };
   return Object.keys(b).length ? b : undefined;
 }

@@ -80,7 +80,7 @@ export function FolderEditorBody({ folder, onSave, onClose }: { folder: Collecti
         )}
         {tab === 'headers' && (
           <div className="overflow-auto h-full">
-            <InheritedHeaders where="folder" rows={draft.headers} onChange={(headers) => setDraft({ ...draft, headers })} />
+            <InheritedHeaders where="folder" rows={draft.headers} onChange={(headers) => setDraft({ ...draft, headers })} settings={draft.settings} onSettings={(settings) => setDraft({ ...draft, settings })} />
           </div>
         )}
         {tab === 'settings' && (

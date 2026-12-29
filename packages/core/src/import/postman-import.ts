@@ -1,3 +1,4 @@
+import { OMITTABLE_HEADERS } from '@testpion/shared';
 import type { AuthConfig, BodyConfig, Collection, CollectionNode, Environment, HttpSettings, KeyValue, SavedExample } from '../model/types.js';
 import { SCHEMA_VERSION } from '../model/types.js';
 import { shortId, slugify } from '../util/ids.js';
@@ -59,7 +60,7 @@ function pmExamples(responses: any, parent?: { method?: string; url?: string }):
 }
 
 /** What Postman's `protocolProfileBehavior` has that a request setting of TestPion does not (listed in the report, never dropped silently). */
-const BEHAVIOR_DROPPED = ['disableBodyPruning', 'disabledSystemHeaders', 'insecureHTTPParser', 'tlsPreferServerCiphers', 'tlsCipherSelection', 'removeRefererHeaderOnRedirect'];
+const BEHAVIOR_DROPPED = ['disableBodyPruning', 'insecureHTTPParser', 'tlsPreferServerCiphers', 'tlsCipherSelection', 'removeRefererHeaderOnRedirect'];
 
 /** `protocolProfileBehavior` (on a request, folder or collection) as TestPion's request settings. */
 function pmSettings(b: Any | undefined, where: string, findings: Findings): HttpSettings | undefined {
@@ -74,6 +75,12 @@ function pmSettings(b: Any | undefined, where: string, findings: Findings): Http
   if (b.removeRefererHeaderOnRedirect === true) s.removeRefererOnRedirect = true;
   if (b.disableUrlEncoding === true) s.encodeUrl = false;
   if (b.protocolVersion === 'http1') s.http1Only = true;
+  // Postman's own headers switched off (Postman-Token and Cache-Control are never sent here; Host, Connection and Content-Length always)
+  const off = b.disabledSystemHeaders && typeof b.disabledSystemHeaders === 'object' ? Object.keys(b.disabledSystemHeaders).filter((k) => b.disabledSystemHeaders[k] === true) : [];
+  const omit = OMITTABLE_HEADERS.filter((n) => off.some((k) => k.toLowerCase() === n.toLowerCase()));
+  if (omit.length) s.omitHeaders = omit;
+  const kept = off.filter((k) => /^(host|connection|content-length)$/i.test(k));
+  if (kept.length) findings.add({ code: 'SETTING_DROPPED', severity: 'changed', where: [where], field: 'settings', message: `"${where}": Postman leaves out ${kept.join(', ')}; TestPion always sends ${kept.length > 1 ? 'them' : 'it'}` });
   // "TLS protocols disabled during handshake": the oldest version that is still allowed
   if (Array.isArray(b.tlsDisabledProtocols) && b.tlsDisabledProtocols.length) {
     const order = ['TLSv1', 'TLSv1.1', 'TLSv1.2', 'TLSv1.3'] as const;

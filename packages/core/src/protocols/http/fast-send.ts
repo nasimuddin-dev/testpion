@@ -102,7 +102,7 @@ export async function fastHttpSender(spec: HttpRequestSpec, opts: { poolConnecti
   const headers: Record<string, string> = {};
   for (const [k, v] of p.headers.entries()) headers[k] = v;
   // as fetch asks; the body is counted, never decoded
-  if (!('accept-encoding' in headers)) headers['accept-encoding'] = 'gzip, deflate, br';
+  if (!('accept-encoding' in headers) && !p.leaveOut.includes('accept-encoding')) headers['accept-encoding'] = 'gzip, deflate, br';
   const body = p.body === undefined ? null : Buffer.from(p.body);
   const url = p.url;
   const own = new Set((p.explicitCookie ?? '').split(/;\s*/).map((c) => c.slice(0, Math.max(0, c.indexOf('='))).trim()).filter(Boolean));

@@ -249,7 +249,7 @@ export async function codeSnippet(be: Backend, p: { request: HttpRequestSpec; en
   // OAuth would trigger a token request just to show code; show a placeholder header instead
   const auth = spec.auth?.type === 'oauth2' ? undefined : spec.auth;
   const prepared = await prepareHttpRequest({ ...spec, auth }, { redactor: ctx.redactor });
-  const headers = [...prepared.headers.entries()].filter(([k]) => k !== 'user-agent') as Array<[string, string]>;
+  const headers = [...prepared.headers.entries()].filter(([k, v]) => k !== 'user-agent' || !/^TestPion\//.test(v)) as Array<[string, string]>;
   if (spec.auth?.type === 'oauth2') headers.push(['Authorization', 'Bearer <access token from OAuth 2.0>']);
   // Digest is answered after the server's 401 challenge; AWS signatures below are valid for about 15 minutes
   if (spec.auth?.type === 'kerberos') headers.push(['Authorization', 'Negotiate <Kerberos ticket of the signed-in person>']);
@@ -261,6 +261,7 @@ export async function codeSnippet(be: Backend, p: { request: HttpRequestSpec; en
     headers,
     body: body && body.type !== 'multipart' && body.type !== 'binary' && body.type !== 'none' ? prepared.bodyPreview : body?.type === 'binary' ? `@${body.filePath}` : undefined,
     form: body?.type === 'multipart' ? body.fields.filter((f) => f.enabled !== false && f.key).map((f) => ({ key: f.key, value: f.value, file: f.kind === 'file' })) : undefined,
+    omit: prepared.leaveOut,
   };
   // "url": the resolved URL only (Copy URL); otherwise code in the chosen language
   const code = p.language === 'url' ? snippet.url : generateCode(snippet, p.language);

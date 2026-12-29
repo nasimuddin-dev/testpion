@@ -594,7 +594,7 @@ export function registerRunCommands(program: Command): void {
       .option(...WORKSPACE_OPTION)
       .option('-e, --environment <name>', 'environment')
       .option('-X, --method <method>', 'HTTP method for a URL', 'GET')
-      .option('-H, --header <header...>', 'headers "Name: value" for a URL')
+      .option('-H, --header <header...>', 'headers "Name: value" for a URL; "User-Agent:" leaves an automatic one out')
       .option('-d, --data <body>', 'request body for a URL (JSON is detected)')
       .option('-i, --include', 'print the status line and response headers')
       .option('--fail', 'exit 1 on an HTTP error status (400+) or a failed check')

@@ -32,6 +32,7 @@ export type BodyConfig =
 export interface HttpSettings {
   timeoutMs?: number;
   followRedirects?: boolean; maxRedirects?: number;
+  omitHeaders?: string[]; // automatic headers not to send (names of OMITTABLE_HEADERS, shared/automatic-headers.ts); a header the request writes itself is always sent
   /** Disable TLS verification (development only). */
   insecure?: boolean;
   proxy?: string;

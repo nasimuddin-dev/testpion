@@ -1,8 +1,9 @@
-import type { KeyValue } from '../types';
+import type { HttpSettings, KeyValue } from '../types';
+import { AutomaticHeaders } from './AutomaticHeaders';
 import { KeyValueEditor } from './KeyValueEditor';
 
 /** Headers a collection or folder sends with every request inside (one editor for both, so they read the same). */
-export function InheritedHeaders({ rows, onChange, where }: { rows: KeyValue[] | undefined; onChange(rows: KeyValue[]): void; where: 'collection' | 'folder' }) {
+export function InheritedHeaders({ rows, onChange, where, settings, onSettings }: { rows: KeyValue[] | undefined; onChange(rows: KeyValue[]): void; where: 'collection' | 'folder'; settings: HttpSettings | undefined; onSettings(s: HttpSettings): void }) {
   return (
     <div className="p-2" data-inherited-headers={where}>
       <p className="text-xs text-muted pb-2 px-1">
@@ -10,6 +11,7 @@ export function InheritedHeaders({ rows, onChange, where }: { rows: KeyValue[] |
         their folder and collection headers here.
       </p>
       <KeyValueEditor rows={rows ?? []} onChange={onChange} keyPlaceholder="Header" />
+      <AutomaticHeaders request={{ url: '', headers: rows, settings }} onSettings={onSettings} />
     </div>
   );
 }

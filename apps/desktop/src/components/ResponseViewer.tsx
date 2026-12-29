@@ -25,6 +25,7 @@ import { JsonTable, tableRowsOf } from './JsonTable';
 import { JwtView } from './JwtView';
 import { deprecationOf, findDecodedJwts, rateLimitOf, rateLimitText, serverTimingOf, svgFacts, type ServerTiming } from '@testpion/shared';
 import { KvTable } from './KvTable';
+import { SelectionMenu } from './SelectionMenu';
 import { certTone } from '../lib/cert-tone';
 
 type Tab = 'body' | 'events' | 'headers' | 'cookies' | 'timeline' | 'tests' | 'trace' | 'code' | 'stream' | 'history' | 'jwt';
@@ -235,6 +236,7 @@ export function ResponseViewer({
         right={spec ? <OutputActions spec={spec}>{bodyView}</OutputActions> : bodyView}
       />
       <div className="flex-1 min-h-0">
+      <SelectionMenu body={tab === 'body' && !diffOpen ? { text: response.bodyPreview, json: response.json } : undefined} onSaveVariable={onSaveVariable}>
         {tab === 'body' && diffOpen && <ResponseDiffPanel response={response} memoryKey={memoryKey} sendId={sendId} requestId={requestId} historyId={historyId} onClose={() => setDiffOpen(false)} />}
         {tab === 'body' && !diffOpen && (
           <div className="h-full min-h-0" data-output="response.body">
@@ -284,7 +286,7 @@ export function ResponseViewer({
               </section>
             )}
             <div className="flex-1 min-h-0">
-              <KvTable rows={response.headers} />
+              <KvTable rows={response.headers} holds="header" />
             </div>
           </div>
         )}
@@ -304,7 +306,7 @@ export function ResponseViewer({
                 {response.cookies.map((c, i) => (
                   <tr key={i} className="border-t border-line">
                     <td className="px-3 py-1 mono">{c.name}</td>
-                    <td className="mono break-all" data-secret-of="cookie">{c.value}</td>
+                    <td className="mono break-all" data-secret-of="cookie" data-text-of="cookie" data-text-name={c.name}>{c.value}</td>
                     <td className="text-muted text-xs">
                       {Object.entries(c.attributes)
                         .map(([k, v]) => (v === 'true' ? k : `${k}=${v}`))
@@ -371,6 +373,7 @@ export function ResponseViewer({
             <RawView text={curl ?? ''} />
           </div>
         )}
+      </SelectionMenu>
       </div>
     </div>
   );

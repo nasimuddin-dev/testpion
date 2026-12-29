@@ -514,7 +514,7 @@ export function CollectionsView() {
                     <KeyValueEditor rows={draft.variables} onChange={(variables) => setDraft({ ...draft, variables })} keyPlaceholder="Variable" />
                   </div>
                 )}
-                {tab === 'headers' && <InheritedHeaders where="collection" rows={draft.headers} onChange={(headers) => setDraft({ ...draft, headers })} />}
+                {tab === 'headers' && <InheritedHeaders where="collection" rows={draft.headers} onChange={(headers) => setDraft({ ...draft, headers })} settings={draft.settings} onSettings={(settings) => setDraft({ ...draft, settings })} />}
                 {tab === 'auth' && (
                   <>
                     <p className="text-xs text-muted px-3 pt-3">Requests with “Inherit” use this auth (folders can override it).</p>

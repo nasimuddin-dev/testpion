@@ -45,6 +45,14 @@ When the workspace holds an API definition (**Import** an OpenAPI / Swagger docu
   Responses are always parsed strictly (invalid HTTP headers are rejected). Postman's "use server cipher suite order" is a server-side TLS option with no client equivalent.
 - **HTTP/2:** over `https://`, HTTP/2 is offered (ALPN) and used when the server supports it; the response shows an **HTTP/2** badge (and `httpVersion: "2"` in the `.data` of `--json` output). Set **HTTP version** to **HTTP/1.1** in the request's Settings for servers or proxies that misbehave with HTTP/2. Plain `http://` uses HTTP/1.1.
 
+## Automatic headers {#automatic-headers}
+
+Below your own headers, the **Headers** tab lists the ones TestPion adds by itself, with their values: `User-Agent`, `Accept`, `Accept-Encoding`, `Accept-Language`, `Sec-Fetch-Mode` and, with a body, `Content-Type`. Clear the tick beside one to leave it out, for example to see how a server answers a client that does not name itself. A header of the same name that you write yourself is sent instead. `Host`, `Connection` and `Content-Length` are part of HTTP and always sent.
+
+A folder and a collection have the same list on their **Headers** tab, for every request inside. A request that changes the list has its own from then on.
+
+The choice is saved with the request (`settings: { omitHeaders: [User-Agent, Accept] }` in a test file) and holds in collection runs, load tests and monitors. It comes along when you paste a cURL command with `-H 'User-Agent:'` or import a Postman collection. In the terminal: `testpion send https://api.example.com/pets -H "User-Agent:"`. The `send_request` MCP tool takes `null` as the value of such a header.
+
 ## Proxy
 
 **Settings ▸ Proxy** chooses how TestPion reaches the network:
@@ -192,6 +200,10 @@ In the **Pretty** view of a JSON response, click a key to open its menu:
 - For arrays, **Has N items** and **Is not empty**.
 
 Each choice adds a check to the request's **Tests** tab. Save the request to keep it; collection runs, monitors and CI then check it every time.
+
+### Save any selected text to a variable {#save-selected-text}
+
+Select a piece of an answer, right-click it and choose **Save to variable…**. It works in the body (JSON, HTML, plain text), in a header and in a cookie: an order number in a sentence, the token of a form, the id at the end of a `Location` header. TestPion writes the line that finds the same place in the next answer into the request's test script, after trying it on this one. Where nothing beside the text says how to find it again, only the value is saved, and the dialog says so.
 
 ## Would the checks notice? {#would-the-checks-notice}
 

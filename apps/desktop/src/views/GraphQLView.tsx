@@ -26,7 +26,8 @@ import { RequestBreadcrumb } from '../components/RequestBreadcrumb';
 import { KeyValueEditor } from '../components/KeyValueEditor';
 import { ScriptsPanel } from '../components/ScriptsPanel';
 import { saveResponseVariable } from '../lib/save-variable';
-import { JsonTree, RawView } from '../components/JsonView';
+import { SelectionMenu } from '../components/SelectionMenu';
+import { JsonTree, RawView, type TreeVariable } from '../components/JsonView';
 import { JsonTable, tableRowsOf } from '../components/JsonTable';
 import { CheckList, ErrorPanel } from '../components/Results';
 import { VarInput } from '../components/VarInput';
@@ -181,6 +182,9 @@ export function GraphQLView() {
   );
   const set = (p: Partial<Draft>) => setD((x) => ({ ...x, ...p }));
   useEffect(() => docDrafts.save(d), [d, docDrafts]);
+
+  // a value of the answer kept in a variable: the test script sets it after every send, and it is set now too
+  const saveVariable = (v: TreeVariable) => void saveResponseVariable(v, env, d.testScript).then((testScript) => testScript !== undefined && set({ testScript }));
 
   const operations = useMemo(() => {
     try {
@@ -641,7 +645,8 @@ export function GraphQLView() {
                     right={responseSpec && <OutputActions spec={responseSpec} />}
                   />
                   <div className="flex-1 min-h-0" data-output="graphql.response">
-                    {resTab === 'response' && (result.response.json !== undefined ? <JsonTree data={result.response.json} onAssert={(a) => (set({ assertions: [...d.assertions, a as never] }), useApp.getState().toast(`Added a check on ${a.path} (Tests tab)`, 'success'))} onSaveVariable={(v) => void saveResponseVariable(v, env, d.testScript).then((testScript) => testScript !== undefined && set({ testScript }))} /> : <RawView text={result.response.bodyPreview} />)}
+                    <SelectionMenu body={resTab === 'response' || resTab === 'raw' ? { text: result.response.bodyPreview, json: result.response.json } : undefined} onSaveVariable={saveVariable}>
+                    {resTab === 'response' && (result.response.json !== undefined ? <JsonTree data={result.response.json} onAssert={(a) => (set({ assertions: [...d.assertions, a as never] }), useApp.getState().toast(`Added a check on ${a.path} (Tests tab)`, 'success'))} onSaveVariable={saveVariable} /> : <RawView text={result.response.bodyPreview} />)}
                     {resTab === 'parts' && (
                       <div className="h-full overflow-auto">
                         {(result.incremental?.parts ?? []).map((p, i) => (
@@ -669,6 +674,7 @@ export function GraphQLView() {
                         )}
                       </div>
                     )}
+                    </SelectionMenu>
                   </div>
                 </>
               ) : (

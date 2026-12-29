@@ -1,4 +1,5 @@
 import type { AuthConfig, BodyConfig, HttpRequestSpec, KeyValue } from '../model/types.js';
+import { OMITTABLE_HEADERS } from '@testpion/shared';
 import { ApsError } from '../errors.js';
 
 /**
@@ -120,6 +121,7 @@ export function parseCurlArgs(args: string[]): HttpRequestSpec {
   let method: string | undefined;
   let url = '';
   const headers: KeyValue[] = [];
+  const omit: string[] = [];
   const data: string[] = [];
   const urlencoded: string[] = [];
   const form: Array<KeyValue & { kind?: 'text' | 'file' }> = [];
@@ -164,7 +166,10 @@ export function parseCurlArgs(args: string[]): HttpRequestSpec {
       case '--header': {
         const h = val();
         const c = h.indexOf(':');
-        if (c > 0) {
+        // `X-Empty;` is a header without a value
+        if (c < 0 && /^[^\s;]+;$/.test(h.trim())) headers.push({ key: h.trim().slice(0, -1), value: '' });
+        else if (c > 0 && !h.slice(c + 1).trim()) omit.push(h.slice(0, c).trim()); // `Accept:` takes a header out
+        else if (c > 0) {
           const key = h.slice(0, c).trim();
           const value = h.slice(c + 1).trim();
           if (/^cookie$/i.test(key)) for (const part of value.split(/;\s*/)) {
@@ -398,6 +403,8 @@ export function parseCurlArgs(args: string[]): HttpRequestSpec {
     auth = { type: 'bearer', token: headers[bearer]!.value.replace(/^bearer\s+/i, '') };
     headers.splice(bearer, 1);
   }
+  const leftOut = OMITTABLE_HEADERS.filter((n) => omit.some((o) => o.toLowerCase() === n.toLowerCase()) && !headers.some((h) => h.key.toLowerCase() === n.toLowerCase()));
+  if (leftOut.length) settings.omitHeaders = leftOut;
   return {
     method: method ?? (upload ? 'PUT' : body ? 'POST' : 'GET'),
     url: base,

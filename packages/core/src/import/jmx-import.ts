@@ -94,6 +94,15 @@ const list = (e: El | undefined, k: string): El[] => (e && Array.isArray(e.props
 const texts = (e: El, k: string): string[] => (Array.isArray(e.props[k]) ? (e.props[k] as Prop[]).filter((x): x is string => typeof x === 'string') : []);
 const child = (e: El, k: string): El | undefined => (e.props[k] && typeof e.props[k] === 'object' && !Array.isArray(e.props[k]) ? (e.props[k] as El) : undefined);
 
+/** A form or query value as it was before it was percent-encoded; as it is when it is not encoded text. */
+const decoded = (value: string): string => {
+  try {
+    return decodeURIComponent(value.replaceAll('+', ' '));
+  } catch {
+    return value;
+  }
+};
+
 const THREAD_GROUPS = /ThreadGroup$/;
 const CONTROLLERS = /Controller$|^InterleaveControl$|^RandomOrderController$/;
 const PLAIN_CONTROLLERS = new Set(['GenericController', 'TransactionController']);
@@ -276,6 +285,29 @@ export function parseJmx(text: string): ImportDocument {
 
   const headersOf = (e: El): KeyValue[] => list(e, 'HeaderManager.headers').filter((h) => str(h, 'Header.name')).map((h) => ({ key: str(h, 'Header.name'), value: v(str(h, 'Header.value')), enabled: true }));
   const js = (s: string) => JSON.stringify(s);
+  /** A text of the plan in a script: its variables are filled in when the script runs. */
+  const said = (s: string, where: string[]) => {
+    const t = v(s, where);
+    return t.includes('{{') ? `tp.variables.replaceIn(${js(t)})` : js(t);
+  };
+  /** The response's headers as JMeter hands them to a pattern: one `Name: value` a line. */
+  const HEADER_LINES = "tp.response.headers.all().map((h) => h.key + ': ' + h.value).join('\\n')";
+  /**
+   * A pattern of the plan as `new RegExp(…)`. Flags written at its start, as `(?i)`, are flags of the expression here; undefined
+   * when JavaScript cannot read the pattern (a script with it would fail on every request).
+   */
+  const regExp = (pattern: string, flags: string, where: string[], whole = false): string | undefined => {
+    const lead = /^\(\?([ims]+)\)/.exec(pattern);
+    const all = [...new Set(flags + (lead?.[1] ?? ''))].join('');
+    const body = lead ? pattern.slice(lead[0].length) : pattern;
+    const text = whole ? `^(?:${body})$` : body;
+    try {
+      new RegExp(text.replace(/\$\{[^{}]*\}/g, 'x'), all);
+    } catch {
+      return undefined;
+    }
+    return `new RegExp(${said(text, where)}${all ? `, '${all}'` : ''})`;
+  };
 
   /** An assertion as checks, or as lines of a test script; anything else is a finding. */
   const assertion = (a: El, where: string[], checks: CheckConfig[], script: string[]) => {
@@ -290,10 +322,18 @@ export function parseJmx(text: string): ImportDocument {
       const sent = /sample_label$/.test(field) ? 'the URL' : /request_headers$/.test(field) ? "the request's headers" : /request_data$/.test(field) ? "the request's data" : '';
       if (sent) return notImported(a, where, `the assertion on ${sent} (${patterns.join(', ')})`, 'An assertion here looks at the response. Check what is sent in a pre-request script, or leave it out.');
       if (/response_code$/.test(field) && type & 8 && !not && patterns.length === 1 && /^\d{3}$/.test(patterns[0]!)) return void checks.push({ type: 'status', expected: Number(patterns[0]) });
-      const subject = /response_code$/.test(field) ? 'String(tp.response.code)' : /response_headers$/.test(field) ? 'JSON.stringify(tp.response.headers)' : /response_message$/.test(field) ? 'String(tp.response.status)' : 'tp.response.text()';
-      const one = (p: string) => (type & 16 ? `s.includes(${js(v(p))})` : type & 8 ? `s === ${js(v(p))}` : type & 1 ? `new RegExp(${js('^(?:' + p + ')$')}, 's').test(s)` : `new RegExp(${js(p)}, 's').test(s)`);
-      const all = patterns.map(one).join(any ? ' || ' : ' && ');
-      script.push(`tp.test(${js(a.name)}, () => { const s = ${subject}; if (${not ? '' : '!'}(${all})) throw new Error(${js(`${a.name}: the response ${not ? 'matches' : 'does not match'} ${patterns.join(', ')}`)}); });`);
+      const subject = /response_code$/.test(field) ? 'String(tp.response.code)' : /response_headers$/.test(field) ? HEADER_LINES : /response_message$/.test(field) ? 'String(tp.response.status)' : 'tp.response.text()';
+      const one = (p: string) => {
+        if (type & 16) return `s.includes(${said(p, where)})`;
+        if (type & 8) return `s === ${said(p, where)}`;
+        const re = regExp(p, 's', where, !!(type & 1));
+        return re && `${re}.test(s)`;
+      };
+      const tests = patterns.map(one);
+      if (tests.includes(undefined)) return notImported(a, where, `the assertion with the pattern ${patterns[tests.indexOf(undefined)]} (JavaScript has no such pattern)`, 'Write it as a check or a test on the request.');
+      // "Not" turns each pattern round: with several, every one must be absent (with "Or", one of them)
+      const all = tests.map((t) => (not ? `!${t!.startsWith('s ===') ? `(${t})` : t}` : t)).join(any ? ' || ' : ' && ');
+      script.push(`tp.test(${js(a.name)}, () => { const s = ${subject}; if (!(${all})) throw new Error(${js(`${a.name}: the response ${not ? 'matches' : 'does not match'} ${patterns.join(', ')}`)}); });`);
       return;
     }
     if (a.tag === 'JSONPathAssertion') {
@@ -301,7 +341,9 @@ export function parseJmx(text: string): ImportDocument {
       const expectValue = str(a, 'JSONVALIDATION') === 'true';
       if (str(a, 'INVERT') === 'true' || str(a, 'ISREGEX') === 'true' && expectValue && /[\\^$.*+?()[\]{}|]/.test(str(a, 'EXPECTED_VALUE'))) return notImported(a, where, 'an inverted or regular-expression JSON assertion', 'Write it as a check or a test on the request.');
       const expected = str(a, 'EXPECTED_VALUE');
-      const value: unknown = /^-?\d+(\.\d+)?$/.test(expected) ? Number(expected) : expected === 'true' ? true : expected === 'false' ? false : v(expected);
+      if (expectValue && str(a, 'EXPECT_NULL') === 'true') return void checks.push({ type: 'equals', path, expected: null, name: a.name });
+      // (a number only where it is written as JSON writes it: 007 and a very long number are texts)
+      const value: unknown = /^-?\d+(\.\d+)?$/.test(expected) && String(Number(expected)) === expected ? Number(expected) : expected === 'true' ? true : expected === 'false' ? false : v(expected);
       return void checks.push(expectValue ? { type: 'equals', path, expected: value, name: a.name } : { type: 'exists', path, name: a.name });
     }
     if (a.tag === 'DurationAssertion') {
@@ -319,9 +361,13 @@ export function parseJmx(text: string): ImportDocument {
       const name = str(x, 'RegexExtractor.refname');
       const template = str(x, 'RegexExtractor.template') || '$1$';
       const group = Number(/\$(\d+)\$/.exec(template)?.[1] ?? 1);
-      const source = str(x, 'RegexExtractor.useHeaders') === 'true' ? 'JSON.stringify(tp.response.headers)' : 'tp.response.text()';
+      const field = str(x, 'RegexExtractor.useHeaders');
+      const source = field === 'true' ? HEADER_LINES : field === 'code' ? 'String(tp.response.code)' : field === 'message' ? 'String(tp.response.status)' : 'tp.response.text()';
+      if (field === 'URL' || field === 'request_headers') return notImported(x, where, `the extractor of "${name}" from ${field === 'URL' ? 'the URL' : "the request's headers"}`, 'An extractor here reads the response. Set the variable in a script: tp.variables.set(name, …).');
       const fallback = str(x, 'RegexExtractor.default');
-      const regex = js(str(x, 'RegexExtractor.regex'));
+      const pattern = str(x, 'RegexExtractor.regex');
+      const [regex, regexAll] = [regExp(pattern, '', where), regExp(pattern, 'g', where)];
+      if (!regex) return notImported(x, where, `the extractor of "${name}" with the pattern ${pattern} (JavaScript has no such pattern)`, 'Set the variable in a test script: tp.variables.set(name, …).');
       // which match: 1 (or nothing said) is the first, a higher number that one, 0 one at random; below 0 JMeter keeps them all as name_1, name_2 …
       const nthText = str(x, 'RegexExtractor.match_number').trim();
       let nth = nthText === '' ? 1 : Number(nthText);
@@ -330,12 +376,12 @@ export function parseJmx(text: string): ImportDocument {
         nth = 1;
       }
       const set = `tp.variables.set(${js(name)}, m ? m[${group}] : ${js(fallback)});`;
-      if (nth === 1) script.push(`{ const m = new RegExp(${regex}).exec(${source}); ${set} }`);
-      else script.push(`{ const all = [...${source}.matchAll(new RegExp(${regex}, 'g'))]; const m = all[${nth === 0 ? 'Math.floor(Math.random() * all.length)' : nth - 1}]; ${set} }`);
+      if (nth === 1) script.push(`{ const m = ${regex}.exec(${source}); ${set} }`);
+      else script.push(`{ const all = [...${source}.matchAll(${regexAll})]; const m = all[${nth === 0 ? 'Math.floor(Math.random() * all.length)' : nth - 1}]; ${set} }`);
       return;
     }
     if (x.tag === 'JSONPostProcessor') {
-      const names = str(x, 'JSONPostProcessor.referenceNames').split(';');
+      const names = str(x, 'JSONPostProcessor.referenceNames').split(';').map((n) => n.trim());
       const paths = str(x, 'JSONPostProcessor.jsonPathExprs').split(';');
       const defaults = str(x, 'JSONPostProcessor.defaultValues').split(';');
       names.forEach((name, i) => {
@@ -378,14 +424,16 @@ export function parseJmx(text: string): ImportDocument {
     else {
       const domain = prop('HTTPSampler.domain');
       const port = prop('HTTPSampler.port');
-      const protocol = (prop('HTTPSampler.protocol') || 'http').toLowerCase();
+      const scheme = prop('HTTPSampler.protocol') || 'http';
+      const protocol = scheme.includes('${') ? scheme : scheme.toLowerCase(); // (a variable's name keeps its case)
       if (!domain) findings.add({ code: 'VALUE_NEEDED', severity: 'changed', where, field: 'url', message: `"${s.name}" names no server (and no HTTP Request Defaults does): its URL starts with {{host}}`, suggestion: 'Set host in the environment.' });
       url = `${protocol}://${domain || '{{host}}'}${port && !((protocol === 'http' && port === '80') || (protocol === 'https' && port === '443')) ? `:${port}` : ''}${path.startsWith('/') || !path ? path : `/${path}`}`;
     }
-    const own = args(child(s, 'HTTPsampler.Arguments'));
-    const files = list(child(s, 'HTTPsampler.Files'), 'HTTPFileArgs.files');
     const raw = str(s, 'HTTPSampler.postBodyRaw') === 'true';
+    const files = list(child(s, 'HTTPsampler.Files'), 'HTTPFileArgs.files');
     const multipart = files.length > 0 || str(s, 'HTTPSampler.DO_MULTIPART_POST') === 'true';
+    // "URL Encode?" not ticked: the plan holds the value encoded already, and it is encoded when it is sent (the parts of a multipart form never are)
+    const own = args(child(s, 'HTTPsampler.Arguments')).map((a) => (raw || multipart || str(a.el, 'HTTPArgument.always_encode') !== 'false' ? a : { ...a, value: decoded(a.value) }));
     let body: BodyConfig | undefined;
     let params: KeyValue[] = [];
     if (BODY_METHODS.has(method) || (raw && own.length)) {
@@ -439,7 +487,7 @@ export function parseJmx(text: string): ImportDocument {
         // "this thread only" (JMeter's first choice): each thread sends at this rate, while the load test's rate is for all the users together
         if (perSecond > 0 && t.tag === 'ConstantThroughputTimer' && ['', '0'].includes(str(t, 'calcMode').trim()))
           findings.add({ code: 'JMETER_LOGIC', severity: 'changed', where: [...where, t.name], field: 'rps', message: `"${t.name}" (ConstantThroughputTimer${where.length ? `, in ${where.join(' › ')}` : ''}) sets its rate for each thread; here ${out.rps} requests a second is the limit of the whole load test. Multiply it by the number of users if every thread sent at that rate.` });
-        else if (!str(t, 'throughput').includes('${')) notImported(t, where, `the ${t.tag} (it names no rate)`, 'Set the request rate on the load test.');
+        else if (!(perSecond > 0) && !str(t, 'throughput').includes('${')) notImported(t, where, `the ${t.tag} (it names no rate)`, 'Set the request rate on the load test.');
       } else if (out.think) continue;
       else if (t.tag === 'ConstantTimer') out.think = String(delay);
       else if (t.tag === 'UniformRandomTimer') out.think = `uniform:${delay}-${delay + range}`;
