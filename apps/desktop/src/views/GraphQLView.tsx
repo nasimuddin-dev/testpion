@@ -8,6 +8,7 @@ import { asError, call, on, type NormalizedError } from '../api';
 import { copyQuietly } from '../lib/clipboard';
 import { confirmAction, persisted, toastError, useApp } from '../store';
 import { useIntent, useSendShortcut, useSaveShortcut } from '../hooks';
+import { callAsking } from '../lib/ask-values';
 import { openRef, reportIfGone } from '../lib/open-ref';
 import { setGraphQLSchema } from '../monaco';
 import type { AuthConfig, CheckConfig, CheckResult, Collection, HttpRequestSpec, HttpResponseData, KeyValue, SavedGraphQLRequest } from '../types';
@@ -305,13 +306,18 @@ export function GraphQLView() {
     setResult(undefined);
     earlyEvents.current = [];
     try {
-      const r = await call<{ id: string; protocol: string }>('gql.subscribe', {
+      const answered = await callAsking<{ id: string; protocol: string }>('gql.subscribe', {
         request: { endpoint: d.endpoint, query: d.query, variables: d.variables, headers: d.headers, auth: d.auth, subscriptionTransport: d.subscriptionTransport },
         environment: env,
         collectionId: d.collectionId,
         operationName: d.operationName && operations.some((o) => o.name === d.operationName) ? d.operationName : undefined,
         connectionParams: d.connectionParams,
-      });
+      }, `GraphQL ${d.name}`);
+      if (!answered) {
+        earlyEvents.current = undefined;
+        return setEvents(undefined);
+      }
+      const r = answered.result;
       const early = earlyEvents.current;
       earlyEvents.current = undefined;
       subscriptionRef.current = r.id;
@@ -333,7 +339,7 @@ export function GraphQLView() {
     useApp.getState().setActivity(id, 'Running GraphQL operation');
     try {
       const opName = d.operationName && operations.some((o) => o.name === d.operationName) ? d.operationName : operations.length > 1 ? operations[0]?.name : undefined;
-      const r = await call('gql.send', {
+      const answered = await callAsking<any>('gql.send', {
         id,
         request: { endpoint: d.endpoint, query: d.query, variables: d.variables, operationName: opName, headers: d.headers, auth: d.auth?.type === 'inherit' ? undefined : d.auth, ...(d.persistedQueries ? { persistedQueries: true } : {}), ...(d.subscriptionTransport ? { subscriptionTransport: d.subscriptionTransport } : {}) },
         environment: env,
@@ -344,7 +350,9 @@ export function GraphQLView() {
         assertions: d.assertions,
         preRequestScript: d.preRequestScript,
         testScript: d.testScript,
-      });
+      }, `GraphQL ${d.name}`);
+      if (!answered) return;
+      const r = answered.result;
       setResult(rehydrateResponse(r));
       if (!r.incremental) setResTab((t) => (t === 'parts' ? 'response' : t));
       if (r.checks?.some((c: CheckResult) => !c.passed)) setResTab('tests');

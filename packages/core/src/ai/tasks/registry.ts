@@ -204,13 +204,16 @@ const TESTS_SCHEMA = {
   },
 };
 
+const COMPARES = new Set(['equals', 'not-equals', 'exact-match', 'json-path']);
+
 /** The checks of a JSON answer ({ checks: [...] } or a list). */
-function checksOfValue(v: unknown): CheckConfig[] {
+export function checksOfValue(v: unknown): CheckConfig[] {
   const list = Array.isArray(v) ? v : (v as { checks?: unknown; assertions?: unknown } | undefined)?.checks ?? (v as { assertions?: unknown } | undefined)?.assertions;
   if (!Array.isArray(list)) throw new Error('The answer has no `checks` list');
   return list
     .filter((c): c is CheckConfig => !!c && typeof c === 'object' && typeof (c as CheckConfig).type === 'string')
-    .map((c) => Object.fromEntries(Object.entries(c).filter(([k, x]) => x !== undefined && x !== null && k !== 'why' && k !== 'reason')) as CheckConfig);
+    // a null is a field the model left open, but the value to compare with may be null itself ("deletedAt equals null")
+    .map((c) => Object.fromEntries(Object.entries(c).filter(([k, x]) => x !== undefined && (x !== null || (k === 'expected' && COMPARES.has(c.type))) && k !== 'why' && k !== 'reason')) as CheckConfig);
 }
 
 /** The tests of a JSON answer ({ tests: [{ name, code }] }). */
@@ -222,15 +225,21 @@ function testsOfValue(v: unknown): Array<{ name: string; code: string }> {
     .map((t, i) => ({ name: typeof t.name === 'string' && t.name.trim() ? t.name.trim().slice(0, 120) : `Test ${i + 1}`, code: t.code }));
 }
 
-/** One self-contained tp.test (a test the model already wrapped stays as it is), labelled as AI-generated. */
-function tpTestScript(name: string, code: string, model: string): string {
+/**
+ * One self-contained tp.test, labelled as AI-generated. Code that has its tests already keeps them: a second tp.test around them would
+ * always pass, beside the one that fails. What such code declares outside its tests stays in a block, since the scripts of several items end
+ * up in one.
+ */
+export function tpTestScript(name: string, code: string, model: string): string {
   const body = code
     .split(/\r?\n/)
     // the sandbox only provides crypto-js and uuid: other imports could never run
     .filter((l) => !/^\s*import\s/.test(l) && !/\brequire\(\s*['"](?!crypto-js['"]|uuid['"])[^'"]*['"]\s*\)/.test(l))
     .join('\n')
     .trim();
-  const wrapped = /^\s*(tp|pm)\.test\s*\(/.test(body) ? body : `tp.test(${JSON.stringify(name)}, () => {\n${body.replace(/^/gm, '  ')}\n});`;
+  const own = /^\s*(?:await\s+)?(?:tp|pm)\.test\s*\(/m.test(body);
+  const plain = /^(?:\s*\/\/[^\n]*\n|\s*\/\*[^]*?\*\/)*\s*(?:await\s+)?(?:tp|pm)\.test\s*\(/.test(body);
+  const wrapped = own ? (plain ? body : `{\n${body}\n}`) : `tp.test(${JSON.stringify(name)}, () => {\n${body.replace(/^/gm, '  ')}\n});`;
   return `// AI-generated test (${model}): review it before relying on it.\n${wrapped}\n`;
 }
 

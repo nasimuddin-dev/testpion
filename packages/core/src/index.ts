@@ -25,6 +25,7 @@ export * from './util/body-head.js';
 export * from './util/jsonpath.js';
 export * from './log/logger.js';
 export * from './vars/variables.js';
+export * from './vars/questions.js';
 export * from './vars/external-secrets.js';
 export * from './vars/dynamic.js';
 export * from './trace/tracer.js';

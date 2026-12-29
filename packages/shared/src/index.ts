@@ -18,6 +18,7 @@ export * from './format.js';
 export * from './url.js';
 export * from './csv.js';
 export * from './template.js';
+export * from './ask-value.js';
 export * from './check-label.js';
 export * from './datasets.js';
 export * from './dataset-table.js';

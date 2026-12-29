@@ -3,7 +3,8 @@ import type { Collection, Environment, KeyValue, LibraryItem } from '../model/ty
 import { SCHEMA_VERSION } from '../model/types.js';
 import { ApsError } from '../errors.js';
 import { shortId, slugify } from '../util/ids.js';
-import { deref } from '../util/json-ref.js';
+import { deref, jsonPointerGet } from '../util/json-ref.js';
+import { messageName } from '../asyncapi/message-name.js';
 
 /**
  * AsyncAPI 2.x and 3.0 → a collection of realtime connections (Kafka, MQTT, WebSocket, Socket.IO), the way an
@@ -111,9 +112,10 @@ function fixedFields(schema0: unknown, doc: Json, depth = 0): Record<string, unk
   return out;
 }
 
-function messagesOf(doc: Json, list: unknown[]): Message[] {
-  return list
-    .map((m0, i): Message | undefined => {
+/** `list`: the messages as they are written (references or the messages themselves), or the messages of a channel by their key. */
+function messagesOf(doc: Json, list: unknown[] | Json): Message[] {
+  return (Array.isArray(list) ? list.map((m): [undefined, unknown] => [undefined, m]) : Object.entries(list))
+    .map(([key, m0], i): Message | undefined => {
       const m = deref(doc, m0) as Json;
       if (!m || typeof m !== 'object') return undefined;
       const ex = Array.isArray(m.examples) ? (m.examples[0] as Json | undefined) : undefined;
@@ -122,7 +124,7 @@ function messagesOf(doc: Json, list: unknown[]): Message[] {
       const keySchema = m.bindings?.kafka?.key;
       const at = /^\$message\.payload#\/(.+)$/.exec(String((deref(doc, m.correlationId) as Json | undefined)?.location ?? ''))?.[1];
       return {
-        name: String(m.title ?? m.name ?? m.messageId ?? ex?.name ?? `Message ${i + 1}`),
+        name: String(m.title ?? m.name ?? m.messageId ?? ex?.name ?? messageName(m0, undefined, key) ?? `Message ${i + 1}`),
         payload,
         headers: headers && typeof headers === 'object' ? headers : undefined,
         key: keySchema ? sample(keySchema, doc) : undefined,
@@ -185,6 +187,7 @@ export function readAsyncApi(input: string) {
   // channels with what this application sends (we read) and receives (we send)
   const channels: Channel[] = [];
   if (v3) {
+    const written = new Map<unknown, Channel>();
     for (const [id, c0] of Object.entries((doc.channels as Json) ?? {})) {
       const c = deref(doc, c0) as Json;
       const serverNames = ((c.servers as Json[]) ?? [])
@@ -194,22 +197,25 @@ export function readAsyncApi(input: string) {
             .pop()!,
         )
         .filter(Boolean);
-      channels.push({ id, address: String(c.address ?? id), serverNames, send: [], read: [], replies: [], tags: [], description: c.description ?? c.summary });
+      const ch: Channel = { id, address: String(c.address ?? id), serverNames, send: [], read: [], replies: [], tags: [], description: c.description ?? c.summary };
+      channels.push(ch);
+      written.set(c0, ch).set(c, ch);
     }
     for (const op0 of Object.values((doc.operations as Json) ?? {})) {
       const op = deref(doc, op0) as Json;
       const ref = String(op?.channel?.$ref ?? '');
-      const ch = channels.find((c) => ref === `#/channels/${c.id}`);
+      // (`#/channels/user~1signedup`: a / in the id is written ~1)
+      const ch = ref.startsWith('#/') ? written.get(jsonPointerGet(doc, ref)) : undefined;
       if (!ch) continue;
       const channelMessages = (deref(doc, op.channel) as Json)?.messages ?? {};
-      const list = Array.isArray(op.messages) && op.messages.length ? op.messages : Object.values(channelMessages);
+      const list = Array.isArray(op.messages) && op.messages.length ? op.messages : (channelMessages as Json);
       const msgs = messagesOf(doc, list);
       // the application sends: a test client reads; the application receives: a test client sends
       if (op.action === 'send') ch.read.push(...msgs);
       else ch.send.push(...msgs);
       if (op.action !== 'send' && op.reply) {
         const reply = deref(doc, op.reply) as Json;
-        const list = Array.isArray(reply.messages) && reply.messages.length ? reply.messages : Object.values((deref(doc, reply.channel) as Json | undefined)?.messages ?? {});
+        const list = Array.isArray(reply.messages) && reply.messages.length ? reply.messages : ((deref(doc, reply.channel) as Json | undefined)?.messages ?? {});
         ch.replies.push({ to: msgs, with: messagesOf(doc, list) });
       }
       ch.tags.push(...((op.tags as Json[]) ?? []).map((x) => String(x?.name ?? '')).filter(Boolean));
@@ -225,7 +231,7 @@ export function readAsyncApi(input: string) {
       ] as const) {
         if (!op) continue;
         const m = op.message ? deref(doc, op.message) : undefined;
-        const msgs = messagesOf(doc, m?.oneOf ?? (m ? [m] : []));
+        const msgs = messagesOf(doc, m?.oneOf ?? (m ? [op.message] : []));
         if (kind === 'publish') ch.send.push(...(msgs.length ? msgs : [{ name: op.operationId ?? 'Message', payload: null }]));
         else ch.read.push(...msgs);
         ch.tags.push(...((op.tags as Json[]) ?? []).map((x) => String(x?.name ?? '')).filter(Boolean));

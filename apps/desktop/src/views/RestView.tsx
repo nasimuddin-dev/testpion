@@ -48,6 +48,7 @@ import { ErrorPanel } from '../components/Results';
 import { VarInput } from '../components/VarInput';
 import { Button, cx, Empty, IconButton, Menu } from '../components/ui';
 import { ResponseSplit } from '../components/ResponseSplit';
+import { callAsking } from '../lib/ask-values';
 import { confirmUnresolvedSend } from '../lib/confirm-unresolved';
 import { appendStreamChunk, rehydrateResponse, pushLiveEvents, type LiveEvents } from '../lib/send-result';
 import { isTyping } from '../lib/key-commands';
@@ -241,7 +242,7 @@ export function RestView() {
     streams.current[id] = '';
     useApp.getState().setActivity(id, `Sending ${tab.request.method} ${tab.name}`);
     try {
-      const sent = await call<SendResult & { id: string }>('http.send', {
+      const answered = await callAsking<SendResult & { id: string }>('http.send', {
         id,
         name: tab.name,
         request: toEngineRequest(tab.request),
@@ -252,9 +253,10 @@ export function RestView() {
         testScript: tab.testScript,
         assertions: tab.assertions,
         stream: tab.request.headers?.some((h) => /accept/i.test(h.key) && /event-stream/.test(h.value)),
-      });
-      const r = rehydrateResponse(sent, sseLive.current[id]);
-      const curl = await call<string>('http.code', { request: toEngineRequest(tab.request), environment: env, collectionId: tab.collectionId, requestId: tab.requestId, language: 'curl' }).catch(() => undefined);
+      }, `${tab.request.method} ${tab.name}`);
+      if (!answered) return undefined; // the person closed the question: nothing was sent
+      const r = rehydrateResponse(answered.result, sseLive.current[id]);
+      const curl = await call<string>('http.code', { request: toEngineRequest(tab.request), environment: env, collectionId: tab.collectionId, requestId: tab.requestId, language: 'curl', answers: answered.answers }).catch(() => undefined);
       // (a tab closed while its request was out keeps no response)
       setResultOf(tabId, { ...r, curl, stream: streams.current[id] || undefined });
       if (r.blockedEnv?.length)

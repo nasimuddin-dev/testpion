@@ -83,12 +83,13 @@ export function extractJson(text: string): { ok: true; value: unknown } | { ok: 
   if (!t) return { ok: false, error: 'The answer is empty.' };
   const tries: string[] = [t];
   for (const m of t.matchAll(/```(?:json|JSON)?[^\n]*\n([\s\S]*?)```/g)) tries.push(m[1]!.trim());
-  const start = t.search(/[{[]/);
-  if (start >= 0) {
+  // each balanced object or list in the text, one after the other: "[note] here it is: {…}" has the answer in the second
+  for (let start = t.search(/[{[]/), n = 0; start >= 0 && n < 20; n++) {
     const open = t[start]!;
     const close = open === '{' ? '}' : ']';
     let depth = 0;
     let inStr = false;
+    let end = -1;
     for (let i = start; i < t.length; i++) {
       const c = t[i]!;
       if (inStr) {
@@ -97,10 +98,14 @@ export function extractJson(text: string): { ok: true; value: unknown } | { ok: 
       } else if (c === '"') inStr = true;
       else if (c === open) depth++;
       else if (c === close && --depth === 0) {
-        tries.push(t.slice(start, i + 1));
+        end = i + 1;
         break;
       }
     }
+    if (end < 0) break;
+    tries.push(t.slice(start, end));
+    const next = t.slice(end).search(/[{[]/);
+    start = next < 0 ? -1 : end + next;
   }
   let error = '';
   for (const s of tries) {
@@ -153,7 +158,7 @@ export async function chatStructured<T = unknown>(o: StructuredOptions): Promise
   let usage = zero();
   let calls = 0;
   let model = o.model;
-  let best: { value?: unknown; text: string; problems: string[]; finish?: string } | undefined;
+  let best: { value?: unknown; text: string; problems: string[]; finish?: string; conforms: boolean } | undefined;
   let convo = base;
   const call = async (messages: ChatMessage[], structured: boolean): Promise<ChatResponse> => {
     try {
@@ -191,6 +196,8 @@ export async function chatStructured<T = unknown>(o: StructuredOptions): Promise
       r = await call([...convo, { role: 'assistant', content: text }, { role: 'user', content: CONTINUE }], false);
       text += r.text;
     }
+    // a repair that is cut does not cost the answer before it, which is whole
+    if (isTruncated(r.finishReason) && best?.value !== undefined) break;
     if (isTruncated(r.finishReason))
       throw new ApsError('ValidationError', `The answer was cut at the output limit (${o.maxTokens ?? 'the model default'} tokens) and is incomplete`, {
         why: 'The model stopped because it reached the most tokens it may write, not because it was done; an incomplete answer is not used.',
@@ -203,15 +210,19 @@ export async function chatStructured<T = unknown>(o: StructuredOptions): Promise
     const parsed = extractJson(text);
     let problems: string[];
     let value: unknown;
+    let conforms = false;
     if (!parsed.ok) problems = [parsed.error];
     else {
       value = parsed.value;
       const v = validateSchema(o.schema, value);
+      conforms = v.valid;
       problems = v.valid ? [] : v.errors.slice(0, 20);
       if (!problems.length && o.check) problems = (await o.check(value)).slice(0, 20);
     }
-    // a repair that is no worse wins a tie: it answered the problems it was told about
-    if (!best || (best.value === undefined && value !== undefined) || (value !== undefined && problems.length <= best.problems.length)) best = { value, text, problems, finish: r.finishReason };
+    // a repair that is no worse wins a tie: it answered the problems it was told about. An answer of the right form comes before one
+    // that breaks the schema, however few problems that has (its content was not even looked at)
+    const better = !best || (value !== undefined && (best.value === undefined || (conforms !== best.conforms ? conforms : problems.length <= best.problems.length)));
+    if (better) best = { value, text, problems, finish: r.finishReason, conforms };
     if (!problems.length) break;
     if (attempt < maxRepairs)
       convo = [

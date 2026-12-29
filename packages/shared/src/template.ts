@@ -12,12 +12,15 @@ export const hasTemplate = (v: string) => /\{\{\s*[^{}]+\s*\}\}/.test(v);
  */
 export const isTemplateBlock = (inner: string) => /^\s*(?:[#/^>!]|else(?:\s|$))/.test(inner);
 
-/** The variable names a text refers to, each once ($dynamic ones and Handlebars blocks left out, "a.b" counted as "a"). */
+/** Whether what stands between the braces asks for a value when the request is sent (`{{?One-time code}}`, ask-value.ts). `{{? it.name }}`, with a space, is a condition of a template language. */
+export const isAsk = (inner: string): boolean => /^\?[^\s?|]/.test(inner);
+
+/** The variable names a text refers to, each once ($dynamic ones, questions and Handlebars blocks left out, "a.b" counted as "a"). */
 export function templateVariables(input: string): string[] {
   const out = new Set<string>();
   for (const m of input.matchAll(templateRegex())) {
     const name = m[1]!.trim();
-    if (!name.startsWith('$') && !isTemplateBlock(name)) out.add(name.split('.')[0]!);
+    if (!name.startsWith('$') && !isAsk(name) && !isTemplateBlock(name)) out.add(name.split('.')[0]!);
   }
   return [...out];
 }

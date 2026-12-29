@@ -18,17 +18,23 @@ features, review, regression, documents, push to main. No releases.
 | `runner/flow-edit*.ts` | 2026-12-28 | removing or copying several steps without a name took the wrong ones, their followers waited for another step afterwards, a `when:` left without its condition, two pasted steps with one id |
 | `openapi/spec-patch.ts` | 2026-12-28 | a second `200` response for an enum value, null lost when a type changed, Swagger 2 responses in the form of OpenAPI 3, `components/responses` not found |
 | `import/jmx-import.ts` | 2026-12-29 | assertions and extractors on headers read `{}`; "not" with several texts passed when one was there; `(?i)` stopped the script; `${x}` in a text was never filled in; encoded values encoded twice; an imported rate reported as missing; *expect null* lost; `${PROTO}` in lower case |
+| `ai/tasks` (runner, registry, the three RAG tasks), `ai/structured.ts` | 2026-12-29 | a suggested *equals null* lost its null and always failed; a test that starts with a comment was put inside a second test that always passes; a good JSON answer lost when its repair was cut off or broke the schema; JSON after a bracket in prose not found; notes of a discarded answer shown |
+| `openapi/design.ts` | 2026-12-29 | a `%` in a schema name stopped the Design tab; a reference that spells the name another way was missed on rename and delete; moving an operation lost shared path parameters |
+| `asyncapi/outline.ts`, `asyncapi/contract.ts`, `import/asyncapi.ts` (reading) | 2026-12-29 | messages without a name shown as one; a channel with a `/` in its id lost its direction and, on import, its messages |
 
-Next to review: `ai/tasks`, AsyncAPI, `openapi/design.ts` (it uses the same editor as `spec-patch.ts`; YAML aliases are not looked at in either).
+Next to review: `import/asyncapi-export.ts`, `import/save-request.ts`, `load/access-log.ts`, `ai/context.ts`. (YAML aliases are not looked at in `spec-patch.ts` and `design.ts`.)
 
-**End-to-end plans**, in the order of the file names (`ls apps/desktop/e2e/plans`, without `_`): 1–46 (`a11y-names` … `datasets`) on 2026-12-27; 47–96 (`debugger-ai` … `git-identity`) and `git-item-ops` … `pact-contract` on 2026-12-28. `perf-console` … `test-file-intel` on 2026-12-29. Next: from `tests-tabs` to the end of the list, then again from the start.
+**End-to-end plans**, in the order of the file names (`ls apps/desktop/e2e/plans`, without `_`): 1–46 (`a11y-names` … `datasets`) on 2026-12-27; 47–96 (`debugger-ai` … `git-identity`) and `git-item-ops` … `pact-contract` on 2026-12-28. `perf-console` … `test-file-intel` and `tests-tabs` … `workspace-note` on 2026-12-29: every plan was run once in three days. Next: again from the start (`a11y-names`).
 
 **Candidates** (source, why):
 
 - Hide secrets: a value broken over two lines of the terminal, a visualizer page and pictures are not covered; a list of what was covered would help before a recording.
 - The Debugger often does not find the name of a program that hangs up at once (its connection is gone before the process list is read): a faster owner lookup on Windows (`GetExtendedTcpTable` instead of `netstat`) would name them. Seen in the plan `debugger-unreadable`.
 - `jq` filters for a response, beside JSONPath and JMESPath: 33 votes in Insomnia's issue list, 20 in Bruno's. Needs a package (owner) or an own subset.
-- Prompt for a variable from a list when a request is sent: Bruno, 17 votes ("prompt variable dropdown").
+- `{{?Label}}` in WebSocket, Socket.IO, MQTT and Kafka messages, in MCP tool arguments and at the start of a collection run in the window (now the default, or an error that says how).
+- `{{?` in the list that opens after `{{` in a field, so that people find it.
+- An AI repair can cost more than the first call: `max_cost_usd` and the daily limits are checked before the first call only.
+- HTTP Message Signatures have new drafts beside them (keys in a header, bots that sign their requests): https://datatracker.ietf.org/doc/draft-ietf-webbotauth-httpsig-protocol/
 - GraphQL schema imported as a collection of requests: Insomnia, 25 votes. Check what `import/graphql-sdl.ts` leaves out first.
 - HTTP Message Signatures (RFC 9421) as an auth type, with `Content-Digest`: nothing in the code; payment and open-banking APIs ask for it.
 - Rate limits in load runs: a warning when the server says few calls are left (the reader is `shared/rate-limit.ts` since 2026-12-28).
@@ -39,6 +45,21 @@ Next to review: `ai/tasks`, AsyncAPI, `openapi/design.ts` (it uses the same edit
 - The verbose MCP tool list is at its limit (330 KB, 228 tools): the next tool or parameter has to shorten older descriptions first.
 - A secret typed straight into the `key` of a `jwt` check: the commit check for typed secrets should know the field.
 - Socket.IO, MQTT, gRPC-Web, HAR import, `.env` and MCP are wanted elsewhere too; TestPion has them.
+
+## 2026-12-29, 13:51 (the 13:00 run)
+
+**Built** (gap 10 of the market comparison): a request asks for a value when it is sent, `{{?One-time code}}`, `{{?Page|1}}`, `{{?Country|NL|DE}}`.
+- `shared/ask-value.ts` reads the question; the answer is a variable named `?Label` in any scope (`VariableScope.answer`), so `--var`, an environment and MCP `variables` need nothing of their own. `vars/questions.ts` finds open questions, `vars/unanswered.ts` refuses to send one (HTTP, GraphQL, gRPC, load tests).
+- The window sends with `canAsk`; the backend answers `{ asks }` before a script runs, and the window sends again with `answers` (`lib/ask-values.ts`, `AskValuesDialog.tsx`). No extra call for a request without a question.
+- Written like Bruno's prompt variables (https://docs.usebruno.com/variables/prompt-variables). Insomnia's `{% prompt %}` goes both ways.
+
+**Fixed:** the faults in the table above (tests: `ai-tasks-review`, `openapi-design-review`, `asyncapi-outline-review`).
+
+**CI of 8f8d0084** passed on Windows and Ubuntu; macOS got no machine, for the third push in a row.
+
+**Regression** before one last change (a function moved to a file of its own, since the full run found an import cycle): unit and AI 7,215 passed, 6 skipped, 3 failed: that cycle, and `cli-fast-path` "starts fast" and `housekeeping-async`, which measure time and passed alone afterwards. After it, on the final build: 814 unit tests around imports, API definitions and bundles, integration 460 passed (1 skipped), typecheck, and 3 end-to-end plans. Dependency audit and docs build clean. End to end: 61 plans (`tests-tabs` … `workspace-note` and what touches the change) on the build before the late fixes, 10 with them; the speed plans alone; all passed. `import-graph` takes seconds: run it before the full suite.
+
+**Not done:** `npm run screenshots` was not run: the docs have no picture of the dialog. `testpion send` asking on a terminal was tried through a pseudo terminal (a list, a wrong choice, a hidden password); there is no test for it.
 
 ## 2026-12-29, 12:09 (the 01:00 run, started late)
 

@@ -1,7 +1,8 @@
 import { parseYaml } from '../util/lazy-yaml.js';
 import { ApsError } from '../errors.js';
 import { schemaOutline } from '../openapi/outline.js';
-import { deref } from '../util/json-ref.js';
+import { deref, jsonPointerGet } from '../util/json-ref.js';
+import { messageName } from './message-name.js';
 
 /**
  * An AsyncAPI 2 / 3 document as a reader sees it (the API definition's Preview for an AsyncAPI document): its servers,
@@ -37,12 +38,12 @@ export interface AsyncApiOutline {
   channels: AsyncOutlineChannel[];
 }
 
-function message(doc: Json, m0: unknown, i: number): AsyncOutlineMessage {
+function message(doc: Json, m0: unknown, i: number, key?: string): AsyncOutlineMessage {
   const m = (deref(doc, m0) ?? {}) as Json;
   const p = m.payload && typeof m.payload === 'object' && 'schemaFormat' in m.payload && 'schema' in m.payload ? m.payload.schema : m.payload;
   const ex = Array.isArray(m.examples) ? (m.examples[0] as Json | undefined)?.payload : undefined;
   return {
-    name: String(m.name ?? m.title ?? m.messageId ?? `Message ${i + 1}`),
+    name: messageName(m0, m, key) ?? `Message ${i + 1}`,
     summary: m.summary ?? m.description,
     contentType: m.contentType,
     payload: p ? schemaOutline(doc, p) : undefined,
@@ -64,6 +65,7 @@ export function asyncApiOutline(text: string): AsyncApiOutline {
     return { name, url: String(v3 ? `${s?.host ?? ''}${s?.pathname ?? ''}` : (s?.url ?? '')), protocol: String(s?.protocol ?? '') };
   });
   const channels: AsyncOutlineChannel[] = [];
+  const written = new Map<unknown, AsyncOutlineChannel>(); // a channel as the document has it, for the operations that point at it
   for (const [id, c0] of Object.entries((doc.channels as Json) ?? {})) {
     const c = deref(doc, c0) as Json;
     const serverNames = v3
@@ -76,8 +78,9 @@ export function asyncApiOutline(text: string): AsyncApiOutline {
           .filter(Boolean)
       : ((c?.servers as string[]) ?? []);
     const ch: AsyncOutlineChannel = { id, address: String(v3 ? (c?.address ?? id) : id), description: c?.description ?? c?.summary, actions: [], servers: serverNames, messages: [] };
-    if (v3) ch.messages = Object.values((c?.messages as Json) ?? {}).map((m, i) => message(doc, m, i));
-    else
+    if (v3) ch.messages = Object.entries((c?.messages as Json) ?? {}).map(([key, m], i) => message(doc, m, i, key));
+    else {
+      const seen = new Set<unknown>(); // the same message sent and received is shown once; messages without a name are not one message
       for (const [kind, op] of [
         ['receive', c?.publish],
         ['send', c?.subscribe],
@@ -86,14 +89,24 @@ export function asyncApiOutline(text: string): AsyncApiOutline {
         // 2.x: publish = others send to the application (it receives), subscribe = the application sends
         ch.actions.push(kind);
         const m = op.message ? deref(doc, op.message) : undefined;
-        for (const x of m?.oneOf ?? (m ? [m] : [])) if (!ch.messages.some((y) => y.name === message(doc, x, 0).name)) ch.messages.push(message(doc, x, ch.messages.length));
+        for (const x of m?.oneOf ?? (m ? [op.message] : [])) {
+          const target = deref(doc, x);
+          const name = messageName(x, target);
+          if (seen.has(target) || (name !== undefined && seen.has(name))) continue;
+          seen.add(target);
+          if (name !== undefined) seen.add(name);
+          ch.messages.push(message(doc, x, ch.messages.length));
+        }
       }
+    }
     channels.push(ch);
+    written.set(c0, ch).set(c, ch);
   }
   if (v3)
     for (const op0 of Object.values((doc.operations as Json) ?? {})) {
       const op = deref(doc, op0) as Json;
-      const ch = channels.find((c) => op?.channel?.$ref === `#/channels/${c.id}`);
+      const ref = op?.channel?.$ref; // (`#/channels/user~1signedup`: a / in the id is written ~1)
+      const ch = typeof ref === 'string' && ref.startsWith('#/') ? written.get(jsonPointerGet(doc, ref)) : undefined;
       if (ch && (op.action === 'send' || op.action === 'receive') && !ch.actions.includes(op.action)) ch.actions.push(op.action);
     }
   return {

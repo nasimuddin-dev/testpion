@@ -325,15 +325,15 @@ export interface RpcParamTypes {
   'gql.mock.start': RpcCommonParams & { sdl: string; port?: number; overrides?: Record<string, unknown> };
   'gql.mock.status': RpcCommonParams;
   'gql.mock.stop': RpcCommonParams;
-  'gql.send': RpcCommonParams & { request: Record<string, unknown> };
-  'gql.subscribe': RpcCommonParams & { request: Record<string, unknown>; operationName?: string; connectionParams?: string };
+  'gql.send': RpcCommonParams & { request: Record<string, unknown>; canAsk?: boolean; answers?: Record<string, unknown> };
+  'gql.subscribe': RpcCommonParams & { request: Record<string, unknown>; operationName?: string; connectionParams?: string; canAsk?: boolean; answers?: Record<string, unknown> };
   'gql.unsubscribe': RpcCommonParams & { id?: string };
   'grpc.cancel': RpcCommonParams & { id?: string };
   'grpc.describe': RpcCommonParams & { descriptorSet?: string };
   'grpc.grpcurl': RpcCommonParams & { target: string; method: string; message?: string; metadata?: unknown[]; protoFiles?: string[] };
   'grpc.parseGrpcurl': RpcCommonParams & { text: string };
   'grpc.reflect': RpcCommonParams & { target: string; metadata?: unknown[]; tlsOptions?: Record<string, unknown> };
-  'grpc.send': RpcCommonParams & { target: string; method?: string; metadata?: unknown[]; tlsOptions?: Record<string, unknown>; web?: boolean; connect?: boolean };
+  'grpc.send': RpcCommonParams & { target: string; method?: string; metadata?: unknown[]; tlsOptions?: Record<string, unknown>; web?: boolean; connect?: boolean; canAsk?: boolean; answers?: Record<string, unknown> };
   'history.clear': RpcCommonParams;
   'history.compare': RpcCommonParams & { before: string; after: string };
   'history.delete': RpcCommonParams & { id: string };
@@ -346,7 +346,7 @@ export interface RpcParamTypes {
   'history.setAside': RpcCommonParams;
   'http.bodyBytes': RpcCommonParams & { payloadPath: string; offset?: number; length?: number };
   'http.cancel': RpcCommonParams & { id?: string };
-  'http.code': RpcCommonParams & { request: Record<string, unknown>; language: string };
+  'http.code': RpcCommonParams & { request: Record<string, unknown>; language: string; answers?: Record<string, unknown> };
   'http.codeLanguages': RpcCommonParams;
   'http.compareEnvironments': RpcCommonParams & { request: Record<string, unknown>; left: string; right: string };
   'http.copyCode': RpcCommonParams & { request: Record<string, unknown>; language: string };
@@ -356,7 +356,7 @@ export interface RpcParamTypes {
   'http.pdfPage': RpcCommonParams & { payloadPath: string };
   'http.pickBodyFile': RpcCommonParams;
   'http.saveBody': RpcCommonParams & { payloadPath: string; name?: string };
-  'http.send': RpcCommonParams & { request: Record<string, unknown>; id?: string; name?: string; preRequestScript?: string; testScript?: string; assertions?: unknown[] };
+  'http.send': RpcCommonParams & { request: Record<string, unknown>; id?: string; name?: string; preRequestScript?: string; testScript?: string; assertions?: unknown[]; canAsk?: boolean; answers?: Record<string, unknown> };
   'http.unresolved': RpcCommonParams & { request: Record<string, unknown>; preRequestScript?: string };
   'http.verifyJwt': RpcCommonParams & { token: string; key: string };
   'import.apply': RpcCommonParams & { sessionId: string; keepPm?: boolean; replaceSpec?: boolean };

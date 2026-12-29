@@ -2,6 +2,7 @@ import type { AuthConfig, BodyConfig, Collection, CollectionNode, Environment, H
 import { retargetScript } from '../scripts/convert/retarget.js';
 import { stringifyYaml } from '../util/lazy-yaml.js';
 import { assertionsToTests, joinScripts, pushCollectionDefaultsDown, stableId } from './export-common.js';
+import { parseAsk } from '@testpion/shared';
 
 /**
  * Export a collection as an Insomnia file: **v5 YAML** (what Insomnia 10+ exports and imports; `collection.insomnia.rest/5.0`)
@@ -17,6 +18,12 @@ type Any = Record<string, any>;
 /** `{{name}}` → `{{ _.name }}`, dynamic variables → tags. */
 export function toInsomniaTemplate(s: string | undefined, notes?: Set<string>): string {
   return String(s ?? '').replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (all, name: string) => {
+    const ask = parseAsk(name);
+    if (ask) {
+      if (ask.choices) notes?.add(`{{${name}}}: Insomnia asks with a text field, so the choices are left out`);
+      const text = (v: string) => `'${v.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+      return `{% prompt 'TestPion', ${text(ask.label)}, ${text(ask.defaultValue ?? '')}, '', ${!!ask.secret}, true %}`;
+    }
     if (name === '$guid' || name === '$uuid' || name === '$randomUUID') return "{% uuid 'v4' %}";
     if (name === '$timestamp') return "{% now 'unix' %}";
     if (name === '$timestampMs') return "{% now 'millis' %}";

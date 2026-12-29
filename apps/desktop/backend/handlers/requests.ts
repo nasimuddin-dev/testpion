@@ -45,6 +45,7 @@ import {
   verifyJwt,
   recordCertificate,
   collectionTiming, snoozeAttention, splitSnoozed, unsnoozeAttention } from '@testpion/core';
+import { takeAnswers, type AskParams } from '../ask-values.js';
 import type { Backend, Handlers, HttpSendParams, GqlSendParams } from '../backend.js';
 
 export function requestsHandlers(be: Backend): Handlers {
@@ -90,7 +91,7 @@ export function requestsHandlers(be: Backend): Handlers {
     /** Paste a grpcurl command into the gRPC view. */
     'grpc.parseGrpcurl': ({ text }: { text: string }) => parseGrpcurl(text),
     'http.curl': async (p: { request: HttpRequestSpec; environment?: string; collectionId?: string; requestId?: string }) => be.codeSnippet({ ...p, language: 'curl', revealSecrets: true }),
-    'http.code': (p: { request: HttpRequestSpec; environment?: string; collectionId?: string; requestId?: string; language: string; revealSecrets?: boolean }) => be.codeSnippet(p),
+    'http.code': (p: { request: HttpRequestSpec; environment?: string; collectionId?: string; requestId?: string; language: string; answers?: Record<string, string>; revealSecrets?: boolean }) => be.codeSnippet(p),
     'http.codeLanguages': () => CODE_LANGUAGES,
     /**
      * "Copy as …" for a saved request: code (or `url`) with variables resolved and secret values
@@ -224,8 +225,10 @@ export function requestsHandlers(be: Backend): Handlers {
      * Start a GraphQL subscription over WebSocket (graphql-transport-ws or graphql-ws) or server-sent events. Events arrive as
      * `gql.subscription` { id, event }. The request's auth is sent as a handshake header.
      */
-    'gql.subscribe': async (p: { request: GraphQLRequestSpec; environment?: string; operationName?: string; connectionParams?: string; collectionId?: string }) => {
+    'gql.subscribe': async (p: { request: GraphQLRequestSpec; environment?: string; operationName?: string; connectionParams?: string; collectionId?: string } & AskParams) => {
       const ctx = be.context({ environment: p.environment, collectionId: p.collectionId });
+      const asks = takeAnswers(ctx.vars, p, p.request, p.connectionParams);
+      if (asks) return { id: '', protocol: '', asks };
       const spec = ctx.vars.resolveDeep(p.request);
       const headers = new Headers();
       for (const h of spec.headers ?? []) if (h.enabled !== false && h.key) headers.set(h.key, h.value);

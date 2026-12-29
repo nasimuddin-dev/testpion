@@ -3,6 +3,7 @@ import { ApsError, normalizeError } from '../errors.js';
 import { isLocalHost } from '../net/local-host.js';
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { buildUrl, executeHttp, timingSummary } from '../protocols/http/client.js';
+import { unansweredError } from '../vars/unanswered.js';
 import { afterRedirect, fastHttpSender, type FastSender } from '../protocols/http/fast-send.js';
 import { LatencyRecorder, round, type LatencyDump } from '../util/stats.js';
 import { sleep } from '../util/concurrency.js';
@@ -398,6 +399,9 @@ export async function prepareLoadTest(cfg: LoadTestConfig, deps: Pick<LoadTestDe
   const first = (r: { request: HttpRequestSpec; variants?: HttpRequestSpec[] }) => (cfg.feed && r.variants?.[0]) || r.request;
   const urlOf = (r: HttpRequestSpec) => buildUrl(r.url, r.params, r.pathVariables).toString();
   const url = cfg.target.kind === 'http' ? urlOf(first(cfg.target)) : undefined;
+  // a question nobody can answer here is refused before the first request ({{?One-time code}} without an answer or a default)
+  const asked = unansweredError(cfg.target.kind === 'http' ? first(cfg.target) : cfg.target.kind === 'sequence' ? cfg.target.requests.map(first) : cfg.target.kind === 'grpc' ? [cfg.target.request.target, cfg.target.request.message, cfg.target.request.metadata] : undefined);
+  if (asked) throw asked;
   checkLoadSafeguards(cfg, url);
   // a sequence: every host must pass the safeguards
   if (cfg.target.kind === 'sequence') {

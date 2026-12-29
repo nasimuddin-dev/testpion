@@ -87,13 +87,12 @@ describe('Insomnia 5 (YAML)', () => {
     expect(notes).toContain('"List patients": {% response %} from "Log in" became {{insomnia_log_in_token}}, set by "Log in"\'s post-response script: send "Log in" first');
   });
 
-  it('prompt becomes a variable to set; other tags stay as text with a note naming the request', () => {
+  it('prompt becomes a question asked on sending; other tags stay as text with a note naming the request', () => {
     const body = JSON.parse((create.request.body as { content: string }).content);
-    expect(body.question).toBe('{{prompt_security_question}}');
+    expect(body.question).toBe('{{?Security question}}');
     expect(body.sid).toBe("{% cookie 'https://clinic.test', 'sid' %}");
     expect(notes).toEqual(
       expect.arrayContaining([
-        expect.stringMatching(/^"Create patient": Insomnia asked for "Security question" when sending/),
         expect.stringMatching(/^"Create patient": Insomnia template tag \{% cookie .* has no TestPion equivalent: it is left as text, set the value by hand$/),
       ]),
     );

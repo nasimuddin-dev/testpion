@@ -1,3 +1,4 @@
+import type { AskValuesRequest } from './lib/ask-values';
 import { toast as sonner } from 'sonner';
 import { aiSetupActionFor } from './lib/ai-setup';
 import { errorNextStep } from './lib/error-text';
@@ -147,6 +148,7 @@ export interface FlowGenerateRequest {
  * test. The dialog shows what is analysed and the estimate, runs it, and opens the findings with their fixes in the review.
  */
 /** "Tidy this import with AI" (AI-10) for a collection; `source` is the import's format. */
+export type { AskValuesRequest };
 export interface TidyImportRequest {
   collectionId: string;
   source?: string;
@@ -227,6 +229,8 @@ interface AppState {
   /** Tidy this import with AI (AI-10). */
   tidyImport?: TidyImportRequest;
   shortcutsOpen?: boolean;
+  /** The values a request asks for as it is sent (`{{?One-time code}}`). */
+  askValues?: AskValuesRequest;
   /** The "Run in CI" dialog, with what to run preselected. */
   ci?: CiRequest;
   /** The "Create issue" dialog of a failed run. */

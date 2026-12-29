@@ -41,28 +41,30 @@ export function requestTools(d: ModuleToolDeps): Tool[] {
       name: 'send_request',
       write: true,
       description:
-        'Send an HTTP request and return status, headers, body and timing. Either name a saved request (collection + request: its scripts and assertions run too) or give method + url (+ headers, body) for an ad-hoc request. {{variables}} resolve from the environment. Server-Sent Events responses (text/event-stream) also return their parsed events.',
+        'Send an HTTP request and return status, headers, body and timing. A saved request (collection + request: its scripts and assertions run too) or an ad-hoc one (method + url, headers, body). {{variables}} resolve from the environment. Server-Sent Events are returned parsed.',
       inputSchema: {
         type: 'object',
         properties: {
           collection: str('Collection of a saved request (name or id)'),
           request: str('Saved request name or id'),
           method: str('Method of an ad-hoc request (default GET)'),
-          url: str('URL for an ad-hoc request; may use {{variables}}'),
-          headers: { type: 'object', additionalProperties: { type: ['string', 'null'] }, description: 'Its headers; null leaves out an automatic one (User-Agent …)' },
+          url: str('URL of an ad-hoc request'),
+          headers: { type: 'object', additionalProperties: { type: ['string', 'null'] }, description: 'Headers; null leaves out an automatic one (User-Agent …)' },
           body: str('Its raw body (JSON is detected)'),
-          snippet: str('Or: a cURL / fetch / PowerShell command to send'),
+          snippet: str('Or: a cURL / fetch / PowerShell command'),
           environment: str('Environment name'),
+          variables: { type: 'object', description: 'Values for this call ("?Label" answers {{?Label}})' },
         },
       },
       run: async (a) => {
+        const runtimeVars = a.variables as Record<string, unknown> | undefined;
         // an unknown environment, or one whose file cannot be read, is an error (never a send without its variables)
         if (a.environment !== undefined && a.environment !== null && a.environment !== '') requireEnvironment(store, String(a.environment));
         const environment = checkEnvironment(a.environment);
         if (a.collection && a.request) {
           const c = findCollection(a.collection);
           const { node } = findRequest(c, a.request);
-          const ctx = createEngineContext({ store, secrets, settings, environment, collectionId: c.id });
+          const ctx = createEngineContext({ store, secrets, settings, environment, collectionId: c.id, runtimeVars });
           let result: TestResult | undefined;
           let blocked: string[] = [];
           try {
@@ -75,7 +77,7 @@ export function requestTools(d: ModuleToolDeps): Tool[] {
           return { ...summarizeResult(result), output: result.output && clip(result.output), ...blockedEnvNotice(blocked) };
         }
         if (!a.url && !a.snippet) throw new ApsError('ValidationError', 'Give collection + request for a saved request, or url (or snippet) for an ad-hoc one');
-        return withEngine({ store, secrets, settings }, { environment }, async (ctx) => {
+        return withEngine({ store, secrets, settings }, { environment, runtimeVars }, async (ctx) => {
           const spec: HttpRequestSpec = ctx.vars.resolveDeep(requestFrom(a).request);
           assertProductionStep(ctx.services.production, { action: `${spec.method} ${spec.url}`, changesData: isDataChangingMethod(spec.method) });
           const { response, prepared } = await executeHttp({ ...spec, settings: adhocSettings(spec.settings, settings.defaultTimeoutMs) }, { redactor: ctx.redactor, maxPreviewBytes: 1024 * 1024, cookieJar: ctx.services.cookieJar });

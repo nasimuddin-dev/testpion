@@ -39,7 +39,7 @@ On the command line: `testpion import <file|folder|zip|link> -w <workspace>` (se
 ## What is changed on the way
 
 - `insomnia.*` scripts become `tp.*` (`insomnia.baseEnvironment` and `collectionVariables` become `tp.environment`)
-- `{% uuid %}`, `{% now %}`, `{% faker %}`, `{% base64 %}`, `{% hash %}`, `{% prompt %}` become dynamic variables, variables or script lines; **`{% response %}` request chaining** becomes a variable set by the other request's test script
+- `{% uuid %}`, `{% now %}`, `{% faker %}`, `{% base64 %}`, `{% hash %}` become dynamic variables, variables or script lines; `{% prompt %}` becomes `{{?Label}}`, asked for on sending; **`{% response %}` request chaining** becomes a variable set by the other request's test script
 - A collection-level setting does not exist in Insomnia: none is lost on the way in
 
 ## What does not come over

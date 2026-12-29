@@ -2,6 +2,7 @@
 import { ApsError, hostOfUrl, Tracer, executeHttp, executeGraphQL, inheritedAuthFor, normalizeError, runChecks, runScript, scriptScopes, applyScriptOutput, responseCookies, applyCookieJarOps, folderChain, withFolderDefaults, withInheritedHeaders, inheritedHeaders, folderVariables, scriptRequestSender, shortId, prepareHttpRequest, renderVisualizer, generateCode, type SnippetRequest, type CheckContext, type HttpRequestSpec, recordCertificate, timingSummary, timingSpans, requireEnvironment, assertProductionStep, isDataChangingMethod, recordDeprecation, deprecationOf } from '@testpion/core';
 import { clipConsole, consoleBody, consoleRefs } from './console-log.js';
 import type { GqlSendParams, HttpSendParams } from './params.js';
+import { takeAnswers, type AskParams } from './ask-values.js';
 import type { Backend } from './backend.js';
 import { linkedController } from './request-context.js';
 import { bodyTooBigToScan, collectBodySecrets, unscannedBodyNote } from './send-secrets.js';
@@ -70,6 +71,9 @@ export async function httpSend(be: Backend, p: HttpSendParams) {
     request = withFolderDefaults(request, ctx.collection, folders);
     const fv = folderVariables(folders);
     if (Object.keys(fv).length) ctx.vars.setScope('request', fv);
+    // {{?One-time code}}: asked before any script runs, so a script runs once
+    const asks = takeAnswers(ctx.vars, p, request, p.assertions);
+    if (asks) return { id, asks };
     for (const script of [ctx.collection?.preRequestScript, ...folders.map((f) => f.preRequestScript), p.preRequestScript]) {
       if (!script?.trim()) continue;
       const bodyText = request.body && 'content' in request.body ? request.body.content : undefined;
@@ -239,8 +243,9 @@ export async function httpSend(be: Backend, p: HttpSendParams) {
 
 /** Code snippet for a request, with variables and auth resolved. Secrets are masked unless revealSecrets. */
 /** The code for a request in a language, with its secrets (`text`) and with them masked (`masked`), from one engine context. */
-export async function codeSnippet(be: Backend, p: { request: HttpRequestSpec; environment?: string; collectionId?: string; requestId?: string; language: string }): Promise<{ text: string; masked: string }> {
+export async function codeSnippet(be: Backend, p: { request: HttpRequestSpec; environment?: string; collectionId?: string; requestId?: string; language: string; answers?: AskParams['answers'] }): Promise<{ text: string; masked: string }> {
   const ctx = be.context({ environment: p.environment, collectionId: p.collectionId });
+  takeAnswers(ctx.vars, { answers: p.answers });
   let request = p.request;
   if ((!request.auth || request.auth.type === 'inherit') && ctx.collection)
     request = { ...request, auth: p.requestId ? inheritedAuthFor(ctx.collection, p.requestId) : ctx.collection.auth };
@@ -288,6 +293,8 @@ export async function gqlSend(be: Backend, p: GqlSendParams) {
     request = { ...request, headers: withInheritedHeaders(request.headers, inheritedHeaders(ctx.collection, folders)) };
     const fv = folderVariables(folders);
     if (Object.keys(fv).length) ctx.vars.setScope('request', fv);
+    const asks = takeAnswers(ctx.vars, p, request, p.assertions);
+    if (asks) return { id, asks };
     for (const script of [ctx.collection?.preRequestScript, ...folders.map((f) => f.preRequestScript), p.preRequestScript]) {
       if (!script?.trim()) continue;
       const out = await scripts.run(

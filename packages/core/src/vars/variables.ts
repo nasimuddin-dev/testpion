@@ -1,4 +1,4 @@
-import { templateRegex, typedVariableValue, type VariableType } from '@testpion/shared';
+import { addQuestion, askKey, parseAsk, templateRegex, typedVariableValue, type AskQuestion, type VariableType } from '@testpion/shared';
 import type { Redactor } from '../util/redact.js';
 import { dynamicValue } from './dynamic.js';
 
@@ -46,6 +46,8 @@ export class VariableScope {
    */
   readonly cycles = new Set<string>();
   private cycleHits = 0;
+  /** What the resolved texts asked for (`{{?One-time code}}`), answered or not, by label. */
+  readonly questions = new Map<string, AskQuestion>();
   /** `{{$env.NAME}}` references that the env allow-list kept out (the UI says how to allow them). */
   readonly blockedEnv = new Set<string>();
 
@@ -130,6 +132,12 @@ export class VariableScope {
     this.version++;
   }
 
+  /** The answer to a question (`{{?label}}`): text as it is typed, never a template; hidden everywhere when the label names a secret. */
+  answer(label: string, value: string): void {
+    this.set(askKey(label), value);
+    if (parseAsk(askKey(label))?.secret) this.markSecret(askKey(label), value);
+  }
+
   unset(key: string, scope: ScopeName = 'runtime'): void {
     this.scopes.get(scope)!.delete(key);
     this.literalKeys.get(scope)?.delete(key);
@@ -139,6 +147,7 @@ export class VariableScope {
   /** Whether the value a name resolves to is data (its placeholders are not resolved again). */
   private isLiteral(expr: string): boolean {
     let name = expr.trim();
+    if (name.startsWith('?')) return true; // an answer, or the default written in the question
     if (name.startsWith('vault:')) name = name.slice(6);
     for (;;) {
       for (let i = SCOPE_ORDER.length - 1; i >= 0; i--) {
@@ -184,6 +193,7 @@ export class VariableScope {
 
   private lookup(expr: string): unknown {
     const name = expr.trim();
+    if (name.startsWith('?')) return this.asked(name);
     if (name.startsWith('$')) {
       // a loop's own $index / $item (set on the step) come before the dynamic variables
       for (let i = SCOPE_ORDER.length - 1; i >= 0; i--) {
@@ -218,6 +228,16 @@ export class VariableScope {
       return cur;
     }
     return undefined;
+  }
+
+  /** `?label|default|…`: the answer (a variable named `?label` in any scope), else the default; undefined when it has neither. */
+  private asked(name: string): unknown {
+    const q = parseAsk(name);
+    if (!q) return undefined;
+    addQuestion(this.questions, q);
+    const given = this.describe(askKey(q.label))?.value;
+    if (q.secret && typeof given === 'string') this.redactor?.addSecret(given);
+    return given ?? this.questions.get(q.label)!.defaultValue;
   }
 
   private dynamic(name: string): unknown {

@@ -474,7 +474,7 @@ export async function runAiTask(deps: AiRunDeps, req: AiTaskRequest, o: { prepar
       const maxRepairs = def.output.kind === 'code' && !req.history?.length && def.verifiers?.length ? (def.maxRepairs ?? 2) : 0;
       let convo = messages;
       // the best attempt (with items, fewest problems) is kept: a worse repair never replaces a better answer
-      let best: { text: string; code: string; items: ProposalItem[]; problems: string[]; finishReason?: string; notes: string[] } | undefined;
+      let best: { text: string; code: string; items: ProposalItem[]; problems: string[]; finishReason?: string; notes: string[]; proposeNotes: string[] } | undefined;
       for (let attempt = 0; ; attempt++) {
         const r = await chatText({ ...common, messages: convo, onDelta: attempt === 0 ? deps.onDelta : undefined, maxContinuations: 1 });
         if (def.output.kind === 'markdown') {
@@ -494,7 +494,7 @@ export async function runAiTask(deps: AiRunDeps, req: AiTaskRequest, o: { prepar
         const c = n.code;
         const v = r.truncated ? { items: [] as ProposalItem[], problems: ['the answer was cut at the output limit'] } : await itemsOf({ text: r.text, code: c });
         if (!best || (v.items.length > 0 && (!best.items.length || v.problems.length < best.problems.length)))
-          best = { text: r.text, code: c, items: v.items, problems: v.problems, finishReason: r.finishReason, notes: n.notes };
+          best = { text: r.text, code: c, items: v.items, problems: v.problems, finishReason: r.finishReason, notes: n.notes, proposeNotes };
         if (!v.problems.length || attempt >= maxRepairs) break;
         repairs++;
         convo = [
@@ -507,6 +507,7 @@ export async function runAiTask(deps: AiRunDeps, req: AiTaskRequest, o: { prepar
         text = best.text;
         code = best.code;
         fixes = best.notes;
+        proposeNotes = best.proposeNotes; // of the answer that is offered, not of the last repair
         items = best.items;
         problems = best.problems;
         finishReason = best.finishReason;

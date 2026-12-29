@@ -5,7 +5,7 @@
 type Json = Record<string, any>;
 
 /** Percent-decoded when it can be: a name with a stray % ("Discount%") is taken as it is written. */
-const decodePart = (s: string): string => {
+export const decodePart = (s: string): string => {
   try {
     return decodeURIComponent(s);
   } catch {

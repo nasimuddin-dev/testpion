@@ -598,9 +598,10 @@ export function registerRunCommands(program: Command): void {
       .option('-d, --data <body>', 'request body for a URL (JSON is detected)')
       .option('-i, --include', 'print the status line and response headers')
       .option('--fail', 'exit 1 on an HTTP error status (400+) or a failed check')
+      .option('--var <key=value>', 'runtime variable (repeatable); "?Label=value" answers a {{?Label}} the request asks for', collectVar)
       .option('--json', 'print { status, headers, body, durationMs, checks } as JSON'),
     'response.body',
-  ).action(async (target: string, o: { workspace?: string; environment?: string; method: string; header?: string[]; data?: string; include?: boolean; fail?: boolean; json?: boolean; out?: string; format?: string }) => {
+  ).action(async (target: string, o: { workspace?: string; environment?: string; method: string; header?: string[]; data?: string; include?: boolean; fail?: boolean; json?: boolean; out?: string; format?: string; var?: Record<string, string> }) => {
     process.exitCode = await executeSend(target, o);
   });
 

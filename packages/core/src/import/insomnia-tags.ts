@@ -1,6 +1,7 @@
 import type { CollectionFolder, CollectionNode, KeyValue } from '../model/types.js';
 import { DYNAMIC_VARIABLES } from '../vars/dynamic.js';
 import { safeKey } from '../util/safe-key.js';
+import { askTemplate } from '@testpion/shared';
 
 /**
  * Insomnia's template tags (https://developer.konghq.com/insomnia/template-tags/) in an imported request, as
@@ -154,9 +155,7 @@ function mapTag(st: State, tag: string, name: string, args: string[], at: Place)
     }
     case 'prompt': {
       const label = args[1] || args[0] || 'value';
-      const v = `prompt_${ident(label)}`;
-      note(st, `${where}: Insomnia asked for "${label}" when sending ({% prompt %}): it is now {{${v}}}, set it in an environment`);
-      return `{{${v}}}`;
+      return askTemplate(label, args[2] ? [args[2]] : []);
     }
     case 'response': {
       const [field = 'body', refId = '', filter = '', policy = 'never'] = args;

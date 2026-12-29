@@ -62,7 +62,7 @@ Ordered by value for the effort. None needs the cloud.
 | 7 | **SOCKS proxies and PAC files** | Proxyman, curl; companies need PAC | HTTP proxies only; `--socks5` of a pasted cURL is not used | M | Medium |
 | 8 | **One list of the programs whose HTTPS cannot be read** | HTTP Debugger | **Built 2026-12-28** | S | Medium |
 | 9 | **Automatic headers: shown, and left out per request** | Bruno, Postman | **Built 2026-12-29** | S | Medium |
-| 10 | **Ask for a value when sending** | Bruno, Kreya, Insomnia | Not found | S–M | Medium |
+| 10 | **Ask for a value when sending** | Bruno, Kreya, Insomnia | **Built 2026-12-29** | S–M | Medium |
 | 11 | **"Save to variable" from any selected text** | Bruno | **Built 2026-12-29** | S | Medium |
 | 12 | **HTTP Message Signatures (RFC 9421) and `Content-Digest`** | Few | Not found | M | Medium |
 | 13 | **`RateLimit` headers explained** | Few | **Built 2026-12-28** | S | Medium |

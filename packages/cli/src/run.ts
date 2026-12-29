@@ -3,7 +3,8 @@ import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, relative, isAbsolute } from 'node:path';
 import { Command, Option } from 'commander';
-import { formatUsd, splitOmitted } from '@testpion/shared';
+import { formatUsd, splitOmitted, type AskQuestion } from '@testpion/shared';
+import { askValues, canAskHere } from './confirm.js';
 import {
   ApsError,
   collectionRequests,
@@ -15,6 +16,9 @@ import {
   consoleSink,
   createBaseline,
   executeHttp,
+  openQuestions,
+  savedRequestQuestions,
+  type VariableScope,
   timingSummary,
   rateLimitOf,
   serverTimingOf,
@@ -595,10 +599,16 @@ export async function executeCollectionRun(ref: string, o: CollectionCliOptions)
 /** `testpion send`: one saved request (scripts, auth, checks) or an ad-hoc URL; prints the response like curl. */
 export async function executeSend(
   target: string,
-  o: { workspace?: string; environment?: string; method: string; header?: string[]; data?: string; include?: boolean; fail?: boolean; json?: boolean; out?: string; format?: string },
+  o: { workspace?: string; environment?: string; method: string; header?: string[]; data?: string; include?: boolean; fail?: boolean; json?: boolean; out?: string; format?: string; var?: Record<string, string> },
 ): Promise<number> {
   // a format the body cannot be saved in is told before the request is sent
   if (o.out) sendFormat(o.format);
+  // {{?One-time code}}: asked here when a person sits at the terminal; else --var "?One-time code=…" or its default
+  const answer = async (vars: VariableScope, questions: () => AskQuestion[]) => {
+    if (!canAskHere()) return;
+    const open = questions();
+    if (open.length) for (const [label, value] of Object.entries(await askValues(open))) vars.answer(label, value);
+  };
   const settings = new WorkspaceManager().loadSettings();
   const isUrl = /^(https?:\/\/|\{\{)/i.test(target);
   // the workspace as every command finds it (-w, else the nearest one up from here), also for a URL: its
@@ -611,11 +621,13 @@ export async function executeSend(
     // an unknown or broken environment is an error, not a request sent without its variables
     if (o.environment) requireEnvironment(store, o.environment);
     if (isUrl) {
-      const ctx = cliContext(store, o.environment);
+      const ctx = cliContext(store, o.environment, { runtimeVars: o.var });
       try {
         const { headers, omitHeaders } = splitOmitted((o.header ?? []).map((h) => ({ ...headerOption(h), enabled: true }))); // -H "User-Agent:" leaves it out, as with cURL
         const body = o.data === undefined ? undefined : /^\s*[{[]/.test(o.data) ? { type: 'json' as const, content: o.data } : { type: 'text' as const, content: o.data };
-        const spec = ctx.vars.resolveDeep({ method: o.method.toUpperCase(), url: target, headers, body });
+        const written = { method: o.method.toUpperCase(), url: target, headers, body };
+        await answer(ctx.vars, () => openQuestions(ctx.vars, written));
+        const spec = ctx.vars.resolveDeep(written);
         assertProductionStep(ctx.services.production, { action: `${spec.method} ${spec.url}`, changesData: isDataChangingMethod(spec.method) }); // --allow-production
         const { response: r, prepared } = await executeHttp({ ...spec, settings: { timeoutMs: settings.defaultTimeoutMs, omitHeaders } }, { redactor: ctx.redactor, maxPreviewBytes: 10 * 1024 * 1024, cookieJar: ctx.services.cookieJar });
         response = { status: r.status, statusText: r.statusText, headers: r.headers, body: r.bodyPreview, durationMs: r.durationMs, url: prepared.url, ...(r.redirects ? { redirects: r.redirects } : {}), timing: timingSummary(r) };
@@ -642,9 +654,10 @@ export async function executeSend(
       if (!matches.length) throw new CliError(`No saved request "${target}". Use "Collection/Request", or a URL.`, EXIT.CONFIG_ERROR);
       if (matches.length > 1) throw new CliError(`"${target}" matches ${matches.length} requests: ${matches.slice(0, 5).map((m) => m.path).join('; ')}. Add the collection or folder.`, EXIT.CONFIG_ERROR);
       const { c, id } = matches[0]!;
-      const ctx = cliContext(store, o.environment, { collectionId: c.id });
+      const ctx = cliContext(store, o.environment, { collectionId: c.id, runtimeVars: o.var });
       ctx.services.onHttpResponse = (r) => (response = r);
       try {
+        await answer(ctx.vars, () => savedRequestQuestions(ctx.vars, c, id));
         await runCollection({
           name: `send ${target}`,
           collection: c,

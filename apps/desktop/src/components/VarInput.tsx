@@ -2,7 +2,7 @@ import { openQuickLook } from './EnvQuickLook';
 import { Copy, KeyRound, Layers, Save, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { isTemplateBlock } from '@testpion/shared';
+import { isAsk, isTemplateBlock, parseAsk } from '@testpion/shared';
 import { call } from '../api';
 import { toastError, useApp } from '../store';
 import { openRef } from '../lib/open-ref';
@@ -79,6 +79,7 @@ export function VarInput({
     const caret = el.selectionStart ?? 0;
     for (const m of value.matchAll(/\{\{\s*([^{}]+?)\s*\}\}/g)) {
       if (isTemplateBlock(m[1]!)) continue; // Handlebars ({{#each}}, {{/each}}, {{else}}): not a variable
+      if (isAsk(m[1]!)) continue; // {{?One-time code}}: asked for on sending, it has no value to show
       const start = m.index ?? 0;
       if (caret > start && caret < start + m[0].length) {
         const token = overlay.current?.querySelector<HTMLElement>(`[data-var="${start}"]`);
@@ -117,13 +118,16 @@ export function VarInput({
   };
 
   const parts: React.ReactNode[] = [];
+  const asked: string[] = [];
   let last = 0;
   for (const m of value.matchAll(/\{\{\s*([^{}]+?)\s*\}\}/g)) {
       if (isTemplateBlock(m[1]!)) continue; // Handlebars ({{#each}}, {{/each}}, {{else}}): not a variable
     parts.push(value.slice(last, m.index));
     const name = m[1]!.trim();
     const base = name.split('.')[0]!;
-    const resolved = name.startsWith('$') || vars[base]?.scope !== undefined;
+    const ask = parseAsk(name);
+    if (ask) asked.push(`${ask.label}: asked for when the request is sent${ask.choices ? ` (${ask.choices.join(', ')})` : ask.defaultValue ? ` (starts with ${ask.defaultValue})` : ''}`);
+    const resolved = !!ask || name.startsWith('$') || vars[base]?.scope !== undefined;
     parts.push(
       <span key={m.index} data-var={m.index} className={resolved ? 'var-token' : 'var-missing'}>
         {m[0]}
@@ -132,16 +136,17 @@ export function VarInput({
     last = (m.index ?? 0) + m[0].length;
   }
   parts.push(value.slice(last));
-  const tooltip = Object.values(vars)
+  const known = Object.values(vars)
     .map((v) => (v.scope ? `${v.name} = ${v.secret ? '••••••' : v.value} (${v.scope})` : `${v.name}: not defined in the current environment`))
     .join('\n');
+  const tooltip = [asked.join('\n'), known && `${known}\n(click a variable to see or edit it)`].filter(Boolean).join('\n');
 
   return (
     <div
       ref={box}
       data-var-input
       className={cx(cell ? 'relative flex items-center min-h-[26px] rounded focus-within:bg-field focus-within:shadow-[inset_0_0_0_1.5px_var(--accent)]' : 'relative field p-0 flex items-center', className)}
-      title={suggest || pop ? undefined : tooltip ? `${tooltip}\n(click a variable to see or edit it)` : undefined}
+      title={suggest || pop ? undefined : tooltip || undefined}
     >
       <div ref={overlay} aria-hidden className={cx('absolute inset-0 flex items-center whitespace-pre overflow-hidden mono pointer-events-none', cell ? 'px-1.5' : 'px-2')}>
         <span>{parts}</span>

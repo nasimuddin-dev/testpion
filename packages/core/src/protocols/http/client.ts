@@ -12,6 +12,7 @@ import { omittedHeaders } from '@testpion/shared';
 import type { Dispatcher } from 'undici';
 import type { BodyConfig, HttpRequestSpec, HttpResponseData, KeyValue, TimelinePhase } from '../../model/types.js';
 import { ApsError, normalizeError } from '../../errors.js';
+import { unansweredError } from '../../vars/unanswered.js';
 import { applyAuth, dpopKeyOf, type AuthContext } from './auth.js';
 import { dpopProof } from './oauth-dpop.js';
 import { digestAuthorization, parseDigestChallenge, signAwsV4, signOAuth1 } from './signing.js';
@@ -193,7 +194,7 @@ function closestName(name: string, known: string[]): string | undefined {
 export function unresolvedHostError(url: string, known: string[] = []): ApsError | undefined {
   const head = /^([a-z][a-z0-9+.-]*:\/\/)?[^/?#]*/i.exec(url.trim())?.[0] ?? '';
   const name = /\{\{\s*([^{}\s]+)\s*\}\}/.exec(head)?.[1];
-  if (!name || name.startsWith('$')) return undefined;
+  if (!name || name.startsWith('$') || name.startsWith('?')) return undefined;
   const meant = closestName(name, known);
   return new ApsError('ConfigurationError', `{{${name}}} has no value`, {
     why: `The URL starts with {{${name}}}, but no variable named "${name}" is set in the selected environment, the collection or the globals, so the request was not sent.`,
@@ -385,6 +386,8 @@ export function retryDelayMs(base: number, attempt: number, retryAfterMs?: numbe
 export async function executeHttp(spec: HttpRequestSpec, opts: HttpExecOptions = {}): Promise<{ response: HttpResponseData; prepared: PreparedRequest }> {
   const unresolved = unresolvedHostError(spec.url, opts.variableNames?.());
   if (unresolved) throw unresolved;
+  const unanswered = unansweredError([spec.url, spec.params, spec.pathVariables, spec.headers, spec.auth, spec.body]);
+  if (unanswered) throw unanswered;
   if (spec.settings?.disableCookieJar && opts.cookieJar) opts = { ...opts, cookieJar: undefined };
   const retries = Math.max(0, Math.min(5, Math.floor(spec.settings?.retries ?? 0)));
   if (!retries) return executeHttpOnce(spec, opts);

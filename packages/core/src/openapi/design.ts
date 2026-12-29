@@ -12,7 +12,7 @@ import { dirname } from 'node:path';
 import { isRecord } from '@testpion/shared';
 import { ApsError } from '../errors.js';
 import { parseYaml } from '../util/lazy-yaml.js';
-import { deref } from '../util/json-ref.js';
+import { decodePart, deref } from '../util/json-ref.js';
 import { schemaOutline } from './outline.js';
 import { specEditor, type Editor } from './spec-patch.js';
 import type { WorkspaceStore } from '../storage/workspace.js';
@@ -155,6 +155,14 @@ export const DESIGN_EDITS = [
 ] as const satisfies ReadonlyArray<DesignEdit['op']>;
 
 const REF = '#/components/schemas/';
+/** The schema a reference points at, however its name is written there (`Order%20line`, `Order line`, `Discount%`), and what follows the name. */
+const schemaRef = (ref: string): { name: string; rest: string } | undefined => {
+  if (!ref.startsWith(REF)) return undefined;
+  const written = ref.slice(REF.length);
+  const end = written.indexOf('/');
+  const name = end < 0 ? written : written.slice(0, end);
+  return { name: decodePart(name.replace(/~1/g, '/').replace(/~0/g, '~')), rest: end < 0 ? '' : written.slice(end) };
+};
 const wrong = (message: string, ...suggestions: string[]) => new ApsError('ValidationError', message, { suggestions });
 const text = (v: any): string | undefined => (typeof v === 'string' && v.trim() ? v : undefined);
 
@@ -187,7 +195,10 @@ function bare(s: Json): Json {
 /** The one word for a schema, or undefined when it says more than a word can. */
 function wordOf(s: unknown): string | undefined {
   if (!isRecord(s)) return s === undefined ? 'any' : undefined;
-  if (typeof s.$ref === 'string') return s.$ref.startsWith(REF) ? decodeURIComponent(s.$ref.slice(REF.length)) : undefined;
+  if (typeof s.$ref === 'string') {
+    const to = schemaRef(s.$ref);
+    return to && !to.rest ? to.name : undefined;
+  }
   if (bare(s) !== s && !s.properties) return wordOf(bare(s));
   if (s.oneOf || s.anyOf || s.allOf || s.properties || s.not) return undefined;
   const types = (Array.isArray(s.type) ? s.type : [s.type]).filter((t) => t !== 'null');
@@ -225,7 +236,7 @@ export function specDesign(source: string): SpecDesign {
     if (!o || typeof o !== 'object') return;
     for (const [k, v] of Object.entries(o)) {
       if (k === '$ref' && typeof v === 'string' && v.startsWith(REF)) {
-        const n = decodeURIComponent(v.slice(REF.length).split('/')[0]!);
+        const n = schemaRef(v)!.name;
         uses.set(n, (uses.get(n) ?? 0) + 1);
       } else count(v);
     }
@@ -535,7 +546,9 @@ class Designer {
         const left = ed.get(['paths', e.path]);
         if (isRecord(left) && !DESIGN_METHODS.some((m) => left[m])) ed.del(['paths', e.path]);
         const own = (Array.isArray(op.parameters) ? op.parameters : []) as Json[];
-        const all = [...own, ...onPath.filter((p) => !own.some((o) => o.name === p.name && o.in === p.in))];
+        // (a shared one has no name of its own here: two of them are the same only when they point at the same place)
+        const same = (o: Json, p: Json) => (o.$ref || p.$ref ? o.$ref === p.$ref : o.name === p.name && o.in === p.in);
+        const all = [...own, ...onPath.filter((p) => !own.some((o) => same(o as Json, p)))];
         ed.set(to, { ...op, ...(all.length ? { parameters: all } : {}) });
         return this.matchPath(to, path);
       }
@@ -653,14 +666,16 @@ class Designer {
         if (name !== e.name) {
           if (this.has(at)) throw wrong(`There is a schema ${name} already`);
           ed.rename(['components', 'schemas', e.name], name);
-          const [from, to] = [`${REF}${encodeURIComponent(e.name)}`, `${REF}${name}`];
-          ed.mapText((s) => (s === from ? to : s.startsWith(`${from}/`) ? to + s.slice(from.length) : s));
+          ed.mapText((s) => {
+            const to = schemaRef(s);
+            return to?.name === e.name ? `${REF}${name}${to.rest}` : s;
+          });
         }
         return this.put([...at, 'description'], set.description);
       }
       case 'delete-schema': {
         if (!this.has(['components', 'schemas', e.name])) throw wrong(`There is no schema ${e.name}`);
-        const users = usersOf(ed.get([]) as Json, `${REF}${encodeURIComponent(e.name)}`, e.name);
+        const users = usersOf(ed.get([]) as Json, e.name);
         if (users.length) throw wrong(`${e.name} is used by ${users.slice(0, 4).join(', ')}${users.length > 4 ? ` and ${users.length - 4} more` : ''}`, 'Give them another type first.');
         ed.del(['components', 'schemas', e.name]);
         this.tidy(['components', 'schemas']);
@@ -765,12 +780,12 @@ const WORDS_OF_STATUS: Record<string, string> = {
 };
 
 /** Where a schema is used, in words: `GET /pets`, `schema Owner`. */
-function usersOf(doc: Json, ref: string, self: string): string[] {
+function usersOf(doc: Json, self: string): string[] {
   const out = new Set<string>();
   const walk = (o: unknown, at: string[]): void => {
     if (!o || typeof o !== 'object') return;
     for (const [k, v] of Object.entries(o)) {
-      if (typeof v === 'string' && (v === ref || v.startsWith(`${ref}/`))) {
+      if (typeof v === 'string' && schemaRef(v)?.name === self) {
         const [a, b, c] = at;
         if (a === 'components' && b === 'schemas' && c === self) continue;
         out.add(a === 'paths' ? `${c && DESIGN_METHODS.includes(c as 'get') ? `${c.toUpperCase()} ` : ''}${b}` : a === 'components' ? `${b === 'schemas' ? 'schema' : b} ${c}` : at.join('/'));

@@ -76,6 +76,7 @@ const IssueDialog = lazy(async () => ({ default: (await import('./components/Iss
 const UsesDialog = lazy(async () => ({ default: (await import('./components/UsesDialog')).UsesDialog }));
 const AskSearchDialog = lazy(async () => ({ default: (await import('./components/ai/AskSearchDialog')).AskSearchDialog }));
 const FlowGenerateDialog = lazy(async () => ({ default: (await import('./components/ai/FlowGenerateDialog')).FlowGenerateDialog }));
+const AskValuesDialog = lazy(async () => ({ default: (await import('./components/AskValuesDialog')).AskValuesDialog }));
 const TidyImportDialog = lazy(async () => ({ default: (await import('./components/ai/TidyImportDialog')).TidyImportDialog }));
 const AiAnalysisDialog = lazy(async () => ({ default: (await import('./components/ai/AiAnalysisDialog')).AiAnalysisDialog }));
 const DriftDialog = lazy(async () => ({ default: (await import('./components/ai/DriftDialog')).DriftDialog }));
@@ -255,6 +256,7 @@ export default function App() {
   const askSearch = useApp((s) => s.askSearch);
   const aiAnalysis = useApp((s) => s.aiAnalysis);
   const tidyImport = useApp((s) => s.tidyImport);
+  const askValues = useApp((s) => s.askValues);
   // Settings ▸ AI Assistant ▸ Hide all AI actions: no AI command, panel or dialog
   const aiOn = useAiEnabled();
   const openapiDiff = useApp((s) => s.openapiDiff);
@@ -668,6 +670,14 @@ export default function App() {
             <FlowGenerateDialog request={flowGenerate} onClose={() => useApp.getState().set({ flowGenerate: undefined })} />
           </Suspense>,
           close({ flowGenerate: undefined }),
+        )}
+      {askValues &&
+        guard(
+          'ask for values',
+          <Suspense fallback={null}>
+            <AskValuesDialog request={askValues} />
+          </Suspense>,
+          () => askValues.resolve(undefined),
         )}
       {aiOn && tidyImport &&
         guard(

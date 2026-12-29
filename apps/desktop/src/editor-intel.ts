@@ -1,7 +1,7 @@
 import { PM_ALIASES } from './lib/pm-aliases';
 import type * as Monaco from 'monaco-editor';
 import { call } from './api';
-import { isTemplateBlock } from '@testpion/shared';
+import { isTemplateBlock, parseAsk } from '@testpion/shared';
 import { useApp } from './store';
 import { inspectVariables, type VarInfo } from './lib/vars-cache';
 
@@ -391,6 +391,15 @@ export function installEditorIntel(monaco: typeof Monaco): void {
         decos.push({ range: new monaco.Range(s.lineNumber, s.column, e.lineNumber, e.column), options: { inlineClassName: ok ? 'editor-var' : 'editor-var-missing', hoverMessage: ok ? undefined : { value: `**{{${m[1]}}}** is not defined` } } });
         if (decos.length > 2000) break;
       }
+      // {{?One-time code|…}}: asked for when the request is sent
+      if (!script)
+        for (const m of text.matchAll(/\{\{\s*(\?[^{}]+?)\s*\}\}/g)) {
+          const q = parseAsk(m[1]!);
+          if (!q || decos.length > 2000) continue;
+          const s = model.getPositionAt(m.index!);
+          const e = model.getPositionAt(m.index! + m[0].length);
+          decos.push({ range: new monaco.Range(s.lineNumber, s.column, e.lineNumber, e.column), options: { inlineClassName: 'editor-var', hoverMessage: { value: 'Asked for when the request is sent' } } });
+        }
       ids = editor.deltaDecorations(ids, decos);
     };
     const schedule = () => {

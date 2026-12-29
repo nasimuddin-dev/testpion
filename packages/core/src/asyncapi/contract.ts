@@ -3,6 +3,7 @@ import { registerCheck, type CheckContext } from '../eval/checks.js';
 import type { CheckConfig, CheckResult } from '../model/types.js';
 import { schemaProblems, type OpenApiDoc } from '../openapi/contract.js';
 import { deref } from '../util/json-ref.js';
+import { messageName } from './message-name.js';
 import { escapeRegex } from '../util/redact.js';
 
 /**
@@ -24,22 +25,22 @@ export interface AsyncApiChannel {
 /** The channels of an AsyncAPI document with their messages' payload schemas. */
 export function asyncApiChannels(doc: Json): AsyncApiChannel[] {
   const v3 = /^3\./.test(String(doc.asyncapi));
-  const payloadOf = (m0: unknown, i: number) => {
+  const payloadOf = ([key, m0]: [string | undefined, unknown], i: number) => {
     const m = deref(doc, m0) as Json;
     // AsyncAPI 3 may wrap a schema with its format: { schemaFormat, schema }
     const p = m?.payload && typeof m.payload === 'object' && 'schemaFormat' in m.payload && 'schema' in m.payload ? m.payload.schema : m?.payload;
-    return { name: String(m?.name ?? m?.title ?? m?.messageId ?? `message ${i + 1}`), schema: p };
+    return { name: messageName(m0, m, key) ?? `message ${i + 1}`, schema: p };
   };
   const out: AsyncApiChannel[] = [];
   for (const [id, c0] of Object.entries((doc.channels as Json) ?? {})) {
     const c = deref(doc, c0) as Json;
     const address = String(v3 ? (c?.address ?? id) : id);
-    let messages: unknown[] = [];
-    if (v3) messages = Object.values((c?.messages as Json) ?? {});
+    let messages: Array<[string | undefined, unknown]> = [];
+    if (v3) messages = Object.entries((c?.messages as Json) ?? {});
     else
       for (const op of [c?.publish, c?.subscribe]) {
         const m = op?.message ? deref(doc, op.message) : undefined;
-        if (m) messages.push(...(m.oneOf ?? [m]));
+        if (m) messages.push(...((m.oneOf ?? [op.message]) as unknown[]).map((x): [undefined, unknown] => [undefined, x]));
       }
     const pattern = address
       .split(/(\{[^}]+\})/)

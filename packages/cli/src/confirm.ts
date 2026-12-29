@@ -11,6 +11,8 @@
  * `--yes` here (tests/unit/ui-friendliness.test.ts keeps the two lists complete when a tool is added).
  */
 import { createInterface } from 'node:readline';
+import { Writable } from 'node:stream';
+import type { AskQuestion } from '@testpion/shared';
 import type { Command } from 'commander';
 import { CONFIRM_TOOLS } from '@testpion/core';
 import { CliError, EXIT } from './shared.js';
@@ -121,6 +123,42 @@ export function wouldDo(e: CliConfirm, o: Opts, args: string[]): string {
   return e.describe?.(o, args) ?? `run ${e.command} ${args.map(quote).join(' ')}`.trim();
 }
 
+/** Whether a person sits at the terminal and can be asked. */
+export const canAskHere = (): boolean => !cli.nonInteractive && !!process.stdin.isTTY && !cli.json && !cli.jsonl;
+
+/** Ask for the values of a request (`{{?One-time code}}`) on the terminal; a secret is not shown while it is typed. */
+export async function askValues(questions: AskQuestion[]): Promise<Record<string, string>> {
+  const answers: Record<string, string> = {};
+  for (const q of questions) {
+    let hide = false;
+    const output = new Writable({ write: (chunk, _enc, done) => (hide || process.stderr.write(chunk), done()) });
+    const rl = createInterface({ input: process.stdin, output, terminal: true });
+    try {
+      const more = q.choices ? ` (${q.choices.join(', ')})` : '';
+      const start = q.defaultValue ? ` [${q.secret ? '…' : q.defaultValue}]` : '';
+      for (;;) {
+        const typed = await new Promise<string>((done, stop) => {
+          rl.once('SIGINT', () => stop(new CliError('Cancelled: nothing was sent.', EXIT.CONFIG_ERROR)));
+          rl.question(`${q.label}${more}${start}: `, done);
+          hide = !!q.secret;
+        });
+        if (hide) process.stderr.write('\n');
+        hide = false;
+        const value = typed || (q.defaultValue ?? '');
+        if (q.choices && !q.choices.includes(value)) {
+          process.stderr.write(`Choose one of: ${q.choices.join(', ')}\n`);
+          continue;
+        }
+        answers[q.label] = value;
+        break;
+      }
+    } finally {
+      rl.close();
+    }
+  }
+  return answers;
+}
+
 /** Ask on the terminal. */
 async function askYes(question: string): Promise<boolean> {
   const rl = createInterface({ input: process.stdin, output: process.stderr });
@@ -141,8 +179,7 @@ export async function confirmBeforeRun(path: string, command: Command, o: Opts, 
   for (const e of CLI_CONFIRM) {
     if (e.command !== path || (e.when && !e.when(o, args))) continue;
     const what = wouldDo(e, o, args);
-    const interactive = !cli.nonInteractive && !!process.stdin.isTTY && !cli.json && !cli.jsonl;
-    if (interactive) {
+    if (canAskHere()) {
       if (await askYes(`This will ${what}.\nContinue?`)) {
         command.setOptionValue('yes', true);
         return;

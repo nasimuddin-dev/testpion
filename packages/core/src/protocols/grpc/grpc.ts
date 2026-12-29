@@ -7,6 +7,7 @@ import type * as protobuf from 'protobufjs';
 import { ApsError } from '../../errors.js';
 import type { KeyValue } from '../../model/types.js';
 import { assertUrlAllowed } from '../../net/policy.js';
+import { unansweredError } from '../../vars/unanswered.js';
 import type { Redactor } from '../../util/redact.js';
 import { grpcJs, protobufLib, protoLoaderLib, rootFromDescriptorSet } from './grpc-libs.js';
 import { executeConnectCall } from './connect.js';
@@ -371,6 +372,8 @@ export async function prepareGrpcCall(spec: GrpcRequestSpec): Promise<{ method: 
 }
 
 export async function executeGrpc(spec: GrpcRequestSpec, opts: { signal?: AbortSignal; redactor?: Redactor; onMessage?: (data: unknown, atMs: number) => void } = {}): Promise<GrpcResponseData> {
+  const unanswered = unansweredError([spec.target, spec.message, spec.metadata]);
+  if (unanswered) throw unanswered;
   const t0 = performance.now();
   const ms = () => Math.round((performance.now() - t0) * 100) / 100;
   const overHttp = spec.web || spec.connect;

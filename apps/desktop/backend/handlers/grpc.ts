@@ -1,9 +1,10 @@
 /** RPC handlers: gRPC calls described by .proto files (sent as text, so they work the same in a hosted version). */
 import { describeRoot, executeGrpc, grpcRoot, parseGrpcTarget, reflectServer, shortId, type GrpcRequestSpec, type GrpcTlsOptions, type ProtoFile } from '@testpion/core';
 import type { Backend, Handlers } from '../backend.js';
+import { takeAnswers, type AskParams } from '../ask-values.js';
 import { linkedController } from '../request-context.js';
 
-export interface GrpcSendParams extends GrpcRequestSpec {
+export interface GrpcSendParams extends GrpcRequestSpec, AskParams {
   /** Call id, for grpc.cancel. */
   id?: string;
   environment?: string;
@@ -41,6 +42,8 @@ export function grpcHandlers(be: Backend): Handlers {
       const ctx = be.context({ environment: p.environment });
       const live = be.batched<unknown>('grpc.messages', 100);
       try {
+        const asks = takeAnswers(ctx.vars, p, [p.target, p.message, p.metadata, p.tlsOptions]);
+        if (asks) return { id, asks };
         const spec: GrpcRequestSpec = {
           ...p,
           target: ctx.vars.resolve(p.target),

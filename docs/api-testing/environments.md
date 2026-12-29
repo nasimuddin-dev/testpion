@@ -45,6 +45,26 @@ Dynamic values (`{{$uuid}}`, `{{$timestamp}}` …) and `{{$env.NAME}}` count as 
 
 A request whose host is a variable without a value (`{{baseurl}}/users` when no scope defines `baseurl`) is not sent: it could only fail with "ENOTFOUND {{baseurl}}". The error names the variable and the defined one it most likely meant (`{{baseUrl}}`: names are case-sensitive), and **Add baseurl to …** opens the current environment with a new row for it, ready for its value. The CLI and the MCP server report the same error, with the same suggestions.
 
+## Ask for a value when sending {#ask}
+
+Some values are different every time: a one-time code, an order number, the country to test. Write a question instead of a variable, and TestPion asks for it as you send:
+
+| You write | You get |
+|---|---|
+| `{{?One-time code}}` | a field to fill in |
+| `{{?Page\|1}}` | a field that starts with `1` |
+| `{{?Country\|NL\|DE\|US}}` | a list to choose from, the first one chosen |
+
+It works in the address, parameters, headers, body and authorization of HTTP, GraphQL and gRPC requests, and in the value of a variable (`token` = `{{?One-time code}}`). The same question in several places is asked once. **Cancel** sends nothing.
+
+- **Secrets:** when the question names one (password, token, PIN, one-time code, API key …), the field hides what you type, and the value stays out of the history and the logs.
+- **The next send** starts from your last answers until you close the app. A secret has to be typed again. Answers are never saved in a file.
+- **What you type is text.** `{{name}}` in an answer is sent as it is, not filled in.
+- **Where nobody can be asked** (a collection run, a test, a load test, CI, an AI agent), the default or the first choice is used. Without one the request is not sent, and the error says what it asks for. Give the answer as a variable whose name starts with `?`: `--var "?Page=2"` with `testpion send`, `run-collection` and `test`, `variables: { "?Page": "2" }` of the `send_request` MCP tool, or a variable `?Page` in the environment.
+- `testpion send` asks on the terminal when you use it by hand.
+
+`{{?Prompt}}` of a Bruno collection works as it is, and Insomnia's `{% prompt %}` becomes a question on import. A `{{? condition }}` with a space after the question mark belongs to another template language and is sent as written.
+
 ## A variable inside a variable {#nesting}
 
 A variable you define can use other variables: `baseUrl` = `https://{{host}}/v1` in an environment, a collection, the workspace, the globals or a test file's `vars:` resolves `{{host}}` when it is used.

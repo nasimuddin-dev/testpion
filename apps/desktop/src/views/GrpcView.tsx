@@ -9,6 +9,7 @@ import { RequestBreadcrumb } from '../components/RequestBreadcrumb';
 import { useLibrary } from '../lib/library';
 import { useSaveInCollection } from '../lib/save-in-collection';
 import { useIntent, useSaveShortcut, useSendShortcut } from '../hooks';
+import { callAsking } from '../lib/ask-values';
 import type { KeyValue } from '../types';
 import { CodeEditor } from '../components/CodeEditor';
 import { KeyValueEditor } from '../components/KeyValueEditor';
@@ -294,7 +295,9 @@ export function GrpcView() {
     setError(undefined);
     setSelected(undefined);
     try {
-      const r = await call<GrpcResult>('grpc.send', { id, target: d.target, method: d.method, message: d.message, metadata: d.metadata, ...(d.descriptorSet ? { descriptorSet: d.descriptorSet } : { protoFiles: d.protoFiles }), tls: d.tls || undefined, web: d.web || undefined, connect: d.connect || undefined, tlsOptions, timeoutMs: d.timeoutMs, environment: env });
+      const answered = await callAsking<GrpcResult>('grpc.send', { id, target: d.target, method: d.method, message: d.message, metadata: d.metadata, ...(d.descriptorSet ? { descriptorSet: d.descriptorSet } : { protoFiles: d.protoFiles }), tls: d.tls || undefined, web: d.web || undefined, connect: d.connect || undefined, tlsOptions, timeoutMs: d.timeoutMs, environment: env }, `gRPC ${d.method}`);
+      if (!answered) return;
+      const r = answered.result;
       setResult(r);
       setResTab('response');
       if (r.unresolved?.length) useApp.getState().toast(`Unresolved variables: ${r.unresolved.join(', ')}`, 'error');

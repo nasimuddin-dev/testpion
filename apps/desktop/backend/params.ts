@@ -1,3 +1,4 @@
+import type { AskParams } from './ask-values.js';
 import type { CheckConfig, GraphQLRequestSpec, HttpRequestSpec, ResponseFormat } from '@testpion/core';
 
 /** The parameters of the backend's bigger calls (sending a request, a GraphQL operation, an AI chat, runs). */
@@ -20,7 +21,7 @@ export interface CollectionRunParams {
   rerun?: boolean;
 }
 
-export interface HttpSendParams {
+export interface HttpSendParams extends AskParams {
   id?: string;
   name?: string;
   request: HttpRequestSpec;
@@ -33,7 +34,7 @@ export interface HttpSendParams {
   stream?: boolean;
 }
 
-export interface GqlSendParams {
+export interface GqlSendParams extends AskParams {
   id?: string;
   request: GraphQLRequestSpec;
   environment?: string;
