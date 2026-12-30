@@ -7,6 +7,7 @@ import {
   Redactor,
   detectFormat,
   expandImportFiles,
+  fetchImportInputs,
   fetchImportText,
   fetchPostmanInputs,
   parsePostmanRef,
@@ -108,7 +109,7 @@ export function registerImportCommands(program: Command): void {
     .description(
       'import OpenAPI/Swagger, Postman, Insomnia, Bruno (folders and OpenCollection YAML too), Hoppscotch, HAR, .env or collection files, Arazzo workflows (as flow files under tests/arazzo/), or a copied cURL / fetch / PowerShell request, into a workspace. Several files, a folder or a ZIP (a Postman data export) are previewed first: --apply imports them',
     )
-    .argument('[input...]', 'file(s) to import, a collection folder, a .zip, an http(s) link (OpenAPI URL, GitHub file, Postman API link), postman:collection/<id> (needs a Postman API key), or - to read stdin (e.g. a cURL command from the clipboard)')
+    .argument('[input...]', 'file(s) to import, a collection folder, a .zip, an http(s) link (OpenAPI URL, a Scalar API reference page, GitHub file, Postman API link), postman:collection/<id> (needs a Postman API key), or - to read stdin (e.g. a cURL command from the clipboard)')
     .requiredOption('-w, --workspace <nameOrPath>')
     .option('--preview', 'show what would be created and what would not come over, and write nothing (a bundle: say what importing would do per item)')
     .option('--on-conflict <choice>', 'a TestPion bundle: when an item is already here: keep-both (default; the new one is renamed), replace (yours is replaced; --undo restores it) or skip')
@@ -164,8 +165,10 @@ export function registerImportCommands(program: Command): void {
               continue;
             }
             if (/^postman:/i.test(arg)) throw new CliError(`"${arg}" is not a Postman reference: use postman:collection/<id>, postman:environment/<id> or postman:workspace/<id>`, EXIT.CONFIG_ERROR);
-            const link = await fetchImportText(arg);
-            inputs.push({ name: link.fileName ?? arg, text: link.text, source: link.url, fileCount: 1 });
+            // one document, or every API definition a Scalar API reference shows
+            const link = await fetchImportInputs(arg);
+            inputs.push(...link.inputs);
+            skipped.push(...link.skipped);
             continue;
           }
           if (arg === '-') {

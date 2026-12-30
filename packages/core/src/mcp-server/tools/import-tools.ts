@@ -1,5 +1,5 @@
 import { ApsError } from '../../errors.js';
-import { fetchImportText } from '../../import/fetch-url.js';
+import { fetchImportInputs } from '../../import/fetch-url.js';
 import { expandImportFiles, type ImportInput } from '../../import/inputs.js';
 import { listImportReceipts, readImportReport, undoImportReceipt } from '../../import/import-receipt.js';
 import { importInputs, planInputs } from '../../import/plan.js';
@@ -18,13 +18,13 @@ export function importTools({ store }: { store: WorkspaceStore }): Tool[] {
     {
       name: 'import_preview',
       description:
-        'Say what importing would do, without writing anything. A source imported before shows `reimport`: the collection it would UPDATE, with replace / new / skip per item (a conflict is an item edited here too). Inputs also include a public GitHub / GitLab repository or folder link. For each input the collections (with their folder and request tree), environments, API definitions, flows and secret values it would create, the name clashes with the workspace, and the compatibility report (per item imported fully, with changes or not imported, and why: unsupported auth, Insomnia template tags, script APIs without an equivalent, values to enter). Inputs: `text`, a `url` (an OpenAPI/Swagger link, a GitHub file, `postman:collection/<id>` with `postman_api_key`), or `files` ([{ path, text }]: a folder\'s files, a Bruno or OpenCollection folder, many files at once). Then import_definition does it; get_import_report reads the report again.',
+        'Say what importing would do, without writing anything. A source imported before shows `reimport`: the collection it would UPDATE, with replace / new / skip per item (a conflict is an item edited here too). Inputs also include a public GitHub / GitLab repository or folder link. For each input the collections (with their folder and request tree), environments, API definitions, flows and secret values it would create, the name clashes with the workspace, and the compatibility report (per item imported fully, with changes or not imported, and why: unsupported auth, Insomnia template tags, script APIs without an equivalent, values to enter). Inputs: `text`, a `url` (an OpenAPI/Swagger link, a Scalar page, a GitHub file, `postman:collection/<id>` with `postman_api_key`), or `files` ([{ path, text }]: a folder\'s files, a Bruno or OpenCollection folder, many files at once). Then import_definition does it; get_import_report reads the report again.',
       inputSchema: {
         type: 'object',
         properties: {
           text: str('Document text to preview'),
           url: str('http(s) link, or postman:collection/<id> | postman:environment/<id> | postman:workspace/<id>'),
-          files: { type: 'array', items: { type: 'object', properties: { path: str('Path inside the folder'), text: str('The file text') }, required: ['path', 'text'] }, description: 'Several files, or the files of a collection folder (Bruno, OpenCollection)' },
+          files: { type: 'array', items: { type: 'object', properties: { path: str('Path inside the folder'), text: str('The file text') }, required: ['path', 'text'] }, description: 'Several files, or a collection folder (Bruno, OpenCollection)' },
           keep_pm: { type: 'boolean', description: 'Keep pm.* in Postman / Insomnia scripts instead of converting them to tp.*' },
           lift_tests: { type: 'boolean', description: 'Turn simple tests (status, response time, headers, JSON fields) into assertions' },
           postman_api_key: str('A Postman API key for postman:… references (sent only to api.getpostman.com, never returned)'),
@@ -55,8 +55,8 @@ export function importTools({ store }: { store: WorkspaceStore }): Tool[] {
 export const importsMany = (a: Record<string, unknown>): boolean => (Array.isArray(a.files) && a.files.length > 0) || (typeof a.url === 'string' && !!parseRepoLink(a.url));
 
 /** import_definition for several inputs: each is imported (and updates the collection a previous import of it made, unless `update: false`). */
-export async function runImportMany(store: WorkspaceStore, a: Record<string, unknown>): Promise<unknown> {
-  const { inputs, skipped } = await inputsOf(a);
+export async function runImportMany(store: WorkspaceStore, a: Record<string, unknown>, read?: Awaited<ReturnType<typeof inputsOf>>): Promise<unknown> {
+  const { inputs, skipped } = read ?? (await inputsOf(a));
   const decisions = a.decisions && typeof a.decisions === 'object' ? (a.decisions as Record<string, ReimportAction>) : undefined;
   const { imported, receipts } = importInputs(store, inputs, {
     contractChecks: a.contractChecks !== false,
@@ -91,8 +91,7 @@ async function inputsOf(a: Record<string, unknown>): Promise<{ inputs: ImportInp
     }
     const ref = parsePostmanRef(a.url);
     if (ref) return { inputs: await fetchPostmanInputs(ref, typeof a.postman_api_key === 'string' ? a.postman_api_key : process.env.POSTMAN_API_KEY), skipped: [] };
-    const f = await fetchImportText(a.url);
-    return { inputs: [{ name: f.fileName ?? a.url, text: f.text, source: f.url, fileCount: 1 }], skipped: [] };
+    return fetchImportInputs(a.url);
   }
   if (typeof a.text === 'string' && a.text.trim()) return { inputs: [{ name: 'pasted', text: a.text, source: 'text', fileCount: 1 }], skipped: [] };
   throw new ApsError('ValidationError', 'Give text, a url or files to preview');

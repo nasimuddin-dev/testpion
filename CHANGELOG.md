@@ -5,6 +5,7 @@
 **New**
 
 - **Sign requests with HTTP Message Signatures (RFC 9421).** The new auth type **HTTP message signature** signs the parts of a request you name (its method, its address, headers) with your private key (Ed25519, ECDSA P-256 and P-384, RSA) or a shared secret, as payment, open-banking and bot-verification APIs ask for. A body gets a `Content-Digest`, signed with the rest; key ID, label, tag, expiry and nonce are there too. It works on requests, folders and collections, in runs, load tests and files. When a server refuses a signature, **What was signed** in the response's **Headers** tab shows the exact text, to compare with the server's; `testpion send -i`, `--json` and the `send_request` MCP tool return it as well.
+- **Import from a Scalar page.** Paste the address of an API documentation page made with Scalar (such as `https://api.example.com/scalar`) in **Import**, and TestPion finds the OpenAPI definition behind it and makes the collection, as it does for an OpenAPI or Swagger link. A page with several APIs brings each as its own collection; an address that ends in `?api=…` brings only that one. `testpion import`, the `import_preview` and `import_definition` MCP tools, and commands that read a definition from a link take such an address too. The page's scripts are not run and its tokens are not taken over.
 
 **Fixed**
 

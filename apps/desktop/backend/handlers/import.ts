@@ -3,7 +3,7 @@ import {
   ApsError,
   decodeBase64,
   expandImportFiles,
-  fetchImportText,
+  fetchImportInputs,
   fetchPostmanInputs,
   fetchRepoFiles,
   parseRepoLink,
@@ -115,8 +115,10 @@ export function importHandlers(be: Backend): Handlers {
           inputs.push(...r.inputs);
           skipped.push(...fetched.skipped, ...r.skipped);
         } else {
-          const f = await fetchImportText(p.url.trim());
-          inputs.push({ name: f.fileName ?? p.url, text: f.text, source: f.url, fileCount: 1 });
+          // one document, or every API definition a Scalar API reference shows
+          const r = await fetchImportInputs(p.url.trim());
+          inputs.push(...r.inputs);
+          skipped.push(...r.skipped);
         }
       }
       if (!inputs.length) throw new ApsError('ValidationError', skipped.length ? `Nothing to import: ${skipped.slice(0, 3).map((s) => `${s.path} (${s.why})`).join(', ')}` : 'Choose a file or folder, paste a document, or give a link', { suggestions: [] });

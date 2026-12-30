@@ -1,6 +1,6 @@
 import { withEngine } from './server-kit.js';
 import { ApsError } from '../../errors.js';
-import { fetchImportText } from '../../import/fetch-url.js';
+import { fetchImportInputs } from '../../import/fetch-url.js';
 import { importIntoWorkspace } from '../../import/workspace-import.js';
 import { workspaceApiCoverage } from '../../openapi/coverage.js';
 import { diffDefinitions } from '../../contracts/schema-diff.js';
@@ -85,7 +85,7 @@ export function definitionTools(d: ModuleToolDeps): Tool[] {
       name: 'import_definition',
       write: true,
       description:
-        'Import an API definition or collection into the workspace from a public http(s) link (`url`: OpenAPI/Swagger URL, a GitHub/GitLab/Bitbucket file page, a Postman collection API link) or from `text` (OpenAPI, AsyncAPI, Postman collection or environment, Insomnia, Bruno, Hoppscotch, WSDL, HAR, .env, GraphQL SDL). OpenAPI imports keep the document in specs/ and add contract checks to each request. Postman / Insomnia scripts are converted to TestPion\'s tp.* (pm.* still runs; `keep_pm: true` leaves pm.*); `scripts` reports how many were converted and which were left. Returns what was created; secret values from a .env are never written to files (listed in `secretsToSet`); `notes` lists everything that did not map one to one (unsupported auth set to none with a placeholder header, Insomnia template tags, values needed …), naming the item; `report` is the same as a compatibility report and `importId` takes it back (undo_definition_import) or reads it again (get_import_report). import_preview shows all of it before anything is written.',
+        'Import an API definition or collection into the workspace from a public http(s) link (`url`: OpenAPI/Swagger URL, a Scalar page, a GitHub/GitLab/Bitbucket file page, a Postman collection API link) or from `text` (OpenAPI, AsyncAPI, Postman collection or environment, Insomnia, Bruno, Hoppscotch, WSDL, HAR, .env, GraphQL SDL). OpenAPI imports keep the document in specs/ and add contract checks to each request. Postman / Insomnia scripts are converted to TestPion\'s tp.* (pm.* still runs; `keep_pm: true` leaves pm.*); `scripts` reports how many were converted and which were left. Returns what was created; secret values from a .env are never written to files (listed in `secretsToSet`); `notes` lists everything that did not map one to one (unsupported auth set to none with a placeholder header, Insomnia template tags, values needed …), naming the item; `report` is the same as a compatibility report and `importId` takes it back (undo_definition_import) or reads it again (get_import_report). import_preview shows all of it before anything is written.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -102,13 +102,16 @@ export function definitionTools(d: ModuleToolDeps): Tool[] {
       },
       run: async (a) => {
         if (importsMany(a)) return runImportMany(store, a);
-        const f = typeof a.url === 'string' && a.url ? await fetchImportText(a.url) : undefined;
+        const link = typeof a.url === 'string' && a.url ? await fetchImportInputs(a.url) : undefined;
+        // a Scalar page with several API definitions: each is imported, and the answer lists them
+        if (link && link.inputs.length + link.skipped.length > 1) return runImportMany(store, a, link);
+        const f = link?.inputs[0];
         const text = f?.text ?? (typeof a.text === 'string' ? a.text : '');
         if (!text.trim()) throw new ApsError('ValidationError', 'Give a url or text to import');
         const r = importIntoWorkspace(store, text, { contractChecks: a.contractChecks !== false, name: typeof a.name === 'string' ? a.name : undefined, scripts: a.keep_pm === true ? 'keep' : 'tp', liftTests: a.lift_tests === true, update: a.update === false ? false : a.decisions && typeof a.decisions === 'object' ? { decisions: a.decisions as Record<string, 'replace' | 'new' | 'skip'> } : true });
         return {
           format: r.format,
-          source: f?.url,
+          source: f?.source,
           collection: r.collection ? { name: r.collection.name, id: r.collection.id } : undefined,
           environments: r.environments?.map((e) => e.name),
           specPath: r.specPath,

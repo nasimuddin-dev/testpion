@@ -183,9 +183,21 @@ The other way works too: **Export ▸ Bruno collection folder…** (or `testpion
 
 **Import…** in the workspace menu (top bar) accepts the same files. A TestPion workspace export opens as a new workspace, and anything else (a Postman, Insomnia, Bruno or Hoppscotch file, OpenAPI, HAR) is added to the open workspace.
 
-**From a link:** paste a URL in the Import dialog's link box and press **Import link**: an OpenAPI URL (`https://petstore3.swagger.io/api/v3/openapi.json`), a file on GitHub, GitLab or Bitbucket (the file page is fine, TestPion downloads the raw file), or a Postman collection's API link. Links must be public http(s) URLs of at most 20 MB; for a private file, download it and import the file.
+**From a link:** paste a URL in the Import dialog's link box and press **Preview link**: an OpenAPI URL (`https://petstore3.swagger.io/api/v3/openapi.json`), the page of a [Scalar API reference](#scalar), a file on GitHub, GitLab or Bitbucket (the file page is fine, TestPion downloads the raw file), or a Postman collection's API link. Links must be public http(s) URLs of at most 20 MB; for a private file, download it and import the file.
 
 The CLI can import too, from a file or a link: `testpion import openapi.yaml -w my-workspace`, `testpion import https://petstore3.swagger.io/api/v3/openapi.json -w my-workspace`.
+
+### From a Scalar API reference {#scalar}
+
+Many frameworks (ASP.NET Core, FastAPI, Express, Hono, NestJS, Spring …) show their API documentation with [Scalar](https://scalar.com). Paste the address of that page, such as `https://api.example.com/scalar`: TestPion finds the OpenAPI definition behind it and makes the collection from it, with folders, example bodies, auth and contract checks, as for an OpenAPI URL. You do not need to look for the definition's own address.
+
+- **A page with several APIs** brings each of them as a collection of its own. The preview lists them before anything is written. To take only one, choose it in the page and paste that address (it ends in `?api=…`).
+- **It works in** the Import dialog, a link dropped on the window, `testpion import https://api.example.com/scalar -w my-workspace`, and the MCP tools `import_preview` and `import_definition`. Commands that read one definition, such as `testpion openapi-diff` and `testpion openapi-lint`, take the page's address too.
+- **Importing the page again** updates the collection it made.
+- The page is read as text: its scripts are not run, and tokens it is set up with are not taken over. A page on the internet cannot make TestPion read an address on your own network.
+- If the page builds the address in its own program, TestPion says that it cannot tell where the definition is: choose **Download OpenAPI Document** in the page and import that file.
+
+To try it, run the [demo servers](/getting-started/installation#try-it-with-the-demo-servers) and import the link `http://127.0.0.1:4010/scalar`.
 
 ## Export
 

@@ -247,7 +247,7 @@ export function ImportDialog({ onClose, onDone, initial, tool: toolIn, migrate }
                 </details>
               )}
             </div>
-          ) : <p className="text-sm text-muted">Drop files, a folder or a link anywhere on the window, or choose them below. Postman (v1, v2, Git folders), Insomnia, Bruno (folders and OpenCollection YAML), Hoppscotch, Thunder Client, Yaak, HTTPie, Apidog, SoapUI, WireMock, Mockoon, JMeter (.jmx), OpenAPI / Swagger, AsyncAPI, HAR, WSDL, GraphQL schemas, .env, .http, cURL, TestPion files and TestPion bundles (a bundle opens its own preview). A ZIP (a Postman data export, a zipped collection) is opened. You see what will be created, and what will not come over, before anything is written.</p>}
+          ) : <p className="text-sm text-muted">Drop files, a folder or a link anywhere on the window, or choose them below. Postman (v1, v2, Git folders), Insomnia, Bruno (folders and OpenCollection YAML), Hoppscotch, Thunder Client, Yaak, HTTPie, Apidog, SoapUI, WireMock, Mockoon, JMeter (.jmx), OpenAPI / Swagger (also the link of a Scalar API reference), AsyncAPI, HAR, WSDL, GraphQL schemas, .env, .http, cURL, TestPion files and TestPion bundles (a bundle opens its own preview). A ZIP (a Postman data export, a zipped collection) is opened. You see what will be created, and what will not come over, before anything is written.</p>}
           {!choosing && (
             <p className="text-xs">
               <LinkButton icon={null} onClick={() => setChoosing(true)} data-import-migrate>
@@ -262,7 +262,7 @@ export function ImportDialog({ onClose, onDone, initial, tool: toolIn, migrate }
               if (link.trim() && !busy) void run({ url: link.trim() });
             }}
           >
-            <Input className="flex-1" aria-label="Link to import" placeholder="Or a link: https://…/openapi.json, a GitHub or GitLab file or folder, postman:collection/<id>" value={link} onChange={(e) => setLink(e.target.value)} />
+            <Input className="flex-1" aria-label="Link to import" placeholder="Or a link: https://…/openapi.json, a Scalar page, a GitHub or GitLab file or folder, postman:collection/<id>" value={link} onChange={(e) => setLink(e.target.value)} />
             <Button type="submit" icon={<Link2 size={13} />} disabled={!/^(https?:\/\/\S+|postman:\S+)$/i.test(link.trim())} reason="Enter an http(s) link, or a postman: link" loading={busy && !!link.trim()}>
               Preview link
             </Button>

@@ -6,6 +6,7 @@
  *   node examples/servers/demo-servers.mjs
  *
  *   REST API        http://127.0.0.1:4010   (veterinary API, bearer auth, SSE, large payloads)
+ *   API reference   http://127.0.0.1:4010/scalar (a Scalar page of the REST API, to try importing its link; its definition: /openapi.json)
  *   SOAP service    http://127.0.0.1:4010/soap/patients (WSDL: GET /soap/patients?wsdl; GetPatient, RegisterPatient)
  *   GraphQL         http://127.0.0.1:4011/graphql
  *   Mock LLM        http://127.0.0.1:4012/v1  (OpenAI-compatible: chat completions, streaming, tools, embeddings)
@@ -100,6 +101,46 @@ function demoIdToken(sub) {
   return `${body}.${createHmac('sha256', 'demo-secret').update(body).digest('base64url')}`;
 }
 
+/** The REST API's definition, as `/openapi.json` gives it. */
+const restApiDefinition = (origin) => {
+  const Patient = { type: 'object', required: ['id', 'name', 'species'], properties: { id: { type: 'string' }, name: { type: 'string' }, species: { type: 'string' }, ownerId: { type: ['string', 'null'] } } };
+  const answer = (description, schema) => ({ description, ...(schema ? { content: { 'application/json': { schema } } } : {}) });
+  const id = { name: 'id', in: 'path', required: true, schema: { type: 'string' }, example: '1' };
+  const ref = { $ref: '#/components/schemas/Patient' };
+  return {
+    openapi: '3.1.0',
+    info: { title: 'Veterinary API', version: '1.0.0', description: `The demo REST API of TestPion. The token is \`${DEMO_TOKEN}\`.` },
+    servers: [{ url: origin }],
+    security: [{ bearer: [] }],
+    paths: {
+      '/health': { get: { tags: ['System'], summary: 'Is the API up?', security: [], responses: { 200: answer('It is', { type: 'object', properties: { status: { type: 'string' }, time: { type: 'string', format: 'date-time' } } }) } } },
+      '/patients': {
+        get: { tags: ['Patients'], summary: 'List patients', responses: { 200: answer('The patients', { type: 'object', properties: { items: { type: 'array', items: ref }, total: { type: 'integer' } } }), 401: answer('No token') } },
+        post: { tags: ['Patients'], summary: 'Register a patient', requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['name', 'species'], properties: { name: { type: 'string' }, species: { type: 'string' }, ownerId: { type: 'string' } } }, example: { name: 'Bella', species: 'dog', ownerId: '123' } } } }, responses: { 201: answer('Registered', ref), 422: answer('A field is missing') } },
+      },
+      '/patients/{id}': {
+        get: { tags: ['Patients'], summary: 'Get a patient', parameters: [id], responses: { 200: answer('The patient', ref), 404: answer('Not found') } },
+        delete: { tags: ['Patients'], summary: 'Remove a patient', parameters: [id], responses: { 204: answer('Removed'), 404: answer('Not found') } },
+      },
+    },
+    components: { schemas: { Patient }, securitySchemes: { bearer: { type: 'http', scheme: 'bearer' } } },
+  };
+};
+/** The page a framework's Scalar package makes (the browser loads Scalar itself from its CDN; importing the link does not). */
+const SCALAR_PAGE = `<!doctype html>
+<html lang="en">
+  <head><title>Veterinary API</title><meta charset="utf-8" /></head>
+  <body>
+    <div id="app"></div>
+    <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference"></script>
+    <script>
+      Scalar.createApiReference('#app', {
+        url: '/openapi.json',
+      })
+    </script>
+  </body>
+</html>`;
+
 export function createRestServer() {
   const patients = new Map([
     ['1', { id: '1', name: 'Rex', species: 'dog', ownerId: '123' }],
@@ -115,6 +156,11 @@ export function createRestServer() {
     const p = url.pathname;
 
     if (p === '/health') return json(res, 200, { status: 'ok', time: new Date().toISOString() });
+    if (p === '/openapi.json') return json(res, 200, restApiDefinition(`http://127.0.0.1:${req.socket.localPort}`));
+    if (p === '/scalar') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      return res.end(SCALAR_PAGE);
+    }
     // SOAP (no auth): the WSDL with this server's address, and the operations
     if (p === '/soap/patients') {
       if (req.method === 'GET') {

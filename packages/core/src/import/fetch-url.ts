@@ -1,5 +1,9 @@
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
 import { bundleWsdl, isWsdl } from './wsdl.js';
-import { assertUrlAllowed, isPlainHttpAllowed } from '../net/policy.js';
+import type { ImportInput, SkippedFile } from './inputs.js';
+import { isScalarPage, readScalarPage, sourcesOfConfiguration, type ScalarSource } from './scalar-page.js';
+import { assertUrlAllowed, isPlainHttpAllowed, isPrivateAddress } from '../net/policy.js';
 import { ApsError } from '../errors.js';
 import { netFetch } from '../net/proxy.js';
 
@@ -7,6 +11,19 @@ import { netFetch } from '../net/proxy.js';
 export const MAX_IMPORT_BYTES = 20 * 1024 * 1024;
 /** Redirects followed for one link. */
 const MAX_REDIRECTS = 5;
+/** API definitions read from one documentation page. */
+const MAX_PAGE_SOURCES = 30;
+
+interface FetchOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  noWsdlImports?: boolean;
+}
+interface FetchedText {
+  text: string;
+  url: string;
+  fileName?: string;
+}
 
 /**
  * The URL to download for an import link: GitHub / GitLab / Bitbucket "view file" pages become their raw
@@ -25,10 +42,94 @@ export function rawImportUrl(link: string): string {
 
 /**
  * Download an API definition or collection from a link (OpenAPI URL, a Postman collection link, a raw
- * GitHub file …) for import. http(s) only, at most 20 MB, through the app's proxy settings; the text
- * then goes through the normal importers. Returns the text and a file name taken from the URL.
+ * GitHub file, a Scalar API reference …) for import. http(s) only, at most 20 MB, through the app's proxy settings; the
+ * text then goes through the normal importers. Returns the text and a file name taken from the URL. A page that shows
+ * several definitions is refused with their links: a caller that can take them all uses `fetchImportInputs`.
  */
-export async function fetchImportText(link: string, opts: { signal?: AbortSignal; timeoutMs?: number; noWsdlImports?: boolean } = {}): Promise<{ text: string; url: string; fileName?: string }> {
+export async function fetchImportText(link: string, opts: FetchOptions = {}): Promise<FetchedText> {
+  const got = await download(link, opts);
+  if (!isWebPage(got.text)) return asImport(got, opts);
+  const sources = await sourcesOfPage(got, link, opts);
+  if (sources.length > 1)
+    throw new ApsError('ValidationError', `This Scalar page shows ${sources.length} API definitions: give the link of one of them`, {
+      suggestions: sources.slice(0, MAX_PAGE_SOURCES).map((s) => `${s.title ?? s.slug}: ${s.url ?? sourceLink(got.url, s)}`),
+    });
+  return fetchSource(sources[0]!, got.url, opts);
+}
+
+/**
+ * What a link brings for an import: one document, or every API definition a Scalar API reference shows (`?api=<name>` in the
+ * link: only that one). A definition that cannot be read is listed in `skipped`; when none can, that is the error.
+ */
+export async function fetchImportInputs(link: string, opts: FetchOptions = {}): Promise<{ inputs: ImportInput[]; skipped: SkippedFile[] }> {
+  const input = (f: FetchedText): ImportInput => ({ name: f.fileName ?? link, text: f.text, source: f.url, fileCount: 1 });
+  const got = await download(link, opts);
+  if (!isWebPage(got.text)) return { inputs: [input(await asImport(got, opts))], skipped: [] };
+  const sources = await sourcesOfPage(got, link, opts);
+  const read = await Promise.allSettled(sources.slice(0, MAX_PAGE_SOURCES).map((s) => fetchSource(s, got.url, opts)));
+  const inputs = read.flatMap((r) => (r.status === 'fulfilled' ? [input(r.value)] : []));
+  const failed = read.flatMap((r, i) => (r.status === 'rejected' ? [{ source: sources[i]!, error: r.reason as Error }] : []));
+  if (!inputs.length) throw failed[0]!.error;
+  return {
+    inputs,
+    skipped: [
+      ...failed.map((f) => ({ path: f.source.title ?? f.source.slug, why: f.error.message })),
+      ...sources.slice(MAX_PAGE_SOURCES).map((s) => ({ path: s.title ?? s.slug, why: `a page's first ${MAX_PAGE_SOURCES} definitions are read` })),
+    ],
+  };
+}
+
+const isWebPage = (text: string): boolean => /^\s*(<!--[\s\S]*?-->\s*)*<(!doctype html|html)/i.test(text);
+const sourceLink = (page: string, s: ScalarSource): string => {
+  const u = new URL(page);
+  u.searchParams.set('api', s.slug);
+  return u.toString();
+};
+
+/** The API definitions a downloaded web page shows; an error that says what to do when it shows none. */
+async function sourcesOfPage(page: { text: string; url: string }, link: string, opts: FetchOptions): Promise<ScalarSource[]> {
+  const { configUrl, sources: own } = readScalarPage(page.text, page.url);
+  let sources = own;
+  if (configUrl) {
+    // the Docker image's list of the files put into it; without one the page's own configuration counts
+    const listed = await download(configUrl, opts).then((f) => sourcesOfConfiguration(JSON.parse(f.text), page.url), () => []);
+    if (listed.length) sources = listed;
+  }
+  if (!sources.length) {
+    if (isScalarPage(page.text))
+      throw new ApsError('ValidationError', 'This Scalar page does not say where its API definition is', { suggestions: ['Open the page, choose Download OpenAPI Document, and import that file.'] });
+    throw new ApsError('ValidationError', 'The link opens a web page, not a file', {
+      suggestions: ['Use the link of the raw file (for example the "Raw" button on GitHub).', 'For an API documentation page, use the address of its definition (often /openapi.json or /swagger.json). Scalar pages are read as they are.'],
+    });
+  }
+  const wanted = new URL(link.trim()).searchParams.get('api') ?? new URL(page.url).searchParams.get('api');
+  const one = wanted ? sources.filter((s) => s.slug === wanted) : [];
+  if (one.length) return one;
+  // the same definition under two titles comes once
+  return sources.filter((s, i) => !s.url || sources.findIndex((o) => o.url === s.url) === i);
+}
+
+/** One definition of a page: downloaded like any link, or the text the page holds. */
+async function fetchSource(s: ScalarSource, page: string, opts: FetchOptions): Promise<FetchedText> {
+  if (s.content !== undefined) return { text: s.content, url: sourceLink(page, s), fileName: `${s.slug}.${/^\s*\{/.test(s.content) ? 'json' : 'yaml'}` };
+  // a page on the internet does not make this computer ask addresses of its own network
+  if ((await isPrivateHost(new URL(s.url!).hostname)) && !(await isPrivateHost(new URL(page).hostname)))
+    throw new ApsError('ValidationError', `The page names ${s.url}, an address on this computer or in a private network`, { suggestions: ['If you trust it, import that link itself.'] });
+  const got = await download(s.url!, opts);
+  if (isWebPage(got.text)) throw new ApsError('ValidationError', `${s.url} opens a web page, not an API definition`, { suggestions: ['Sign-in may be needed: download the definition in the browser and import the file.'] });
+  return asImport(got, opts);
+}
+
+async function isPrivateHost(host: string): Promise<boolean> {
+  const name = host.replace(/^\[|\]$/g, '');
+  if (isIP(name)) return isPrivateAddress(name);
+  if (/(^|\.)localhost\.?$/i.test(name)) return true;
+  // a name that does not resolve here (behind a proxy) is not a private one
+  return lookup(name, { all: true }).then((all) => all.some((a) => isPrivateAddress(a.address)), () => false);
+}
+
+/** The text and the final address of a link. */
+async function download(link: string, opts: FetchOptions): Promise<{ text: string; url: string }> {
   let url: string;
   try {
     url = rawImportUrl(link);
@@ -85,11 +186,12 @@ export async function fetchImportText(link: string, opts: { signal?: AbortSignal
     }
     chunks.push(r.value);
   }
-  const text = new TextDecoder().decode(Buffer.concat(chunks));
-  if (/^\s*<(!doctype html|html)/i.test(text))
-    throw new ApsError('ValidationError', 'The link opens a web page, not a file', { suggestions: ['Use the link of the raw file (for example the "Raw" button on GitHub).'] });
-  const last = decodeURIComponent(new URL(url).pathname.split('/').pop() ?? '');
-  const finalUrl = url;
+  return { text: new TextDecoder().decode(Buffer.concat(chunks)), url };
+}
+
+/** A downloaded document as the importers take it: a WSDL with the files it names, a Postman API answer unwrapped. */
+async function asImport({ text, url: finalUrl }: { text: string; url: string }, opts: FetchOptions): Promise<FetchedText> {
+  const last = decodeURIComponent(new URL(finalUrl).pathname.split('/').pop() ?? '');
   // a WSDL's imported schemas (…?xsd=1) and WSDLs: fetched from the same site only, like the WSDL itself
   if (!opts.noWsdlImports && isWsdl(text)) {
     const origin = new URL(finalUrl).origin;

@@ -491,6 +491,7 @@ export * from './import/other-tools.js';
 export * from './import/import-scripts.js';
 export * from './import/dotenv.js';
 export * from './import/fetch-url.js';
+export * from './import/scalar-page.js';
 export * from './scripts/compat.js';
 export * from './import/curl.js';
 export * from './import/snippet.js';
