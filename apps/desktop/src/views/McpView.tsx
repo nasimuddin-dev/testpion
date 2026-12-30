@@ -16,7 +16,7 @@ import { GitMark } from '../components/GitMark';
 import { JsonTree } from '../components/JsonView';
 import { useSticky } from '../lib/sticky';
 import { KeyValueEditor } from '../components/KeyValueEditor';
-import { ErrorPanel } from '../components/Results';
+import { ErrorPane } from '../components/Results';
 import { NEW_TAB_TITLE, useSingleEditorTab } from '../components/EditorTabs';
 import { McpUsage } from '../components/McpUsage';
 import { Bar, Button, cx, Empty, Field, FilterInput, Input, type MenuItem, SectionTitle, Select, Split, Tabs, Textarea, VirtualList } from '../components/ui';
@@ -382,7 +382,7 @@ It runs with your permissions. Allow it only if you know where this workspace co
             onSave={draft ? () => void saveForm() : undefined}
             actions={serverMenu}
           />
-          <div className="flex items-center gap-2 px-3 py-2 border-b border-line shrink-0">
+          <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-line shrink-0">
             <Select className="w-44 shrink-0" aria-label="Transport" value={form.transport} onChange={(e) => setForm(withTransport(form, e.target.value as McpServerConfig['transport']))}>
               {TRANSPORTS.map(([v, label]) => (
                 <option key={v} value={v}>
@@ -417,8 +417,9 @@ It runs with your permissions. Allow it only if you know where this workspace co
             ]}
           />
           {signingIn === current.id && <SignInWaiting name={current.name} onCancel={() => void call('mcp.signInCancel', { serverId: current.id })} />}
-          <div className="flex-1 min-h-0">
-            {connError && tab !== 'trace' && tab !== 'settings' && tab !== 'usage' && <ErrorPanel error={connError} context={{ server }} />}
+          <div className="flex-1 min-h-0 flex flex-col">
+            {connError && tab !== 'trace' && tab !== 'settings' && tab !== 'usage' && <ErrorPane error={connError} context={{ server }} className={disc || form.transport === 'mock' ? 'max-h-1/2 shrink-0' : undefined} />}
+            <div className="flex-1 min-h-0">
             {tab === 'settings' ? (
               <ServerSettings onRegistry={draft ? () => setRegistry(true) : undefined} s={form} onChange={setForm} saved={!dirty} signIns={signIns} onSignIn={() => void attempt(async () => (await signIn(current.id, env), useApp.getState().toast(`Signed in to ${current.name}`, 'success')))} onSignOut={() => void attempt(() => signOut(current.id, current.name))} />
             ) : tab === 'usage' ? (
@@ -451,6 +452,7 @@ It runs with your permissions. Allow it only if you know where this workspace co
                 <JsonTree data={{ serverInfo: disc.serverInfo, capabilities: disc.capabilities, instructions: disc.instructions }} />
               </div>
             )}
+            </div>
           </div>
         </>
       ) : (
@@ -649,7 +651,7 @@ function McpTrace({ events, error, server }: { events: McpEvent[]; error?: Norma
   return (
     <Split id="mcp-trace" initial={55}>
       <div className="h-full flex flex-col" data-output="mcp.trace" onKeyDown={treeKeys}>
-        {error && <ErrorPanel error={error} />}
+        {error && <ErrorPane error={error} className="max-h-1/2 shrink-0" />}
         {/* the filter and the count give way first in a narrow pane: the output control at the right end stays whole (K1) */}
         <Bar className="text-xs overflow-clip whitespace-nowrap">
           <OutputBarStart>

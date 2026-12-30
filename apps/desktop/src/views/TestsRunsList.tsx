@@ -52,7 +52,7 @@ export function RunList({ runs, active, onSelect, onOverview, onRerunFailed, onR
           <BarChart3 size={12} /> Overview of all runs
         </button>
       )}
-      <div className="flex items-center gap-2 px-2 py-1.5 border-b border-line">
+      <div className="flex flex-wrap items-center gap-2 px-2 py-1.5 border-b border-line">
         {runs.length > 3 && (
           <>
             <FilterInput className="flex-1 min-w-0" placeholder="Filter runs" label="Filter runs" value={query} onChange={setQuery} />

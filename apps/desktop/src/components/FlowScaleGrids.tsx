@@ -258,7 +258,7 @@ export function FlowDataGrid({ id }: { id: string }) {
       {s?.dataError && <div className="px-3 py-1.5 text-xs text-warn border-b border-line">The data could not be read to the end: {s.dataError}</div>}
       <Split id="flow-data-grid" initial={62} min={25}>
         <div className="h-full flex flex-col min-h-0">
-          <div className="flex items-center gap-2 p-2 border-b border-line">
+          <div className="flex flex-wrap items-center gap-2 p-2 border-b border-line">
             <Segmented
               label="Rows"
               size="xs"

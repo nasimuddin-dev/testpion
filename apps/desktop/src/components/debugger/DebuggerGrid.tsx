@@ -20,6 +20,7 @@ import { negatedLabel, quickRuleName, type QuickKind } from './quick-filter';
 import { certificateError } from './ExchangeExtras';
 import { REQUIRE_AUTH_PRESET, TRAFFIC_PRESETS, USER_AGENT_PRESETS } from './presets';
 import { MARKS } from './marks';
+import { aiCacheItems } from './AiCacheUi';
 import { COLUMNS, DEFAULT_HIDDEN, EXTRA_KEY, HIDDEN_KEY, MAX_HEADER_COLUMNS, OPTIONAL_COLUMNS, columnShown, headerColumn, headerKey, parseHidden, plainCell, type BuiltInColumnId, type Column, type ColumnId, type HeaderColumnDef } from './grid-columns';
 import { GROUP_LABEL, groupKeyOf, groupRows, isGroup, type GridItem, type GroupBy } from './grouping';
 import { HeaderColumnDialog } from './HeaderColumnDialog';
@@ -225,6 +226,12 @@ export const DebuggerGrid = memo(function DebuggerGrid({
               </span>
             )}
             {e.tls && TLS_ICON}
+            {/* (before the address: what stands after a long one is cut off) */}
+            {e.fromCache && (
+              <span className="mr-1" title="A cache rule answered with what the model said before; the model was not asked" data-from-cache>
+                <Badge tone="ok">from cache</Badge>
+              </span>
+            )}
             {e.kind === 'tunnel' ? `${e.host}  (HTTPS tunnel)` : e.url}
             {e.grpc && <span className="ml-1 text-2xs font-bold kind-grpc">gRPC</span>}
             {e.graphql && (
@@ -434,6 +441,7 @@ export const DebuggerGrid = memo(function DebuggerGrid({
               },
             ],
           },
+          ...aiCacheItems(e, () => actions.onRulesPanel('reply')),
           ...TRAFFIC_PRESETS.map<MenuItem>((p) => ({ label: p.label, icon: <Wrench size={14} />, title: `${p.title}. Adds a rule for ${e.host}.`, onSelect: () => actions.onPreset(e, p.id) })),
           {
             label: 'User agent',

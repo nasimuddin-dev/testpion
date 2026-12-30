@@ -5,6 +5,7 @@
  *   debugger presets              the ready-made rules (Disable caching, User agent, Hide…), listed or added to a rules file (FG-15)
  *   debugger remap                host remapping rules (FG-4): add api.test=localhost:3000, list, remove, import the OS hosts file
  *   debugger script               JavaScript rule scripts (FG-21): test one on a captured exchange, add one as a rule, list them
+ *   debugger answers              the stored AI answers of a cache rule: listed, forgotten (one or all)
  *   debugger rule                 any rule as JSON (map local, rewrite, faults, WebSocket frames: FG-6, FG-7, FG-26), listed, added or removed
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -20,6 +21,8 @@ import {
   parseHostsFile,
   parseAutoBreakpointMode,
   rulePresets,
+  RULE_KINDS,
+  AiCache,
   shortId,
   withAutoBreakpoint,
   exchangesFromHar,
@@ -306,7 +309,7 @@ export function registerDebugNotesCommands(program: Command): void {
         } catch (e) {
           throw new CliError(`--add is not valid JSON: ${(e as Error).message}`, EXIT.CONFIG_ERROR);
         }
-        const kinds = ['ignore', 'only', 'highlight', 'modify', 'reply', 'redirect', 'breakpoint', 'remap', 'fault', 'frame', 'script'];
+        const kinds: readonly string[] = RULE_KINDS;
         if (!raw || typeof raw !== 'object' || !kinds.includes(String(raw.kind))) throw new CliError(`A rule has a kind: ${kinds.join(', ')}`, EXIT.CONFIG_ERROR);
         const rule: DebuggerRule = { ...(raw as DebuggerRule), id: shortId('rule-'), enabled: raw.enabled !== false, match: raw.match ?? {}, name: raw.name ?? '' };
         rule.name = rule.name || describeRule(rule);
@@ -325,6 +328,32 @@ export function registerDebugNotesCommands(program: Command): void {
       if (o.json) return printJson(out);
       if (added) console.log(`${green(o.dryRun ? 'Would add' : 'Added')} ${added.name} to ${file}`);
       if (o.list || (!added && !o.remove)) for (const r of rules) console.log(`${r.enabled ? ' ' : dim('-')} ${r.id.padEnd(22)} ${r.kind.padEnd(10)} ${r.summary}`);
+    });
+
+  program
+    .command('debug-answers')
+    .description('the stored AI answers of a cache (a cache rule, or `debug capture --cache-ai <name>`): which questions, which model, what each saved. --forget <key> or --forget-all lets the question go to the model again')
+    .argument('<name>', 'the cache: debugger/ai-cache/<name>.json of the workspace')
+    .option('--forget <key>', 'forget the answer with this key (the start of it is enough)')
+    .option('--forget-all', 'forget every answer')
+    .option('--dry-run', 'change nothing: say what would be forgotten')
+    .option(...WORKSPACE_OPTION)
+    .option(...JSON_RESULT_OPTION)
+    .action(async (name: string, o: { forget?: string; forgetAll?: boolean; dryRun?: boolean; workspace?: string; json?: boolean }) => {
+      const bad = checkRuleShape({ id: '', name: '', enabled: true, kind: 'cache', match: {}, cache: { save: name } });
+      if (bad) throw new CliError(bad, EXIT.CONFIG_ERROR);
+      const root = await withWorkspace(o.workspace, (store) => store.root);
+      const cache = new AiCache({ root: () => root, onError: (m) => { throw new CliError(m, EXIT.CONFIG_ERROR); } });
+      const at = { save: name };
+      const before = await cache.list(at);
+      const chosen = o.forgetAll ? before.answers : o.forget ? before.answers.filter((a) => a.key.startsWith(o.forget!)) : [];
+      if (o.forget && !o.forgetAll && chosen.length !== 1) throw new CliError(chosen.length ? `${chosen.length} answers start with ${o.forget}: give more of the key` : `No stored answer ${o.forget} in ${name}`, EXIT.CONFIG_ERROR);
+      if (!o.dryRun) for (const key of o.forgetAll && chosen.length ? [undefined] : chosen.map((a) => a.key)) await cache.forget(at, key);
+      const after = await cache.list(at);
+      if (o.json) return printJson({ name, file: before.file, answers: after.answers.map(({ hits: _h, ...a }) => a), forgotten: chosen.length, changed: !o.dryRun && chosen.length > 0, ...(o.dryRun ? { dryRun: true } : {}) });
+      if (chosen.length) console.log(`${green(o.dryRun ? 'Would forget' : 'Forgot')} ${chosen.length} of ${before.answers.length} answers`);
+      if (!after.answers.length) console.log(dim(`No answers in debugger/ai-cache/${name}.json`));
+      for (const a of after.answers) console.log(`${a.key.slice(0, 10)}  ${(a.model ?? '').padEnd(24)} ${dim(a.at.slice(0, 16).replace('T', ' '))}  ${a.question.slice(0, 90)}`);
     });
 
   program

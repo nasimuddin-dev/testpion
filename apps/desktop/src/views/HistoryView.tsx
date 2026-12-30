@@ -210,8 +210,8 @@ export function HistoryView() {
     <>
     <Split id="history" initial={45}>
       <div className="h-full flex flex-col" onKeyDown={treeKeys} data-output="history">
-        <div className="flex gap-2 p-2 border-b border-line">
-          <FilterInput className="flex-1" placeholder="Search history (name, URL, method, status)" label="Search history" value={query} onChange={setQuery} />
+        <div className="flex flex-wrap gap-2 p-2 border-b border-line shrink-0">
+          <FilterInput className="flex-1 min-w-40" placeholder="Search history (name, URL, method, status)" label="Search history" value={query} onChange={setQuery} />
           <Select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Kind">
             <option value="">All kinds</option>
             {trafficKindOptions(['http', 'graphql', 'grpc', 'mcp', 'llm', 'capture']).map((k) => (

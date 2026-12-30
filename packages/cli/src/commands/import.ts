@@ -285,7 +285,7 @@ export function registerImportCommands(program: Command): void {
           importId: r.receipt?.id,
         });
         if (o.json) {
-          if (!many && imported[0]?.result) printJson(flat(imported[0].result));
+          if (!many && imported[0]?.result) printJson({ ...flat(imported[0].result), ...(skipped.length ? { skipped } : {}) });
           else printJson({ imported: imported.map((x) => ({ source: x.input.source, ...(x.result ? flat(x.result) : { error: x.error }) })), skipped, receipts });
         } else {
           for (const x of imported) {
@@ -295,7 +295,7 @@ export function registerImportCommands(program: Command): void {
             }
             printImported(x.result, many ? x.input.source : undefined);
           }
-          if (many) for (const s of skipped.slice(0, 15)) console.log(dim(`skipped ${s.path}: ${s.why}`));
+          for (const s of skipped.slice(0, 15)) console.log(many ? dim(`skipped ${s.path}: ${s.why}`) : yellow(`not imported: ${s.path}: ${s.why}`));
           if (receipts.length) console.log(dim(`To take it back: testpion import-undo ${receipts.join(' ')} -w <workspace>`));
         }
         if (imported.some((x) => x.error) && !imported.some((x) => x.result)) process.exitCode = EXIT.CONFIG_ERROR;

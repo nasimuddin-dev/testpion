@@ -550,7 +550,8 @@ export function EvaluationsView() {
           dirty={dirty}
           actions={current ? currentMenu(current) : undefined}
         />
-        <div className="p-2 border-b border-line flex flex-col gap-2">
+        {/* (Options open, or a low window: the form scrolls, and the cases below keep some height) */}
+        <div className="p-2 border-b border-line flex flex-col gap-2 min-h-0 overflow-auto">
           <div className="flex gap-2 flex-wrap">
             <Input className="flex-1 min-w-40 font-medium" value={d.name} onChange={(e) => set({ name: e.target.value })} aria-label="Evaluation name" />
             <Select value={d.type} onChange={(e) => setType(e.target.value as Draft['type'])} aria-label="Evaluation type">
@@ -666,7 +667,7 @@ export function EvaluationsView() {
             { id: 'evaluators', label: d.type === 'rag' ? 'Metrics' : 'Checks', badge: d.evaluators.length },
           ]}
         />
-        <div className="flex-1 min-h-0">
+        <div className="flex-1 min-h-40">
           {(sub === 'dataset' || (sub === 'prompt' && ragTarget)) && (
             <CasesPane
               d={d}
@@ -700,7 +701,7 @@ export function EvaluationsView() {
           {sub === 'prompt' && !ragTarget && d.type !== 'agent' && (
             <div className="h-full flex flex-col">
               <PromptVersionsBar evaluation={savedId} dirty={dirty} onUsed={(v) => set({ prompt: v.prompt, system: v.system ?? '' })} />
-              <div className="flex items-center gap-3 px-3 py-1.5 text-sm border-b border-line">
+              <div className="flex flex-wrap items-center gap-3 px-3 py-1.5 text-sm border-b border-line">
                 <Toggle checked={d.format === 'json'} onChange={(v) => set({ format: v ? 'json' : 'text' })} label="JSON output" />
                 <span className="text-xs text-muted">
                   Variables: {vars.map((v) => (
@@ -757,7 +758,7 @@ export function EvaluationsView() {
       </div>
       <div className="h-full flex flex-col min-h-0">
         {(evalRuns.length > 0 || pane === 'compare') && (
-          <div className="flex items-center gap-2 px-2 py-1 border-b border-line">
+          <div className="flex flex-wrap items-center gap-2 px-2 py-1 border-b border-line">
             <Segmented
               label="Results"
               size="xs"

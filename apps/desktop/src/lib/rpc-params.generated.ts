@@ -141,12 +141,14 @@ export interface RpcParamTypes {
   'datasets.saveCsv': RpcCommonParams & { name: string; text: string };
   'datasets.write': RpcCommonParams & { name: string; text: string };
   'debug.addPreset': RpcCommonParams & { preset: string; host?: string };
+  'debug.aiAnswers': RpcCommonParams & { name?: string };
   'debug.annotate': RpcCommonParams & { ids: string[]; note?: string; mark?: string };
   'debug.approveRules': RpcCommonParams;
   'debug.autoBreakpoint': RpcCommonParams & { mode: string };
   'debug.bodyView': RpcCommonParams & { id: string; view: string; side?: string };
   'debug.bookmark': RpcCommonParams & { id: string; on?: boolean };
   'debug.breakpoints': RpcCommonParams;
+  'debug.cacheAi': RpcCommonParams & { id: string };
   'debug.captureOptions': RpcCommonParams;
   'debug.certificate': RpcCommonParams & { action?: string };
   'debug.changes': RpcCommonParams & { epoch?: number; since?: number };
@@ -164,6 +166,7 @@ export interface RpcParamTypes {
   'debug.exchange': RpcCommonParams & { id: string };
   'debug.exchanges': RpcCommonParams & { where?: string; host?: string; method?: string; text?: string; kind?: string; application?: string; type?: string; limit?: number; offset?: number };
   'debug.exportSaz': RpcCommonParams & { name?: string };
+  'debug.forgetAiAnswers': RpcCommonParams & { name?: string; key?: string; id?: string };
   'debug.gateway': RpcCommonParams;
   'debug.har': RpcCommonParams;
   'debug.importFarx': RpcCommonParams & { path?: string; base64?: string; text?: string; dryRun?: boolean };
@@ -183,6 +186,7 @@ export interface RpcParamTypes {
   'debug.record': RpcCommonParams & { on?: boolean };
   'debug.replay': RpcCommonParams & { ids: string[]; times?: number; concurrency?: number; delayMs?: number; stopOnFailure?: boolean; confirmRemote?: boolean };
   'debug.resetRuleHits': RpcCommonParams;
+  'debug.restoreAiAnswers': RpcCommonParams & { name?: string; key?: string };
   'debug.resumeAll': RpcCommonParams & { abort?: boolean };
   'debug.resumeBreakpoint': RpcCommonParams & { id: string; edits?: Record<string, unknown>; abort?: boolean };
   'debug.ruleCheck': RpcCommonParams & { url: string; method?: string; application?: string };
@@ -698,4 +702,4 @@ export interface RpcParamTypes {
   'wsock.send': RpcCommonParams & { id: string; data: string };
 }
 
-export const RPC_METHOD_COUNT = 681;
+export const RPC_METHOD_COUNT = 685;

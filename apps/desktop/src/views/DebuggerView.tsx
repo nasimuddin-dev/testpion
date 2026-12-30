@@ -453,7 +453,7 @@ export function DebuggerView() {
     onQuickRule: quickRule,
     onNewRule: setRuleDraft,
     onConnections: () => setTab('connections'),
-    onRulesPanel: (k) => openDock(k === 'ignore' || k === 'only' ? 'filter' : k === 'highlight' ? 'highlight' : k === 'reply' ? 'auto-reply' : 'modify'),
+    onRulesPanel: (k) => openDock(k === 'ignore' || k === 'only' ? 'filter' : k === 'highlight' ? 'highlight' : k === 'reply' || k === 'cache' ? 'auto-reply' : 'modify'),
   });
   // the detail panes are memoised too: a capture sync that leaves the selected exchange as it was renders nothing there
   const paneActions = useStableCallbacks({
@@ -731,7 +731,7 @@ export function DebuggerView() {
         onKeep={sessionTabs.keep}
       />
       {viewing && (
-        <div className="flex items-center gap-2 px-3 py-1 border-b border-line text-xs bg-panel" data-session-tab={viewing}>
+        <div className="flex flex-wrap items-center gap-2 px-3 py-1 border-b border-line text-xs bg-panel" data-session-tab={viewing}>
           <FolderOpen size={12} className="text-muted" />
           <span className="text-muted">
             Saved session <b className="text-fg">{viewing}</b> (debugger/{viewing}.har): the live capture goes on in its own tab.
@@ -770,7 +770,7 @@ export function DebuggerView() {
             <div className="h-full flex min-h-0 min-w-0">
               <div className="h-full flex-1 min-w-0 flex flex-col min-h-0 outline-none" tabIndex={0} onKeyDown={onKey} aria-label="Captured exchanges">
                 {status?.running && !status.decrypt && httpsBanner && rows.some((r) => r.kind === 'tunnel') && (
-                  <div className="flex items-center gap-2 px-3 py-1 border-b border-line text-xs bg-accent-soft" data-https-banner>
+                  <div className="flex flex-wrap items-center gap-2 px-3 py-1 border-b border-line text-xs bg-accent-soft" data-https-banner>
                     <Lock size={12} className="text-accent" />
                     <span>
                       <b>HTTPS shows as tunnels</b> — see inside it to read the requests (TestPion asks once to trust its certificate).
@@ -787,7 +787,7 @@ export function DebuggerView() {
                   </div>
                 )}
                 {(!!rules?.activeCount || held.length > 0 || compareA || status?.paused) && (
-                  <div className="flex items-center gap-3 px-2 py-1 border-b border-line text-xs bg-panel/60" data-rules-bar>
+                  <div className="flex flex-wrap items-center gap-3 px-2 py-1 border-b border-line text-xs bg-panel/60" data-rules-bar>
                     {!!rules?.activeCount && (
                       <button
                         type="button"

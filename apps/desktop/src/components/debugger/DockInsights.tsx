@@ -262,6 +262,7 @@ export function SummaryPanel({ e }: { e?: Exchange }) {
               ['Rules that acted', e.rules?.length ? e.rules.join(', ') : undefined],
               ['Redirected to', e.redirectedTo],
               ['Answered by a rule', e.repliedByRule ? 'yes' : undefined],
+              ['Answered from the cache', e.fromCache ? `what the model said on ${new Date(e.fromCache).toLocaleString()}` : undefined],
               ['Edited at a breakpoint', e.edited ? 'yes' : undefined],
               ['Error', e.error],
             ],

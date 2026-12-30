@@ -14,7 +14,7 @@ import { formatCost, formatMs, uid, undatedModel } from '../../lib/format';
 import { JsonTree } from '../../components/JsonView';
 import { DiffText } from '../../components/DiffText';
 import { unifiedDiff } from '@testpion/shared';
-import { CheckList, ErrorPanel } from '../../components/Results';
+import { CheckList, ErrorPane } from '../../components/Results';
 import { Button, Empty, LinkButton, Metric, MetricGrid, SharedNote, Split, Tabs, Toggle } from '../../components/ui';
 import { SharedSourcesDialog, SharedWaitingNotice } from '../../components/SharedSourcesDialog';
 import { LABEL } from '../../lib/vocabulary';
@@ -314,7 +314,7 @@ export function Playground({ providers, onSetUp }: { providers: ProviderConfig[]
           </div>
           <div className="h-full flex flex-col min-h-0" data-output="ai.answers">
             {result && 'error' in result ? (
-              <ErrorPanel error={result.error!} context={{ provider: d.provider, model: d.model }} />
+              <ErrorPane error={result.error!} context={{ provider: d.provider, model: d.model }} />
             ) : runningHere || r ? (
               <>
                 <MetricGrid compact className="p-2 border-b border-line">

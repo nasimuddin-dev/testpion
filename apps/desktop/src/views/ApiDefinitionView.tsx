@@ -182,7 +182,7 @@ export function ApiDefinitionView() {
         // its ⋯: the API definition's menu as its row in the explorer has it (lib/node-menu.ts)
         actions={openItemMenu('spec', { ref: { kind: 'spec', path: spec }, name: name!, on: { revealFile: () => void attempt(() => call('workspace.revealFile', { path: spec })), copyPath: () => void copyText(spec, 'the path') } })}
       />
-      <div className="flex items-center gap-2 px-3 py-2 border-b border-line shrink-0 min-w-0">
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-line shrink-0 min-w-0">
         <FileCode2 size={16} className="text-muted shrink-0" />
         <span className="font-semibold truncate" title={spec}>
           {info.title || name}

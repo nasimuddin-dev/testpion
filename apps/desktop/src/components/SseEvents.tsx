@@ -112,7 +112,7 @@ export function SseEvents({ events, live, onStop, stopped, dropped, stateKey, ou
             </div>
             {sel ? (
               <div className="h-full min-h-0 flex flex-col" data-sse-event>
-                <div className="flex items-center gap-2 px-3 py-1.5 text-xs text-muted border-b border-line shrink-0">
+                <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-xs text-muted border-b border-line shrink-0">
                   <b className="text-fg">{sel.event}</b>
                   {sel.id && <span className="mono">id {sel.id}</span>}
                   {sel.retry !== undefined && <span>retry {sel.retry} ms</span>}

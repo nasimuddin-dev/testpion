@@ -32,6 +32,8 @@ export function readScript(src: string, opts: { origin?: string; href?: string }
   const reading = new Set<string>();
   let pos = 0;
   let depth = 0;
+  /** Values that may still be read: lists of lists of one variable double with every line, and a page is not trusted. */
+  let left = 1_000_000 + src.length;
   /** The depth where the value being read began: a statement can end there. */
   let base = 0;
 
@@ -169,6 +171,7 @@ export function readScript(src: string, opts: { origin?: string; href?: string }
   };
 
   const readPrimary = (): unknown => {
+    if (--left < 0) return undefined;
     skipSpace();
     const c = src[pos];
     if (c === undefined) return undefined;

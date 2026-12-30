@@ -3,11 +3,13 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { Command, Option } from 'commander';
-import { lintMcpTools } from '@testpion/shared';
+import { formatUsd, lintMcpTools } from '@testpion/shared';
 import { createInterface } from 'node:readline';
 import { addGatewayOptions, gatewayFromFlags, type GatewayFlags } from './debug-enterprise.js';
 import {
   DebuggerSession,
+  AiCache,
+  checkRuleShape,
   SessionSpool,
   describeNetworkSpeed,
   parseNetworkSpeed,
@@ -556,8 +558,10 @@ ${cyan(r.url)}`);
     .description("the HTTP Debugger from the terminal: a proxy other programs send through (HTTP_PROXY=…); every exchange is printed as it happens, and the session can be saved as HAR")
     .option('-p, --port <port>', 'port to listen on (default: 8899)', '8899')
     .option('--lan', 'listen on every interface (a phone, another computer), not only this one')
-    .option('-o, --out <file.har>', 'save the session as HAR when stopped (Ctrl+C)')
+    .option('-o, --out <file.har>', 'save the session as HAR when stopped (Ctrl+C, or the line stop on standard input)')
     .option('--rules <file.json>', "rules to apply (the app's debugger/rules.json: ignore, highlight, modify, reply, redirect); the file is re-read when it changes")
+    .option('--cache-ai [name]', 'answer a question to an AI model that was asked before with what the model said then: nothing to pay, the same answer every run. With a name the answers are kept in debugger/ai-cache/<name>.json of the workspace')
+    .option('--cached-only', 'with --cache-ai <name>: never ask the model; a question without a stored answer gets the error 424 (for CI)')
     .option('--decrypt', 'decrypt HTTPS with the TestPion root certificate (~/.testpion/debugger; the program must trust it)')
     .option('--system-proxy', "point this computer's proxy setting at the capture, so every program that follows it is captured; Ctrl+C puts it back")
     .option('--throttle <speed>', 'Network speed (FG-1): pace every forwarded request and response: modem, edge, slow-3g, 3g, slow-4g, or custom with --down-kbps / --up-kbps / --latency-ms')
@@ -572,7 +576,11 @@ ${cyan(r.url)}`);
     .option('--save-collection [name]', 'when stopped, save the exchanges as requests in a new collection of the workspace (secrets become variables, never saved)')
     .option('--to <collection>', 'with --save-collection: add them to this collection instead (in a folder [name] when given)')
     .addOption(new Option('--group <how>', 'with --save-collection: a folder per host, per first path segment, or none').choices(['host', 'path', 'none']).default('host'))
-    .action(async (o: { port: string; lan?: boolean; paused?: boolean; out?: string; rules?: string; decrypt?: boolean; systemProxy?: boolean; dryRun?: boolean; workspace?: string; json?: boolean; saveCollection?: string | boolean; throttle?: string; downKbps?: string; upKbps?: string; latencyMs?: string; to?: string; group: CaptureGrouping; largeSession?: boolean } & GatewayFlags) => {
+    .action(async (o: { port: string; lan?: boolean; paused?: boolean; out?: string; rules?: string; decrypt?: boolean; systemProxy?: boolean; dryRun?: boolean; workspace?: string; json?: boolean; saveCollection?: string | boolean; throttle?: string; downKbps?: string; upKbps?: string; latencyMs?: string; to?: string; group: CaptureGrouping; largeSession?: boolean; cacheAi?: string | boolean; cachedOnly?: boolean } & GatewayFlags) => {
+      if (o.cachedOnly && typeof o.cacheAi !== 'string') throw new CliError('--cached-only needs the stored answers to use: --cache-ai <name>', EXIT.CONFIG_ERROR);
+      const cacheRule: DebuggerRule | undefined = o.cacheAi ? { id: 'cache-ai', name: 'Cache AI answers', enabled: true, kind: 'cache', match: {}, cache: { ...(typeof o.cacheAi === 'string' ? { save: o.cacheAi } : {}), ...(o.cachedOnly ? { only: true } : {}) } } : undefined;
+      const badCache = cacheRule && checkRuleShape(cacheRule);
+      if (badCache) throw new CliError(badCache, EXIT.CONFIG_ERROR);
       if (o.dryRun) {
         const wouldDo = [`start the proxy on port ${Number(o.port) || 8899}${o.lan ? ' on every interface' : ''}`, ...(o.decrypt ? ['decrypt HTTPS with the TestPion root certificate'] : []), ...(o.systemProxy ? ['point this computer’s proxy setting at it (Ctrl+C puts it back)'] : []), ...(o.out ? [`save the session as HAR to ${o.out} when stopped`] : [])];
         if (machine()) emitEvent('dry-run', { wouldDo });
@@ -607,6 +615,8 @@ ${cyan(r.url)}`);
       } catch {
         /* no workspace here: field by field, and map-local rules have no folder to read */
       }
+      if (cacheRule?.cache?.save && !workspaceRoot) throw new CliError('--cache-ai with a name keeps the answers in a workspace: run it inside one, or give -w', EXIT.CONFIG_ERROR);
+      const aiCache = new AiCache({ root: () => workspaceRoot, redact: (t) => redactor.redactString(t), onError: (m) => console.error(yellow(m)) });
       let speed: ReturnType<typeof parseNetworkSpeed>;
       try {
         speed = o.throttle ? parseNetworkSpeed({ preset: o.throttle, downKbps: o.downKbps ? Number(o.downKbps) : undefined, upKbps: o.upKbps ? Number(o.upKbps) : undefined, latencyMs: o.latencyMs ? Number(o.latencyMs) : undefined }) : undefined;
@@ -628,7 +638,8 @@ ${cyan(r.url)}`);
         rootCertificatePem: () => root?.certPem,
         port: Number(o.port) || undefined,
         lan: !!o.lan,
-        rules,
+        rules: () => (cacheRule ? [cacheRule, ...rules()] : rules()),
+        aiCache,
         speed: () => speed,
         workspaceRoot: () => workspaceRoot,
         ...(leaf ? { decrypt: { leafFor: leaf, enabled: () => true } } : {}),
@@ -637,7 +648,7 @@ ${cyan(r.url)}`);
           if (machine()) emitEvent('exchange', { ...e, url: redactor.redactUrl(e.url), requestBody: undefined, responseBody: undefined });
           else {
             const code = e.grpc?.statusName && e.grpc.status !== 0 ? red(`gRPC ${e.grpc.statusName}`) : e.error ? red('ERR') : (e.status ?? 0) >= 400 ? red(String(e.status)) : green(String(e.status ?? '-'));
-            console.log(`${code}  ${bold(e.method.padEnd(7))} ${redactor.redactUrl(e.url)}${e.httpVersion === '2' ? dim(' h2') : ''}  ${dim(`${e.application ?? ''}${e.pid ? ` (${e.pid})` : ''}${e.serverAddress ? ` → ${e.serverAddress}` : ''} ${e.responseBodyBytes} B ${e.durationMs ?? 0} ms`)}`);
+            console.log(`${code}  ${bold(e.method.padEnd(7))} ${redactor.redactUrl(e.url)}${e.httpVersion === '2' ? dim(' h2') : ''}${e.fromCache ? green(' from cache') : ''}  ${dim(`${e.application ?? ''}${e.pid ? ` (${e.pid})` : ''}${e.serverAddress ? ` → ${e.serverAddress}` : ''} ${e.responseBodyBytes} B ${e.durationMs ?? 0} ms`)}`);
           }
         },
       });
@@ -651,19 +662,22 @@ ${cyan(r.url)}`);
       }
       console.error(`${green('HTTP Debugger')} listening on ${proxy.url}  ${dim(`(HTTP_PROXY=${proxy.url}; Ctrl+C to stop${o.out ? `, saves ${o.out}` : ''})`)}`);
       if (snapshot) console.error(dim('The system proxy points here: programs that follow it are captured; Ctrl+C puts it back.'));
+      // (Windows has no gentle signal a program could send: the word `stop` on standard input ends the capture as Ctrl+C does)
+      let stopped!: () => void;
+      const untilStopped = new Promise<void>((resolve) => (stopped = resolve));
       const control = !process.stdin.isTTY || o.paused ? createInterface({ input: process.stdin }) : undefined;
       control?.on('line', (line) => {
         const word = line.trim().toLowerCase();
+        if (word === 'stop') return stopped();
         if (word !== 'pause' && word !== 'resume') return;
         paused = word === 'pause';
         if (machine()) emitEvent('listing', { paused });
         else console.error(dim(paused ? 'Listing paused: traffic is still forwarded.' : 'Listing resumed.'));
       });
       if (machine()) emitEvent('listening', { url: proxy.url, paused, systemProxy: !!snapshot, decrypt: !!root, ...(root ? { rootCertificate: root.path } : {}) });
-      await new Promise<void>((resolve) => {
-        process.once('SIGINT', () => resolve());
-        process.once('SIGTERM', () => resolve());
-      });
+      process.once('SIGINT', stopped);
+      process.once('SIGTERM', stopped);
+      await untilStopped;
       control?.close();
       if (snapshot) await disengageSystemProxy(debuggerCertDir(), snapshot);
       const everything = (await session.everything()).filter((e) => e.kind === 'http');
@@ -689,6 +703,11 @@ ${cyan(r.url)}`);
         });
       }
       await proxy.close();
+      if (cacheRule) {
+        const c = await aiCache.list(cacheRule.cache);
+        if (machine()) emitEvent('ai-cache', { name: c.name, file: c.file, answers: c.answers.length, hits: c.hits, savedTokens: c.savedTokens, savedUsd: c.savedUsd });
+        else console.error(`AI answers: ${c.answers.length} stored${c.file ? ` in ${c.file}` : ''}, used ${c.hits} times${c.savedUsd ? `, about ${formatUsd(c.savedUsd)} saved` : ''}`);
+      }
       session.setSpool(undefined);
     });
   // grouped by groups.ts: `debug capture` (what `debug` alone runs; `debugger` is the same word) and `debug certificate`

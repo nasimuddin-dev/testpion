@@ -73,11 +73,11 @@ function treeOf(nodes: CollectionNode[], path: string[], changed: Set<string>, b
 }
 
 /** What importing this text into the workspace would do. Nothing is written. */
-export function planImport(realStore: WorkspaceStore, text: string, opts: { name?: string; scripts?: ImportScriptsMode; liftTests?: boolean } = {}): ImportPlan {
+export function planImport(realStore: WorkspaceStore, text: string, opts: { name?: string; scripts?: ImportScriptsMode; liftTests?: boolean; except?: ReadonlySet<string> } = {}): ImportPlan {
   // the collections of the workspace are read once for everything below (their ids, their names, the one an update would change)
   const store = withCollectionListing(realStore);
   const { document, report } = importDocument(text, { name: opts.name, scripts: opts.scripts, takenIds: workspaceNodeIds(store.listCollections()), liftTests: opts.liftTests });
-  const reimport = document.collections.flatMap((c) => planReimport(store, document, c) ?? []);
+  const reimport = document.collections.flatMap((c) => planReimport(store, document, c, opts.except) ?? []);
   const changed = new Set(document.findings.filter((f) => f.severity !== 'info').map((f) => f.where.join(' / ')));
   const names = new Set(store.listCollections().map((c) => c.name.toLowerCase()));
   const envNames = new Set(store.listEnvironments().map((e) => e.name.toLowerCase()));
@@ -137,10 +137,13 @@ export interface ImportManyPlan {
 export function planInputs(realStore: WorkspaceStore, inputs: ImportInput[], skipped: SkippedFile[] = [], opts: { scripts?: ImportScriptsMode; liftTests?: boolean } = {}): ImportManyPlan {
   // nothing is written while planning: the workspace's collections are read once for all the inputs
   const store = withCollectionListing(realStore);
+  const used = new Set<string>(); // an update of one input is not the target of another
   const planned: PlannedInput[] = inputs.map((input) => {
     const id = { name: input.name, source: input.source, fileCount: input.fileCount };
     try {
-      return { input: id, plan: planImport(store, input.text, { name: input.name, scripts: opts.scripts, liftTests: opts.liftTests }) };
+      const plan = planImport(store, input.text, { name: input.name, scripts: opts.scripts, liftTests: opts.liftTests, except: used });
+      for (const x of plan.reimport ?? []) used.add(x.collectionId);
+      return { input: id, plan };
     } catch (e) {
       return { input: id, error: normalizeError(e) };
     }
@@ -177,10 +180,12 @@ export function importInputs(
   const store = withCollectionListing(realStore);
   const imported: ImportedInput[] = [];
   const receipts: string[] = [];
+  const used = new Set<string>(); // what one input made or updated is not updated by the next
   for (const input of inputs) {
     const id = { name: input.name, source: input.source, fileCount: input.fileCount };
     try {
-      const result = importIntoWorkspace(store, input.text, { contractChecks: opts.contractChecks, secrets: opts.secrets, scripts: opts.scripts, liftTests: opts.liftTests, update: opts.update, sinks: opts.sinks, specs: opts.specs, arazzo: opts.arazzo?.(input), name: opts.envName?.(input) ?? input.name });
+      const result = importIntoWorkspace(store, input.text, { except: used, contractChecks: opts.contractChecks, secrets: opts.secrets, scripts: opts.scripts, liftTests: opts.liftTests, update: opts.update, sinks: opts.sinks, specs: opts.specs, arazzo: opts.arazzo?.(input), name: opts.envName?.(input) ?? input.name });
+      for (const cid of [result.collection?.id, ...(result.collections ?? []).map((c) => c.id), ...(result.updated ?? []).map((u) => u.collectionId)]) if (cid) used.add(cid);
       if (result.receipt) receipts.push(result.receipt.id);
       imported.push({ input: id, result });
     } catch (e) {

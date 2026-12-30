@@ -55,6 +55,7 @@ interface HarEntry {
     events?: DebuggerSseEvent[];
     highlight?: string;
     rules?: string[];
+    fromCache?: string;
     /** The program's process id, the server's ip:port, a highlight rule's style. */
     pid?: number;
     user?: string;
@@ -129,6 +130,7 @@ export function harEntry(e: DebuggerExchange, redactor: HarRedactor): HarEntry {
       events: e.events?.map((ev) => ({ ...ev, data: redactor.redactString(ev.data) })),
       highlight: e.highlight,
       rules: e.rules,
+      fromCache: e.fromCache,
       pid: e.pid,
       user: e.user,
       serverAddress: e.serverAddress,
@@ -271,6 +273,7 @@ export function exchangesFromHar(har: unknown): DebuggerExchange[] {
         frames: list<NonNullable<DebuggerExchange['frames']>[number]>(t?.frames),
         events: list<NonNullable<DebuggerExchange['events']>[number]>(t?.events),
         highlight: str(t?.highlight),
+        fromCache: str(t?.fromCache),
         rules: Array.isArray(t?.rules) ? (t.rules as unknown[]).filter((r): r is string => typeof r === 'string') : undefined,
       };
     });

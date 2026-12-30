@@ -645,7 +645,7 @@ function CurrentValues({ envName }: { envName: string }) {
   const keys = Object.keys(values);
   return (
     <div className="rounded-md border border-line">
-      <div className="flex items-center gap-2 px-3 py-2 border-b border-line text-sm">
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-line text-sm">
         <span className="font-medium">Current values</span>
         <span className="text-xs text-muted">set by scripts on this machine; they override the values above and are never saved to workspace files</span>
         <Button size="sm" variant="ghost" className="ml-auto" onClick={load}>

@@ -87,6 +87,76 @@ const OPEN_RECENTLY_DELETED = `
   };
 `;
 
+/* ------------------------------------------------------------------ content that is cut off */
+
+/**
+ * What a window hides without a way to reach it (page code; plans cut-off-content and cut-off-editors): `cutOff()` lists text and
+ * controls past the edge of a box that hides and does not scroll; `whole(name)` does it for the view on screen and each of its tabs
+ * (not the strip of open documents), with every closed section opened.
+ */
+const CUT_OFF = `
+  const vis = (sel, root = document) => [...root.querySelectorAll(sel)].filter((e) => e.getClientRects().length);
+  const main = () => document.querySelector('main');
+  const btn = (text, root = main()) => vis('button', root).find((b) => b.textContent.trim() === text);
+  const scrolls = (s, axis) => /auto|scroll/.test(axis === 'y' ? s.overflowY : s.overflowX);
+  const hides = (s, axis) => /hidden|clip/.test(axis === 'y' ? s.overflowY : s.overflowX);
+  // (an editor and a canvas scroll by themselves; one line that ends in … has its whole text in its title or its details)
+  const OWN = '.monaco-editor, canvas, svg, .xterm, .react-flow, [data-sonner-toaster], .sr-only, [aria-hidden="true"], [inert]';
+  const short = (el) => (el.getAttribute('aria-label') || el.textContent || el.placeholder || el.tagName).replace(/\\s+/g, ' ').trim().slice(0, 40);
+  /** Text and controls that end past a hiding box, with nothing between them and the box that scrolls. */
+  const cutOff = (root = document.body) => {
+    const out = [];
+    for (const el of root.querySelectorAll('button, input, select, textarea, a[href], [role=tab], p, li, h1, h2, h3, td, label, pre, span')) {
+      if (!el.getClientRects().length || !el.checkVisibility() || el.closest(OWN)) continue;
+      const control = el.matches('button, input, select, textarea, a[href], [role=tab]');
+      if (!control && !(el.childElementCount === 0 && el.textContent.trim())) continue;
+      const st = getComputedStyle(el);
+      if (st.visibility === 'hidden' || st.opacity === '0' || st.pointerEvents === 'none') continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) continue;
+      for (const axis of control ? ['y', 'x'] : ['y']) {
+        let p = el.parentElement;
+        for (; p && p !== document.documentElement; p = p.parentElement) {
+          const s = getComputedStyle(p);
+          if (s.position === 'fixed' && !hides(s, axis)) break;
+          if (scrolls(s, axis)) break;
+          if (!hides(s, axis)) continue;
+          if (s.webkitLineClamp !== 'none' && s.webkitLineClamp) break;
+          const b = p.getBoundingClientRect();
+          if (b.width < 2 || b.height < 2) break; // a closed panel
+          const past = axis === 'y' ? r.bottom - b.bottom : r.right - b.right;
+          const size = axis === 'y' ? r.height : r.width;
+          if (past > Math.min(8, size / 2)) { out.push((axis === 'y' ? 'below ' : 'right ') + Math.round(past) + 'px: ' + el.tagName.toLowerCase() + ' "' + short(el) + '" in ' + p.tagName.toLowerCase() + '.' + String(p.className).slice(0, 60)); break; }
+        }
+      }
+    }
+    return [...new Set(out)];
+  };
+  const said = (where, f) => (f.length ? where + ' (' + f.length + '): ' + f.slice(0, 4).join(' ; ') : '');
+  /** The view as it is, then each tab of it (and each tab of that tab), opened one after another. */
+  const walk = async (where, depth = 2, done = new Set()) => {
+    for (const d of vis('details:not([open])', main())) d.open = true; // what a click on it shows
+    await __t.sleep(60);
+    const out = [said(where, cutOff())];
+    const lists = () => vis('[role=tablist]', main()).filter((t) => !t.className.includes('items-end'));
+    if (depth) for (const l of lists().map((t) => t.getAttribute('aria-label') + '|' + [...t.querySelectorAll('[role=tab]')].map((x) => x.textContent.replace(/\\d+/g, '').trim()).join(','))) {
+      if (done.has(l)) continue; done.add(l);
+      const find = () => lists().find((t) => l === t.getAttribute('aria-label') + '|' + [...t.querySelectorAll('[role=tab]')].map((x) => x.textContent.replace(/\\d+/g, '').trim()).join(','));
+      const n = find()?.querySelectorAll('[role=tab]').length ?? 0;
+      for (let i = 0; i < n; i++) {
+        const t = find()?.querySelectorAll('[role=tab]')[i]; if (!t || !t.getClientRects().length || t.hasAttribute('data-overflow')) continue;
+        const name = t.textContent.replace(/\\s+/g, ' ').trim();
+        t.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); t.click(); await __t.sleep(280);
+        out.push(...(await walk(where + ' ▸ ' + name, depth - 1, done)));
+      }
+    }
+    return out.filter(Boolean);
+  };
+  const whole = async (where) => { await __t.sleep(400); const f = await walk(where); return f.length ? f.length + ' | ' + f.join(' || ') : 'ok'; };
+`;
+/** A step's code that sizes the window (the smallest the app allows is 960 x 600). */
+const windowSize = (w, h) => `main:const { BrowserWindow } = require('electron'); const w = BrowserWindow.getAllWindows()[0]; w.setContentSize(${w}, ${h}); await new Promise((r) => setTimeout(r, 900)); return 'sized';`;
+
 /* ------------------------------------------------------------------ RAG plans */
 
 /** The Monaco editor inside the element `sel` matches (page code, an expression). */
@@ -110,4 +180,6 @@ async function ensureRagServer(key, port, grpcPort) {
   }
 }
 
-module.exports = { withExpect, allUnder, DOM, step, stepWith, stepOf, EXCHANGES, waitRunning, run, curl, powershell, closeByCommandLine, mainMemory, OPEN_RECENTLY_DELETED, EDITOR_IN, setSelect, ensureRagServer };
+module.exports = {
+  CUT_OFF,
+  windowSize, withExpect, allUnder, DOM, step, stepWith, stepOf, EXCHANGES, waitRunning, run, curl, powershell, closeByCommandLine, mainMemory, OPEN_RECENTLY_DELETED, EDITOR_IN, setSelect, ensureRagServer };

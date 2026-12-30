@@ -51,7 +51,7 @@ export function RagDatasetsList() {
     });
   return (
     <div className="flex flex-col min-h-0 h-full" data-rag-datasets-list onKeyDown={treeKeys}>
-      <div className="flex items-center gap-2 px-2 py-1.5 border-b border-line">
+      <div className="flex flex-wrap items-center gap-2 px-2 py-1.5 border-b border-line">
         <SectionTitle size="sm" as="span">Datasets</SectionTitle>
         {data.datasets.length > 0 && <CountPill n={data.datasets.length} />}
       </div>

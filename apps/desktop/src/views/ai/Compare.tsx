@@ -53,7 +53,7 @@ export function Compare({ providers, onSetUp }: { providers: ProviderConfig[]; o
   return (
     <Split id="ai-compare" initial={38}>
       <div className="h-full flex flex-col">
-        <div className="p-2 border-b border-line flex flex-col gap-2">
+        <div className="p-2 border-b border-line flex flex-col gap-2 min-h-0 overflow-auto">
           <div className="text-xs font-semibold text-muted">Models</div>
           {rows.map((m, i) => {
             const p = providers.find((x) => x.id === m.provider);
@@ -69,7 +69,7 @@ export function Compare({ providers, onSetUp }: { providers: ProviderConfig[]; o
               </div>
             );
           })}
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button size="sm" icon={<Plus size={12} />} onClick={() => set({ compare: [...rows, { provider: providers[0]!.id, name: providers[0]!.defaultModel ?? '' }] })}>
               Add model
             </Button>
@@ -94,7 +94,7 @@ export function Compare({ providers, onSetUp }: { providers: ProviderConfig[]; o
           </div>
           <Params d={d} set={set} />
         </div>
-        <div className="flex-1 min-h-0">
+        <div className="flex-1 min-h-40">
           <PromptEditor d={d} set={set} />
         </div>
       </div>

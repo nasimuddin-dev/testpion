@@ -36,7 +36,7 @@ export interface SoapCall {
 
 /** The SOAP call in a request, or undefined when its body is no envelope. */
 export function soapCallOf(body: string | undefined, header: (name: string) => string | undefined): SoapCall | undefined {
-  if (!body || !/^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<(?:[\w.-]+:)?Envelope[\s>]/.test(body)) return undefined;
+  if (!body || !/^\s*(?:<\?xml[^>]*>\s*)?(?:<!--(?:(?!-->)[\s\S])*-->\s*)*<(?:[\w.-]+:)?Envelope[\s>]/.test(body)) return undefined;
   const inBody = body.split(/<(?:[\w.-]+:)?Body(?:\s[^>]*)?>/)[1]?.replace(/<!--[\s\S]*?-->/g, '');
   const element = /^\s*<(?:[\w.-]+:)?([\w.-]+)/.exec(inBody ?? '')?.[1];
   const action = (header('soapaction') ?? /\baction=("[^"]*"|[^;\s]+)/i.exec(header('content-type') ?? '')?.[1])?.trim().replace(/^"|"$/g, '');

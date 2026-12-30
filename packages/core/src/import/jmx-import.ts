@@ -23,7 +23,7 @@ let fxp: typeof import('fast-xml-parser') | undefined;
 const xml = (): typeof import('fast-xml-parser') => (fxp ??= typeof require === 'function' ? require('fast-xml-parser') : nodeRequire('fast-xml-parser'));
 
 export function isJmx(text: string): boolean {
-  return /^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<jmeterTestPlan[\s>]/.test(text.slice(0, 2000));
+  return /^\s*(<\?xml[^>]*>\s*)?(<!--(?:(?!-->)[\s\S])*-->\s*)*<jmeterTestPlan[\s>]/.test(text.slice(0, 2000));
 }
 
 /** A saved load test the import makes from a thread group; `folderPath` names its folder in the imported collection. */

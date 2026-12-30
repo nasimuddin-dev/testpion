@@ -54,7 +54,7 @@ Ordered by value for the effort. None needs the cloud.
 | # | Feature | Who has it | TestPion today | Size | Value |
 |---|---|---|---|---|---|
 | 1 | **Simulation: several mocks started together** | Postman Simulator | Each mock starts alone | M | High |
-| 2 | **AI answers from a cache** | Fiddler (Agent Cache) | **Reply with this response from now on** answers by address; an AI call always has the same address, so every question would get the same answer | M | High |
+| 2 | **AI answers from a cache** (built 2026-12-29) | Fiddler (Agent Cache) | **Reply with this response from now on** answers by address; an AI call always has the same address, so every question would get the same answer | M | High |
 | 3 | **Capture programs that ignore the proxy** | HTTP Debugger, Proxyman, Fiddler | Program launcher only | L–XL | High on Windows, risky |
 | 4 | **OpenAPI 3.2** | Insomnia, Bruno in part | 3.0 and 3.1 | M | High |
 | 5 | **Hide secrets on screen** | Insomnia, Kreya | **Built 2026-12-28** | S | High |

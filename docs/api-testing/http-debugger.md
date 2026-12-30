@@ -205,6 +205,38 @@ When the program you capture talks to a language model, the **AI call** tab read
 - The reader is tolerant: a field that is missing is left out, and a body that is not what its address says gives a note, not an error.
 - Providers change their formats; the readers are small adapters in `packages/shared/src/ai-calls.ts`.
 
+### AI answers from a cache {#ai-cache}
+
+While you build or test a program that uses a language model, the same questions go to the model again and again. Each one costs money and time, and the answer is a little different every time. A **cache** rule lets each question go to the model once; asked again, it gets the answer from the first time.
+
+1. Capture the program's traffic, and right-click one of its AI calls.
+2. Choose **Change this traffic ▸ Cache the AI answers of** *host*. The answers already captured are the start of the cache.
+3. Run the program again. Rows answered this way say **from cache**, and the **AI call** tab shows what was saved instead of what it cost.
+
+The rule is in the **Auto-reply** panel, where **New rule ▸ New cache rule** makes one too. Open it to see the stored answers, to forget one or all of them, and to choose:
+
+- **Keep the answers**: in memory until TestPion closes, or in a file of the workspace (`debugger/ai-cache/<name>.json`). Commit the file and everybody, CI included, gets the same answers. Values of the workspace's secrets are masked in it, but it holds the full answers: look at it before you share it.
+- **Only stored answers**: the model is never asked. A question without a stored answer gets the error 424, so a test run cannot cost anything, and you notice when the program asks something new. A call to a model that cannot be looked up (a very large question, an audio file) gets the same error.
+
+Your other rules act on a stored answer as they do on a real one: a changed header, another status, a script, a breakpoint.
+
+What counts as the same question:
+
+- The address, the model, the messages, the tools and the settings (temperature, maximum tokens…) are the same. The order of the fields in the JSON does not matter, and neither does the API key.
+- A question that contains the time or a random number is a new question every time, so it goes to the model.
+- An error, an answer that was cut off, and an answer over 8 MB are not kept.
+- To get a new answer, right-click the row and choose **Ask the model again next time**.
+
+Works for OpenAI and compatible APIs, Anthropic, Gemini and Ollama. For HTTPS, TestPion has to [read the program's HTTPS](#https). A cache file that a teammate changed waits for **Allow on this computer**, like the other rules that change traffic.
+
+In a terminal or in CI, without the app:
+
+```bash
+testpion debugger capture --cache-ai agent                 # keep the answers in debugger/ai-cache/agent.json
+testpion debugger capture --cache-ai agent --cached-only   # never ask the model
+testpion debugger answers agent                            # what is stored; --forget <key> or --forget-all removes
+```
+
 ## Rules
 
 The **Rules** tab is what the proxy does to matching traffic, in the order listed:
@@ -214,6 +246,7 @@ The **Rules** tab is what the proxy does to matching traffic, in the order liste
 - **highlight** colours the row: by host, URL, program, or by the response (a status class or code, slower than *n* ms, larger than *n* bytes), or by a condition on one column with its own colours, bold and whole row (the **Highlight rule** editor). A fresh profile highlights errors, server and client errors, slow and large responses;
 - **modify** sets or removes request and response headers, replaces a body, adds a delay, finds and replaces text in the request or response body (plain text or a regular expression; a compressed response is read, changed and sent unencoded) and can answer with another status than the server's;
 - **reply** answers without the server: a status, headers and a body (offline, a canned error, a mock). The body can come from **a file** of the workspace or from **a folder** (map local): the request's path names the file in it, `index.html` for a folder, and the file is read at every request, so an edit shows at once. `$1` in the file name is a group of the rule's /URL pattern/. Only files inside the workspace are read; a path with `..`, a drive or a link that leads out is refused. The row's **Rule ▸ Auto-reply ▸ Reply with a file…** starts one;
+- **cache** answers an AI call with what the model said to the same question before (see [AI answers from a cache](#ai-cache));
 - **redirect** sends the request to another host (and scheme), and can **change the path** (Map Remote): `/api/*` becomes `/v2/$1`, or a regular expression with groups. A staging API to a local one, a CDN to a mock;
 - **remap** reaches a host at another host, IP or port, like a hosts-file entry. *Keep the Host header and the TLS name* shows the server the original host and only changes the address it is reached at (a server on `localhost:3000` that expects `api.shop.test`). **Host remapping…** in the Rules tab adds the entries of this computer's hosts file as remap rules that are switched off; turn on the ones you want;
 - **fault** injects a failure: the connection is dropped, the request is never answered (it hangs until the program gives up, 30 s at most unless you set it), the response is cut after *n* bytes, or an error status is answered. *How often* makes it a share of the matching requests (fail 20%);
@@ -227,7 +260,7 @@ The **Rules** tab is what the proxy does to matching traffic, in the order liste
 - The bar above the traffic says how many rules are active and when an exchange is held at a breakpoint.
 
 - Rules live in **profiles** (Offline, Slow network, Mock payments…) switched as one; the profiles are saved in the workspace's `debugger/rules.json`, committed with it, so a team shares them.
-- **Rules from a teammate wait for you.** Rules that change traffic (reply, redirect, remap, modify, fault, frame, script, breakpoints) that arrive with a pull or a clone, or were changed outside the app, do not act on your computer until you choose **Allow on this computer** in the Rules tab (or in a rule panel): look at where they send and what they change first. Filters, capture only and highlights act without asking. The answer is kept on this computer, never in the workspace; a pulled change to a rule that changes traffic asks again. Rules you add or change in the app while they are allowed stay allowed. `testpion debugger capture --rules …` in a terminal uses the file it is given.
+- **Rules from a teammate wait for you.** Rules that change traffic (reply, cache, redirect, remap, modify, fault, frame, script, breakpoints) that arrive with a pull or a clone, or were changed outside the app, do not act on your computer until you choose **Allow on this computer** in the Rules tab (or in a rule panel): look at where they send and what they change first. Filters, capture only and highlights act without asking. The answer is kept on this computer, never in the workspace; a pulled change to a rule that changes traffic asks again. Rules you add or change in the app while they are allowed stay allowed. `testpion debugger capture --rules …` in a terminal uses the file it is given.
 - The **Presets** menu next to the filters saves and recalls filter presets (the text, host, method, status and Bookmarked; not the chips).
 - **Compare** on an exchange, then a click on another, shows the two side by side: status, headers, body.
 
@@ -337,6 +370,7 @@ testpion debugger capture --throttle slow-3g             # Network speed: modem,
 testpion debugger remap api.test=localhost:3000 --keep-host   # host remapping into a rules file; --list, --remove <host>, --import-hosts [file] (switched off)
 testpion debugger rule --add '{"kind":"fault","match":{"host":"api.test"},"fault":{"action":"error","status":503,"percent":20}}'   # any rule as JSON: map local, rewrite, faults, WebSocket frames; --list, --remove <id>
 testpion debugger capture --upstream http://proxy:3128 --ca-file corp-root.pem   # through a corporate gateway; --upstream-user, --no-upstream-for, --client-cert, --upstream-system
+testpion debugger capture --cache-ai agent --cached-only  # AI calls answered from debugger/ai-cache/agent.json, the model is never asked
 testpion debugger launch node app.js --proxy http://127.0.0.1:8899   # start a program with the right proxy switches (--preview says what)
 testpion debugger diff green.har red.har                  # added, removed, status or timing changed
 testpion debugger export session.har --saz out.saz        # Fiddler SAZ; --bundle out.tpbundle shares a masked bundle; testpion debugger farx rules.farx imports Fiddler rules
@@ -349,6 +383,8 @@ testpion debugger snippet session.har '#3' --lang powershell                   #
 testpion debugger unreadable session.har --json                                # the programs whose HTTPS could not be read: why, the hosts, what to do
 testpion debugger programs --json                                              # the running programs with connections (the names a Capture only rule uses)
 ```
+
+A program that starts the capture can end it with the line `stop` on its standard input, the same as <kbd>Ctrl</kbd>+<kbd>C</kbd>: the session is saved and the proxy closed.
 
 `--system-proxy` and `--install` / `--remove` change this computer, so without `--yes` a terminal asks and a run that cannot ask (CI, `--non-interactive`) refuses and says what it would do.
 

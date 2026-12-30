@@ -10,9 +10,9 @@ import { stringifyYaml } from '../../lib/yaml';
 import { CodeBlock } from '../CodeBlock';
 import { CodeEditor } from '../CodeEditor';
 import { JsonSchemaForm } from '../JsonSchemaForm';
-import { ErrorPanel } from '../Results';
+import { ErrorPane } from '../Results';
 import { ResponseSplit } from '../ResponseSplit';
-import { Badge, Bar, Button, Callout, cx, Empty, Field, IconButton, Input, Menu, Segmented, Select, Split, Textarea, Toggle } from '../ui';
+import { Badge, Bar, BAR_WRAPS, Button, Callout, cx, Empty, Field, IconButton, Input, Menu, Segmented, Select, Split, Textarea, Toggle } from '../ui';
 import { ToolResult, type ToolRun } from './ToolsPanel';
 import { useAiEnabled } from '../../lib/use-ai-enabled';
 import { LABEL } from '../../lib/vocabulary';
@@ -153,7 +153,7 @@ export const ToolsetEditor = forwardRef<ToolsetEditorHandle, { file: string; ser
     });
   };
 
-  if (loadError) return <ErrorPanel error={loadError} context={{ file }} />;
+  if (loadError) return <ErrorPane error={loadError} context={{ file }} />;
   if (!loaded) return null;
   return (
     <div className="h-full flex flex-col min-h-0" data-toolset={file}>
@@ -403,7 +403,7 @@ function ToolForm({ tool, index, definition, onChange }: { tool: MockTool; index
         </div>
       </div>
       <div className="h-full flex flex-col min-h-0">
-        <Bar>
+        <Bar className={BAR_WRAPS}>
           <span className="text-sm font-medium">Try</span>
           <span className="text-xs text-muted">Calls the tool on the definition as edited (not saved).</span>
           <Button size="sm" variant="primary" className="ml-auto" icon={<Play size={12} />} loading={running} onClick={() => void tryIt()} data-toolset-try>
@@ -417,7 +417,7 @@ function ToolForm({ tool, index, definition, onChange }: { tool: MockTool; index
           <div className="h-full min-h-0">
             {result ? (
               'error' in result ? (
-                <ErrorPanel error={result.error} context={{ tool: tool.name }} />
+                <ErrorPane error={result.error} context={{ tool: tool.name }} />
               ) : (
                 <ToolResult r={result} name={tool.name} />
               )

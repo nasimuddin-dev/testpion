@@ -150,6 +150,43 @@ function systemAt(e: { address?: unknown; port?: unknown; path?: unknown; hostna
   return undefined;
 }
 
+/**
+ * An MCP server that answers a call with an HTTP error: the SDK's text is the whole answer behind "Error POSTing to endpoint: ", and its
+ * code (CLIENT_HTTP_NOT_IMPLEMENTED) says nothing about it. What the server says in words, the status, and the answer in the details.
+ */
+function mcpHttpFailure(e: { message?: string; data?: unknown } | undefined): NormalizedError | undefined {
+  const m = /^Error POSTing to endpoint(?: \(HTTP (\d{3})\))?: ([\s\S]*)$/.exec(e?.message ?? '');
+  if (!m) return undefined;
+  const d = (e?.data ?? {}) as { status?: unknown; statusText?: unknown };
+  const status = typeof d.status === 'number' ? d.status : m[1] ? Number(m[1]) : undefined;
+  const raw = m[2]!.trim();
+  let answer: unknown = raw === 'null' ? '' : raw;
+  const said: string[] = [];
+  try {
+    answer = JSON.parse(raw);
+    // { error: { message, data: { error: { message } } } }: the outer words, then the ones of the service behind the server
+    for (let v = answer as Record<string, any> | undefined, n = 0; v && typeof v === 'object' && n < 6; n++, v = v.error ?? v.data) for (const t of [v.message, typeof v.error === 'string' ? v.error : undefined, v.detail]) if (typeof t === 'string' && t.trim() && !said.includes(t.trim())) said.push(t.trim());
+  } catch {
+    if (raw && raw !== 'null' && !/^\s*</.test(raw)) said.push(raw); // (a page of HTML is no message)
+  }
+  const cut = (t: string) => (t.length > 600 ? `${t.slice(0, 600)}…` : t);
+  const http = `${status ?? 'an error'}${typeof d.statusText === 'string' && d.statusText ? ` ${d.statusText}` : ''}`;
+  const text = cut(said[0] ?? `The MCP server answered with HTTP ${http}`);
+  return {
+    kind: 'ProtocolError',
+    message: text,
+    what: text,
+    why: `The MCP server answered with HTTP ${http}${said[1] ? `. It adds: ${cut(said[1])}` : '.'}`,
+    suggestions:
+      status === 401 || status === 403
+        ? ['Check the sign-in or the headers of this server in its Settings tab.']
+        : status === 404 || status === 405
+          ? ['Check the address of the server: MCP servers usually answer at /mcp.', 'Check the transport: an older server may need the legacy SSE transport.']
+          : ['Check the values you sent: some servers answer an argument they cannot use this way.', 'If the values are right, the fault is on the server: look at its logs.', 'The Protocol Trace tab shows what was sent and what came back.'],
+    details: { ...(status ? { status } : {}), ...(answer ? { answer: typeof answer === 'string' ? cut(answer) : answer } : {}) },
+  };
+}
+
 /** Convert any thrown value into a NormalizedError suitable for display or persistence. */
 export function normalizeError(err: unknown): NormalizedError {
   if (err instanceof ApsError) return err.toJSON();
@@ -158,6 +195,8 @@ export function normalizeError(err: unknown): NormalizedError {
   if (n && typeof n === 'object' && typeof n.kind === 'string' && typeof n.message === 'string' && Array.isArray(n.suggestions))
     return { kind: n.kind, message: n.message, what: n.what ?? n.message, why: n.why ?? '', suggestions: n.suggestions, ...(n.details ? { details: n.details } : {}) };
   const e = err as { name?: string; message?: string; code?: string; cause?: { code?: string; message?: string; errors?: Array<{ code?: string }> } };
+  const http = mcpHttpFailure(e);
+  if (http) return http;
   const message = e?.message ?? String(err);
   // undici wraps socket errors in `cause`; dual-stack connects report an AggregateError
   // Node codes are strings (ECONNREFUSED); JSON-RPC / MCP errors have numeric codes (-32602)

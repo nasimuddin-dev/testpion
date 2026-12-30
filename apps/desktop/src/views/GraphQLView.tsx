@@ -30,7 +30,7 @@ import { saveResponseVariable } from '../lib/save-variable';
 import { SelectionMenu } from '../components/SelectionMenu';
 import { JsonTree, RawView, type TreeVariable } from '../components/JsonView';
 import { JsonTable, tableRowsOf } from '../components/JsonTable';
-import { CheckList, ErrorPanel } from '../components/Results';
+import { CheckList, ErrorPane } from '../components/Results';
 import { VarInput } from '../components/VarInput';
 import { Badge, Bar, Button, cx, Empty, EmptyNote, FilterInput, IconButton, SECTION_LABEL, SectionTitle, Segmented, Select, Split, statusTone, Tabs, Toggle, Tooltip, VirtualList } from '../components/ui';
 import { ResponseSplit } from '../components/ResponseSplit';
@@ -565,7 +565,7 @@ export function GraphQLView() {
                       {sub === 'auth' && <GraphQLAuth collectionId={d.collectionId} requestId={d.requestId} auth={d.auth} onChange={(auth) => set({ auth })} />}
                       {sub === 'connection' && (
                         <div className="h-full flex flex-col">
-                          <div className="flex items-center gap-2 px-2 py-1.5 border-b border-line text-xs">
+                          <div className="flex flex-wrap items-center gap-2 px-2 py-1.5 border-b border-line text-xs">
                             <span className="text-muted">Transport</span>
                             <Segmented label="Subscription transport" value={d.subscriptionTransport ?? 'websocket'} options={[{ value: 'websocket', label: 'WebSocket' }, { value: 'sse', label: 'Server-sent events', title: 'graphql-sse: one POST answered with an event stream' }]} onChange={(v) => set({ subscriptionTransport: v === 'sse' ? 'sse' : undefined })} />
                           </div>
@@ -618,7 +618,7 @@ export function GraphQLView() {
                   </div>
                 </div>
               ) : result?.error ? (
-                <ErrorPanel error={result.error} context={{ endpoint: d.endpoint, query: d.query }} />
+                <ErrorPane error={result.error} context={{ endpoint: d.endpoint, query: d.query }} />
               ) : result?.response ? (
                 <>
                   <Bar className="text-sm">
@@ -717,7 +717,7 @@ function SchemaExplorer({ schema, error, sdl, onInsert, onBuild, onIntrospect, l
   const [filter, setFilter] = useState('');
   const [stack, setStack] = useState<string[]>([]);
   const [showSdl, setShowSdl] = useState(false);
-  if (error) return <div className="overflow-auto">{<ErrorPanel error={error} />}</div>;
+  if (error) return <ErrorPane error={error} />;
   if (!schema)
     return (
       <Empty icon={<BookOpen size={24} />} title="No schema loaded" actions={[{ label: 'Introspect schema', icon: <RefreshCw size={13} />, loading, onClick: onIntrospect }]}>

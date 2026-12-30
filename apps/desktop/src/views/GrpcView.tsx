@@ -25,7 +25,7 @@ import { LABEL } from '../lib/vocabulary';
 import { openRequestMenu } from '../lib/open-request-menu';
 import { sameData } from '../lib/same-data';
 import { SaveButton } from '../components/SaveButton';
-import { ErrorPanel } from '../components/Results';
+import { ErrorPane } from '../components/Results';
 import { KvTable } from '../components/KvTable';
 import { saveAsTestFile, saveAsTestMenuItem } from '../lib/save-test';
 import { copyQuietly, copyText } from '../lib/clipboard';
@@ -380,7 +380,7 @@ export function GrpcView() {
   return (
     <div className="h-full flex flex-col min-w-0">
       <RequestBreadcrumb collectionId={currentSaved?.collectionId ?? collectionId} folderId={currentSaved ? currentSaved.folderId : folderId} folder={currentSaved?.folder} name={title} dirty={savedDirty} onSave={() => void saveRequest()} actions={() => (currentSaved ? openRequestMenu('grpc-call', { kind: 'saved', library: 'grpc', itemId: currentSaved.id }, { name: currentSaved.name, rename: renameTabTo, ...(d.method ? { saveAsTest: saveTest } : {}) }) : [saveAsTestMenuItem(d.method ? saveTest : undefined)])} />
-      <div className="flex items-center gap-2 p-2 border-b border-line">
+      <div className="flex flex-wrap items-center gap-2 p-2 border-b border-line shrink-0">
         <VarInput
           ariaLabel="gRPC server"
           className="w-72 h-8"
@@ -399,7 +399,7 @@ export function GrpcView() {
             return true;
           }}
         />
-        <Select className="h-8 flex-1 min-w-0 mono text-xs" aria-label="Method" value={d.method} onChange={(e) => set({ method: e.target.value })} disabled={!methods.length}>
+        <Select className="h-8 flex-1 min-w-40 mono text-xs" aria-label="Method" value={d.method} onChange={(e) => set({ method: e.target.value })} disabled={!methods.length}>
           {!methods.length && <option value="">Add a .proto file or use server reflection to choose a method</option>}
           {methods.map((m) => (
             <option key={m.name} value={m.name}>
@@ -463,14 +463,14 @@ export function GrpcView() {
               </>
             )}
             {tab === 'metadata' && (
-              <div className="p-2">
+              <div className="flex-1 min-h-0 overflow-auto p-2">
                 <KeyValueEditor rows={d.metadata} onChange={(metadata) => set({ metadata })} keyPlaceholder="Key (e.g. authorization)" />
                 <p className="text-xs text-muted mt-2">Values support {'{{variables}}'}; keep tokens in secret environment variables.</p>
               </div>
             )}
             {tab === 'protos' && (
               <div className="flex-1 min-h-0 flex flex-col">
-                <div className="flex items-center gap-2 px-3 min-h-10 py-1.5 border-b border-line shrink-0 text-sm">
+                <div className="flex flex-wrap items-center gap-2 px-3 min-h-10 py-1.5 border-b border-line shrink-0 text-sm">
                   <ScanSearch size={14} className="text-muted shrink-0" />
                   {d.descriptorSet ? (
                     <>
@@ -517,7 +517,7 @@ export function GrpcView() {
                     {plural(methods.length, 'method')}
                   </span>
                 </div>
-                {protoError && <div className="px-3 py-2 text-xs text-bad border-b border-line">{protoError}</div>}
+                {protoError && <div className="px-3 py-2 text-xs text-bad border-b border-line shrink-0 max-h-1/2 overflow-auto">{protoError}</div>}
                 {d.descriptorSet ? (
                   <div className="p-3 text-sm text-muted flex flex-col gap-1 overflow-auto">
                     {[...new Set(methods.map((m) => m.service))].map((svc) => (
@@ -570,7 +570,7 @@ export function GrpcView() {
               </div>
             )}
             {tab === 'settings' && (
-              <div className="p-3 flex flex-col gap-3 max-w-md">
+              <div className="flex-1 min-h-0 overflow-auto p-3 flex flex-col gap-3 *:shrink-0 *:max-w-md">
                 <Toggle checked={d.tls} onChange={(v) => set({ tls: v })} label="Use TLS (also on with a grpcs:// address)" />
                 <Field label="Protocol">
                   <Segmented
@@ -618,9 +618,7 @@ export function GrpcView() {
           </div>
           <div className="h-full flex flex-col min-h-0">
             {error ? (
-              <div className="overflow-auto">
-                <ErrorPanel error={error} context={{ target: d.target, method: d.method }} />
-              </div>
+              <ErrorPane error={error} context={{ target: d.target, method: d.method }} />
             ) : !result && !sending ? (
               <Empty icon={<Waypoints size={28} />} title="Invoke a method to see the response">
                 Unary, server-streaming, client-streaming and bidirectional methods are supported. Streamed responses appear as they arrive.

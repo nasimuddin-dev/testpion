@@ -1,4 +1,4 @@
-import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createServer, request as httpRequest, STATUS_CODES, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { connect as tcpConnect, isIP, type Socket } from 'node:net';
 import { createLanGuard } from './lan-guard.js';
@@ -19,6 +19,8 @@ import {
 import { duplexPair } from 'node:stream';
 import { applicationOfPort, ownerOfProcess, type ProgramInfo } from './programs.js';
 import { DebuggerSession } from './session.js';
+import { AiCache, CACHE_MISS_STATUS, MAX_ANSWER_BYTES, type CacheOutcome } from './ai-cache.js';
+import { cachedResponse, corsFor } from './cached-response.js';
 export { applicationOfPort, ownerOfProcess, type ProgramInfo };
 import { PassThrough, type Duplex, type Readable } from 'node:stream';
 import { ApsError } from '../errors.js';
@@ -96,6 +98,7 @@ export async function startDebuggerProxy(opts: DebuggerProxyOptions = {}): Promi
   const maxBody = opts.maxBodyBytes ?? 512 * 1024;
   const session = opts.session ?? new DebuggerSession({ maxBodyBytes: opts.maxSessionBodyBytes });
   const exchanges = session.items;
+  const aiCache = opts.aiCache ?? new AiCache({ root: opts.workspaceRoot });
   const appOf = opts.applicationOf ?? applicationOfPort;
   const appCache = new BoundedMap<number, Promise<string | ProgramInfo | undefined>>(500);
   /** Hits per rule, and the rules already counted for an exchange (a highlight is checked again on the response). */
@@ -437,6 +440,20 @@ export async function startDebuggerProxy(opts: DebuggerProxyOptions = {}): Promi
       else hangRequest(res, decision.fault.timeoutMs, failed);
       return;
     }
+    /** Answered here: the server never sees the request. */
+    const answerHere = (status: number, statusText: string, headers: Record<string, string>, body: string | Buffer) => {
+      e.waitMs = Date.now() - t0;
+      e.status = status;
+      e.statusText = statusText;
+      e.responseHeaders = headers;
+      e.contentType = headers['content-type'];
+      e.responseBody = typeof body === 'string' ? body.slice(0, maxBody) : textLike(e.contentType) ? body.subarray(0, maxBody).toString('utf8') : undefined;
+      e.responseBodyBytes = Buffer.byteLength(body);
+      if (e.responseBodyBytes > maxBody) e.responseBodyTruncated = true;
+      e.durationMs = Date.now() - t0;
+      res.writeHead(status, isH2(res) ? forH2(headers) : headers).end(body);
+      record(e, 'response');
+    };
     if (decision?.reply) {
       const r = decision.reply;
       if (r.delayMs) await sleep(r.delayMs);
@@ -447,22 +464,19 @@ export async function startDebuggerProxy(opts: DebuggerProxyOptions = {}): Promi
       const body: string | Buffer = local?.body ?? r.body ?? '';
       if (body.length && !headers['content-type']) headers['content-type'] = 'application/json';
       e.repliedByRule = true;
-      e.waitMs = Date.now() - t0;
-      e.status = status;
-      e.statusText = 'Rule';
-      e.responseHeaders = headers;
-      e.contentType = headers['content-type'];
-      e.responseBody = typeof body === 'string' ? body : textLike(e.contentType) ? body.subarray(0, maxBody).toString('utf8') : undefined;
-      e.responseBodyBytes = Buffer.byteLength(body);
-      e.durationMs = Date.now() - t0;
-      res.writeHead(status, isH2(res) ? forH2(headers) : headers).end(body);
-      record(e, 'response');
-      void appPromise;
-      return;
+      return answerHere(status, 'Rule', headers, body);
+    }
+    // a question to a model that was asked before is answered with what it said then
+    const cached = decision?.cache ? await aiCache.ask(decision.cache, { method: e.method, url: target.href, headers: e.requestHeaders, body: streamed ? undefined : (bodyToSend as Buffer | undefined), tooLarge: streamed }) : undefined;
+    if (cached?.answer) e.fromCache = cached.answer.at;
+    if (cached?.missing) {
+      e.repliedByRule = true;
+      if (streamed) (bodyToSend as Readable).resume();
+      return answerHere(CACHE_MISS_STATUS, 'No stored answer', { 'content-type': 'application/json', 'x-testpion-cache': 'miss', ...corsFor(e.requestHeaders) }, JSON.stringify({ error: { type: 'no_stored_answer', message: cached.missing } }));
     }
     // modify rules on the response, or a response breakpoint: the body is held whole, then sent
     const holdResponse = !!(decision?.hold || decision?.breakpoint === 'response');
-    forward(target, e.method, e.requestHeaders, bodyToSend, res, e, decision, holdResponse ? (decision?.breakpoint === 'response' ? opts.onBreakpoint : undefined) : undefined, true);
+    forward(target, e.method, e.requestHeaders, bodyToSend, res, e, decision, holdResponse ? (decision?.breakpoint === 'response' ? opts.onBreakpoint : undefined) : undefined, true, cached);
   }
 
   /** The page a browser gets when it opens the proxy itself: how to use it, and the root certificate to download. */
@@ -599,7 +613,9 @@ export async function startDebuggerProxy(opts: DebuggerProxyOptions = {}): Promi
     decision: ReturnType<typeof decideRequest> | undefined,
     breakpoint: DebuggerProxyOptions['onBreakpoint'],
     listed: boolean,
+    cached?: CacheOutcome,
   ) {
+    const remember = cached?.remember;
     const t0 = Date.parse(e.startedAt);
     const h = { ...headers };
     delete h['proxy-connection'];
@@ -634,6 +650,9 @@ export async function startDebuggerProxy(opts: DebuggerProxyOptions = {}): Promi
         }
         const chunks: Buffer[] = [];
         let kept = 0;
+        // the whole answer of a model, for the cache (the list keeps a part of a long one)
+        const whole: Buffer[] = [];
+        const answer = ures.statusCode === 200 ? remember : undefined;
         // Server-Sent Events: the stream stays open; every event is listed as it comes
         const sse = /text\/event-stream/i.test(e.contentType ?? '');
         const report = throttled(e);
@@ -656,12 +675,14 @@ export async function startDebuggerProxy(opts: DebuggerProxyOptions = {}): Promi
             chunks.push(c.subarray(0, maxBody - kept));
             kept += Math.min(c.length, maxBody - kept);
           }
+          if (answer && e.responseBodyBytes <= MAX_ANSWER_BYTES) whole.push(c);
           events?.push(c);
           toClient(c);
         });
         ures.on('end', () => {
           sink.end();
           events?.end();
+          if (ures.complete && e.responseBodyBytes <= MAX_ANSWER_BYTES) answer?.({ status: ures.statusCode, headers: e.responseHeaders, body: Buffer.concat(whole) });
           if (keep) e.responseBody = Buffer.concat(chunks).toString('utf8');
           else if (keepBin && e.responseBodyBytes <= maxBody) e.responseBodyBase64 = Buffer.concat(chunks).toString('base64');
           e.responseBodyTruncated = e.responseBodyBytes > maxBody;
@@ -703,14 +724,17 @@ export async function startDebuggerProxy(opts: DebuggerProxyOptions = {}): Promi
       }
       e.responseBodyBytes = heldResponse.body.length;
       let outBody: Buffer = heldResponse.body;
+      if (ures.complete) remember?.({ status: ures.statusCode, headers: e.responseHeaders, body: outBody });
       if (decision?.scripts) await applyResponseScripts(decision, e, textLike(e.contentType) ? (decodeBody(outBody, ures.headers['content-encoding']) ?? outBody).toString('utf8') : undefined, opts.workspaceRoot?.());
       let outHeaders = applyHeaderEdits(e.responseHeaders, decision?.responseHeaders);
       // the body keeps its content-encoding unless a rule or an edit replaced it
       let changed = false;
       if (decision?.setStatus) e.status = decision.setStatus;
+      if (decision?.setStatus || decision?.scripts) e.changedByRule = true;
       if (decision?.responseBody !== undefined) (outBody = Buffer.from(decision.responseBody, 'utf8')), (changed = true);
       const rewritten = decision?.responseReplace ? rewriteBody(outBody, e.contentType, ures.headers['content-encoding'], decision.responseReplace) : undefined;
       if (rewritten) (outBody = rewritten), (changed = true);
+      if (changed) e.changedByRule = true;
       if (keep) e.responseBody = (changed ? outBody : (decodeBody(outBody, ures.headers['content-encoding']) ?? outBody)).subarray(0, maxBody).toString('utf8');
       else if (keepBin && outBody.length <= maxBody) e.responseBodyBase64 = outBody.toString('base64');
       if (bp) {
@@ -771,6 +795,8 @@ export async function startDebuggerProxy(opts: DebuggerProxyOptions = {}): Promi
       if (decision) responseHighlight(e);
       if (listed) record(e, 'response');
     };
+    // a stored answer goes the way of a real one: the rules' edits, a breakpoint, the network speed
+    if (cached?.answer) return void answered(cachedResponse(cached.answer, headers)).catch(failed);
     // an error while the answer is handled (a rule's script, a header that cannot be sent on) ends the exchange like an upstream error
     const up = (secure ? httpsRequest : httpRequest)(target, { method, headers: h, timeout: UPSTREAM_IDLE_MS, ...sni, ...upstream.options(target, h, remoteExchanges.has(e)) }, (ures) => {
       answered(ures).catch((err: Error) => {
@@ -1149,12 +1175,13 @@ export async function startDebuggerProxy(opts: DebuggerProxyOptions = {}): Promi
       new Promise<void>((resolve) => {
         for (const s of sockets) s.destroy();
         sockets.clear();
+        const written = aiCache.flush();
         // upstream HTTP/2 sessions and the upstream agent's idle connections outlived the proxy
         for (const sess of h2Sessions.values()) sess.destroy();
         h2Sessions.clear();
         upstream.destroy();
         server.closeAllConnections?.();
-        server.close(() => resolve());
+        server.close(() => void written.finally(resolve));
       }),
   };
 }

@@ -1,4 +1,6 @@
+import { aiProviderOf, isAiHost } from '@testpion/shared';
 import type { DebuggerExchange } from './proxy.js';
+import type { CacheSpec } from './ai-cache.js';
 import { BoundedMap } from '../util/collections.js';
 import { globToRegex } from '../util/glob.js';
 import { compileUserRegex, safeTest } from '../util/safe-regex.js';
@@ -8,11 +10,13 @@ import { compileUserRegex, safeTest } from '../util/safe-regex.js';
  * A rule matches on the request (host, URL, method, program) and, for highlights, on the response (status, time,
  * size). Kinds: `ignore` (filter out: not listed), `only` (capture only: when any is on, only what one of them
  * matches is listed), `highlight` (a colour on the row), `modify` (headers added / removed, a body replaced, a delay),
- * `reply` (a canned response, the server never sees it), `redirect` (another host or scheme), `breakpoint` (the
+ * `reply` (a canned response, the server never sees it), `cache` (AI questions answered with what the model said the first time), `redirect` (another host or scheme), `breakpoint` (the
  * request or the response pauses for editing). Rules live in profiles (sets switched as one). Every rule the user
  * makes: there is no built-in list of programs to hide.
  */
-type DebuggerRuleKind = 'ignore' | 'only' | 'highlight' | 'modify' | 'reply' | 'redirect' | 'breakpoint' | 'remap' | 'fault' | 'frame' | 'script';
+/** Every kind of rule: the window, the CLI and the agent tool check against this one list. */
+export const RULE_KINDS = ['ignore', 'only', 'highlight', 'modify', 'reply', 'redirect', 'breakpoint', 'remap', 'fault', 'frame', 'script', 'cache'] as const;
+type DebuggerRuleKind = (typeof RULE_KINDS)[number];
 
 /** The JavaScript of a script rule (FG-21): its text or a file of the workspace, and how long a hook may run (default 100 ms). */
 export interface ScriptSpec {
@@ -155,6 +159,8 @@ export interface DebuggerRule {
   delayMs?: number;
   /** reply: the canned response. */
   reply?: ReplySpec;
+  /** cache: AI questions are answered from what the model said before (ai-cache.ts). */
+  cache?: CacheSpec;
   /** redirect: where the request goes instead (the path stays unless `rewrite` changes it). */
   redirect?: RedirectSpec;
   /** modify: find-and-replace in the bodies, and a status to answer with instead of the server's. */
@@ -387,6 +393,8 @@ export function describeRule(r: DebuggerRule): string {
       return `Reply to ${where} with ${r.reply?.file ? `the file ${r.reply.file}` : r.reply?.folder ? `a file of the folder ${r.reply.folder}` : (r.reply?.status ?? 200)}${r.reply?.delayMs ? ` after ${r.reply.delayMs} ms` : ''}`;
     case 'redirect':
       return `Redirect ${where} to ${r.redirect?.host ? `${r.redirect.scheme ? `${r.redirect.scheme}://` : ''}${r.redirect.host}` : 'the same host'}${r.redirect?.rewrite ? `, path ${r.redirect.rewrite.from} becomes ${r.redirect.rewrite.to}` : ''}`;
+    case 'cache':
+      return `Answer AI calls to ${where} from ${r.cache?.save ? `the stored answers "${r.cache.save}"` : 'the answers seen before'}${r.cache?.only ? ', never asking the model' : ''}`;
     case 'script':
       return `Run a script on ${where}${r.script?.file ? `: ${r.script.file}` : ''}`;
     case 'remap':
@@ -504,6 +512,7 @@ export function rulePresets(host?: string): Array<{ id: string; label: string; r
       label: 'Reply with an empty 200',
       rule: { name: 'Canned 200', enabled: true, kind: 'reply', match, reply: { status: 200, headers: { 'content-type': 'application/json' }, body: '{}' } },
     },
+    { id: 'ai-cache', label: 'AI calls: answer the same question from a cache', rule: { name: 'Cache AI answers', enabled: true, kind: 'cache', match, cache: {} } },
     { id: 'status-500', label: 'Answer 500 instead of the real status', rule: { name: 'Status 500', enabled: true, kind: 'modify', match, setStatus: 500 } },
     { id: 'remap-local', label: 'Reach this host at localhost:3000 (keep the Host header)', rule: { name: 'Host to localhost', enabled: true, kind: 'remap', match, remap: { to: 'localhost:3000', preserveHost: true } } },
     { id: 'fault-drop', label: 'Drop the connection', rule: { name: 'Drop connection', enabled: true, kind: 'fault', match, fault: { action: 'drop' } } },
@@ -532,6 +541,7 @@ interface RequestDecision {
   requestBody?: string;
   delayMs: number;
   reply?: NonNullable<DebuggerRule['reply']>;
+  cache?: CacheSpec;
   redirect?: RedirectSpec;
   breakpoint?: 'request' | 'response';
   requestReplace?: TextReplace[];
@@ -586,6 +596,11 @@ export function decideRequest(rules: DebuggerRule[], e: DebuggerExchange, rand: 
         break;
       case 'reply':
         d.reply ??= replyFor(r, e);
+        break;
+      case 'cache':
+        // it acts on questions to a model only, whatever else the host serves
+        if (!aiProviderOf(e) && !(r.cache?.only && isAiHost(e.url))) continue;
+        d.cache ??= r.cache ?? {};
         break;
       case 'redirect':
         if (r.redirect?.host || r.redirect?.rewrite) d.redirect ??= r.redirect;

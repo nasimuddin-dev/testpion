@@ -86,6 +86,18 @@ function InternalErrorPanel({ error }: { error: NormalizedError }) {
   );
 }
 
+/**
+ * An error that takes the place of a pane's content. The panes of a splitter hide what is taller than they are, so an error alone in
+ * one scrolls by itself: use this there, and ErrorPanel where the content around it already scrolls.
+ */
+export function ErrorPane({ className, ...error }: { error: NormalizedError; context?: unknown; className?: string }) {
+  return (
+    <div className={cx('min-h-0 max-h-full overflow-auto', className)} data-error-pane="">
+      <ErrorPanel {...error} />
+    </div>
+  );
+}
+
 export function ErrorPanel({ error, context, raw = true }: { error: NormalizedError; context?: unknown; raw?: boolean }) {
   if (error.kind === ('InternalError' as NormalizedError['kind'])) return <InternalErrorPanel error={error} />;
   // an AI provider without its key: the way to fix it is one click away (the assistant can't explain it without a key)

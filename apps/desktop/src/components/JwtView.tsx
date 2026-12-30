@@ -69,7 +69,7 @@ export function JwtView({ tokens, verify }: { tokens: DecodedJwt[]; verify?: boo
         const v = results[t.token];
         return (
           <section key={i} className="rounded-lg border border-line">
-            <header className="flex items-center gap-2 px-3 py-2 border-b border-line text-sm">
+            <header className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-line text-sm">
               <KeyRound size={14} className="text-muted" />
               <span className="font-medium">Token {tokens.length > 1 ? i + 1 : ''}</span>
               <Badge>{String(t.header.alg ?? '?')}</Badge>

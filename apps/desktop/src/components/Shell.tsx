@@ -129,7 +129,8 @@ export function TopBar() {
           <MenuIcon />
         </IconButton>
       )}
-      <div className="flex items-center gap-2 pr-1" style={noDrag}>
+      {/* in a narrow window the search field gives way first, then the workspace name: the buttons at the right end stay whole */}
+      <div className="flex items-center gap-2 pr-1 shrink-0" style={noDrag}>
         {/* the TestPion wordmark: a dark "Pion" on the light theme's white bar, the white one on the dark theme */}
         <span className="inline-flex items-center gap-1.5">
           <img src={markUrl} alt="" aria-hidden className="h-7 w-7 select-none" draggable={false} />
@@ -137,26 +138,26 @@ export function TopBar() {
           <img src={wordmarkUrl} alt="" aria-hidden className="h-6 w-auto select-none hidden dark:block" draggable={false} />
         </span>
       </div>
-      <span className="h-5 w-px bg-line hidden md:block" />
-      <div style={noDrag}>
+      <span className="h-5 w-px bg-line hidden md:block shrink-0" />
+      <div style={noDrag} className="shrink-0">
         <WorkspaceMenu />
       </div>
-      <div style={noDrag}>
+      <div style={noDrag} className="shrink-0">
         <NavButtons />
       </div>
       <button
         data-search-trigger
         onClick={() => set({ searchOpen: true })}
         style={noDrag}
-        className="mx-auto flex items-center gap-2 h-8 w-[min(480px,38vw)] rounded-full border border-line bg-field px-3.5 text-sm text-muted shadow-sm transition-colors hover:border-line-strong hover:text-fg"
+        className="mx-auto flex items-center gap-2 h-8 @container flex-1 min-w-10 max-w-[min(480px,38vw)] overflow-hidden rounded-full border border-line bg-field px-3.5 text-sm text-muted shadow-sm transition-colors hover:border-line-strong hover:text-fg"
       >
-        <Search size={15} />
+        <Search size={15} className="shrink-0" />
         <span className="truncate">Search requests, tests, tools, traces…</span>
-        <span className="ml-auto hidden sm:inline">
+        <span className="ml-auto shrink-0 hidden @[11rem]:inline">
           <Kbd>{keyLabel('search', bindings)}</Kbd>
         </span>
       </button>
-      <div className="flex items-center gap-1.5" style={noDrag}>
+      <div className="flex items-center gap-1.5 shrink-0" style={noDrag}>
         <EnvironmentPicker />
         <EnvQuickLook />
         <Button size="md" variant="ghost" onClick={() => set({ paletteOpen: true })} icon={<TerminalSquare size={15} />}>

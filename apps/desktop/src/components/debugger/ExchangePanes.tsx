@@ -123,10 +123,15 @@ export const ExchangePanes = memo(function ExchangePanes({ e, ...a }: { e: Excha
         </OutputActions>
       </div>
       {e.error && <div className="px-3 py-2 text-sm text-bad border-b border-line">{e.error}</div>}
-      {(e.rules?.length || e.redirectedTo || e.repliedByRule || e.edited) && (
+      {(e.rules?.length || e.redirectedTo || e.repliedByRule || e.fromCache || e.edited) && (
         <div className="px-3 py-1.5 text-xs border-b border-line flex gap-2 flex-wrap items-center text-muted">
           <Scale size={12} />
           {e.repliedByRule && <Badge tone="warn">answered by a rule</Badge>}
+          {e.fromCache && (
+            <Badge tone="ok" title={`What the model said on ${new Date(e.fromCache).toLocaleString()}; it was not asked again`}>
+              from the cache
+            </Badge>
+          )}
           {e.redirectedTo && (
             <Badge tone="warn" title={e.redirectedTo}>
               redirected to {e.redirectedTo.replace(/^https?:\/\//, '').split('/')[0]}

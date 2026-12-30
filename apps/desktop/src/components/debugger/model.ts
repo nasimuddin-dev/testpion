@@ -73,6 +73,8 @@ export interface Exchange {
   rules?: string[];
   redirectedTo?: string;
   repliedByRule?: boolean;
+  /** A cache rule answered with what the model said at this time. */
+  fromCache?: string;
   edited?: boolean;
   /** FG-20 (list rows): the GraphQL operation a call runs, as `query GetUser`. */
   graphql?: string;

@@ -131,7 +131,7 @@ export function WorkspaceMenu() {
           e.preventDefault();
           setOpen(true);
         }}
-        className={cx('flex items-center gap-1.5 h-8 px-2.5 rounded-md hover:bg-hover text-sm font-medium max-w-64 transition-colors', open && 'bg-hover')}
+        className={cx('flex items-center gap-1.5 h-8 px-2.5 rounded-md hover:bg-hover text-sm font-medium max-w-40 lg:max-w-64 transition-colors', open && 'bg-hover')}
         aria-haspopup="dialog"
         aria-expanded={open}
         title="Switch workspace (right-click a workspace in the list for more)"

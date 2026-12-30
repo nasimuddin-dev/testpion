@@ -1,6 +1,7 @@
 import { compileUserRegex } from '../util/safe-regex.js';
 import { isInsidePath } from './shaping.js';
 import { checkScriptSpec } from './script-rules.js';
+import { checkCacheSpec } from './ai-cache.js';
 import type { DebuggerRule, TextReplace } from './rules.js';
 
 /**
@@ -75,6 +76,8 @@ export function checkRuleShape(r: DebuggerRule): string | undefined {
       if (p.stripPrefix && !p.stripPrefix.startsWith('/')) return 'The part of the path to leave out starts with /';
       return undefined;
     }
+    case 'cache':
+      return checkCacheSpec(r.cache);
     case 'script':
       return checkScriptSpec(r.script);
     case 'modify':

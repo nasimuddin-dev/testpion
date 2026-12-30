@@ -105,7 +105,7 @@ export function RuleList({
           <RulesApproval state={state} onChange={onChange} />
         </div>
       )}
-      <div className="flex items-center gap-1 p-2 border-b border-line">
+      <div className="flex flex-wrap items-center gap-1 p-2 border-b border-line">
         <FilterInput className="flex-1" placeholder="Filter rules" label="Filter rules" value={find} onChange={setFind} />
         <IconButton size="md" label="Reset hits: count the hits from zero" onClick={() => act(call<RulesState>('debug.resetRuleHits'))}>
           <RotateCcw />
@@ -237,11 +237,17 @@ export function AutoReplyPanel({ state, onChange, onNewRule, onEdit }: { state?:
   return (
     <RuleList
       state={state}
-      kinds={['reply']}
+      kinds={['reply', 'cache']}
       onChange={onChange}
       onEdit={onEdit}
-      add={{ label: 'New auto-reply rule', onClick: () => onNewRule({ kind: 'reply', enabled: true, match: {}, reply: { status: 200, headers: { 'content-type': 'application/json' }, body: '{}' } }) }}
-      empty="An auto-reply rule answers the requests it matches with a response you write (status, headers, body); the server never sees them. The quickest one starts from a captured request: right-click it ▸ Auto-reply ▸ Reply with this response."
+      add={{
+        label: 'New rule',
+        items: [
+          { label: 'New auto-reply rule', onSelect: () => onNewRule({ kind: 'reply', enabled: true, match: {}, reply: { status: 200, headers: { 'content-type': 'application/json' }, body: '{}' } }) },
+          { label: 'New cache rule', title: 'Answers the questions your program asks a model again with what the model said the first time', onSelect: () => onNewRule({ kind: 'cache', name: 'Cache AI answers', enabled: true, match: {}, cache: {} }) },
+        ],
+      }}
+      empty="An auto-reply rule answers the requests it matches with a response you write (status, headers, body); the server never sees them. The quickest one starts from a captured request: right-click it ▸ Change this traffic ▸ Auto-reply. Cache AI answers lets each question go to the model once: asked again, it gets the same answer and costs nothing."
     />
   );
 }

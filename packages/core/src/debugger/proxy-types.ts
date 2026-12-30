@@ -7,6 +7,7 @@ import type { LeafCertificate } from './certificate.js';
 import type { TlsInfo } from '@testpion/shared';
 import type { GrpcCapture } from './grpc.js';
 import type { Gateway } from './gateway.js';
+import type { AiCache } from './ai-cache.js';
 
 /** The HTTP Debugger proxy's data shapes (an exchange, the breakpoint edits, the options), apart from proxy.ts to keep that file within its size. */
 export interface DebuggerExchange {
@@ -60,6 +61,10 @@ export interface DebuggerExchange {
   redirectedTo?: string;
   /** A reply rule answered; the server never saw it. */
   repliedByRule?: boolean;
+  /** A cache rule answered with what the model said before: when that was (ISO). The model was not asked, nothing was paid. */
+  fromCache?: string;
+  /** A modify or script rule changed the answer: what is listed is not what the server said. */
+  changedByRule?: boolean;
   /** A breakpoint held it, and the user changed it. */
   edited?: boolean;
   /** Captured inside a decrypted HTTPS tunnel. */
@@ -122,6 +127,8 @@ export interface DebuggerProxyOptions {
   rules?(): DebuggerRule[];
   /** The Network speed switch (FG-1), read for every request: while one is set, requests and responses are paced to it. */
   speed?(): NetworkSpeed | undefined;
+  /** The stored AI answers that cache rules use (the app shares one across stop / start); a new one in memory otherwise. */
+  aiCache?: AiCache;
   /** The workspace folder that map-local replies (FG-6) read files from; none: such a reply says so. */
   workspaceRoot?(): string | undefined;
   /** The dice of fault rules that fail a share of requests (default Math.random); replaceable in tests. */

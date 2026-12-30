@@ -28,9 +28,9 @@ const ENVELOPE = { 11: 'http://schemas.xmlsoap.org/soap/envelope/', 12: 'http://
 export function isWsdl(text: string): boolean {
   const head = text.slice(0, 4000);
   if (/^\s*<testpion-wsdl-bundle>/.test(head)) return true;
-  if (/^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<([\w-]+:)?definitions[\s>]/.test(head) && /schemas\.xmlsoap\.org\/wsdl\//.test(head)) return true;
+  if (/^\s*(<\?xml[^>]*>\s*)?(<!--(?:(?!-->)[\s\S])*-->\s*)*<([\w-]+:)?definitions[\s>]/.test(head) && /schemas\.xmlsoap\.org\/wsdl\//.test(head)) return true;
   // WSDL 2.0
-  return /^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<([\w-]+:)?description[\s>]/.test(head) && head.includes(WSDL2);
+  return /^\s*(<\?xml[^>]*>\s*)?(<!--(?:(?!-->)[\s\S])*-->\s*)*<([\w-]+:)?description[\s>]/.test(head) && head.includes(WSDL2);
 }
 
 const IMPORT_RE = /<(?:[\w-]+:)?(?:import|include)\b[^>]*?\b(?:schemaLocation|location)\s*=\s*["']([^"']+)["']/g;

@@ -63,6 +63,17 @@ export interface AiCall {
   notes: string[];
 }
 
+/** The stored AI answers of a cache rule, without their text (the Debugger's rule editor, `testpion debug answers`, `debugger_rules`). */
+export interface AiCacheView {
+  /** The file's name; empty for the answers in memory. */
+  name: string;
+  file?: string;
+  answers: Array<{ key: string; model?: string; question: string; at: string; status: number; contentType: string; tokens?: number; usd?: number; hits: number }>;
+  hits: number;
+  savedTokens: number;
+  savedUsd: number;
+}
+
 export interface AiInput {
   method?: string;
   url?: string;
@@ -101,6 +112,15 @@ function providerOf(i: AiInput): AiProvider | undefined {
   if (OPENAI_PATH.test(url)) return 'openai';
   if (ANTHROPIC_PATH.test(url) && /"max_tokens"/.test(i.requestBody ?? '')) return 'anthropic';
   return undefined;
+}
+
+/** The provider a request goes to, from its address and the start of its body; undefined for anything that is no question to a model. */
+export const aiProviderOf = (i: Pick<AiInput, 'url' | 'requestBody' | 'requestHeaders'>): AiProvider | undefined => providerOf(i);
+
+/** Whether a request goes to a provider that sells answers, by its host: for a rule that must never let one through. Uploading a file costs nothing. */
+export function isAiHost(url: string): boolean {
+  const m = /^https?:\/\/(?:api\.openai\.com|api\.anthropic\.com|generativelanguage\.googleapis\.com|[\w-]+\.openai\.azure\.com)(?::\d+)?(\/[^?#]*)?/i.exec(url);
+  return !!m && !/\/(files|uploads)(\/|$)/i.test(m[1] ?? '');
 }
 
 /** Cheap check for the list: the address or the first part of the body says it. No JSON is parsed. */

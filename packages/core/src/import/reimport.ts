@@ -170,18 +170,18 @@ interface UpdateTarget {
   record: CollectionRecord;
 }
 
-/** The workspace collection an import of `doc`'s collection `c` would update, with its record, or undefined. */
-function findUpdateTarget(store: WorkspaceStore, doc: ImportDocument, c: Collection): UpdateTarget | undefined {
+/** The workspace collection an import of `doc`'s collection `c` would update, with its record, or undefined. `except`: collections that another input of the same import made or updated (v1 and v2 of one API have one title). */
+function findUpdateTarget(store: WorkspaceStore, doc: ImportDocument, c: Collection, except?: ReadonlySet<string>): UpdateTarget | undefined {
   const s = read(store);
   const key = collectionKey(doc, c);
   const live = new Map(store.listCollections().filter((x) => !x.problem).map((x) => [x.id, x]));
-  for (const [id, rec] of Object.entries(s.collections)) if (rec.format === doc.format && rec.key === key && live.has(id)) return { collection: live.get(id)!, record: rec };
+  for (const [id, rec] of Object.entries(s.collections)) if (rec.format === doc.format && rec.key === key && live.has(id) && !except?.has(id)) return { collection: live.get(id)!, record: rec };
   return undefined;
 }
 
 /** What importing `c` again would do to the collection that came from the same source. */
-export function planReimport(store: WorkspaceStore, doc: ImportDocument, c: Collection): ReimportPlan | undefined {
-  const target = findUpdateTarget(store, doc, c);
+export function planReimport(store: WorkspaceStore, doc: ImportDocument, c: Collection, except?: ReadonlySet<string>): ReimportPlan | undefined {
+  const target = findUpdateTarget(store, doc, c, except);
   return target && planFor(target, doc, c);
 }
 
@@ -261,8 +261,8 @@ interface ReimportResult {
 }
 
 /** Update the collection from a new parse of its source. `decisions` (by item key) override the plan's actions. */
-export function applyReimport(store: WorkspaceStore, doc: ImportDocument, c: Collection, decisions: Record<string, ReimportAction> = {}): ReimportResult | undefined {
-  const target = findUpdateTarget(store, doc, c); // read once: the plan and the update are of the same state
+export function applyReimport(store: WorkspaceStore, doc: ImportDocument, c: Collection, decisions: Record<string, ReimportAction> = {}, except?: ReadonlySet<string>): ReimportResult | undefined {
+  const target = findUpdateTarget(store, doc, c, except); // read once: the plan and the update are of the same state
   if (!target) return undefined;
   const plan = planFor(target, doc, c);
   const before = JSON.parse(JSON.stringify(target.collection)) as Collection;

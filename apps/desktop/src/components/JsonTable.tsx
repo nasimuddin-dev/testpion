@@ -79,7 +79,7 @@ export function JsonTable({ rows, path, columnTypes }: { rows: Row[]; path: stri
   const place = useMemo(() => new Map(rows.map((r, i) => [r, i])), [rows]);
   return (
     <div className="h-full flex flex-col min-h-0">
-      <div className="flex items-center gap-2 px-2 py-1.5 border-b border-line">
+      <div className="flex flex-wrap items-center gap-2 px-2 py-1.5 border-b border-line">
         <FilterInput className="max-w-64" placeholder="Filter rows" label="Filter rows" value={filter} onChange={setFilter} />
         <span className="text-xs text-muted">
           {plural(shown.length, 'row')}

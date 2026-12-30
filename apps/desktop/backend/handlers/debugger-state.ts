@@ -1,5 +1,5 @@
 /** The Debugger's state in the backend (handlers/debugger.ts uses it; debugger-rules.ts and debugger-reverse.ts read it). */
-import { DebuggerSession, type DebuggerExchange, type DebuggerProxy, type DebuggerRulesFile, type Gateway, type GatewayConfig, type NetworkSpeed } from '@testpion/core';
+import { DebuggerSession, type AiCache, type DebuggerExchange, type DebuggerProxy, type DebuggerRulesFile, type Gateway, type GatewayConfig, type NetworkSpeed } from '@testpion/core';
 import { type LeafCertificate, type RootCertificate, type SystemProxySnapshot } from '@testpion/core/desktop';
 import type { PendingBreakpoint } from './debugger-rules.js';
 
@@ -63,6 +63,8 @@ export interface DebuggerState {
   /** The rules file's size and time when it was read, and when that was last looked at (it is read again after a change). */
   rulesSig?: string;
   rulesCheckedAt?: number;
+  /** The stored AI answers of cache rules (debugger-rules.ts makes it); kept across stop / start. */
+  aiCache?: AiCache;
   /** Listing is paused (Pause in the capture bar): the proxy keeps forwarding and rules keep acting, but nothing new is listed. */
   paused?: boolean;
   /** Exchanges held at a breakpoint, waiting for the window. */

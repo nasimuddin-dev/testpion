@@ -47,6 +47,7 @@ export function AiCallView({ e }: { e: Exchange }) {
         {c.model && <span className="font-semibold mono">{c.model}</span>}
         <span className="text-xs text-muted">{c.endpoint}</span>
         {c.stream && <Badge>streamed, put back together</Badge>}
+        {e.fromCache && <Badge tone="ok">from the cache: the model was not asked</Badge>}
         {c.error && <Badge tone="bad">error</Badge>}
       </div>
       {c.error && (
@@ -62,10 +63,10 @@ export function AiCallView({ e }: { e: Exchange }) {
               ['Output tokens', tokens(u.outputTokens)],
               ...(u.cachedInputTokens ? [['From cache', tokens(u.cachedInputTokens)]] : []),
               ...(u.reasoningTokens ? [['Reasoning', tokens(u.reasoningTokens)]] : []),
-              ['Cost (estimate)', c.cost ? formatUsd(c.cost.usd) : 'unknown model'],
+              [e.fromCache ? 'Saved (estimate)' : 'Cost (estimate)', c.cost ? formatUsd(c.cost.usd) : 'unknown model'],
             ] as Array<[string, string]>
           ).map(([k, v]) => (
-            <div key={k} className="rounded border border-line p-2" title={k === 'Cost (estimate)' ? c.cost?.note : undefined}>
+            <div key={k} className="rounded border border-line p-2" title={k.endsWith('(estimate)') ? c.cost?.note : undefined}>
               <div className="text-2xs text-muted">{k}</div>
               <div className="font-semibold">{v}</div>
             </div>

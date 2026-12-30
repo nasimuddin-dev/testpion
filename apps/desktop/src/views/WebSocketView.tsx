@@ -369,7 +369,7 @@ export function WebSocketView() {
   return (
     <div className="h-full flex flex-col min-w-0">
       <RequestBreadcrumb collectionId={current?.collectionId ?? collectionId} folderId={current ? current.folderId : folderId} folder={current?.folder} name={title} dirty={dirty} onSave={() => void save()} actions={() => (current ? openRequestMenu('ws-connection', { kind: 'saved', library: 'websocket', itemId: current.id }, { name: current.name, rename: renameTabTo, saveAsTest: saveTest }) : [saveAsTestMenuItem(saveTest)])} />
-      <div className="flex items-center gap-2 p-2 border-b border-line">
+      <div className="flex flex-wrap items-center gap-2 p-2 border-b border-line shrink-0">
         <Badge tone={status === 'open' ? 'ok' : status === 'connecting' ? 'warn' : 'default'}>{status}</Badge>
         <Segmented
           label="Protocol"
@@ -383,7 +383,7 @@ export function WebSocketView() {
         />
         <VarInput
           ariaLabel={kafka ? 'Kafka brokers' : mqtt ? 'Broker URL' : 'WebSocket URL'}
-          className="flex-1 h-8"
+          className="flex-1 min-w-56 h-8"
           value={d.url}
           onChange={(url) => setD({ ...d, url })}
           placeholder={kafka ? 'kafka://localhost:9092 (several brokers: comma separated; kafkas:// for TLS)' : mqtt ? 'mqtt://localhost:1883 (mqtts://, ws:// and wss:// work too)' : sio ? 'http://localhost:3000/namespace' : 'wss://example.com/socket'}
@@ -437,14 +437,14 @@ export function WebSocketView() {
             {tab === 'message' ? (
               <>
                 {kafka && (
-                  <div className="flex items-center gap-2 px-2 py-1.5 border-b border-line">
-                    <Input className="h-7 min-h-7 mono flex-1" placeholder="Topic, e.g. orders" aria-label="Topic" value={d.topic ?? ''} onChange={(e) => setD({ ...d, topic: e.target.value })} />
-                    <Input className="h-7 min-h-7 mono w-48 shrink-0" placeholder="Key (optional)" aria-label="Key" title="The message key: the same key always goes to the same partition" value={d.key ?? ''} onChange={(e) => setD({ ...d, key: e.target.value })} />
+                  <div className="flex flex-wrap items-center gap-2 px-2 py-1.5 border-b border-line shrink-0">
+                    <Input className="h-7 min-h-7 mono flex-1 min-w-32" placeholder="Topic, e.g. orders" aria-label="Topic" value={d.topic ?? ''} onChange={(e) => setD({ ...d, topic: e.target.value })} />
+                    <Input className="h-7 min-h-7 mono w-48 min-w-24 shrink" placeholder="Key (optional)" aria-label="Key" title="The message key: the same key always goes to the same partition" value={d.key ?? ''} onChange={(e) => setD({ ...d, key: e.target.value })} />
                   </div>
                 )}
                 {mqtt && (
-                  <div className="flex items-center gap-2 px-2 py-1.5 border-b border-line">
-                    <Input className="h-7 min-h-7 mono flex-1" placeholder="Topic, e.g. clinic/7/vitals" aria-label="Topic" value={d.topic ?? ''} onChange={(e) => setD({ ...d, topic: e.target.value })} />
+                  <div className="flex flex-wrap items-center gap-2 px-2 py-1.5 border-b border-line shrink-0">
+                    <Input className="h-7 min-h-7 mono flex-1 min-w-32" placeholder="Topic, e.g. clinic/7/vitals" aria-label="Topic" value={d.topic ?? ''} onChange={(e) => setD({ ...d, topic: e.target.value })} />
                     <Select className="h-7 min-h-7 text-xs w-20 shrink-0" aria-label="QoS" title="Quality of service: 0 at most once, 1 at least once, 2 exactly once" value={String(d.qos ?? 0)} onChange={(e) => setD({ ...d, qos: Number(e.target.value) as Qos })}>
                       <option value="0">QoS 0</option>
                       <option value="1">QoS 1</option>
@@ -454,13 +454,13 @@ export function WebSocketView() {
                   </div>
                 )}
                 {sio && (
-                  <div className="flex items-center gap-2 px-2 py-1.5 border-b border-line">
-                    <Input className="h-7 min-h-7 mono flex-1" placeholder="Event name, e.g. message" aria-label="Event name" value={d.event ?? ''} onChange={(e) => setD({ ...d, event: e.target.value })} />
+                  <div className="flex flex-wrap items-center gap-2 px-2 py-1.5 border-b border-line shrink-0">
+                    <Input className="h-7 min-h-7 mono flex-1 min-w-32" placeholder="Event name, e.g. message" aria-label="Event name" value={d.event ?? ''} onChange={(e) => setD({ ...d, event: e.target.value })} />
                     <Toggle checked={!!d.ack} onChange={(v) => setD({ ...d, ack: v })} label="Acknowledgement" title="Wait for the server's acknowledgement (callback) and show it" className="shrink-0" />
                   </div>
                 )}
-                <div className="flex items-center gap-2 px-2 py-1.5 border-b border-line">
-                  <Select className="h-7 min-h-7 text-xs flex-1" aria-label="Saved messages" value={pickedMessage} onChange={(e) => pickMessage(e.target.value)}>
+                <div className="flex flex-wrap items-center gap-2 px-2 py-1.5 border-b border-line shrink-0">
+                  <Select className="h-7 min-h-7 text-xs flex-1 min-w-32" aria-label="Saved messages" value={pickedMessage} onChange={(e) => pickMessage(e.target.value)}>
                     <option value="">{d.savedMessages?.length ? `Saved messages (${d.savedMessages.length})…` : 'No saved messages'}</option>
                     {(d.savedMessages ?? []).map((m) => (
                       <option key={m.name} value={m.name}>
@@ -541,9 +541,9 @@ export function WebSocketView() {
             ) : tab === 'subscriptions' ? (
               <div className="h-full flex flex-col">
                 <p className="px-2 py-1.5 text-xs text-muted border-b border-line">Topic filters to receive, subscribed when you connect. <span className="mono">+</span> matches one level, <span className="mono">#</span> the rest. While connected, changes apply at once.</p>
-                <div className="flex items-center gap-2 px-2 py-1.5 border-b border-line">
+                <div className="flex flex-wrap items-center gap-2 px-2 py-1.5 border-b border-line shrink-0">
                   <Input
-                    className="h-7 min-h-7 mono flex-1"
+                    className="h-7 min-h-7 mono flex-1 min-w-32"
                     placeholder="e.g. clinic/+/vitals or alerts/#"
                     aria-label="Topic filter"
                     value={newSub.topic}
@@ -578,7 +578,7 @@ export function WebSocketView() {
                 </div>
               </div>
             ) : tab === 'connection' ? (
-              <div className="p-3 space-y-3 overflow-auto">
+              <div className="flex-1 min-h-0 p-3 space-y-3 overflow-auto">
                 <label className="block text-xs text-muted">
                   Username
                   <VarInput ariaLabel="Username" className="mt-1 h-8" value={d.username ?? ''} onChange={(username) => setD({ ...d, username })} placeholder="optional" />
@@ -629,7 +629,7 @@ export function WebSocketView() {
                 </div>
               </div>
             ) : (
-              <div className="p-2">
+              <div className="flex-1 min-h-0 overflow-auto p-2">
                 {kafka ? (
                   <KeyValueEditor rows={d.kafkaHeaders ?? []} onChange={(kafkaHeaders) => setD({ ...d, kafkaHeaders })} keyPlaceholder="Header" />
                 ) : (

@@ -80,7 +80,19 @@ export async function fetchImportInputs(link: string, opts: FetchOptions = {}): 
   };
 }
 
-const isWebPage = (text: string): boolean => /^\s*(<!--[\s\S]*?-->\s*)*<(!doctype html|html)/i.test(text);
+/** A page starts with its doctype or `<html`, after any comments (skipped one by one: a pattern that tries every way to split them does not end). */
+function isWebPage(text: string): boolean {
+  const space = /\s*/y;
+  let at = 0;
+  for (;;) {
+    space.lastIndex = at;
+    at += space.exec(text)![0].length;
+    if (!text.startsWith('<!--', at)) return /^<(!doctype html|html)/i.test(text.slice(at, at + 20));
+    const end = text.indexOf('-->', at + 4);
+    if (end < 0) return false;
+    at = end + 3;
+  }
+}
 const sourceLink = (page: string, s: PageSource): string => {
   const u = new URL(page);
   u.searchParams.set('api', s.slug);
@@ -93,7 +105,7 @@ async function sourcesOfPage(page: { text: string; url: string }, link: string, 
   let { sources, configUrl } = docs;
   // Swagger UI keeps its configuration in a file beside the page
   for (const url of docs.scripts ?? []) {
-    const found = await download(url, opts).then((f) => readSwaggerScript(f.text, page.url), () => undefined);
+    const found = await download(url, opts, page.url).then((f) => readSwaggerScript(f.text, page.url), () => undefined);
     if (!found?.sources.length && !found?.configUrl) continue;
     ({ sources, configUrl } = found);
     break;
@@ -101,7 +113,7 @@ async function sourcesOfPage(page: { text: string; url: string }, link: string, 
   if (configUrl) {
     // a list the server makes (Scalar's Docker image, springdoc); without one the page's own configuration counts
     const read = docs.tool === 'Scalar' ? sourcesOfConfiguration : swaggerSources;
-    const listed = await download(configUrl, opts).then((f) => read(JSON.parse(f.text), page.url), () => []);
+    const listed = await download(configUrl, opts, page.url).then((f) => read(JSON.parse(f.text), page.url), () => []);
     if (listed.length) sources = listed;
   }
   if (!sources.length) {
@@ -123,10 +135,7 @@ async function sourcesOfPage(page: { text: string; url: string }, link: string, 
 /** One definition of a page: downloaded like any link, or the text the page holds. */
 async function fetchSource(s: PageSource, page: string, opts: FetchOptions): Promise<FetchedText> {
   if (s.content !== undefined) return { text: s.content, url: sourceLink(page, s), fileName: `${s.slug}.${/^\s*\{/.test(s.content) ? 'json' : 'yaml'}` };
-  // a page on the internet does not make this computer ask addresses of its own network
-  if ((await isPrivateHost(new URL(s.url!).hostname)) && !(await isPrivateHost(new URL(page).hostname)))
-    throw new ApsError('ValidationError', `The page names ${s.url}, an address on this computer or in a private network`, { suggestions: ['If you trust it, import that link itself.'] });
-  const got = await download(s.url!, opts);
+  const got = await download(s.url!, opts, page);
   if (isWebPage(got.text)) throw new ApsError('ValidationError', `${s.url} opens a web page, not an API definition`, { suggestions: ['Sign-in may be needed: download the definition in the browser and import the file.'] });
   return asImport(got, opts);
 }
@@ -139,8 +148,8 @@ async function isPrivateHost(host: string): Promise<boolean> {
   return lookup(name, { all: true }).then((all) => all.some((a) => isPrivateAddress(a.address)), () => false);
 }
 
-/** The text and the final address of a link. */
-async function download(link: string, opts: FetchOptions): Promise<{ text: string; url: string }> {
+/** The text and the final address of a link. `page`: the web page that names it, when it is not the person who does. */
+async function download(link: string, opts: FetchOptions, page?: string): Promise<{ text: string; url: string }> {
   let url: string;
   try {
     url = rawImportUrl(link);
@@ -148,6 +157,8 @@ async function download(link: string, opts: FetchOptions): Promise<{ text: strin
     throw new ApsError('ValidationError', `"${link}" is not a URL`, { suggestions: ['Paste a link starting with https://'] });
   }
   const timeout = AbortSignal.timeout(opts.timeoutMs ?? 30_000);
+  // a page on the internet does not make this computer ask addresses of its own network, by a redirect neither
+  const outside = page !== undefined && !(await isPrivateHost(new URL(page).hostname));
   let res!: Response;
   // redirects are followed by hand: the network policy is asked about the link and about every hop (a public address can
   // redirect to cloud metadata or localhost); the connection itself is checked again at connect time (policyLookup)
@@ -156,6 +167,8 @@ async function download(link: string, opts: FetchOptions): Promise<{ text: strin
     if (!/^https?:$/.test(u.protocol)) throw new ApsError('ValidationError', 'Only http and https links can be imported', { suggestions: [] });
     if (u.protocol === 'http:' && !isPlainHttpAllowed(u)) throw new ApsError('ConfigurationError', `Blocked by the network policy: ${u.hostname} is not allowed over plain http`, { suggestions: ['Use an https:// link.'] });
     await assertUrlAllowed(u);
+    if (outside && (await isPrivateHost(u.hostname)))
+      throw new ApsError('ValidationError', `The page ${hop ? 'leads to' : 'names'} ${url}, an address on this computer or in a private network`, { suggestions: ['If you trust it, import that link itself.'] });
     try {
       res = await netFetch(url, {
         headers: { accept: 'application/json, application/yaml, text/yaml, text/plain;q=0.9, */*;q=0.5' },

@@ -142,7 +142,7 @@ export function DatasetView() {
         dirty={dirty}
         actions={openItemMenu('dataset', { ref: { kind: 'dataset', name }, name, on: { revealFile: () => void attempt(() => call('workspace.revealFile', { path: datasetPath(name) })), copyPath: () => void copyText(datasetPath(name), 'the path'), runWithDataset: runCollection, useInTest } })}
       />
-      <div className="flex items-center gap-2 px-3 py-2 border-b border-line shrink-0 min-w-0">
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-line shrink-0 min-w-0">
         <Database size={16} className="text-muted shrink-0" />
         <span className="font-semibold truncate" title={file?.path}>
           {name}

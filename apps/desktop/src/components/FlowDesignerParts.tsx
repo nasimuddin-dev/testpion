@@ -71,7 +71,7 @@ export function StepPreview({ step, result, runId }: { step: FlowStep; result?: 
   const code = r.checks.find((c) => c.type === 'status')?.actual;
   return (
     <div className="text-xs" data-flow-preview-result={r.status}>
-      <div className="flex items-center gap-2 px-3 py-2 border-b border-line">
+      <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-line">
         <span className="font-medium text-fg truncate flex-1">{step.name}</span>
         <Badge tone={statusTone(r.status)}>{r.status}</Badge>
         {code !== undefined && <Badge tone={statusTone(Number(code))}>{String(code)}</Badge>}

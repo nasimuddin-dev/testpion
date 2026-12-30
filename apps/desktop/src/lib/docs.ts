@@ -98,6 +98,8 @@ export const useDocs = create<DocsState>((set, get) => ({
     const active = { ...get().active, [view]: get().active[view] === docId ? (rest[Math.min(i, rest.length - 1)] ?? '') : get().active[view] };
     set({ docs, active });
     persist({ docs, active });
+    // (the id `main` is used again by the next first document: it must not count as the closed one's item)
+    get().setItem(view, docId, undefined);
     // the closed document's draft goes with it, and what it remembered (its saved item, its title)
     dropDraft(`${view}${docKey(docId)}`);
     const short = view === 'websocket' ? 'ws' : view;
@@ -131,8 +133,11 @@ export function routeDoc(view: ViewId, payload: Record<string, unknown> | undefi
       s.select(view, found);
       return found;
     }
-    // the item gets its own tab
-    return s.newDoc(view);
+    // the item gets its own tab, known as its tab at once: the editor says what it shows only after it has loaded, and the
+    // second click of a double click came before that and opened the item twice
+    const made = s.newDoc(view);
+    s.setItem(view, made, item);
+    return made;
   }
   return s.ensure(view);
 }

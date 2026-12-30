@@ -68,7 +68,7 @@ export function PromptVersionsBar({ evaluation, dirty, onUsed }: { evaluation?: 
   };
   const inUse = data?.versions.find((v) => v.current);
   return (
-    <details className="border-b border-line text-sm" data-prompt-versions>
+    <details className="border-b border-line text-sm shrink-0 max-h-1/2 overflow-auto" data-prompt-versions>
       <summary className="px-3 py-1.5 cursor-pointer select-none flex items-center gap-2 text-muted">
         <History size={13} />
         Prompt versions

@@ -23,6 +23,8 @@ export const LAZY_ENGINE = {
   import: dirModules('import', ['convert-api.js']),
   // a load test as a JMeter plan
   jmx: ['load/jmx-export.js', 'load/jmx-export-load.js'],
+  // the Debugger's sessions as files: Fiddler's, a bundle to share, a failed run to reproduce, two sessions compared
+  sessions: ['farx', 'saz', 'saz-export', 'bundle', 'share-bundle', 'repro', 'session-diff', 'har-annotate'].map((f) => `debugger/${f}.js`),
 };
 
 const HOST = "globalThis[Symbol.for('testpion.engine')]";

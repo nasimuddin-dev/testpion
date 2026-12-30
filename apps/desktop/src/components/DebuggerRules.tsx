@@ -10,6 +10,7 @@ import { Badge, Busy, Button, cx, Empty, Field, IconButton, Input, Menu, type Me
 import { sameInput } from './modal-guard';
 import { GitMark } from './GitMark';
 import { CompareView, type Compared } from './ResponseHistory';
+import { CacheFields } from './debugger/AiCacheUi';
 import { ScriptFields, SCRIPT_TEMPLATE } from './debugger/RuleScriptFields';
 import { FaultFields, FrameFields, ModifyShapingFields, RedirectRewriteFields, RemapFields, ReplySourceFields } from './debugger/RuleShapingFields';
 
@@ -18,7 +19,7 @@ import { FaultFields, FrameFields, ModifyShapingFields, RedirectRewriteFields, R
  * test against them), the rule editor, the breakpoint dialog (an exchange held for editing) and the compare dialog.
  */
 
-export type RuleKind = 'ignore' | 'only' | 'highlight' | 'modify' | 'reply' | 'redirect' | 'breakpoint' | 'remap' | 'fault' | 'frame' | 'script';
+export type RuleKind = 'ignore' | 'only' | 'highlight' | 'modify' | 'reply' | 'redirect' | 'breakpoint' | 'remap' | 'fault' | 'frame' | 'script' | 'cache';
 export type RuleColumn = 'status' | 'url' | 'method' | 'host' | 'application' | 'user' | 'type' | 'version' | 'ip' | 'duration' | 'size';
 export type RuleOperator = 'equals' | 'not-equals' | 'contains' | 'starts-with' | 'ends-with' | 'between' | 'greater-than' | 'less-than' | 'matches';
 export interface RuleCondition {
@@ -56,6 +57,7 @@ export interface Rule {
   fault?: { action: 'drop' | 'timeout' | 'truncate' | 'error'; percent?: number; bytes?: number; status?: number; timeoutMs?: number };
   frame?: { direction?: 'sent' | 'received' | 'both'; when?: string; action: 'drop' | 'replace' | 'break' | 'delay'; find?: string; replace?: string; regex?: boolean; delayMs?: number };
   script?: { code?: string; file?: string; timeoutMs?: number };
+  cache?: { save?: string; only?: boolean };
   summary?: string;
 }
 export interface RulesState {
@@ -82,7 +84,7 @@ export interface HeldBreakpoint {
   exchange: { id: string; method: string; url: string; requestHeaders: Record<string, string>; requestBody?: string; status?: number; responseHeaders?: Record<string, string>; responseBody?: string };
 }
 
-const KIND_TONE: Record<RuleKind, 'default' | 'ok' | 'bad' | 'warn' | 'accent'> = { ignore: 'default', only: 'ok', highlight: 'accent', modify: 'warn', reply: 'bad', redirect: 'warn', breakpoint: 'bad', remap: 'warn', fault: 'bad', frame: 'warn', script: 'accent' };
+const KIND_TONE: Record<RuleKind, 'default' | 'ok' | 'bad' | 'warn' | 'accent'> = { ignore: 'default', only: 'ok', highlight: 'accent', modify: 'warn', reply: 'bad', redirect: 'warn', breakpoint: 'bad', remap: 'warn', fault: 'bad', frame: 'warn', script: 'accent', cache: 'ok' };
 export const HIGHLIGHT_CLASS: Record<string, string> = {
   red: 'border-l-2 border-l-bad bg-bad/10',
   orange: 'border-l-2 border-l-warn bg-warn/10',
@@ -339,6 +341,7 @@ export function RuleDialog({ rule, onClose, onSave }: { rule: Partial<Rule>; onC
       fault: kind === 'fault' ? (r.fault ?? { action: 'drop' }) : undefined,
       frame: kind === 'frame' ? (r.frame ?? { action: 'drop' }) : undefined,
       script: kind === 'script' ? (r.script ?? { code: SCRIPT_TEMPLATE }) : undefined,
+      cache: kind === 'cache' ? (r.cache ?? {}) : undefined,
       breakpoint: kind === 'breakpoint' ? (r.breakpoint ?? 'request') : undefined,
       color: kind === 'highlight' ? (r.color ?? 'yellow') : undefined,
     });
@@ -375,6 +378,7 @@ export function RuleDialog({ rule, onClose, onSave }: { rule: Partial<Rule>; onC
               <option value="highlight">Highlight the row</option>
               <option value="modify">Modify headers, bodies, delay</option>
               <option value="reply">Reply without the server</option>
+              <option value="cache">Answer AI calls from a cache</option>
               <option value="redirect">Redirect to another host</option>
               <option value="breakpoint">Breakpoint (pause for editing)</option>
               <option value="remap">Remap a host to another address</option>
@@ -489,6 +493,7 @@ export function RuleDialog({ rule, onClose, onSave }: { rule: Partial<Rule>; onC
         {kind === 'remap' && <RemapFields r={r} set={set} />}
         {kind === 'fault' && <FaultFields r={r} set={set} />}
         {kind === 'frame' && <FrameFields r={r} set={set} />}
+        {kind === 'cache' && <CacheFields r={r} set={set} />}
         {kind === 'script' && <ScriptFields r={r} set={set} />}
         {kind === 'breakpoint' && (
           <Field label="Pause" className="w-64">

@@ -494,6 +494,8 @@ export function StatusDot({ tone, label, pulse, className }: { tone: keyof typeo
 
 /** The classes of the one-line header bar of a pane (G1): one height (h-9, the tab strips' too), a line under it. */
 export const BAR_CLASS = 'flex items-center gap-2 px-3 h-9 border-b border-line shrink-0 min-w-0';
+/** A bar whose buttons take a second line in a narrow pane (added to Bar): none of them is cut off. */
+export const BAR_WRAPS = '!h-auto min-h-9 py-1 flex-wrap';
 
 /**
  * The one-line header bar of a pane or panel (the bottom panel's Problems, Logs and Console, a payload's title, a
@@ -533,11 +535,11 @@ export function EmptyNote({ children, inset }: { children: ReactNode; inset?: bo
 
 /**
  * An empty view: what it is for, the next step as buttons (`actions`, the first primary; one with `items` opens a menu),
- * and `steps` (a numbered how-to) under them. One layout and one API for every view (WF-18): no other kind of button.
+ * and `steps` (a numbered how-to) under them. In a pane too low for it, it scrolls from its top. One layout and one API for every view (WF-18): no other kind of button.
  */
 export function Empty({ icon, title, children, actions, steps }: { icon?: ReactNode; title: string; children?: ReactNode; actions?: EmptyAction[]; steps?: ReactNode[] }) {
   return (
-    <div className="h-full w-full flex flex-col items-center justify-center text-center gap-2 p-8 text-muted fade-in">
+    <div className="h-full min-h-0 w-full overflow-auto flex flex-col items-center [justify-content:safe_center] text-center gap-2 p-8 text-muted fade-in *:shrink-0">
       {icon && <div className="mb-2 grid place-items-center h-14 w-14 rounded-2xl bg-accent-soft text-accent ring-1 ring-accent/20 shadow-sm">{icon}</div>}
       <div className="text-fg font-semibold text-title tracking-tight">{title}</div>
       {children && <div className="text-sm max-w-md leading-relaxed text-pretty">{children}</div>}
@@ -1013,7 +1015,7 @@ export function PageHeader({ icon, title, subtitle, actions, menu, menuLabel, he
         <h2 className="text-lg font-semibold truncate leading-tight">{title}</h2>
         {subtitle && <div className="text-sm text-muted truncate mt-0.5">{subtitle}</div>}
       </div>
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="flex flex-wrap items-center gap-1.5 shrink-0 max-w-full">
         {actions}
         {menu && menu.length > 0 && <MoreMenu label={menuLabel} items={menu} />}
         <HelpLink page={help} what={typeof title === 'string' ? title : undefined} />

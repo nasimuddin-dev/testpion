@@ -624,3 +624,7 @@ input[type='range'] {
 [data-dialog-open] [data-sonner-toaster][data-y-position='bottom'] {
   bottom: 6px !important;
 }
+/* An open dialog takes the pointer from the page (pointer-events: none on the body): without this a click on a message's Undo went to the dimmed page behind it, and closed the dialog. */
+[data-sonner-toast][data-visible='true'] {
+  pointer-events: auto;
+}

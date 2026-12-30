@@ -109,7 +109,7 @@ export function CasesPane({
               <input type="radio" name="dataset-format" checked={d.datasetFormat === f} onChange={() => set({ datasetFormat: f })} /> {f.toUpperCase()}
             </label>
           ))}
-        <label className="ml-auto flex items-center gap-1 text-xs text-muted whitespace-nowrap">
+        <label className="ml-auto max-w-full flex flex-wrap items-center gap-1 text-xs text-muted whitespace-nowrap">
           Expected answer column
           {table && columns.length > 0 ? (
             <Select className="h-6 min-h-6 w-32 text-xs py-0" value={d.expectedField} onChange={(e) => set({ expectedField: e.target.value })} aria-label="Expected answer column">

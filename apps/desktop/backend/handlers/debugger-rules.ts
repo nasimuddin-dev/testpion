@@ -15,6 +15,10 @@ import {
   diffResponses,
   emptyRulesFile,
   rulePresets,
+  RULE_KINDS,
+  ruleMatches,
+  AiCache,
+  aiQuestionOf,
   shortId,
   type BreakpointEdits,
   type DebuggerExchange,
@@ -29,7 +33,7 @@ import {
 import type { Backend, Handlers } from '../backend.js';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { debuggerSpeedHandlers } from './debugger-speed.js';
-import { approveRules, changesTraffic, rulesApproved } from '../debugger-rules-trust.js';
+import { approveCacheFile, approveRules, changesTraffic, rulesApproved } from '../debugger-rules-trust.js';
 import { newDebuggerState, type DebuggerState } from './debugger-state.js';
 
 export interface PendingBreakpoint {
@@ -57,7 +61,7 @@ function loadedRuleProblem(r: unknown): string | undefined {
   for (const k of ['requestHeaders', 'responseHeaders'])
     if (r[k] !== undefined && !(Array.isArray(r[k]) && (r[k] as unknown[]).every((h) => isObject(h) && typeof h.name === 'string' && textOrAbsent(h.value)))) return `${k} is a list of header edits`;
   for (const k of ['requestBody', 'responseBody', 'color']) if (!textOrAbsent(r[k])) return `${k} is text`;
-  for (const k of ['reply', 'redirect', 'remap', 'fault', 'frame', 'script', 'style']) if (r[k] !== undefined && !isObject(r[k])) return `${k} is an object`;
+  for (const k of ['reply', 'redirect', 'remap', 'fault', 'frame', 'script', 'cache', 'style']) if (r[k] !== undefined && !isObject(r[k])) return `${k} is an object`;
   return undefined;
 }
 
@@ -106,7 +110,8 @@ export function rulesOf(be: Backend, state: DebuggerState): DebuggerRulesFile {
     const sig = s ? `${s.size}:${s.mtimeMs}` : '';
     if (sig === state.rulesSig) {
       // the same file: what its rules read (a script file, a reply's files) may have changed with a pull, and that waits too
-      state.rulesApproved = rulesApproved(be, state.rules);
+      const cachesInWriting = !!state.aiCache?.writing;
+      state.rulesApproved = rulesApproved(be, state.rules, { cachesInWriting }) && (state.rulesApproved || !cachesInWriting);
       return state.rules;
     }
   }
@@ -171,13 +176,13 @@ export function holdBreakpoint(be: Backend, state: DebuggerState, e: DebuggerExc
   });
 }
 
-const validKinds = new Set(['ignore', 'only', 'highlight', 'modify', 'reply', 'redirect', 'breakpoint', 'remap', 'fault', 'frame', 'script']);
+const validKinds = new Set<string>(RULE_KINDS);
 
 /** A rule as sent by the window or an agent, checked. */
 export function cleanRule(r: Partial<DebuggerRule>, id?: string): DebuggerRule {
   if (!r || typeof r !== 'object') throw new ApsError('ValidationError', 'A rule is an object');
   if (!validKinds.has(String(r.kind)))
-    throw new ApsError('ValidationError', `Unknown rule kind "${String(r.kind)}"`, { suggestions: ['One of ignore (filter out), only (capture only), highlight, modify, reply, redirect, breakpoint, remap, fault, frame, script.'] });
+    throw new ApsError('ValidationError', `Unknown rule kind "${String(r.kind)}"`, { suggestions: ['One of ignore (filter out), only (capture only), highlight, modify, reply, redirect, breakpoint, remap, fault, frame, script, cache.'] });
   const name = String(r.name ?? '').trim() || describeRule({ ...(r as DebuggerRule), name: '' });
   const problem = checkRuleShape(r as DebuggerRule);
   if (problem) throw new ApsError('ValidationError', problem);
@@ -218,6 +223,7 @@ export function cleanRule(r: Partial<DebuggerRule>, id?: string): DebuggerRule {
     ...(r.remap ? { remap: r.remap } : {}),
     ...(r.fault ? { fault: r.fault } : {}),
     ...(r.frame ? { frame: r.frame } : {}),
+    ...(r.kind === 'cache' ? { cache: { ...(r.cache?.save ? { save: r.cache.save } : {}), ...(r.cache?.only ? { only: true } : {}) } } : {}),
     ...(r.script ? { script: { ...(r.script.code !== undefined ? { code: String(r.script.code) } : {}), ...(r.script.file ? { file: String(r.script.file) } : {}), ...(r.script.timeoutMs ? { timeoutMs: Number(r.script.timeoutMs) } : {}) } } : {}),
   };
 }
@@ -225,6 +231,24 @@ export function cleanRule(r: Partial<DebuggerRule>, id?: string): DebuggerRule {
 export function debuggerRulesHandlers(be: Backend): Handlers {
   const state: DebuggerState = (be.debugger ??= newDebuggerState());
   const file = () => rulesOf(be, state);
+  const aiCache = (state.aiCache ??= new AiCache({
+    root: () => be.ws.root,
+    redact: (t) => be.logger.redactor.redactString(t),
+    // an answer this computer stored is no change from elsewhere: its file stays allowed
+    onSaved: (name) => void (state.rulesApproved && state.rules && approveCacheFile(be, state.rules, name)),
+    onError: (m) => be.logger.warn(m),
+  }));
+  /** What the capture holds of a cache rule's AI calls becomes the start of its answers: nothing is asked (and paid) twice. */
+  const seed = async (rule: DebuggerRule) => {
+    let kept = 0;
+    if (state.rulesApproved) for (const x of state.exchanges) if (!x.fromCache && ruleMatches(rule, x, 'request') && (await aiCache.add(rule.cache ?? {}, x))) kept++;
+    return kept;
+  };
+  const captured = (id: string) => {
+    const e = state.exchanges.find((x) => x.id === id);
+    if (!e) throw new ApsError('ValidationError', 'This exchange is not in the session any more');
+    return e;
+  };
   const list = () => {
     const f = file();
     const rules = f.profiles[f.active] ?? [];
@@ -284,14 +308,41 @@ export function debuggerRulesHandlers(be: Backend): Handlers {
       await saveRules(be, state);
       return { ...list(), rule };
     },
+    /** The host of an AI call is answered from a cache from now on; what the capture already holds is the start of it. */
+    'debug.cacheAi': async ({ id }: { id: string }) => {
+      const e = captured(id);
+      const f = file();
+      const rules = (f.profiles[f.active] ??= []);
+      let rule = rules.find((r) => r.kind === 'cache' && ruleMatches(r, e, 'request'));
+      if (!rule) rules.push((rule = cleanRule({ kind: 'cache', name: `Cache the AI answers of ${e.host}`, match: { host: e.host } })));
+      rule.enabled = true;
+      await saveRules(be, state);
+      return { ...list(), rule, kept: await seed(rule) };
+    },
+    'debug.aiAnswers': ({ name }: { name?: string } = {}) => aiCache.list({ save: name }),
+    /** Forget stored answers: all of a cache, one by its key, or the one a captured call got (in whichever cache has it). */
+    'debug.forgetAiAnswers': async ({ name, key, id }: { name?: string; key?: string; id?: string } = {}) => {
+      if (!id) return { forgotten: await aiCache.forget({ save: name }, key) };
+      const e = captured(id);
+      const q = aiQuestionOf({ method: e.method, url: e.redirectedTo ?? e.url, headers: e.requestHeaders, body: e.requestBody });
+      if (!q || e.requestBodyTruncated) throw new ApsError('ValidationError', 'The question is too long to be found this way', { suggestions: ['Open the cache rule and forget the answer in its list.'] });
+      const saves = new Set((file().profiles[file().active] ?? []).filter((r) => r.kind === 'cache').map((r) => r.cache?.save));
+      let forgotten = 0;
+      for (const save of saves) forgotten += await aiCache.forget({ save }, q.key);
+      return { forgotten };
+    },
+    /** Undo of a forget: the same name and key (none: all) that it was asked with. */
+    'debug.restoreAiAnswers': async ({ name, key }: { name?: string; key?: string } = {}) => ({ restored: await aiCache.restore({ save: name }, key) }),
     'debug.saveRule': async ({ rule }: { rule: Partial<DebuggerRule> }) => {
       const f = file();
       const rules = (f.profiles[f.active] ??= []);
       const i = rule.id ? rules.findIndex((r) => r.id === rule.id) : -1;
       const clean = cleanRule(rule, i >= 0 ? rule.id : undefined);
+      const before = i >= 0 ? rules[i] : undefined;
       if (i >= 0) rules[i] = clean;
       else rules.push(clean);
       await saveRules(be, state);
+      if (clean.enabled && clean.cache?.save && clean.cache.save !== before?.cache?.save) await seed(clean); // the answers move to a file of their own
       return { ...list(), rule: clean };
     },
     'debug.deleteRule': async ({ id }: { id: string }) => {

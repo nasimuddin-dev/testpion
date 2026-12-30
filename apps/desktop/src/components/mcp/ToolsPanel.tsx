@@ -13,8 +13,8 @@ import { JsonSchemaForm } from '../JsonSchemaForm';
 import { JsonTree, RawView } from '../JsonView';
 import { Markdown } from '../Markdown';
 import { useSticky } from '../../lib/sticky';
-import { CheckList, ErrorPanel } from '../Results';
-import { Badge, Bar, Button, cx, Empty, FilterInput, Segmented, Split, Tabs, Toggle } from '../ui';
+import { CheckList, ErrorPane } from '../Results';
+import { Badge, Bar, BAR_WRAPS, Button, cx, Empty, FilterInput, Segmented, Split, Tabs, Toggle } from '../ui';
 import { ResponseSplit } from '../ResponseSplit';
 import { type Tool } from './McpPanels';
 import { McpAppView } from './McpAppView';
@@ -130,10 +130,10 @@ export function ToolsPanel({ serverId, tools, focus }: { serverId: string; tools
       {tool ? (
         <ResponseSplit id="mcp-tool-run" initialBelow={55}>
           <div className="h-full flex flex-col">
-            <Bar>
-              <span className="font-semibold mono">{tool.name}</span>
+            <Bar className={BAR_WRAPS}>
+              <span className="font-semibold mono min-w-0 break-all">{tool.name}</span>
               {destructive && <Badge tone="bad">destructive hint</Badge>}
-              <Toggle checked={raw} onChange={(v) => (setRaw(v), v && setRawText(JSON.stringify(value, null, 2)))} label="Raw JSON" className="ml-auto" />
+              <Toggle checked={raw} onChange={(v) => (setRaw(v), v && setRawText(JSON.stringify(value, null, 2)))} label="Raw JSON" className="ml-auto whitespace-nowrap" />
               <AiAction variant="ghost" label="Generate args" request={() => ({
                 task: 'generate-args',
                 title: `Arguments for ${tool.name}`,
@@ -189,7 +189,7 @@ export function ToolsPanel({ serverId, tools, focus }: { serverId: string; tools
               {sub === 'tests' && <AssertionEditor checks={assertions} onChange={setAssertions} groups={['Response', 'Body']} />}
             </div>
           </div>
-          <div className="h-full min-h-0">{result ? 'error' in result ? <ErrorPanel error={result.error} context={{ tool: tool.name }} /> : <ToolResult key={tool.name} r={result} name={tool.name} app={uiOf(tool).page && result.raw ? <McpAppView serverId={serverId} tool={tool.name} args={result.args ?? {}} result={result.raw} /> : undefined} /> : <Empty title="Execute the tool to see its result" />}</div>
+          <div className="h-full min-h-0">{result ? 'error' in result ? <ErrorPane error={result.error} context={{ tool: tool.name }} /> : <ToolResult key={tool.name} r={result} name={tool.name} app={uiOf(tool).page && result.raw ? <McpAppView serverId={serverId} tool={tool.name} args={result.args ?? {}} result={result.raw} /> : undefined} /> : <Empty title="Execute the tool to see its result" />}</div>
         </ResponseSplit>
       ) : (
         <Empty title="This server exposes no tools" />

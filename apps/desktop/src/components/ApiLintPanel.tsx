@@ -43,7 +43,7 @@ export function ApiLintPanel({ spec, text, result, onOpen }: { spec: string; tex
     );
   return (
     <div className="h-full flex flex-col min-h-0" data-api-lint>
-      <div className="flex items-center gap-3 px-3 py-2 border-b border-line text-sm shrink-0">
+      <div className="flex flex-wrap items-center gap-3 px-3 py-2 border-b border-line text-sm shrink-0">
         <span className="flex items-center gap-1">
           {ICON.error} {plural(counts.error, 'error')}
         </span>

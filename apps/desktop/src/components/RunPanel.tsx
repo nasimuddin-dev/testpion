@@ -285,7 +285,7 @@ export function RunPanel({ runId, expectedTotal, onRerunFailed, focusName }: { r
         <div className="flex-1 min-h-0">
           <Split id="run-results" initial={48}>
             <div className="h-full flex flex-col">
-              <div className="flex items-center gap-2 p-2 border-b border-line">
+              <div className="flex flex-wrap items-center gap-2 p-2 border-b border-line">
                 <Segmented
                   label="Status filter"
                   size="xs"

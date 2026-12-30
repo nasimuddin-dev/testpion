@@ -191,6 +191,8 @@ export function importIntoWorkspace(
     liftTests?: boolean;
     /** Re-import: update the collection that came from the same source (item by item: replace / new / skip) instead of adding another. */
     update?: boolean | { decisions?: Record<string, ReimportAction> };
+    /** Collections an update leaves alone: those that other inputs of the same import made. */
+    except?: ReadonlySet<string>;
     sinks?: ImportSinks;
   } = {},
 ): WorkspaceImportResult {
@@ -214,7 +216,7 @@ export function importIntoWorkspace(
   const saveOne = (c: Collection): Collection => {
     // a re-import of the same source updates the collection that came from it, item by item
     if (opts.update) {
-      const u = applyReimport(store, document, c, typeof opts.update === 'object' ? opts.update.decisions : {});
+      const u = applyReimport(store, document, c, typeof opts.update === 'object' ? opts.update.decisions : {}, opts.except);
       if (u) {
         made.updated!.push({ id: u.collection.id, name: u.collection.name, version: u.collection.version, before: u.before });
         (out.updated ??= []).push({ collectionId: u.collection.id, name: u.collection.name, applied: u.applied, plan: u.plan.counts });

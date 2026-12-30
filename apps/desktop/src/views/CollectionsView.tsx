@@ -440,7 +440,7 @@ export function CollectionsView() {
                 </div>
               </Bar>
               {entry && entry.conflict.length > 0 && (
-                <div className="flex items-center gap-2 px-3 py-1.5 border-b border-line bg-warn/10 text-xs" role="status" data-collection-conflict>
+                <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 border-b border-line bg-warn/10 text-xs" role="status" data-collection-conflict>
                   <span>Changed outside this editor while you were editing: {entry.conflict.join(', ')}. Your edits are kept until you choose.</span>
                   <Button size="sm" className="ml-auto" onClick={() => resolveConflict(draft.id, 'mine')}>
                     Keep mine

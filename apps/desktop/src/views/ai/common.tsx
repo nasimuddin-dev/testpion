@@ -98,11 +98,11 @@ export function ModelPicker({ providers, provider, model, onChange }: { provider
       .then(setModels)
       .catch((e) => toastError(e, 'Could not list models'));
   return (
-    <div className="flex items-center gap-1">
-      <Select aria-label="Provider" value={p?.id ?? ''} onChange={(e) => onChange(e.target.value, providers.find((x) => x.id === e.target.value)?.defaultModel ?? '')}>
+    <div className="flex items-center gap-1 min-w-0 flex-initial">
+      <Select aria-label="Provider" className="min-w-20 shrink" value={p?.id ?? ''} onChange={(e) => onChange(e.target.value, providers.find((x) => x.id === e.target.value)?.defaultModel ?? '')}>
         <NamedOptions items={providers} />
       </Select>
-      <Input aria-label="Model" list={`models-${p?.id}`} className="w-48 mono" placeholder={p?.defaultModel ?? 'model name'} value={model} onChange={(e) => onChange(p?.id ?? '', e.target.value)} />
+      <Input aria-label="Model" list={`models-${p?.id}`} className="w-48 min-w-20 shrink mono" placeholder={p?.defaultModel ?? 'model name'} value={model} onChange={(e) => onChange(p?.id ?? '', e.target.value)} />
       <datalist id={`models-${p?.id}`}>
         {models.map((m) => (
           <option key={m} value={m} />

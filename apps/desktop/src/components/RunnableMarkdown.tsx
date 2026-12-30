@@ -44,7 +44,7 @@ function ResultView({ r }: { r: BlockResult }) {
   const ok = r.status === 'passed';
   return (
     <div className="rounded border border-line text-sm" data-doc-result={r.status}>
-      <div className="flex items-center gap-2 px-3 py-1.5 border-b border-line">
+      <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 border-b border-line">
         {r.httpStatus !== undefined && <Badge tone={statusTone(r.httpStatus)}>{r.httpStatus}</Badge>}
         <Badge tone={ok ? 'ok' : r.status === 'skipped' ? 'default' : 'bad'}>{r.status}</Badge>
         <span className="text-xs text-muted">{formatDuration(r.durationMs)}</span>

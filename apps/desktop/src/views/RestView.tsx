@@ -44,7 +44,7 @@ import type { ScriptAiContext } from '../components/ai/script-ai';
 import type { TreeAssertion, TreeVariable } from '../components/JsonView';
 import { saveResponseVariable } from '../lib/save-variable';
 import { SseEvents } from '../components/SseEvents';
-import { ErrorPanel } from '../components/Results';
+import { ErrorPane } from '../components/Results';
 import { VarInput } from '../components/VarInput';
 import { Button, cx, Empty, IconButton, Menu } from '../components/ui';
 import { ResponseSplit } from '../components/ResponseSplit';
@@ -549,9 +549,7 @@ export function RestView() {
               </div>
             </div>
           ) : result?.error ? (
-            <div className="overflow-auto">
-              <ErrorPanel error={result.error} context={{ request: { method: tab.request.method, url: tab.request.url } }} />
-            </div>
+            <ErrorPane error={result.error} context={{ request: { method: tab.request.method, url: tab.request.url } }} />
           ) : result?.response ? (
             <ResponseViewer tabKey={tab.id} eventsKey={tab.id} method={tab.request.method} environment={env} response={result.response} checks={result.checks} traceId={result.traceId} curl={result.curl} stream={result.stream} scriptLogs={result.scriptLogs} visualizer={result.visualizer} requestId={tab.requestId} historyId={result.historyId} onSuggestAssertions={suggest} onAddAssertion={addAssertion} onUpdateSnapshot={updateSnapshot} onSaveVariable={(v) => void saveVariable(v)} onSaveExample={() => void saveExample()} onGenerateTests={generateTests && (() => void generateTests())} onExplain={explain} />
           ) : (

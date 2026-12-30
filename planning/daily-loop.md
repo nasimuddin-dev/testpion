@@ -33,6 +33,8 @@ Next to review: `import/graphql-sdl.ts`, `import/bru-export.ts` (an auth Bruno d
 
 **Candidates** (source, why):
 
+- AI answers from a cache, what is left: a match that leaves out changing parts of a question (a date, an id), stored answers that grow old, the cache for a test step or an evaluation without the proxy (record and replay: https://pypi.org/project/pytest-agentcontract, https://www.docker.com/blog/deterministic-ai-testing-with-session-recording-in-cagent/).
+- Votes in other clients' issue lists, looked up on 2026-12-29: Hoppscotch gRPC-Web 103; Insomnia temporary tabs 72, shared fragments 44, several items selected in the tree 28, comments in a JSON body 14; Bruno plugins 49, reset an OAuth token 29, a `.env` file per environment 24; Hoppscotch own redirect address for OAuth 26, saved WebSocket messages 18. First check which of these TestPion has.
 - Hide secrets: a value broken over two lines of the terminal, a visualizer page and pictures are not covered; a list of what was covered would help before a recording.
 - The Debugger often does not find the name of a program that hangs up at once (its connection is gone before the process list is read): a faster owner lookup on Windows (`GetExtendedTcpTable` instead of `netstat`) would name them. Seen in the plan `debugger-unreadable`.
 - `jq` filters for a response, beside JSONPath and JMESPath: 33 votes in Insomnia's issue list, 20 in Bruno's. Needs a package (owner) or an own subset.
@@ -50,6 +52,25 @@ Next to review: `import/graphql-sdl.ts`, `import/bru-export.ts` (an auth Bruno d
 - The verbose MCP tool list is at its limit (330 KB, 228 tools): the next tool or parameter has to shorten older descriptions first.
 - A secret typed straight into the `key` of a `jwt` check: the commit check for typed secrets should know the field.
 - Socket.IO, MQTT, gRPC-Web, HAR import, `.env` and MCP are wanted elsewhere too; TestPion has them.
+
+## 2026-12-29, evening (asked for by the owner: research the market and build what is recommended)
+
+**Research:** Fiddler's Agent Cache (https://www.telerik.com/fiddler/fiddler-everywhere/documentation/agent-cache) and the record and replay tools for AI agents answer the same need: develop and test an agent without paying for every run, with the same answers in CI. Votes of other clients: in the candidates above.
+
+**Built**
+- Import from the address of a documentation page: Scalar, Swagger UI, Redoc, RapiDoc, Stoplight. The page is read as text, never run.
+- AI answers from a cache (gap 2): engine `debugger/ai-cache.ts`, the rule kind `cache`, the row's menu, the list of stored answers in the rule, `debugger capture --cache-ai / --cached-only`, `debugger answers`, MCP `debugger_rules`. Plan `debugger-ai-cache`.
+- `debugger capture` ends at the line `stop` on standard input.
+
+**Fixed:** a click on **Undo** in a message closed an open dialog instead of undoing (every dialog; found by the new plan).
+
+**Fixed, reported by the owner:** the error of an MCP tool ran past its pane without a scrollbar. Every view and editor was then checked for the same (new plans `cut-off-content` and `cut-off-editors`, 960 x 600; the views once also at a UI scale of 125%). `ErrorPane` (Results.tsx) is the error that takes a pane's place; `BAR_WRAPS` and `flex-wrap` for a header row with buttons; `Empty` and `PageHeader` handle a small pane themselves. A form above a tab area is `min-h-0 overflow-auto` and the area keeps `min-h-40`. Also fixed: raw JSON as the error of an MCP call (`mcpHttpFailure` in errors.ts), and a double click that opened an item in two tabs (`routeDoc`).
+
+**Size of the app's main file:** the Debugger's session files (Fiddler, bundles, comparing) load on first use now; the limit was not raised.
+
+**Review** (asked for by the owner): 14 faults of the import from a page and of the AI cache, all fixed (tests: `debugger-ai-cache`, `debugger-ai-cache-app`, `import-page-limits`, `scalar-page-private`, `cli-import-docs-page`). A stored answer now goes through the response rules like a real one (`cached-response.ts`), each answers file is approved by itself (`debugger-rules-trust.ts`), and inputs of one import never update each other. The pattern that skips comments did not end in the WSDL, JMeter and SOAP checks either.
+
+**Regression:** unit and AI 7,289 passed, 6 skipped, 2 failed beside other work (`cli-fast-path`, the browser profile's removal: time limits). Integration 462 passed, 1 skipped. Before the review's fixes 39 of 40 affected UI plans passed (`datasets` reads the clipboard, and Windows was locked); after them the 6 plans they touch passed.
 
 ## 2026-12-29, 18:43 (started by hand)
 

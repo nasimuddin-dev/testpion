@@ -267,7 +267,7 @@ export function PromptsPanel({ serverId, prompts }: { serverId: string; prompts:
       </div>
       <div className="h-full flex flex-col" data-output="mcp.prompt">
         {p && (
-          <div className="p-3 border-b border-line flex flex-col gap-2">
+          <div className="p-3 border-b border-line flex flex-col gap-2 min-h-0 overflow-auto">
             {(p.arguments ?? []).map((a) => (
               <Field key={a.name} label={`${a.name}${a.required ? ' *' : ''}`} hint={a.description}>
                 <CompletingInput
@@ -287,7 +287,7 @@ export function PromptsPanel({ serverId, prompts }: { serverId: string; prompts:
             </div>
           </div>
         )}
-        <div className="flex-1 min-h-0 overflow-auto">
+        <div className="flex-1 min-h-40 overflow-auto">
           {!out ? (
             <Empty icon={<MessageSquare size={24} />} title="Get the prompt to see its messages">
               The server fills its template with the arguments above and returns the messages an AI client would send to the model.

@@ -126,8 +126,11 @@ export function useEditorTabs(group: string, tabs: EditorTab[], active?: string)
 export function useSingleEditorTab(view: ViewId, tab: (Omit<EditorTab, 'key' | 'view' | 'onClose'> & { item?: string }) | undefined) {
   const { docId } = useDoc();
   const item = tab?.item;
+  // (an editor that has not shown an item yet leaves the one its tab was opened for: see routeDoc)
+  const hadItem = useRef(false);
   useEffect(() => {
-    if (docId) useDocs.getState().setItem(view, docId, item);
+    if (item) hadItem.current = true;
+    if (docId && hadItem.current) useDocs.getState().setItem(view, docId, item);
   }, [view, docId, item]);
   const current = useApp((s) => s.view);
   const [hidden, setHidden] = useState(false);

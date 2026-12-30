@@ -34,6 +34,7 @@ export const NO_ENVELOPE = new Set(['mcp-server', 'merge-driver', 'git textconv'
 
 /** The commands that write files or change state: --dry-run (unless they have their own). */
 export const WRITE_COMMANDS = new Set([
+  'debug answers',
   'import',
   'export',
   'export-environment',
@@ -141,6 +142,7 @@ const WRITES_ONLY_WHEN: Record<string, (o: Record<string, unknown>) => boolean> 
   'workspace trust review': (o) => o.allow === true,
   'workspace share': (o) => !!(o.add || o.remove),
   'openapi edit': (o) => !!(o.edits || o.new),
+  'debug answers': (o) => !!(o.forget || o.forgetAll),
 };
 
 /** The commands that call the user's AI model: each takes `--max-cost <usd>`, refused before anything is sent when one call could cost more. */

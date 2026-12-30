@@ -4,7 +4,7 @@ import { McpAppHost, rpcError, type AppMessage } from '../../lib/mcp-app-host';
 import { plural } from '../../lib/format';
 import { confirmAction, useApp } from '../../store';
 import { CodeBlock } from '../CodeBlock';
-import { ErrorPanel } from '../Results';
+import { ErrorPane } from '../Results';
 import { Callout, Spinner, Toggle } from '../ui';
 
 interface AppPage {
@@ -93,7 +93,7 @@ export function McpAppView({ serverId, tool, args, result }: { serverId: string;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page]);
 
-  if (error) return <ErrorPanel error={error} context={{ tool }} />;
+  if (error) return <ErrorPane error={error} context={{ tool }} />;
   if (!page)
     return (
       <div className="p-3 text-sm text-muted flex items-center gap-2" role="status">
@@ -103,7 +103,7 @@ export function McpAppView({ serverId, tool, args, result }: { serverId: string;
   const sites = [...new Set(Object.values(page.domains).flat())];
   return (
     <div className="flex-1 min-h-0 flex flex-col" data-mcp-app={page.uri}>
-      <div className="flex items-center gap-2 px-3 py-1.5 border-b border-line text-xs text-muted">
+      <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 border-b border-line text-xs text-muted">
         <span className="mono truncate">{page.uri}</span>
         <span className="truncate" title={sites.join('\n') || undefined}>
           {sites.length ? `may reach ${sites.length > 2 ? plural(sites.length, 'site') : sites.join(', ')}` : 'reaches no site'}

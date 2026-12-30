@@ -43,6 +43,7 @@ const MOVES: Move[] = [
   { from: 'debug-presets', group: 'debug', as: 'presets' },
   { from: 'debug-remap', group: 'debug', as: 'remap' },
   { from: 'debug-rule', group: 'debug', as: 'rule' },
+  { from: 'debug-answers', group: 'debug', as: 'answers' },
   { from: 'debug-script', group: 'debug', as: 'script' },
   { from: 'debug-show', group: 'debug', as: 'show' },
   { from: 'debug-exchanges', group: 'debug', as: 'exchanges' },

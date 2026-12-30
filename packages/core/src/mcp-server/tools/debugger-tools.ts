@@ -1,8 +1,9 @@
 import { startDebuggerProxy, type DebuggerExchange, type DebuggerProxy } from '../../debugger/proxy.js';
 import { exchangesFromHar, exchangesToHar } from '../../debugger/har.js';
-import { describeRule, rulePresets, ruleMatches, statusMatches, type DebuggerRule } from '../../debugger/rules.js';
+import { describeRule, RULE_KINDS, rulePresets, ruleMatches, statusMatches, type DebuggerRule } from '../../debugger/rules.js';
 import { lastScriptRun, testRuleScript } from '../../debugger/script-rules.js';
 import { checkRuleShape } from '../../debugger/rule-shape.js';
+import { AiCache } from '../../debugger/ai-cache.js';
 import { describeNetworkSpeed, NETWORK_SPEEDS, parseNetworkSpeed, type NetworkSpeed } from '../../debugger/network-speed.js';
 import { annotate, AUTO_BREAKPOINT_LABEL, autoBreakpointMode, cleanAnnotation, parseAutoBreakpointMode, withAutoBreakpoint } from '../../debugger/auto-breakpoint.js';
 import { shortId } from '../../util/ids.js';
@@ -79,6 +80,7 @@ export function debuggerTools(d: { redactor: Redactor; store?: WorkspaceStore; /
   /** The Network speed switch (debugger_rules action speed). */
   let speed: NetworkSpeed | undefined;
   const red = d.redactor;
+  const aiCache = new AiCache({ root: () => d.store?.root, redact: (t) => red.redactString(t) });
   const graphqlView = (e: DebuggerExchange) => {
     const g = graphqlOf({ method: e.method, url: e.url, requestContentType: e.requestHeaders['content-type'], requestBody: e.requestBody, responseBody: e.responseBody });
     return g ? red.redact(g) : undefined;
@@ -182,6 +184,7 @@ export function debuggerTools(d: { redactor: Redactor; store?: WorkspaceStore; /
             rules: () => rules,
             gateway: () => gateway,
             speed: () => speed,
+            aiCache,
             workspaceRoot: () => d.store?.root,
             listing: () => !paused,
             onBreakpoint: (e, phase) =>
@@ -440,28 +443,35 @@ export function debuggerTools(d: { redactor: Redactor; store?: WorkspaceStore; /
       name: 'debugger_rules',
       write: true,
       description:
-        "The HTTP Debugger's rules (what the proxy does to matching traffic): list, add (a preset by id filled in for a host, or a rule object), enable / disable, remove. Rule: kind ignore (filter out) | only (capture only what matches) | highlight | modify | reply | redirect | remap | fault | frame; match {host, url, method, application} globs plus optional where {column: status|url|method|host|application|user|type|version|ip|duration|size, op: equals|not-equals|contains|starts-with|ends-with|between|greater-than|less-than|matches, value, value2, regex}; kind fields: color, style {dark, light (#rrggbb), bold, row}; requestHeaders / responseHeaders [{op: set|remove, name, value}], requestBody, responseBody, delayMs; reply {status, headers, body, or file / folder + stripPrefix: map local}; redirect {host, scheme, rewrite {from, to, regex}}; modify also requestReplace / responseReplace [{find, replace, regex, ignoreCase}], setStatus; remap {to, scheme: auto|http|https, preserveHost} (match.host is the host to move); fault {action: drop|timeout|truncate|error, percent, bytes, status, timeoutMs}; frame (WebSocket) {direction: sent|received|both, when, action: drop|replace|break|delay, find, replace, regex, delayMs}. Speed: action speed with off | modem | edge | slow-3g | 3g | slow-4g, or custom with down_kbps / up_kbps / latency_ms, paces all traffic. Breakpoints: action breakpoints with mode off | request | response | post (POST only) | errors (status 400+) keeps one managed rule \"Auto breakpoint\"; an exchange is held until action resume or 2 minutes; held lists them; resume lets one (id) or all go on, or abort. Custom breakpoint rules need the app's window.",
+        "What the HTTP Debugger's proxy does to matching traffic: list, add (a preset id for a host, or a rule), enable / disable, remove. Rule: kind ignore (filter out) | only (capture only what matches) | highlight | modify | reply | redirect | remap | fault | frame | cache; match {host, url, method, application} globs plus optional where {column: status|url|method|host|application|user|type|version|ip|duration|size, op: equals|not-equals|contains|starts-with|ends-with|between|greater-than|less-than|matches, value, value2, regex}; kind fields: color, style {dark, light (#rrggbb), bold, row}; requestHeaders / responseHeaders [{op: set|remove, name, value}], requestBody, responseBody, delayMs; reply {status, headers, body, or file / folder + stripPrefix: map local}; redirect {host, scheme, rewrite {from, to, regex}}; modify also requestReplace / responseReplace [{find, replace, regex, ignoreCase}], setStatus; remap {to, scheme: auto|http|https, preserveHost} (match.host is the host to move); fault {action: drop|timeout|truncate|error, percent, bytes, status, timeoutMs}; frame (WebSocket) {direction: sent|received|both, when, action: drop|replace|break|delay, find, replace, regex, delayMs}. cache {save, only} answers a repeated AI question as the model did (save: file debugger/ai-cache/<save>.json; only: never ask it, 424 instead); actions answers, forget (id: key). Speed: action speed with off | modem | edge | slow-3g | 3g | slow-4g, or custom with down_kbps / up_kbps / latency_ms, paces all traffic. Breakpoints: action breakpoints with mode off | request | response | post (POST only) | errors (status 400+) keeps one managed rule \"Auto breakpoint\"; an exchange is held until action resume or 2 minutes; held lists them; resume lets one (id) or all go on, or abort. Custom breakpoint rules need the app's window.",
       inputSchema: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['list', 'presets', 'add', 'remove', 'enable', 'disable', 'clear', 'breakpoints', 'held', 'resume', 'speed', 'import_farx'], description: 'import_farx maps a Fiddler AutoResponder file (.farx) in path into rules, best effort (dry_run only reports); each rule says imported, imported off, or skipped and why' },
+          action: { type: 'string', enum: ['list', 'presets', 'add', 'remove', 'enable', 'disable', 'clear', 'breakpoints', 'held', 'resume', 'speed', 'import_farx', 'answers', 'forget'], description: 'import_farx maps a Fiddler AutoResponder file (.farx) in path into rules, best effort (dry_run only reports); each rule says imported, imported off, or skipped and why' },
           path: str('With import_farx: the .farx file'),
           dry_run: { type: 'boolean', description: 'With import_farx: report only' },
-          speed: { type: 'string', description: 'With speed: off, modem, edge, slow-3g, 3g, slow-4g or custom (omit to read the current speed)' },
+          speed: { type: 'string', description: 'With speed: off, modem, edge, slow-3g, 3g, slow-4g or custom (omit: read it)' },
           down_kbps: { type: 'number', description: 'With speed custom: download kilobits per second' },
           up_kbps: { type: 'number', description: 'With speed custom: upload kilobits per second (default as down)' },
-          latency_ms: { type: 'number', description: 'With speed custom: added to every request' },
+          latency_ms: { type: 'number', description: 'With speed custom: added per request' },
           mode: { type: 'string', enum: ['off', 'request', 'response', 'post', 'errors'], description: 'With breakpoints: which traffic is held (off removes the Auto breakpoint rule)' },
           abort: { type: 'boolean', description: 'With resume: abort the held exchange(s) with a 502 instead of sending them on' },
           preset: str('With add: a preset id from the presets action'),
           host: str('With add + preset: the host the preset applies to'),
           rule: { type: 'object', description: 'With add: the rule (see the description)' },
-          id: str('With remove / enable / disable: the rule id; with resume: the held exchange id (omit for all)'),
+          id: str('The rule id; with resume: the held exchange id (omit for all); with forget: the key, or all'),
         },
         required: ['action'],
       },
-      run: (a) => {
+      run: async (a) => {
         const hits = proxy?.ruleHits() ?? {};
+        if (a.action === 'answers' || a.action === 'forget') {
+          if (a.action === 'forget' && (typeof a.id !== 'string' || !a.id)) throw new ApsError('ValidationError', 'Give id: the key of the answer to forget, or all');
+          const caches = [...new Map(rules.filter((r) => r.kind === 'cache').map((r) => [r.cache?.save, r.cache ?? {}])).values()];
+          let forgotten = 0;
+          if (a.action === 'forget') for (const c of caches) forgotten += await aiCache.forget({ save: c.save }, a.id === 'all' ? undefined : String(a.id));
+          return { ...(a.action === 'forget' ? { forgotten } : {}), caches: red.redact(await Promise.all(caches.map((c) => aiCache.list({ save: c.save })))) };
+        }
         const list = () => ({ autoBreakpoint: autoBreakpointMode(rules), rules: rules.map((r) => ({ ...r, summary: describeRule(r), hits: hits[r.id] ?? 0 })) });
         const heldList = () => ({ held: [...held.entries()].map(([id, h]) => ({ id, phase: h.phase, method: h.exchange.method, url: red.redactUrl(h.exchange.url), since: h.since })) });
         if (a.action === 'breakpoints') {
@@ -503,12 +513,12 @@ export function debuggerTools(d: { redactor: Redactor; store?: WorkspaceStore; /
         if (a.action === 'add') {
           const from = typeof a.preset === 'string' ? rulePresets(typeof a.host === 'string' ? a.host : undefined).find((p) => p.id === a.preset)?.rule : (a.rule as Partial<DebuggerRule> | undefined);
           if (!from) throw new ApsError('ValidationError', 'add needs a preset id or a rule object');
-          if (!['ignore', 'only', 'highlight', 'modify', 'reply', 'redirect', 'breakpoint', 'remap', 'fault', 'frame', 'script'].includes(String(from.kind))) throw new ApsError('ValidationError', `Unknown rule kind "${String(from.kind)}"`);
+          if (!(RULE_KINDS as readonly string[]).includes(String(from.kind))) throw new ApsError('ValidationError', `Unknown rule kind "${String(from.kind)}"`);
           if (from.kind === 'breakpoint') throw new ApsError('ValidationError', 'A custom breakpoint needs the app window; use action breakpoints for the automatic ones, or modify / reply here');
           const rule: DebuggerRule = {
             ...(from as DebuggerRule),
             id: shortId('rule-'),
-            name: from.name ?? describeRule({ ...(from as DebuggerRule), name: '' }),
+            name: from.name ?? describeRule({ ...(from as DebuggerRule), name: '', match: from.match ?? {} }),
             enabled: from.enabled !== false,
             match: from.match ?? {},
           };

@@ -214,7 +214,7 @@ export function GitConflictDialog({ path, onClose, onResolved }: { path: string;
             const parts = onlyDiffs ? item.parts.filter((p) => p.differs) : item.parts;
             return (
               <section key={item.key} className="rounded-lg border border-line" data-conflict={item.key}>
-                <header className="flex items-center gap-2 px-3 py-2 border-b border-line">
+                <header className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-line">
                   <span className="font-medium text-sm truncate">{item.where}</span>
                   <Badge tone="warn">{KIND[item.kind]}</Badge>
                   <span className="ml-auto">
@@ -230,7 +230,7 @@ export function GitConflictDialog({ path, onClose, onResolved }: { path: string;
                       const fc = choices[f.key] ?? choice;
                       return (
                         <div key={f.key} className="rounded-md border border-line" data-conflict-field={f.key}>
-                          <div className="flex items-center gap-2 px-2 py-1 border-b border-line">
+                          <div className="flex flex-wrap items-center gap-2 px-2 py-1 border-b border-line">
                             <span className="font-mono text-xs">{f.path}</span>
                             <span className="ml-auto">
                               <Segmented label={`Which version of ${f.path}`} value={fc} onChange={(v) => choose(f.key, v)} options={LABELS()} />
@@ -271,7 +271,7 @@ export function GitConflictDialog({ path, onClose, onResolved }: { path: string;
             const choice = choices[st.key] ?? 'ours';
             return (
               <section key={st.key} className="rounded-lg border border-line" data-conflict={st.key}>
-                <header className="flex items-center gap-2 px-3 py-2 border-b border-line">
+                <header className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-line">
                   <span className="font-medium text-sm truncate">Step {st.step}</span>
                   <Badge tone="warn">changed on both sides</Badge>
                   <span className="ml-auto">
@@ -285,7 +285,7 @@ export function GitConflictDialog({ path, onClose, onResolved }: { path: string;
                     const hc = choices[hk] ?? choice;
                     return (
                       <div key={hk} className="rounded-md border border-line" data-conflict-field={hk}>
-                        <div className="flex items-center gap-2 px-2 py-1 border-b border-line">
+                        <div className="flex flex-wrap items-center gap-2 px-2 py-1 border-b border-line">
                           <span className="font-mono text-xs truncate">{h.where}</span>
                           <span className="ml-auto">
                             <Segmented label={`Which version of ${h.where}`} value={hc} onChange={(v) => choose(hk, v)} options={LABELS()} />
@@ -315,7 +315,7 @@ export function GitConflictDialog({ path, onClose, onResolved }: { path: string;
             const choice = choices[h.key] ?? 'ours';
             return (
               <section key={h.key} className="rounded-lg border border-line" data-conflict={h.key}>
-                <header className="flex items-center gap-2 px-3 py-2 border-b border-line">
+                <header className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-line">
                   <span className="font-medium text-sm truncate">{h.where}</span>
                   <Badge tone="warn">lines changed on both sides</Badge>
                   <span className="ml-auto">
