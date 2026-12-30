@@ -69,7 +69,7 @@ Ordered by value for the effort. None needs the cloud.
 | 14 | **Path of the field under the cursor in an answer** | Yaak, Kreya | **Built 2026-12-28** | S | Medium |
 | 15 | **`jq` filters** | Much voted for in Insomnia and Bruno | JSONPath and JMESPath | M | Medium |
 | 16 | **Alerts by mail** | Postman | Slack, Teams, Discord and any webhook | S | Low–medium |
-| 17 | **Monitor from several entries of the history** | Postman | "Monitor on a schedule…" on one item | S | Low–medium |
+| 17 | **Monitor from several entries of the history** (built 2026-12-30) | Postman | "Monitor on a schedule…" on one item | S | Low–medium |
 | 18 | **Smithy and TypeSpec import** | Postman (Smithy) | Not found | M each | Low |
 | 19 | **HTTP/3** | curl | Not found | XL | Low: wait for Node.js |
 

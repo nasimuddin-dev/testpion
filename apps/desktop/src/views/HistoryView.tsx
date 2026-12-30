@@ -3,6 +3,10 @@ import { latestOnly } from '../lib/latest';
 import { trafficKindLabel, trafficKindOptions } from '../lib/traffic-kinds';
 import { CompareView, type Compared } from '../components/ResponseHistory';
 import { Database, History, RotateCcw, Trash2 } from 'lucide-react';
+import { PickedBar } from '../components/PickedBar';
+import { CreateFlowDialog } from '../components/debugger/CreateFlowDialog';
+import { pickRequest, type Picked } from '../lib/picked-requests';
+import { LABEL } from '../lib/vocabulary';
 import { memo, useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { asError, call } from '../api';
 import { useApp } from '../store';
@@ -144,23 +148,44 @@ export function HistoryView() {
   const [sel, setSel] = useState<Entry>();
   /** Create dataset from captured calls: the HTTP entries listed. */
   const [dataset, setDataset] = useState<string[]>();
-  // Ctrl/⌘+click a second entry: compare the two responses (older first)
+  /** Entries picked together (Ctrl/⌘+click, Shift+click), as in the trees: two are compared, any number becomes a flow or a monitor. */
+  const [picked, setPicked] = useState<Picked>();
+  /** What was picked, by id: an entry stays picked when the search then lists others. */
+  const pickedEntries = useRef(new Map<string, Entry>()).current;
+  const [flowOf, setFlowOf] = useState<{ ids: string[]; monitor?: boolean }>();
+  // exactly two picked: their responses compared (older first)
   const [pair, setPair] = useState<{ before: Entry; after: Entry; result?: Compared; error?: string }>();
   const latestCompare = useRef(latestOnly()).current;
+  const showPicked = (next: Picked | undefined) => {
+    setPicked(next);
+    const two = next?.ids.length === 2 ? next.ids.map((id) => pickedEntries.get(id)) : [];
+    if (!two[0] || !two[1]) return setPair(undefined);
+    const [before, after] = two[0].timestamp <= two[1].timestamp ? [two[0], two[1]] : [two[1], two[0]];
+    setPair({ before, after });
+    // only the pair picked last is shown (an earlier comparison may answer later)
+    void latestCompare(call<Compared>('history.compare', { before: before.id, after: after.id })).then(
+      (result) => setPair({ before, after, result }),
+      (err) => setPair({ before, after, error: asError(err).message }),
+    );
+  };
+  const pickWith = (e: Entry, how: 'toggle' | 'range') => {
+    const order = items.map((x) => x.id);
+    for (const x of items) pickedEntries.set(x.id, x);
+    // the entry on show is the first of them: click one, Ctrl+click another
+    const from = picked ?? (sel && sel.id !== e.id ? pickRequest(undefined, 'history', sel.id, 'toggle', order) : undefined);
+    if (sel) pickedEntries.set(sel.id, sel);
+    showPicked(pickRequest(from, 'history', e.id, how, order));
+  };
   const pick = (e: Entry, ev: React.MouseEvent) => {
-    if ((ev.ctrlKey || ev.metaKey) && sel && sel.id !== e.id) {
-      const [before, after] = sel.timestamp <= e.timestamp ? [sel, e] : [e, sel];
-      setPair({ before, after });
-      // only the pair picked last is shown (an earlier comparison may answer later)
-      void latestCompare(call<Compared>('history.compare', { before: before.id, after: after.id })).then(
-        (result) => setPair({ before, after, result }),
-        (err) => setPair({ before, after, error: asError(err).message }),
-      );
-      return;
-    }
-    setPair(undefined);
+    if (ev.ctrlKey || ev.metaKey) return pickWith(e, 'toggle');
+    if (ev.shiftKey) return pickWith(e, 'range');
+    showPicked(undefined);
     setSel(e);
   };
+  const isPicked = (e: Entry) => !!picked?.ids.includes(e.id);
+  // only a request can be a step of a flow
+  const steps = (picked?.ids ?? []).filter((id) => ['http', 'graphql'].includes(pickedEntries.get(id)?.kind ?? ''));
+  const noSteps = steps.length ? undefined : 'None of the picked entries is an HTTP or GraphQL request';
   const load = useCallback(
     async (reset = true) => {
       const r = await call<{ items: Entry[]; total: number }>('history.list', { query: query || undefined, kind: kind || undefined, failed: failedOnly || undefined, limit: 200, offset: reset ? 0 : items.length });
@@ -203,13 +228,24 @@ export function HistoryView() {
       ...(o.details ? {} : { open: () => reopen(e) }),
       onDeleted: async () => {
         if (sel?.id === e.id) setSel(undefined);
+        if (picked && isPicked(e)) {
+          const ids = picked.ids.filter((id) => id !== e.id);
+          showPicked(ids.length ? { ...picked, ids } : undefined);
+        }
         await load(true);
       },
     });
   return (
     <>
     <Split id="history" initial={45}>
-      <div className="h-full flex flex-col" onKeyDown={treeKeys} data-output="history">
+      <div
+        className="h-full flex flex-col"
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && picked && (e.target as HTMLElement).closest('[data-tree-row]')) return void (e.stopPropagation(), showPicked(undefined));
+          treeKeys(e);
+        }}
+        data-output="history"
+      >
         <div className="flex flex-wrap gap-2 p-2 border-b border-line shrink-0">
           <FilterInput className="flex-1 min-w-40" placeholder="Search history (name, URL, method, status)" label="Search history" value={query} onChange={setQuery} />
           <Select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Kind">
@@ -236,6 +272,7 @@ export function HistoryView() {
                 run: async () => {
                   await call('history.clear');
                   setSel(undefined);
+                  showPicked(undefined);
                   await load(true);
                 },
               })
@@ -246,7 +283,7 @@ export function HistoryView() {
         </div>
         {/* the count and the download share a row: the filter bar above has no room for the control in a narrow list */}
         <div className="flex items-center gap-2 px-3 min-h-8 min-w-0">
-          <span className="text-xs text-muted truncate min-w-0">{plural(total, 'entry', 'entries')} · grouped by day · double-click to open · Ctrl+click another to compare</span>
+          <span className="text-xs text-muted truncate min-w-0">{plural(total, 'entry', 'entries')} · grouped by day · double-click to open · Ctrl+click picks several</span>
           {/* icon only (like Ask…): a text button here pushed the download control out of the row */}
           <IconButton
             label="RAG dataset… Make a RAG dataset of the HTTP calls listed: question, answer and retrieved contexts, with personal data masked"
@@ -260,6 +297,20 @@ export function HistoryView() {
           <OutputActions spec={spec} />
         </div>
         <StatusMix items={items} />
+        {picked && (
+          <div className="px-2">
+            <PickedBar
+              count={picked.ids.length}
+              noun="entry"
+              nouns="entries"
+              onClear={() => showPicked(undefined)}
+              actions={[
+                { label: 'Create flow…', title: 'A test of these requests in the order they were sent, with the values one answer gives to a later request passed along', disabled: !!noSteps, reason: noSteps, onClick: () => setFlowOf({ ids: picked.ids }) },
+                { label: LABEL.monitor, title: 'Make a test of these requests and run it on a schedule', disabled: !!noSteps, reason: noSteps, onClick: () => setFlowOf({ ids: picked.ids, monitor: true }) },
+              ]}
+            />
+          </div>
+        )}
         {items.length ? (
           <VirtualList
             className="flex-1"
@@ -276,20 +327,27 @@ export function HistoryView() {
                   </div>
                 );
               const e = row.item;
-              // the one row (TreeRowShell): click selects, double-click or Enter opens, Ctrl/⌘+click compares, keys and ⋯ open its menu
+              // the one row (TreeRowShell): click selects, double-click or Enter opens, Ctrl/⌘+click and Shift+click pick, keys and ⋯ open its menu
               return (
                 <TreeRowShell
                   kind="history"
                   nodeId={`history:${e.id}`}
                   label={e.name}
                   tall
-                  active={sel?.id === e.id || pair?.before.id === e.id || pair?.after.id === e.id}
+                  active={sel?.id === e.id && !picked}
                   onClick={(ev) => pick(e, ev)}
                   onOpen={() => reopen(e)}
                   ctx={() => entryMenu(e)}
-                  // dragged onto a flow canvas: this entry (with the one it is compared with)
-                  drag={(pair && (pair.before.id === e.id || pair.after.id === e.id) ? [pair.before, pair.after] : [e]).map((x) => ({ kind: 'history' as const, historyId: x.id }))}
-                  className="h-full pl-3 border-b border-line/60"
+                  // the keyboard picks too, as in the trees
+                  onKeyDown={(ev) => {
+                    if (ev.key !== ' ' || !(ev.ctrlKey || ev.metaKey || ev.shiftKey)) return;
+                    ev.preventDefault();
+                    pickWith(e, ev.shiftKey ? 'range' : 'toggle');
+                  }}
+                  // dragged onto a flow canvas: this entry, with the others picked
+                  drag={(picked && isPicked(e) ? picked.ids : [e.id]).map((historyId) => ({ kind: 'history' as const, historyId }))}
+                  attrs={isPicked(e) ? { 'data-picked': '' } : undefined}
+                  className={cx('h-full pl-3 border-b border-line/60', isPicked(e) && 'bg-accent-soft ring-1 ring-inset ring-accent/40')}
                 >
                   <span className="flex-1 min-w-0">
                     <span className="flex items-center gap-2 text-sm">
@@ -350,7 +408,7 @@ export function HistoryView() {
               <span className="text-xs text-muted truncate">
                 {new Date(pair.before.timestamp).toLocaleTimeString()} → {new Date(pair.after.timestamp).toLocaleTimeString()}
               </span>
-              <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setPair(undefined)}>
+              <Button size="sm" variant="ghost" className="ml-auto" onClick={() => showPicked(undefined)}>
                 Close
               </Button>
             </Bar>
@@ -377,11 +435,12 @@ export function HistoryView() {
           </>
         ) : (
           <Empty icon={<History size={24} />} title="Select an entry">
-            See its request and response here. Double-click to open it in a tab; Ctrl+click a second one to compare the two.
+            See its request and response here. Double-click to open it in a tab. Ctrl+click a second one to compare the two, or more to make a flow or a monitor of them.
           </Empty>
         )}
       </div>
     </Split>
+      {flowOf && <CreateFlowDialog history={flowOf.ids} monitor={flowOf.monitor} onClose={() => setFlowOf(undefined)} />}
       {dataset && <RagCaptureDialog initial={{ from: 'history', history: dataset, label: `${plural(dataset.length, 'HTTP entry', 'HTTP entries')} of history` }} onClose={() => setDataset(undefined)} />}
     </>
   );

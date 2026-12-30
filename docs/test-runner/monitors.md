@@ -17,7 +17,7 @@ A monitor runs a collection (or chosen folders and requests), or a test file or 
   <img src="/images/monitors.jpg" alt="The Monitors view: a monitor with its last result, success rate, run time, next run, a bar per recent run and the list of runs" width="1440" height="900" loading="lazy">
 </figure>
 
-Open **Monitors** (the rail's **More…**, or <kbd>Ctrl</kbd>+<kbd>K</kbd> ▸ *Go to Monitors*) and click **New monitor**. You can also right-click a collection or folder and choose **Monitor on a schedule…**, or use **File ▸ New ▸ Monitor…**. Then choose:
+Open **Monitors** (the rail's **More…**, or <kbd>Ctrl</kbd>+<kbd>K</kbd> ▸ *Go to Monitors*) and click **New monitor**. You can also right-click a collection or folder and choose **Monitor on a schedule…**, pick requests you sent in the **History** ([a monitor from the History](/api-testing/rest#a-flow-or-a-monitor-from-the-history)), or use **File ▸ New ▸ Monitor…**. Then choose:
 
 - **Runs**: **A collection** or **A test file or flow**, then the **Collection** (or the **Test file**, from `tests/`) and the **Environment** (the same picker as the top bar; production is marked in red). A flow's **Deploy ▸ Schedule** opens this editor with its file already picked.
 - **Run every**: minutes, hours or days; or **at set times (cron)**: a cron schedule in your computer's time, such as `0 9 * * 1-5` (09:00 on weekdays) or `*/30 * * * *` (every half hour). The field says the schedule in words and its next three runs as you type it, or what is wrong with it. A time missed while the app was closed runs once when it opens. From the terminal, `--every` takes either: `--every 15m` or `--every "0 9 * * 1-5"` (also `@hourly`, `@daily`, `@weekly`).

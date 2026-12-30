@@ -30,9 +30,10 @@ const defaultName = () => `recorded-${new Date().toISOString().slice(0, 16).repl
  * Create a flow from Debugger exchanges (the selected rows, or everything recorded since "Record a flow…" started):
  * the steps that will be made with the values found to flow between them, a tick to leave a step out, the file name
  * and the environment whose variables are offered. Create writes tests/recorded/<name>.yaml and opens it in the
- * Tests view's Flow tab (the designer).
+ * Tests view's Flow tab (the designer). `history`: the same of requests picked in the History; `monitor`: the flow made
+ * then opens in a new monitor, to run it on a schedule.
  */
-export function CreateFlowDialog({ ids, since, onClose }: { ids?: string[]; since?: string; onClose(): void }) {
+export function CreateFlowDialog({ ids, since, history, monitor, onClose }: { ids?: string[]; since?: string; history?: string[]; monitor?: boolean; onClose(): void }) {
   const [environment, setEnvironment] = useState<string>(() => useApp.getState().environment ?? '');
   const [name, setName] = useState(defaultName);
   const [drop, setDrop] = useState<string[]>([]);
@@ -48,25 +49,29 @@ export function CreateFlowDialog({ ids, since, onClose }: { ids?: string[]; sinc
   const debouncedGap = useDebounced(thinkGap, 300);
   const debouncedMax = useDebounced(thinkMax, 300);
   const think = (gap: string, max: string) => (thinkTimes ? { thinkGap: gap.trim() || undefined, thinkMax: max.trim() || undefined } : {});
-  const params = { ids, since, name: debouncedName.trim() || undefined, environment: environment || undefined, drop, keepNoise, thinkTimes, ...think(debouncedGap, debouncedMax) };
+  const source = history ? { history } : { ids, since };
+  const params = { ...source, name: debouncedName.trim() || undefined, environment: environment || undefined, drop, keepNoise, thinkTimes, ...think(debouncedGap, debouncedMax) };
+
+  const method = history ? 'history.createFlow' : 'debug.createFlow';
 
   useEffect(() => {
     let live = true;
-    call<Preview>('debug.createFlow', { ...params, dryRun: true }).then(
+    call<Preview>(method, { ...params, dryRun: true }).then(
       (p) => live && (setPreview(p), setError(undefined)),
       (e) => live && (setPreview(undefined), setError((e as Error).message)),
     );
     return () => void (live = false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedName, environment, drop, keepNoise, thinkTimes, debouncedGap, debouncedMax, ids, since]);
+  }, [debouncedName, environment, drop, keepNoise, thinkTimes, debouncedGap, debouncedMax, ids, since, history]);
 
   const create = async () => {
     setBusy(true);
     try {
-      const r = await call<Preview & { written: boolean }>('debug.createFlow', { ...params, name: name.trim() || undefined, ...think(thinkGap, thinkMax) });
+      const r = await call<Preview & { written: boolean }>(method, { ...params, name: name.trim() || undefined, ...think(thinkGap, thinkMax) });
       useApp.getState().toast(`Created ${r.file}: ${plural(r.steps.length, 'step')}${r.secrets.length ? `; set ${r.secrets.join(', ')} in an environment` : ''}`, 'success');
       onClose();
-      void openRef({ kind: 'flow', path: r.path });
+      if (monitor) useApp.getState().openIntent('monitors', { create: { testFile: r.path, environment: environment || undefined } });
+      else void openRef({ kind: 'flow', path: r.path });
     } catch (e) {
       toastError(e);
     } finally {
@@ -80,7 +85,7 @@ export function CreateFlowDialog({ ids, since, onClose }: { ids?: string[]; sinc
 
   return (
     <Modal
-      title="Create a flow from the exchanges"
+      title={monitor ? 'Monitor these requests on a schedule' : history ? 'Create a flow from the requests' : 'Create a flow from the exchanges'}
       onClose={onClose}
       onSubmit={() => void create()}
       width={760}
@@ -88,7 +93,7 @@ export function CreateFlowDialog({ ids, since, onClose }: { ids?: string[]; sinc
         <>
           <Button onClick={onClose}>Cancel</Button>
           <Button variant="primary" icon={<Workflow size={13} />} disabled={!preview || busy || !!thinkProblem} reason={busy ? 'Still creating the flow' : thinkProblem ? `Correct the think time settings first: ${thinkProblem}` : 'Still preparing the preview'} loading={busy} onClick={() => void create()} data-create-flow>
-            Create
+            {monitor ? 'Create and set the schedule' : 'Create'}
           </Button>
         </>
       }
@@ -111,8 +116,16 @@ export function CreateFlowDialog({ ids, since, onClose }: { ids?: string[]; sinc
             <Spinner /> Looking for values that flow between the requests…
           </div>
         )}
+        {monitor && <p className="text-xs text-muted">A monitor runs a test. The requests become one, as listed here; the schedule and the alerts come next.</p>}
         {preview && (
           <>
+            {history && preview.notes.length > 0 && (
+              <Callout tone="warn" data-flow-notes>
+                {preview.notes.map((n) => (
+                  <p key={n}>{n}</p>
+                ))}
+              </Callout>
+            )}
             <div>
               <SectionTitle size="sm" className="mb-1">Steps ({preview.steps.length})</SectionTitle>
               <div className="border border-line rounded-lg divide-y divide-line max-h-[34vh] overflow-auto" data-flow-steps>

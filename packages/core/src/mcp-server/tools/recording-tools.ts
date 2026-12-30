@@ -3,6 +3,7 @@ import type { DebuggerExchange } from '../../debugger/proxy.js';
 import { ApsError } from '../../errors.js';
 import { flowFromExchanges, flowFromHar, recordedFlowPath, type FlowFromExchangesOptions } from '../../runner/flow-from-exchanges.js';
 import { flowWithThinkTimes, harFlowWithThinkTimes } from '../../load/think-times.js';
+import { historyExchanges } from '../../runner/history-exchanges.js';
 import { collectionFromExchanges } from '../../runner/collection-from-exchanges.js';
 import { exchangesFromHar } from '../../debugger/har.js';
 import { secretKeys, workspaceSecrets, type SecretStore } from '../../storage/secrets.js';
@@ -59,6 +60,7 @@ export function recordingTools(d: { store: WorkspaceStore; redactor: Redactor; s
           ids: { type: 'array', items: { type: 'string' }, description: 'debugger_exchanges ids' },
           since: str('Or since this ISO time'),
           har: str('Or a workspace HAR file'),
+          history: { type: 'array', items: { type: 'string' }, description: 'Or history_list ids' },
           name: str('Flow name, also the file name'),
           environment: str('An environment whose variables are used by name when they hold an origin or a secret that was sent'),
           drop: { type: 'array', items: { type: 'string' }, description: 'Exchange ids to leave out' },
@@ -92,7 +94,9 @@ export function recordingTools(d: { store: WorkspaceStore; redactor: Redactor; s
         const timed = a.think_times === true || (a.think_times !== false && (think.gapMs !== undefined || think.maxThinkMs !== undefined));
         if (timed) Object.assign(opts, think);
         const [fromHar, fromExchanges] = timed ? [harFlowWithThinkTimes, flowWithThinkTimes] : [flowFromHar, flowFromExchanges];
-        const r = typeof a.har === 'string' && a.har ? fromHar(readFileSync(harPath(a.har), 'utf8'), { ...opts, source: a.har }) : fromExchanges(chosen(a), opts);
+        const sent = Array.isArray(a.history) && a.history.length ? historyExchanges(d.store, a.history.map(String)) : undefined;
+        const r = typeof a.har === 'string' && a.har ? fromHar(readFileSync(harPath(a.har), 'utf8'), { ...opts, source: a.har }) : fromExchanges(sent ? sent.exchanges : chosen(a), sent ? { ...opts, source: 'the History' } : opts);
+        if (sent) r.notes.unshift(...sent.notes);
         let path = recordedFlowPath(name);
         for (let i = 2; existsSync(d.store.safePath(path, d.store.path('tests'))); i++) path = recordedFlowPath(name).replace(/\.yaml$/, `-${i}.yaml`);
         if (a.dry_run !== true) d.store.writeTestFile(path, r.text);

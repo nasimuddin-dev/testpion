@@ -1,11 +1,32 @@
 import { closeSync, openSync, readSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { HistoryEntry } from '../model/types.js';
 import { ApsError } from '../errors.js';
 import { diffResponses, type ResponseDiff } from '../report/response-diff.js';
 import { plainFileInside } from './fsutil.js';
 import type { WorkspaceStore } from './workspace.js';
+import { shortId } from '../util/ids.js';
 
 const MAX_BODY = 2 * 1024 * 1024;
+
+/**
+ * The file a History entry reads its answer from: the one the client wrote (a body too big for the preview, a binary
+ * one), else a new one with the text that was shown. Without it the History cannot show the answer or compare it. A
+ * disk that refuses leaves the entry without a body, never the send without its answer.
+ */
+export async function keepResponseBody(store: WorkspaceStore, r: { payloadPath?: string; truncated?: boolean; bodyPreview?: string }): Promise<string | undefined> {
+  if (r.payloadPath || r.truncated || !r.bodyPreview) return r.payloadPath;
+  try {
+    const dir = store.path('payloads');
+    await mkdir(dir, { recursive: true });
+    const path = join(dir, `${shortId('resp-')}.txt`);
+    await writeFile(path, r.bodyPreview);
+    return path;
+  } catch {
+    return undefined;
+  }
+}
 
 /** Headers and body text of a response in history; the body is read from its payload file (up to 2 MB). */
 export function historyResponse(store: WorkspaceStore, h: HistoryEntry): { headers: Array<[string, string]>; body?: string; bodyMissing: boolean; bodyTruncated: boolean } {

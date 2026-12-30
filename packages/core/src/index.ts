@@ -292,6 +292,7 @@ export * from './runner/test-history.js';
 export * from './runner/flow-steps.js';
 export * from './runner/locate-test.js';
 export * from './runner/flow-drop.js';
+export { historyExchanges } from './runner/history-exchanges.js';
 export * from './runner/flow-edit.js';
 export * from './runner/flow-webhook-config.js';
 export * from './runner/flow-webhooks.js';

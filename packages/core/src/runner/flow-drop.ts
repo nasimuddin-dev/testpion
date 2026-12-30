@@ -5,19 +5,19 @@
  *   - a request (HTTP, SOAP, GraphQL), a saved gRPC call or connection, an MCP / LLM History entry: one step, through
  *     the one "Save as test" conversion (testFileOfInput), so a step is what Save as test would write;
  *   - a folder or a collection: its requests in order, each waiting for the one before it;
- *   - HTTP History entries and Debugger exchanges: through flowFromExchanges, so a value that flowed from one response
+ *   - HTTP and GraphQL History entries and Debugger exchanges: through flowFromExchanges, so a value that flowed from one response
  *     into a later request becomes an extract and a {{variable}} (as recording a flow does);
  *   - a test file: a sub-flow step (`type: flow`).
  * A dropped request that uses a {{variable}} nothing in the flow sets gets it from an earlier step when that step's
  * latest response has a field of that name: the extract is added to that step, and the new step waits for it.
  */
-import { readFileSync, statSync } from 'node:fs';
 import type { ItemRef } from '@testpion/shared';
 import { ApsError } from '../errors.js';
 import { parseYaml } from '../util/lazy-yaml.js';
 import type { WorkspaceStore } from '../storage/workspace.js';
 import { applyFlowEdit, collectionSteps, flowStepsOfText, type FlowEditOp, type FlowFileEdit, type FlowStepInput } from './flow-edit.js';
 import { flowFromExchanges, type FlowSourceExchange } from './flow-from-exchanges.js';
+import { historyExchange } from './history-exchanges.js';
 import { flowRunResults, flowRuns } from './flow-history.js';
 import { testFileOfInput } from './test-from-ref.js';
 
@@ -52,36 +52,6 @@ function stepsOfRef(store: WorkspaceStore, ref: ItemRef): FlowStepInput[] {
   const data = parseYaml(f.yaml) as Record<string, unknown> | null;
   if (data && Array.isArray(data.tests)) return data.tests as FlowStepInput[];
   return data ? [data as FlowStepInput] : [];
-}
-
-/** A History entry as an exchange (its request as sent, its response as kept), or undefined when it was not HTTP. */
-function historyExchange(store: WorkspaceStore, id: string): FlowSourceExchange | undefined {
-  const e = store.meta.getHistory(id);
-  if (!e || e.kind !== 'http') return undefined;
-  const r = (e.request ?? {}) as { method?: string; url?: string; headers?: Array<{ key: string; value: string; enabled?: boolean }>; body?: { type?: string; content?: string } };
-  if (!r.url) return undefined;
-  let responseBody: string | undefined;
-  try {
-    // the kept response (bounded: a big download is not read whole to find a token in it)
-    if (e.payloadPath && statSync(e.payloadPath).size <= 2 * 1024 * 1024) responseBody = readFileSync(e.payloadPath, 'utf8');
-  } catch {
-    responseBody = undefined;
-  }
-  const meta = (e.responseMeta ?? {}) as { headers?: Array<{ key: string; value: string }> | Record<string, string>; contentType?: string };
-  const responseHeaders = Array.isArray(meta.headers) ? Object.fromEntries(meta.headers.map((h) => [h.key.toLowerCase(), h.value])) : meta.headers;
-  return {
-    id: `history:${e.id}`,
-    method: (r.method ?? e.method ?? 'GET').toUpperCase(),
-    url: r.url,
-    startedAt: e.timestamp,
-    requestHeaders: Object.fromEntries((r.headers ?? []).filter((h) => h.enabled !== false && h.key).map((h) => [h.key.toLowerCase(), h.value])),
-    ...(r.body && r.body.type !== 'none' && r.body.content ? { requestBody: r.body.content } : {}),
-    ...(typeof e.status === 'number' ? { status: e.status } : {}),
-    ...(responseHeaders ? { responseHeaders } : {}),
-    ...(responseBody !== undefined ? { responseBody } : {}),
-    ...(meta.contentType ? { contentType: meta.contentType } : {}),
-    kind: 'http',
-  };
 }
 
 /** The steps the dropped items make, in the order they were dropped. */

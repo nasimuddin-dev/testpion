@@ -1,5 +1,5 @@
 /** Sending a request: HTTP (httpSend), GraphQL (gqlSend) and the code snippet of a request. The Backend methods are one-line delegates. */
-import { ApsError, hostOfUrl, Tracer, executeHttp, executeGraphQL, inheritedAuthFor, normalizeError, runChecks, runScript, scriptScopes, applyScriptOutput, responseCookies, applyCookieJarOps, folderChain, withFolderDefaults, withInheritedHeaders, inheritedHeaders, folderVariables, scriptRequestSender, shortId, prepareHttpRequest, renderVisualizer, generateCode, type SnippetRequest, type CheckContext, type HttpRequestSpec, recordCertificate, timingSummary, timingSpans, requireEnvironment, assertProductionStep, isDataChangingMethod, recordDeprecation, deprecationOf } from '@testpion/core';
+import { ApsError, keepResponseBody, hostOfUrl, Tracer, executeHttp, executeGraphQL, inheritedAuthFor, normalizeError, runChecks, runScript, scriptScopes, applyScriptOutput, responseCookies, applyCookieJarOps, folderChain, withFolderDefaults, withInheritedHeaders, inheritedHeaders, folderVariables, scriptRequestSender, shortId, prepareHttpRequest, renderVisualizer, generateCode, type SnippetRequest, type CheckContext, type HttpRequestSpec, recordCertificate, timingSummary, timingSpans, requireEnvironment, assertProductionStep, isDataChangingMethod, recordDeprecation, deprecationOf } from '@testpion/core';
 import { clipConsole, consoleBody, consoleRefs } from './console-log.js';
 import type { GqlSendParams, HttpSendParams } from './params.js';
 import { takeAnswers, type AskParams } from './ask-values.js';
@@ -151,6 +151,8 @@ export async function httpSend(be: Backend, p: HttpSendParams) {
       );
       checks.push(...testChecks(out));
     }
+    // kept for the History (and before the check that this workspace is still open)
+    const keptBody = be.store === store ? await keepResponseBody(store, response) : response.payloadPath;
     const trace = tracer.finish();
     const recording: Array<{ what: string; reason: string }> = [];
     const keep = (what: string, fn: () => void) => {
@@ -172,7 +174,7 @@ export async function httpSend(be: Backend, p: HttpSendParams) {
         durationMs: response.durationMs,
         size: response.size,
         request: ctx.redactor.redact(p.request),
-        payloadPath: response.payloadPath,
+        payloadPath: keptBody,
         traceId: trace.traceId,
         collectionId: p.collectionId,
         requestId: p.requestId,
@@ -334,13 +336,14 @@ export async function gqlSend(be: Backend, p: GqlSendParams) {
       );
       checks.push(...testChecks(out));
     }
+    const keptBody = be.store === store ? await keepResponseBody(store, r.response) : r.response.payloadPath;
     const trace = tracer.finish();
     const mine = be.store === store; // its workspace may have been left while the response arrived
     if (mine) store.saveTrace(trace, 'graphql');
     if (mine) recordCertificate(store, r.prepared.url, r.response.connection?.certificate);
     if (mine) recordDeprecation(store, 'POST', r.prepared.url, deprecationOf(r.response.headers));
     const historyId = shortId('h-');
-    if (mine) store.meta.addHistory({ id: historyId, timestamp: new Date().toISOString(), kind: 'graphql', name: p.name ?? p.operationName ?? 'GraphQL query', method: 'POST', url: r.prepared.url, status: r.response.status, durationMs: r.response.durationMs, size: r.response.size, request: ctx.redactor.redact(p.request), responseMeta: { timing: timingSummary(r.response), ...(checks.length ? { checksOk: checks.every((c) => c.passed) } : {}) }, traceId: trace.traceId, collectionId: p.collectionId, requestId: p.requestId, payloadPath: r.response.payloadPath });
+    if (mine) store.meta.addHistory({ id: historyId, timestamp: new Date().toISOString(), kind: 'graphql', name: p.name ?? p.operationName ?? 'GraphQL query', method: 'POST', url: r.prepared.url, status: r.response.status, durationMs: r.response.durationMs, size: r.response.size, request: ctx.redactor.redact(p.request), responseMeta: { timing: timingSummary(r.response), ...(checks.length ? { checksOk: checks.every((c) => c.passed) } : {}) }, traceId: trace.traceId, collectionId: p.collectionId, requestId: p.requestId, payloadPath: keptBody });
     const clip = (t: string) => clipConsole(t)!;
     be.consoleEntry({
       id,

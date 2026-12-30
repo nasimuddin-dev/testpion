@@ -211,3 +211,13 @@ Next to review: `import/insomnia-export.ts`, `import/opencollection-export.ts`, 
 **CI:** the Windows run of 8ae5acf7 failed on `script-convert-v2` "a long script converts quickly" by 10 ms (2,010 of 2,000 ms; 0.2 s here). Its budget is fixed and does not follow the machine: the owner decides whether it may use `expectWithin`.
 
 **Next:** gap 17 (a monitor from several entries of the history; History has no selection of several rows yet; `flow-from-exchanges.ts` makes the test), then 16.
+
+## 2026-12-30, owner's session (a flow or a monitor from the History)
+
+**Built:** gap 17. Several entries of the History picked together (the trees' pick and bar), **Create flow…** and **Monitor on a schedule…**; `runner/history-exchanges.ts` reads an entry with its authorization (its own or its folder's), query and form; `testpion flow from-history`; `flow_from_exchanges` with `history`. A masked token is taken from the sign-in before it, else it becomes a variable.
+
+**Fixed on the way:** since 0.55.0 (`cc61f6c2`) the History kept no ordinary answer, so "view" said it was gone and "compare" found no body change. The answer is now written for the History entry (`keepResponseBody`), not by the HTTP client, so load tests and runs still write nothing.
+
+**Regression:** unit and AI 7,384 passed, 1 failed (`script-workers-queue` "50 queued jobs while workers are killed": one job ended with a `ScriptError`, a kind the test does not list; alone 3 of 3; to look at when it repeats). Integration 465, UI plans 11 of 11, docs build.
+
+**Next:** gap 16 (alerts by mail), then 15 (`jq`), 18. Gaps 3 and 6 wait for the owner.

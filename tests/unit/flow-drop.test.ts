@@ -84,8 +84,8 @@ describe('dropSteps (what a drop makes)', () => {
   });
 
   it('History entries: the value that flowed from one response into the next request becomes an extract', () => {
-    mkdirSync(join(dir, 'payloads'), { recursive: true });
-    const body = join(dir, 'payloads', 'login.json');
+    mkdirSync(store.path('payloads'), { recursive: true });
+    const body = store.path('payloads', 'login.json');
     writeFileSync(body, JSON.stringify({ token: 'tok-12345678' }));
     store.meta.addHistory({
       id: 'h1',

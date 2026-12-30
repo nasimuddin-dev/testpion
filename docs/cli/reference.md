@@ -141,6 +141,7 @@ testpion flow runs <file> -w  A flow's run history, newest first; --run <id> sho
 testpion flow edit <file> -w  Edit a flow as the app's designer does: --op '<json>' (addStep, updateStep, connect, removeStep, addNote, addFrame …; a JSON list for several), --connect <a> --to <b>, --remove <step>, --parallel <group> --steps a,b, --finally <steps>, --webhook [path] / --no-webhook, --dry-run (--json)
 testpion flow export <file> --arazzo -w   A flow as an Arazzo 1.0 workflow document (-o file.arazzo.yaml, --spec specs/api.yaml, --json)
 testpion flow from-har <file.har> -w   Recorded traffic as a flow file: values that flow between requests extracted, noise left out, secrets as variables (-o tests/x.yaml, -e env, --dry-run, --json)
+testpion flow from-history [id...] -w  Requests you sent (the History) as a flow file: --last n [--query text] instead of ids; the other options as from-har
 testpion flow report <file> -w   A run of a flow as a timeline with its critical path (--run <id>, --html out.html, --json)
 testpion flows -w             The flows exposed as MCP tools (test files and suites with an expose: block): tool, file, inputs (--json)
 testpion serve flows -w       Run flows behind their webhooks (webhook: blocks): POST JSON to the path, get the flow's output (--port 4020, --host, -e env, --jsonl)
@@ -1225,6 +1226,24 @@ A HAR file (saved by the HTTP Debugger, a browser's developer tools, Fiddler …
 | `--max-think <duration>` | With `--think-times`: the longest pause kept (default `30s`). |
 | `--dry-run` | Print the YAML; write nothing. |
 | `--json` | `{ file, steps, links, variables, secrets, dropped, notes, text }`; with `--think-times` also `transactions: [{ name, thinkMs, steps }]` and `delays: [{ id, ms, before }]`. |
+
+## `flow from-history`
+
+```bash
+testpion flow from-history --last 3 -w my-workspace
+testpion flow from-history --last 5 --query /orders --name Orders -e Staging -w my-workspace
+testpion flow from-history h-myacx1 h-myacx2 --dry-run --json -w my-workspace
+```
+
+Requests you sent (the History) as a flow file, in the order they were sent: the values one answer gives to a later request are passed along, the authorization of each request goes with it, and secrets become variables. See [a flow or a monitor from the History](/api-testing/rest#a-flow-or-a-monitor-from-the-history).
+
+| Option | Description |
+|---|---|
+| `[id...]` | The entries, by id (`testpion history list`). |
+| `-n, --last <n>` | Instead of ids: the last n HTTP and GraphQL requests (1 to 500). |
+| `-q, --query <text>` | With `--last`: only entries that match (name, URL, method, status). |
+
+The other options are those of [`flow from-har`](#flow-from-har).
 
 ## `load --access-log` and `load --export-jmx` {#load-extras}
 

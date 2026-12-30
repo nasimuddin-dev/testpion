@@ -114,6 +114,7 @@ export const RPC_PARAMS: Record<string, ParamSpec> = {
   'debug.programs': {},
   'debug.replay': { ids: 'sa', times: 'n?', concurrency: 'n?', delayMs: 'n?', stopOnFailure: 'b?', confirmRemote: 'b?', environment: 's?' },
   'debug.createFlow': { ids: 'sa?', since: 's?', name: 's?', drop: 'sa?', keepNoise: 'b?', noiseHosts: 'sa?', dryRun: 'b?', overwrite: 'b?', thinkTimes: 'b?', thinkGap: 's?', thinkMax: 's?' },
+  'history.createFlow': { history: 'sa', name: 's?', drop: 'sa?', keepNoise: 'b?', noiseHosts: 'sa?', dryRun: 'b?', overwrite: 'b?', thinkTimes: 'b?', thinkGap: 's?', thinkMax: 's?' },
   'debug.decrypt': { on: 'b?', noDecrypt: 'sa?' },
   'debug.delete': { ids: 'sa' },
   'debug.deleteSession': { name: 's' },

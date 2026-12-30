@@ -10,13 +10,17 @@
 import type { DebuggerExchange } from '../debugger/proxy.js';
 import { exchangesFromHar } from '../debugger/har.js';
 import { ApsError } from '../errors.js';
+import type { AuthConfig } from '../model/types.js';
 import { slugify } from '../util/ids.js';
-import type { Redactor } from '../util/redact.js';
+import { REDACTED, type Redactor } from '../util/redact.js';
 import { applyFlowEdit, type FlowStepInput } from './flow-edit.js';
 
 /** What a recorded exchange needs to become a step (the Debugger's exchanges and a HAR file's entries both have it). */
 export type FlowSourceExchange = Pick<DebuggerExchange, 'id' | 'method' | 'url' | 'startedAt' | 'requestHeaders'> &
-  Partial<Pick<DebuggerExchange, 'requestBody' | 'status' | 'responseHeaders' | 'responseBody' | 'contentType' | 'kind' | 'error'>>;
+  Partial<Pick<DebuggerExchange, 'requestBody' | 'status' | 'responseHeaders' | 'responseBody' | 'contentType' | 'kind' | 'error'>> & {
+    /** How the request was authorized, when that is known apart from its headers (a History entry): the step's `auth`. */
+    auth?: AuthConfig;
+  };
 
 /** Hosts whose requests are telemetry, not the API under test (a host matches itself and its subdomains). */
 const DEFAULT_NOISE_HOSTS = [
@@ -206,6 +210,10 @@ const camel = (s: string) =>
 const singular = (s: string) => (/ies$/i.test(s) ? s.slice(0, -3) + 'y' : /(ss|us)$/i.test(s) ? s : /s$/i.test(s) && s.length > 3 ? s.slice(0, -1) : s);
 const headerName = (k: string) => k.replace(/(^|-)([a-z])/g, (_m, d: string, c: string) => d + c.toUpperCase());
 const pathKey = (k: string) => (/^[A-Za-z_$][\w$]*$/.test(k) ? `.${k}` : `['${k.replace(/'/g, "\\'")}']`);
+/** A value the History masked: which one it was is not known, only what it was for. */
+const isMasked = (s: string) => s === REDACTED || s === 'REDACTED';
+/** The fields of an authorization that are secret whatever they are called. */
+const AUTH_SECRET = /(secret|token|password|privateKey|secretKey|accessKey|dpopKey)$/i;
 const isTemplate = (s: string) => /^\{\{[^}]+\}\}$/.test(s);
 
 /** A response value worth following: an id, a token, a uuid, a long number, a long string. */
@@ -236,6 +244,7 @@ interface StepDraft {
   method: string;
   url: string;
   headers: Record<string, string>;
+  auth?: unknown;
   body?: unknown;
   extract: Record<string, string>;
   scriptLines: string[];
@@ -356,13 +365,23 @@ export function flowFromExchanges(exchanges: FlowSourceExchange[], opts: FlowFro
   };
   /** A secret value: the environment's variable that holds it, else a new variable left for an environment. */
   const secret = (d: StepDraft, value: string, base: string, what: string): string => {
-    const env = envVars.find((v) => v.value === value);
+    const masked = isMasked(value);
+    // a masked token after a sign-in: the token that sign-in answered with, not a variable to keep fresh by hand
+    if (masked && /token$/i.test(base)) {
+      // the access token of the latest one that has it; an id token only when a sign-in answers with nothing else
+      const rank = (name: string) => (/^(access|auth|bearer)?token$/i.test(name) ? 2 : /^(jwt|idtoken)$/i.test(name) ? 1 : 0);
+      const from = [...producers.entries()]
+        .filter(([, p]) => p.step < d.index && p.source.kind === 'json' && rank(p.name))
+        .sort(([, x], [, y]) => rank(y.name) - rank(x.name) || y.step - x.step)[0];
+      if (from) return flowed(d, from[0], what)!;
+    }
+    const env = envVars.find((v) => (masked ? v.key.toLowerCase() === camel(base).toLowerCase() : v.value === value));
     if (env) {
       note(env.key, { kind: 'secret', fromEnvironment: true, what }, d.id);
       d.uses.add(env.key);
       return `{{${env.key}}}`;
     }
-    const name = claim(camel(base), `\u0000secret:${value}`);
+    const name = claim(camel(base), `\u0000secret:${masked ? `${base}:` : ''}${value}`);
     note(name, { kind: 'secret', what }, d.id);
     d.uses.add(name);
     return `{{${name}}}`;
@@ -381,7 +400,7 @@ export function flowFromExchanges(exchanges: FlowSourceExchange[], opts: FlowFro
     if (!v || isTemplate(v)) return v;
     const f = flowed(d, v, target);
     if (f) return f;
-    if (sensitiveKey(key) || knownSecret(v)) return secret(d, v, key, target);
+    if (isMasked(v) || sensitiveKey(key) || knownSecret(v)) return secret(d, v, key, target);
     return replaceInside(d, v, target);
   };
 
@@ -486,12 +505,27 @@ export function flowFromExchanges(exchanges: FlowSourceExchange[], opts: FlowFro
         if (m) {
           const scheme = m[1]!;
           const cred = m[2]!.trim();
-          const f = flowed(d, cred, 'Authorization header');
+          const f = isTemplate(cred) ? cred : flowed(d, cred, 'Authorization header');
           d.headers[name] = `${scheme} ${f ?? secret(d, cred, /^bearer$/i.test(scheme) ? 'token' : `${scheme.toLowerCase()}Credentials`, 'Authorization header')}`;
-        } else d.headers[name] = flowed(d, v, 'Authorization header') ?? secret(d, v, 'authorization', 'Authorization header');
+        } else d.headers[name] = isTemplate(v) ? v : flowed(d, v, 'Authorization header') ?? secret(d, v, 'authorization', 'Authorization header');
         continue;
       }
       d.headers[name] = valueOf(d, v, k, `${name} header`);
+    }
+
+    /* the authorization kept apart from the headers: its secrets as everywhere, the rest as it was set */
+    if (e.auth) {
+      const walkAuth = (x: unknown, key: string): unknown => {
+        if (Array.isArray(x)) return x.map((y) => walkAuth(y, key));
+        if (x && typeof x === 'object') {
+          const o = x as Record<string, unknown>;
+          return Object.fromEntries(Object.entries(o).map(([k, y]) => [k, walkAuth(y, k === 'value' && typeof o.key === 'string' ? o.key : k)]));
+        }
+        if (typeof x !== 'string' || !x || isTemplate(x)) return x;
+        const whole = AUTH_SECRET.test(key) || (e.auth!.type === 'hawk' && key === 'key') || (e.auth!.type === 'apiKey' && key === e.auth!.key);
+        return whole ? (flowed(d, x, 'Authorization') ?? secret(d, x, key, 'Authorization')) : valueOf(d, x, key, 'Authorization');
+      };
+      d.auth = Object.fromEntries(Object.entries(e.auth).map(([k, v]) => [k, k === 'type' || k === 'in' || k === 'key' && e.auth!.type === 'apiKey' ? v : walkAuth(v, k === 'value' && e.auth!.type === 'apiKey' ? e.auth!.key : k)]));
     }
 
     /* the body */
@@ -611,6 +645,7 @@ export function flowFromExchanges(exchanges: FlowSourceExchange[], opts: FlowFro
     const deps = d.deps.size ? [...d.deps].sort((a, b) => a - b).map((i) => drafts[i]!.id) : d.index > 0 ? [drafts[d.index - 1]!.id] : [];
     const step: Record<string, unknown> = { id: d.id, name: `${d.method} ${pathOf(d.url)}`, type: 'http', method: d.method, url: d.url };
     if (Object.keys(d.headers).length) step.headers = d.headers;
+    if (d.auth !== undefined) step.auth = d.auth;
     if (d.body !== undefined) step.body = d.body;
     if (Object.keys(d.extract).length) step.extract = d.extract;
     if (deps.length) step.dependsOn = deps;

@@ -5,10 +5,12 @@
  * noise is left out, secrets become variables to set). A dry run previews it for the dialog; nothing is written then.
  */
 import { existsSync } from 'node:fs';
-import { ApsError, collectionFromExchanges, flowFromExchanges, flowWithThinkTimes, isSecretRef, parseDurationSec, recordCaptureSession, recordedFlowPath, secretKeys, workspaceSecrets, type CaptureGrouping, type DebuggerExchange, type FlowFromExchangesResult } from '@testpion/core';
+import { ApsError, collectionFromExchanges, flowFromExchanges, flowWithThinkTimes, historyExchanges, isSecretRef, parseDurationSec, recordCaptureSession, recordedFlowPath, secretKeys, workspaceSecrets, type CaptureGrouping, type DebuggerExchange, type FlowFromExchangesResult, type FlowSourceExchange } from '@testpion/core';
 import type { Backend, Handlers } from '../backend.js';
 
 interface CreateFlowParams {
+  /** Or History entries, by id (history.createFlow). */
+  history?: string[];
   /** The exchanges, by id (the grid's selection). */
   ids?: string[];
   /** Or every exchange that started at or after this time (a recording's start, ISO). */
@@ -98,42 +100,51 @@ export function debuggerFlowHandlers(be: Backend): Handlers {
     return { file: p, exists: false, taken: base };
   };
 
+  const createFlow = async (p: CreateFlowParams, source: { exchanges: FlowSourceExchange[]; from?: string; notes?: string[]; captured?: DebuggerExchange[] }) => {
+    const { exchanges, captured } = source;
+    const name = p.name?.trim() || `Recorded ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`;
+    const think = p.thinkTimes ? thinkOptions(p) : undefined;
+    const problem = think && (think.problems.thinkGap ?? think.problems.thinkMax);
+    if (problem && !p.dryRun) throw new ApsError('ValidationError', problem);
+    const r: FlowFromExchangesResult = (think ? flowWithThinkTimes : flowFromExchanges)(exchanges, {
+      ...think?.options,
+      name,
+      environment: environmentOf(p.environment),
+      redactor: be.logger.redactor,
+      source: source.from,
+      drop: p.drop,
+      keepNoise: p.keepNoise,
+      extraNoiseHosts: p.noiseHosts,
+    });
+    const where = freePath(name, p.overwrite);
+    const out = {
+      file: `tests/${where.file}`,
+      path: where.file,
+      exists: where.exists,
+      ...r,
+      notes: [...(source.notes ?? []), ...r.notes],
+      dropped: r.dropped.map((d) => ({ ...d, url: be.logger.redactor.redactUrl(d.url) })),
+      // with thinkTimes: the two settings as used (ms), and what was wrong with one that does not read
+      ...(think ? { think: { gapMs: think.options.gapMs ?? 1000, maxThinkMs: think.options.maxThinkMs ?? 30_000 }, ...(problem ? { thinkProblems: think.problems } : {}) } : {}),
+    };
+    if (p.dryRun) return { ...out, written: false };
+    await be.ws.writeTestFileAsync(where.file, r.text);
+    be.logger.info(`Recorded flow tests/${where.file}: ${r.steps.length} steps from ${exchanges.length} exchanges`);
+    // History: this capture session and the flow it became (opens the flow)
+    const entry = captured && recordCaptureSession(be.ws, captured, { result: 'flow', ref: { kind: 'flow', path: where.file }, target: `tests/${where.file}`, items: r.steps.length }, be.logger.redactor);
+    return { ...out, written: true, ...(entry ? { historyId: entry.id } : {}) };
+  };
+
   return {
+    /** The same from entries of the History (`history`: their ids), in the order they were sent. */
+    'history.createFlow': (p: CreateFlowParams) => createFlow(p, { from: 'the History', ...historyExchanges(be.ws, p.history ?? []) }),
     /**
      * A flow file from exchanges: their steps, the links found (a value from one response used by a later request),
      * the variables (origins, secrets to set) and what was left out. `dryRun` previews; otherwise it is written.
      */
-    'debug.createFlow': async (p: CreateFlowParams = {}) => {
-      const exchanges = exchangesOf(p);
-      const name = p.name?.trim() || `Recorded ${new Date().toISOString().slice(0, 16).replace('T', ' ')}`;
-      const think = p.thinkTimes ? thinkOptions(p) : undefined;
-      const problem = think && (think.problems.thinkGap ?? think.problems.thinkMax);
-      if (problem && !p.dryRun) throw new ApsError('ValidationError', problem);
-      const r: FlowFromExchangesResult = (think ? flowWithThinkTimes : flowFromExchanges)(exchanges, {
-        ...think?.options,
-        name,
-        environment: environmentOf(p.environment),
-        redactor: be.logger.redactor,
-        drop: p.drop,
-        keepNoise: p.keepNoise,
-        extraNoiseHosts: p.noiseHosts,
-      });
-      const where = freePath(name, p.overwrite);
-      const out = {
-        file: `tests/${where.file}`,
-        path: where.file,
-        exists: where.exists,
-        ...r,
-        dropped: r.dropped.map((d) => ({ ...d, url: be.logger.redactor.redactUrl(d.url) })),
-        // with thinkTimes: the two settings as used (ms), and what was wrong with one that does not read
-        ...(think ? { think: { gapMs: think.options.gapMs ?? 1000, maxThinkMs: think.options.maxThinkMs ?? 30_000 }, ...(problem ? { thinkProblems: think.problems } : {}) } : {}),
-      };
-      if (p.dryRun) return { ...out, written: false };
-      await be.ws.writeTestFileAsync(where.file, r.text);
-      be.logger.info(`Recorded flow tests/${where.file}: ${r.steps.length} steps from ${exchanges.length} exchanges`);
-      // History: this capture session and the flow it became (opens the flow)
-      const entry = recordCaptureSession(be.ws, exchanges, { result: 'flow', ref: { kind: 'flow', path: where.file }, target: `tests/${where.file}`, items: r.steps.length }, be.logger.redactor);
-      return { ...out, written: true, historyId: entry.id };
+    'debug.createFlow': (p: CreateFlowParams = {}) => {
+      const captured = exchangesOf(p);
+      return createFlow(p, { exchanges: captured, captured });
     },
     /**
      * WF-12 Save to collection: the exchanges as saved requests (core collectionFromExchanges, the same reading as a

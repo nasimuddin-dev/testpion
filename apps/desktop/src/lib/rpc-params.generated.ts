@@ -340,6 +340,7 @@ export interface RpcParamTypes {
   'grpc.send': RpcCommonParams & { target: string; method?: string; metadata?: unknown[]; tlsOptions?: Record<string, unknown>; web?: boolean; connect?: boolean; canAsk?: boolean; answers?: Record<string, unknown> };
   'history.clear': RpcCommonParams;
   'history.compare': RpcCommonParams & { before: string; after: string };
+  'history.createFlow': RpcCommonParams & { history: string[]; name?: string; drop?: string[]; keepNoise?: boolean; noiseHosts?: string[]; dryRun?: boolean; overwrite?: boolean; thinkTimes?: boolean; thinkGap?: string; thinkMax?: string };
   'history.delete': RpcCommonParams & { id: string };
   'history.exportHar': RpcCommonParams & { query?: string; kind?: string; limit?: number };
   'history.forRequest': RpcCommonParams & { requestId: string; limit?: number };
@@ -711,4 +712,4 @@ export interface RpcParamTypes {
   'wsock.send': RpcCommonParams & { id: string; data: string };
 }
 
-export const RPC_METHOD_COUNT = 694;
+export const RPC_METHOD_COUNT = 695;

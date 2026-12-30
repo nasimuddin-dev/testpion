@@ -212,7 +212,7 @@ export function MonitorsView() {
   useIntent(
     'monitors',
     // create: { collectionId } (a collection's ▸ Monitor…) or { testFile } (a flow's Deploy ▸ Schedule): the editor opens prefilled
-    (p?: { create?: { collectionId?: string; selection?: string[]; testFile?: string; evaluation?: string; evaluationName?: string }; monitorId?: string }) => {
+    (p?: { create?: { collectionId?: string; selection?: string[]; testFile?: string; environment?: string; evaluation?: string; evaluationName?: string }; monitorId?: string }) => {
       if (p?.monitorId) openTab(p.monitorId);
       if (p?.create?.evaluation) {
         // an evaluation's ▸ Monitor on a schedule…: nightly, with the pass-rate check on (a bot with sources keeps its own gates)
@@ -220,7 +220,7 @@ export function MonitorsView() {
       } else if (p?.create) {
         const testFile = p.create.testFile || undefined;
         const name = testFile ? testFile.replace(/^.*\//, '').replace(/\.(ya?ml|json)$/i, '') : '';
-        setEditing({ name, collectionId: testFile ? '' : (p.create.collectionId ?? ''), selection: testFile ? undefined : p.create.selection, testFile, everyMinutes: 15, enabled: true, environment: useApp.getState().environment });
+        setEditing({ name, collectionId: testFile ? '' : (p.create.collectionId ?? ''), selection: testFile ? undefined : p.create.selection, testFile, everyMinutes: 15, enabled: true, environment: p.create.environment ?? useApp.getState().environment });
       }
     },
     'monitors',

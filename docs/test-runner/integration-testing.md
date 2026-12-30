@@ -331,9 +331,10 @@ From the command line and for agents:
 testpion flow from-har session.har -w .                       # tests/recorded/session.yaml
 testpion flow from-har session.har -o tests/checkout.yaml -e Staging --json
 testpion flow from-har session.har --dry-run                  # print the YAML
+testpion flow from-history --last 3 -w .                      # the last three requests you sent
 ```
 
-The MCP tool `flow_from_exchanges` does the same over what `debugger_capture` captured (`ids`, or `since` a time) or a HAR file in the workspace (`har`).
+The MCP tool `flow_from_exchanges` does the same over what `debugger_capture` captured (`ids`, or `since` a time), a HAR file in the workspace (`har`) or requests of the [History](/api-testing/rest#a-flow-or-a-monitor-from-the-history) (`history`).
 
 ### Think times and transactions
 

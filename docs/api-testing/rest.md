@@ -161,7 +161,7 @@ The first line of the editor says where the request is saved (*Collection › Fo
 
 Open tabs, including pins, are restored when the app starts. You can close every tab: the editor then shows **New request** and **Describe with AI**, and stays empty after a restart until you open something.
 
-**History** lists every request you sent, newest first, grouped by day (*Today*, *Yesterday*, weekday, then date). Search by name, URL, method or status, filter by kind or to *Failed* responses, and double-click an entry (or choose **Open**) to open it in the editor of its kind. Its right-click menu also has **Open request** (the saved request it was sent from), **Open trace** and **Save as test…** ([History: send it again](/getting-started/finding-your-way#history-send-it-again)). Select an entry and Ctrl/⌘+click another to compare the two responses (status, time, header changes and a field-by-field body diff). Each row has a small bar of its duration next to the others. History stores redacted request metadata only. **HAR** exports the HTTP and GraphQL entries shown (after your search and filter) as a HAR file that browser devtools, Charles, Fiddler and other API tools open; secret headers, parameters and known secret values are masked. From the terminal: `testpion history export-har -w my-workspace -o history.har`.
+**History** lists every request you sent, newest first, grouped by day (*Today*, *Yesterday*, weekday, then date). Search by name, URL, method or status, filter by kind or to *Failed* responses, and double-click an entry (or choose **Open**) to open it in the editor of its kind. Its right-click menu also has **Open request** (the saved request it was sent from), **Open trace** and **Save as test…** ([History: send it again](/getting-started/finding-your-way#history-send-it-again)). Select an entry and Ctrl/⌘+click another to compare the two responses (status, time, header changes and a field-by-field body diff). Pick more (Ctrl/⌘+click, Shift+click for a range) to make [a flow or a monitor of them](#a-flow-or-a-monitor-from-the-history). Each row has a small bar of its duration next to the others. History stores the request with its secrets masked; the answers are files in the workspace's `payloads` folder, which git ignores. **HAR** exports the HTTP and GraphQL entries shown (after your search and filter) as a HAR file that browser devtools, Charles, Fiddler and other API tools open; secret headers, parameters and known secret values are masked. From the terminal: `testpion history export-har -w my-workspace -o history.har`.
 
 ## Responses
 
@@ -266,6 +266,21 @@ A `text/event-stream` response (live feeds, notifications, streaming LLM APIs) i
 
 - The app keeps the last two responses of the 20 requests sent most recently, in memory only (bodies over 512 KB compared by their start); History keeps the rest.
 - **For AI agents and scripts:** the same comparison of two sends by history id: `testpion history diff <before> <after> --json` and the MCP tool `compare_responses` (both mask sensitive values); `testpion history list --request "…" --json` / `request_history` give the ids.
+
+## A flow or a monitor from the History
+
+You sent a few requests by hand and they work. To run them again tomorrow, or every 15 minutes:
+
+1. Open **History** and pick the requests: <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+click each, or <kbd>Shift</kbd>+click for a range (<kbd>Ctrl</kbd>+<kbd>Space</kbd> and <kbd>Shift</kbd>+<kbd>Space</kbd> from the keyboard). They stay picked when you search for the next one.
+2. In the bar above the list, choose **Create flow…** or **Monitor on a schedule…**.
+3. The dialog lists the steps in the order the requests were sent, and the values passed between them: a token or an id that one answer gives and a later request uses. Untick what does not belong.
+4. **Create** writes the flow to `tests/recorded/`. For a monitor, the schedule and the alerts come next.
+
+- The authorization of each request goes along, also when its folder or collection gives it.
+- Secrets are not written to the file. A sign-in that is one of the steps gives the later steps its fresh token. Other secrets become variables: the dialog names them, and you set them in the environment.
+- Only HTTP and GraphQL requests can be steps. The dialog says when it leaves an entry out.
+
+From the terminal: `testpion flow from-history --last 3 -w my-workspace`, then `testpion monitor add "Orders" --test-file recorded/<name>.yaml --every 15m -w my-workspace`. AI agents: `flow_from_exchanges` with `history` (ids of `history_list`), then `save_monitor`.
 
 ## Response history and compare
 
