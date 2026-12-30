@@ -191,3 +191,11 @@ Next to review: `import/insomnia-export.ts`, `import/opencollection-export.ts`, 
 **After the push:** CI passed on Windows, was cancelled on macOS (no free Mac after 15 minutes) and failed on Ubuntu in one test, `git-reference-fetch` (code of d968f5e9): a refused download could leave its temporary file, because it was removed before it was fully created. Fixed in a local commit with its own test; the full regression was not run on it, so it was NOT pushed. **The next run starts with it.**
 
 **Also in this push:** the two commits that were waiting (d968f5e9 review fixes, 977cd87b clean-up).
+
+## 2026-12-30, owner's session (OpenAPI 3.2)
+
+**Built:** gap 4. One helper, `packages/core/src/openapi/operations.ts`, lists the operations of a path and reads media types; no reader keeps its own list of methods any more. Left out: `multipart/mixed` as a sequence, the `contentSchema` of an event's `data` (3.2 calls it an annotation), new security fields (`deviceAuthorization`, `oauth2MetadataUrl`), XML `nodeType`, comparing `in: querystring` parameters field by field.
+
+**Regression:** unit and AI 7,356 passed (`cli-fast-path` failed beside other work, passes alone 3 of 3), integration 462, 10 of 10 affected UI plans (`datasets` too, with Windows unlocked). `import-perf` uses `expectWithin` for the re-import (owner, 2026-12-30).
+
+**Next:** gap 7 (SOCKS and PAC): undici 8.12 has `Socks5ProxyAgent`; a PAC file is a script from the network and needs the sandbox. Then 17 and 16.

@@ -92,11 +92,11 @@ describe(`re-importing ${N} requests`, () => {
       const planned = time(() => planImport(store, text));
       expect(planned.value.reimport).toHaveLength(1);
       console.log(`re-import plan of ${N}: ${planned.ms.toFixed(0)} ms`);
-      expect(planned.ms, `plan took ${Math.round(planned.ms)} ms`).toBeLessThan(APPLY_MS);
+      expectWithin(planned.ms, APPLY_MS, 're-import: plan');
       const applied = time(() => importIntoWorkspace(store, text, { update: true }));
       console.log(`re-import apply of ${N}: ${applied.ms.toFixed(0)} ms`);
       expect(applied.value.updated).toHaveLength(1);
-      expect(applied.ms, `apply took ${Math.round(applied.ms)} ms`).toBeLessThan(APPLY_MS);
+      expectWithin(applied.ms, APPLY_MS, 're-import: apply');
       store.close();
     } finally {
       try {
