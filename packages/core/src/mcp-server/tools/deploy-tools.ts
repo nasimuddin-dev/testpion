@@ -8,6 +8,7 @@ import { flowDeployStatus } from '../../runner/flow-deploy.js';
 import { listMonitorDefinitions, listMonitors, monitorConsent, monitorStatus, parseSchedule, saveMonitor } from '../../runner/monitors.js';
 import { findCollection } from '../../storage/env-edit.js';
 import type { WorkspaceStore } from '../../storage/workspace.js';
+import type { MonitorAlertMail } from '../../runner/monitor-alerts.js';
 import type { QuietWindow } from '../../runner/monitor-quiet.js';
 import { ApsError } from '../../errors.js';
 import { shortId } from '../../util/ids.js';
@@ -52,7 +53,7 @@ export function deployTools({ store }: { store: WorkspaceStore }): Tool[] {
     {
       name: 'save_monitor',
       description:
-        'Add or change a monitor: a collection (or some of its folders / requests) or a test file / flow under tests/ (testFile) that runs on a schedule, like `testpion monitor add`. Exactly one of collection and testFile. every: minutes or "15m", "1h", "1d" (1 minute to 7 days), or cron (local time). A monitor with the same name is replaced. Each run is recorded (monitor_results, monitor_uptime); webhook gets an alert when it starts failing or recovers. Schedule a flow: testFile + every.',
+        'Add or change a monitor: a collection (or some of its folders / requests) or a test file / flow under tests/ (testFile) that runs on a schedule, like `testpion monitor add`. Exactly one of collection and testFile. every: minutes or "15m", "1h", "1d" (1 minute to 7 days), or cron (local time). A monitor with the same name is replaced. Each run is recorded (monitor_results, monitor_uptime); webhook and alertMail get an alert when it starts failing or recovers.',
       write: true,
       inputSchema: {
         type: 'object',
@@ -75,7 +76,8 @@ export function deployTools({ store }: { store: WorkspaceStore }): Tool[] {
           timezone: str('IANA zone of the cron times (Europe/Berlin); default local'),
           environment: str('The environment it runs with'),
           environmentGroup: str('Or every environment of a group (a tenant each)'),
-          webhook: str('Alert URL (Slack / Teams / Discord webhook or any URL; {{variables}} work)'),
+          webhook: str('Alert URL (Slack, Teams, Discord, any; {{variables}} work)'),
+          alertMail: { type: ['object', 'null'], description: 'Alert by mail: { server: "smtps://user:{{pw}}@host", to, from? }; null removes it' },
           enabled: { type: 'boolean', description: 'false saves it paused (default true)' },
         },
         required: ['name', 'every'],
@@ -105,6 +107,7 @@ export function deployTools({ store }: { store: WorkspaceStore }): Tool[] {
           ...(a.environment ? { environment: String(a.environment) } : {}),
           ...(environmentGroup ? { environmentGroup } : {}),
           ...(a.webhook ? { webhook: String(a.webhook) } : existing?.webhook ? { webhook: existing.webhook } : {}),
+          ...(a.alertMail === null ? {} : a.alertMail && typeof a.alertMail === 'object' ? { alertMail: a.alertMail as MonitorAlertMail } : existing?.alertMail ? { alertMail: existing.alertMail } : {}),
           // a maintenance window: given, removed (null), or kept
           ...(a.quiet === null ? {} : a.quiet && typeof a.quiet === 'object' ? { quiet: a.quiet as QuietWindow } : existing?.quiet ? { quiet: existing.quiet } : {}),
           ...(typeof a.timezone === 'string' ? (a.timezone.trim() ? { timezone: a.timezone.trim() } : {}) : existing?.timezone ? { timezone: existing.timezone } : {}),

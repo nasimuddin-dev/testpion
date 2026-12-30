@@ -31,10 +31,13 @@ features, review, regression, documents, push to main. No releases.
 | JSON laid out for reading (all `JSON.stringify(JSON.parse(…))`) | 2026-12-30 | long numbers changed in the Pretty view, Beautify, documentation; Beautify refused `"{{x}}"` |
 | `debugger/har.ts`, `har-file.ts`, `protocols/http/fast-send.ts` | 2026-12-30 | opening a HAR: the last of several `Set-Cookie` won, base64 text and form fields lost; nothing in the other two |
 | `mcp-server` when its client goes | 2026-12-30 | a running capture kept the process alive with the system proxy on |
+| `import/insomnia-export.ts`, `opencollection-export.ts`, `http-file.ts` | 2026-12-30 | templates in GraphQL variables wrong or lost; environments of one name and files of one name overwritten; headers of the collection, cookies and path values left out of `.http`; commented headers sent, `Basic user:password` sent as written |
+| `mock/graphql-mock.ts`, `debugger/saz.ts` | 2026-12-30 | no check of the Host header, 500 for a wrong request; compressed and chunked bodies of Fiddler unreadable, one cookie of several |
+| `scripts/convert/ast.ts` (`applyEdits`), `samplers/mail.ts` (reading) | 2026-12-30 | both copied everything for each piece: quadratic (found by a test that failed on CI) |
 
-Next to review: `import/insomnia-export.ts`, `import/opencollection-export.ts`, `import/http-file.ts`, `mock/graphql-mock.ts` (no check of the Host header, unlike the other mocks), `debugger/saz.ts`. (YAML aliases are not looked at in `spec-patch.ts` and `design.ts`.)
+Next to review: `scripts/convert/index.ts` (still slow to parse: twice for each script), `import/insomnia-import.ts`, `import/opencollection.ts`, `runner/monitor-prompt.ts`, `debugger/shaping.ts`. (YAML aliases are not looked at in `spec-patch.ts` and `design.ts`.)
 
-**End-to-end plans**, in the order of the file names (`ls apps/desktop/e2e/plans`, without `_`): 1–46 (`a11y-names` … `datasets`) on 2026-12-27; 47–96 (`debugger-ai` … `git-identity`) and `git-item-ops` … `pact-contract` on 2026-12-28. `perf-console` … `test-file-intel` and `tests-tabs` … `workspace-note` on 2026-12-29: every plan was run once in three days. Second round: 1–46 (`a11y-names` … ) on 2026-12-29, in the evening; 47–98 (`core` … `friendlier`) on 2026-12-30. Next: 99 onwards.
+**End-to-end plans**, in the order of the file names (`ls apps/desktop/e2e/plans`, without `_`): 1–46 (`a11y-names` … `datasets`) on 2026-12-27; 47–96 (`debugger-ai` … `git-identity`) and `git-item-ops` … `pact-contract` on 2026-12-28. `perf-console` … `test-file-intel` and `tests-tabs` … `workspace-note` on 2026-12-29: every plan was run once in three days. Second round: 1–46 (`a11y-names` … ) on 2026-12-29, in the evening; 47–98 (`core` … `friendlier`) on 2026-12-30; 99–159 (`git-auto-pull` … `perf-output-download`) on 2026-12-30, in the afternoon. Next: 160 onwards (`pinnable-panel` …).
 
 **Candidates** (source, why):
 
@@ -46,7 +49,9 @@ Next to review: `import/insomnia-export.ts`, `import/opencollection-export.ts`, 
 - Votes in other clients' issue lists, looked up on 2026-12-29: Hoppscotch gRPC-Web 103; Insomnia temporary tabs 72, shared fragments 44, several items selected in the tree 28, comments in a JSON body 14; Bruno plugins 49, reset an OAuth token 29, a `.env` file per environment 24; Hoppscotch own redirect address for OAuth 26, saved WebSocket messages 18. First check which of these TestPion has.
 - Hide secrets: a value broken over two lines of the terminal, a visualizer page and pictures are not covered; a list of what was covered would help before a recording.
 - The Debugger often does not find the name of a program that hangs up at once (its connection is gone before the process list is read): a faster owner lookup on Windows (`GetExtendedTcpTable` instead of `netstat`) would name them. Seen in the plan `debugger-unreadable`.
-- `jq` filters for a response, beside JSONPath and JMESPath: 33 votes in Insomnia's issue list, 20 in Bruno's. Needs a package (owner) or an own subset.
+- jq, what is left: `def`, taking values apart (`as [$a, $b]`), `label` and `break`, regular expressions in the app's filter field, suggestions while typing a jq path, `--jq` for the other commands that print JSON.
+- `.http` files: GraphQL requests (`X-REQUEST-TYPE: GraphQL`, JetBrains' `GRAPHQL` method) are imported as plain text.
+- A mail alert could list the first requests that failed; now it has the counts and the reason.
 - `{{?Label}}` in WebSocket, Socket.IO, MQTT and Kafka messages, in MCP tool arguments and at the start of a collection run in the window (now the default, or an error that says how).
 - `{{?` in the list that opens after `{{` in a field, so that people find it (`VarInput.tsx`; only in requests that ask: the same field is used for WebSocket and MCP addresses, which do not).
 - An AI repair can cost more than the first call: `max_cost_usd` and the daily limits are checked before the first call only.
@@ -61,6 +66,20 @@ Next to review: `import/insomnia-export.ts`, `import/opencollection-export.ts`, 
 - The verbose MCP tool list is at its limit (330 KB, 228 tools): the next tool or parameter has to shorten older descriptions first.
 - A secret typed straight into the `key` of a `jwt` check: the commit check for typed secrets should know the field.
 - Socket.IO, MQTT, gRPC-Web, HAR import, `.env` and MCP are wanted elsewhere too; TestPion has them.
+
+## 2026-12-30, 15:56 (the run of 13:00, started late)
+
+**CI first:** the last three runs on main had failed, each on another test. *A long script converts quickly* was a real fault (`applyEdits` cut the whole text for every edit). *The wait grows by the backoff* had 20 and 60 ms as its two steps, too near for a busy macOS runner: 100 and 300 ms now, with the lower limits checked too. *IMAP: answers without end* depended on which of two limits comes first; the step takes either, and a new test of the connection alone checks the first one.
+
+**Research:** Insomnia 13.5, Bruno's nightly builds and Yaak 2026.9 (https://tech-insider.org, https://github.com/usebruno/bruno/releases): nothing that is not in the table of the market comparison. Uptime Kuma (https://betterstack.com/community/guides/monitoring/uptime-kuma-guide/) and Checkly send mail through an SMTP server with a test button, and tell the recovery to the same places: built that way.
+
+**Built** (gaps 16 and 15 of the market comparison; left there: 3 and 6 for the owner, 18, 19):
+- Alerts by mail: `runner/monitor-alerts.ts` (the webhook moved there too; `sendMonitorAlerts` sends to both), the editor, `monitor add --mail-*`, `monitor test-alert`, `save_monitor { alertMail }`, RPC `monitor.testMail`. The approval of a pulled monitor covers it. Plan `monitor-mail`.
+- jq filters: an own reader, `packages/shared/src/jq.ts`, an entry of its own (`@testpion/shared/jq`) so that the desktop bundle loads it at first use. In the filter of a JSON answer, `extract:`, the check `jq`, `send --jq`. Step `jq-filter` in the plan `response-tools`.
+
+**Fixed:** the faults in the table above (tests: `import-export-review-1230b`, `sampler-mail-robust`).
+
+**Regression:** unit and AI 7,618 passed, 6 skipped; integration 464 passed, 1 skipped; typecheck, dependency audit and docs build clean. Two tests failed beside the others and passed alone (`cli-fast-path`, the flood of `terminal-pty`). One failed rightly: the check reference was over its token budget after `jq` was added, so older lines were shortened (it is at 1,250 of 1,250 now). End to end: 60 different plans (99 to 159, and `response-tools`, `trace-filter`, `monitor-*`); all passed. `perf-debugger` was flaky once: a worst frame of 50 ms at its limit of 50. After the last change (words of the check reference) 7 plans and 557 unit tests were run again, not the whole suite.
 
 ## 2026-12-30, 09:03 (started by hand)
 

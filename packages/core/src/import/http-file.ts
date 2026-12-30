@@ -1,5 +1,6 @@
 import type { AuthConfig, BodyConfig, Collection, CollectionNode, KeyValue, SavedHttpRequest } from '../model/types.js';
 import { SCHEMA_VERSION } from '../model/types.js';
+import { applyPathVariables } from '../protocols/http/client.js';
 import { shortId, slugify } from '../util/ids.js';
 
 /**
@@ -105,6 +106,7 @@ export function importHttpFile(text: string, opts: { name?: string } = {}): Http
     while (i < ls.length && /^\s+[?&]/.test(ls[i]!)) url += ls[i++]!.trim();
     const headers: KeyValue[] = [];
     for (; i < ls.length && ls[i]!.trim(); i++) {
+      if (/^\s*(#|\/\/)/.test(ls[i]!)) continue; // a header that is commented out
       const h = /^([^:\s][^:]*):\s*(.*)$/.exec(ls[i]!.trim());
       if (h) headers.push({ key: h[1]!.trim(), value: h[2]!.trim(), enabled: true });
     }
@@ -127,9 +129,12 @@ export function importHttpFile(text: string, opts: { name?: string } = {}): Http
       .replace(/\s+$/, '');
     let body: BodyConfig | undefined;
     const ct = headers.find((h) => h.key.toLowerCase() === 'content-type')?.value.toLowerCase() ?? '';
-    if (/^\s*<\s+\S/.test(bodyText) && !bodyText.includes('\n')) {
-      body = { type: 'binary', filePath: bodyText.trim().replace(/^<\s+/, '') };
-      notes.push(`${name ?? `${method} ${url}`}: the body comes from the file ${bodyText.trim().replace(/^<\s+/, '')}; check the path in TestPion`);
+    // `< file`, and REST Client's `<@ file` / `<@latin1 file`, which fills in the variables of the file
+    const fromFile = bodyText.includes('\n') ? null : /^\s*<(@[\w-]*)?\s+(\S.*)$/.exec(bodyText);
+    if (fromFile) {
+      const filePath = fromFile[2]!.trim();
+      body = { type: 'binary', filePath };
+      notes.push(`${name ?? `${method} ${url}`}: the body comes from the file ${filePath}; check the path in TestPion${fromFile[1] ? ' ({{variables}} in the file are not filled in)' : ''}`);
     } else if (bodyText.trim()) {
       if (/x-www-form-urlencoded/.test(ct))
         body = {
@@ -150,7 +155,8 @@ export function importHttpFile(text: string, opts: { name?: string } = {}): Http
     const authIdx = headers.findIndex((h) => h.key.toLowerCase() === 'authorization');
     if (authIdx >= 0) {
       const a = headers[authIdx]!.value;
-      const basic = /^Basic\s+(\S+)\s+(\S+)$/i.exec(a);
+      // `Basic user password` and `Basic user:password` (what is encoded already has no colon)
+      const basic = /^Basic\s+(\S+)\s+(\S+)$/i.exec(a) ?? /^Basic\s+([^\s:]+):(\S+)$/i.exec(a);
       const bearer = /^Bearer\s+(\S+)$/i.exec(a);
       if (basic) auth = { type: 'basic', username: basic[1]!, password: basic[2]! };
       else if (bearer) auth = { type: 'bearer', token: bearer[1]! };
@@ -204,6 +210,20 @@ const decodeForm = (v: string) => {
 
 const at = (name: string | undefined, named: Set<string>) => (name && named.has(name) ? name : undefined);
 
+/** What would end a query value in a request line, encoded; the rest and {{variables}} as written. */
+const inUrl = (s: string) =>
+  s
+    .split(/(\{\{[^}]*\}\})/)
+    .map((part, i) => (i % 2 ? part : part.replace(/[&#\s]/g, encodeURIComponent)))
+    .join('');
+
+/** The headers that are sent: the ones from above, each replaced by one of the same name further in. */
+function headersOver(above: KeyValue[], own: KeyValue[] | undefined): KeyValue[] {
+  const on = (own ?? []).filter((h) => h.key && h.enabled !== false);
+  const names = new Set(on.map((h) => h.key.toLowerCase()));
+  return [...above.filter((h) => !names.has(h.key.toLowerCase())), ...on];
+}
+
 /** A collection as one .http file (REST Client and JetBrains read it): folders as comments, scripts left out. */
 export function collectionToHttpFile(c: Collection): { text: string; notes: string[] } {
   const notes: string[] = [];
@@ -212,10 +232,13 @@ export function collectionToHttpFile(c: Collection): { text: string; notes: stri
   if ((c.variables ?? []).length) out.push('');
   // {{variables}} stay readable in a form body; the rest is URL-encoded
   const enc = (v: string) => encodeURIComponent(v).replace(/%7B%7B(.*?)%7D%7D/g, (_m, x: string) => `{{${decodeURIComponent(x)}}}`);
-  const walk = (nodes: CollectionNode[], path: string[], inherited: AuthConfig | undefined) => {
+  const has = (headers: KeyValue[], name: string) => headers.some((h) => h.key.toLowerCase() === name);
+  const walk = (nodes: CollectionNode[], path: string[], inherited: AuthConfig | undefined, above: KeyValue[]) => {
     for (const n of nodes) {
       if (n.kind === 'folder') {
-        walk(n.items, [...path, n.name], n.auth && n.auth.type !== 'inherit' ? n.auth : inherited);
+        if (n.variables?.some((v) => v.key && v.enabled !== false)) notes.push(`${n.name}: a folder's variables aren't written (the variables of an .http file are for the whole file)`);
+        if (n.testScript || n.preRequestScript) notes.push(`${n.name}: scripts aren't written (they use tp.*)`);
+        walk(n.items, [...path, n.name], n.auth && n.auth.type !== 'inherit' ? n.auth : inherited, headersOver(above, n.headers));
         continue;
       }
       if (n.kind !== 'http') {
@@ -226,20 +249,25 @@ export function collectionToHttpFile(c: Collection): { text: string; notes: stri
       out.push(`### ${[...path, n.name].join(' / ')}`);
       out.push(`# @name ${slugify(n.name).replace(/-/g, '_') || 'request'}`);
       const q = (r.params ?? []).filter((p) => p.enabled !== false && p.key);
-      const url = q.length ? `${r.url}${r.url.includes('?') ? '&' : '?'}${q.map((p) => `${p.key}=${p.value}`).join('&')}` : r.url;
+      // the values of :id in the path are filled in: the format has none (a {{variable}} in one stays readable)
+      const at = applyPathVariables(r.url, r.pathVariables?.map((v) => ({ ...v, value: enc(v.value ?? '') })), false);
+      const url = q.length ? `${at}${at.includes('?') ? '&' : '?'}${q.map((p) => `${inUrl(p.key)}=${inUrl(p.value ?? '')}`).join('&')}` : at;
       out.push(`${r.method.toUpperCase()} ${url}`);
-      for (const h of r.headers ?? []) if (h.enabled !== false && h.key) out.push(`${h.key}: ${h.value}`);
+      const headers = headersOver(above, r.headers);
+      for (const h of headers) out.push(`${h.key}: ${h.value}`);
+      const cookies = (r.cookies ?? []).filter((k) => k.key && k.enabled !== false);
+      if (cookies.length && !has(headers, 'cookie')) out.push(`Cookie: ${cookies.map((k) => `${k.key}=${k.value}`).join('; ')}`);
       // a request that inherits its auth gets its folder's or collection's
       const a = !r.auth || r.auth.type === 'inherit' ? inherited : r.auth;
-      if (a?.type === 'bearer') out.push(`Authorization: Bearer ${a.token ?? ''}`);
+      if (a?.type === 'bearer') out.push(`Authorization: ${a.prefix || 'Bearer'} ${a.token ?? ''}`);
       else if (a?.type === 'basic') out.push(`Authorization: Basic ${a.username ?? ''} ${a.password ?? ''}`);
       else if (a?.type === 'apiKey' && (a.in ?? 'header') === 'header') out.push(`${a.key}: ${a.value ?? ''}`);
       else if (a && a.type !== 'inherit' && a.type !== 'none') notes.push(`${n.name}: ${a.type} auth isn't written (the .http format has no place for it)`);
       const b = r.body;
       if (b && b.type !== 'none') {
-        if ((b.type === 'json' || b.type === 'xml' || b.type === 'text' || b.type === 'html') && !(r.headers ?? []).some((h) => h.key.toLowerCase() === 'content-type'))
+        if ((b.type === 'json' || b.type === 'xml' || b.type === 'text' || b.type === 'html') && !has(headers, 'content-type'))
           out.push(`Content-Type: ${b.type === 'json' ? 'application/json' : b.type === 'xml' ? 'application/xml' : b.type === 'html' ? 'text/html' : 'text/plain'}`);
-        if (b.type === 'form-urlencoded' && !(r.headers ?? []).some((h) => h.key.toLowerCase() === 'content-type')) out.push('Content-Type: application/x-www-form-urlencoded');
+        if (b.type === 'form-urlencoded' && !has(headers, 'content-type')) out.push('Content-Type: application/x-www-form-urlencoded');
         out.push('');
         if (b.type === 'json' || b.type === 'xml' || b.type === 'text' || b.type === 'html') out.push(b.content);
         else if (b.type === 'form-urlencoded')
@@ -256,7 +284,8 @@ export function collectionToHttpFile(c: Collection): { text: string; notes: stri
       out.push('');
     }
   };
-  walk(c.items, [], c.auth && c.auth.type !== 'inherit' ? c.auth : undefined);
+  if (c.testScript || c.preRequestScript) notes.push(`${c.name}: the collection's scripts aren't written (they use tp.*)`);
+  walk(c.items, [], c.auth && c.auth.type !== 'inherit' ? c.auth : undefined, headersOver([], c.headers));
   return {
     text:
       out

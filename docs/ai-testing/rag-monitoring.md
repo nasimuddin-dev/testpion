@@ -63,7 +63,7 @@ interval -0.12 to -0.04)`. The first run of a monitor has nothing to compare wit
 **A budget stop is not a failure.** When the judge reaches its cost limit or the day's budget, the scores it did not get to are n/a
 ("budget") and the run's note says how many; the gates look only at what was scored.
 
-**The alert.** A monitor's webhook (Slack, Teams, Discord or any URL) is called when it starts failing and when it recovers. For a RAG
+**The alert.** A monitor's webhook (Slack, Teams, Discord or any URL) is called, and its mail alert sent, when it starts failing and when it recovers. For a RAG
 evaluation the message carries the sample ("day 20746: 40 of 400 records"), the metric means, the regressions, the budget note and the
 judging cost, and the JSON body has them as `rag`. The same regression table is what the pull-request comment shows (below).
 

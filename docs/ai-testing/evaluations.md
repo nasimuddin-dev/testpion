@@ -222,7 +222,7 @@ A comparison is not a gate: failed cases do not change the exit code. AI agents 
 
 | Source | Checks |
 |---|---|
-| Deterministic | `exact-match`, `equals`, `contains`, `not-contains`, `regex`, `json-schema`, `json-path`, `type`, `length`, `threshold`, `latency`, `tokens`, `cost`, `is-json`, `is-html`, `hash`, `same-as`, `jmespath`, `xpath`, `css`, `size`, `is-xml` |
+| Deterministic | `exact-match`, `equals`, `contains`, `not-contains`, `regex`, `json-schema`, `json-path`, `type`, `length`, `threshold`, `latency`, `tokens`, `cost`, `is-json`, `is-html`, `hash`, `same-as`, `jmespath`, `jq`, `xpath`, `css`, `size`, `is-xml` |
 | Heuristic | lexical `similarity` (cosine or token F1; words of any script: accents are folded, and Chinese, Japanese and Thai, written without spaces, are compared by pairs of characters), RAG metrics, `refusal`, `no-leak` |
 | Semantic | `similarity` with `method: embedding` using a provider's embeddings: `provider` and `model` on the check, else the provider of the evaluation's judge. Without either the check fails and says what to set |
 | AI reviewer | `llm-judge` (**Graded by an AI reviewer**) with a configurable `judge` model, `criteria` (the grading rule) and `threshold` |

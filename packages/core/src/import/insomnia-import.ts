@@ -90,9 +90,13 @@ function insomniaRequest(r: Any, ctx: Ctx): SavedHttpRequest | SavedGraphQLReque
     try {
       g = JSON.parse(r.body?.text ?? '{}');
     } catch {
-      /* not JSON */
+      // variables that are JSON only once {{x}} is filled in: they stay the text they are
+      const m = /^\{\s*"query"\s*:\s*("(?:[^"\\]|\\.)*")\s*,\s*"variables"\s*:\s*([\s\S]*?)\s*(?:,\s*"operationName"\s*:\s*("(?:[^"\\]|\\.)*")\s*)?\}$/.exec((r.body?.text ?? '').trim());
+      if (m) g = { query: JSON.parse(m[1]!), raw: m[2], operationName: m[3] ? JSON.parse(m[3]) : undefined };
     }
-    node = { kind: 'graphql', id: shortId('gql-'), name, request: { endpoint: url, query: normalizeTemplate(g.query ?? ''), variables: g.variables && Object.keys(g.variables).length ? g.variables : undefined, operationName: g.operationName || undefined, headers, auth } };
+    // the texts inside the variables hold templates as any other field does
+    const variables = g.raw ? normalizeTemplate(g.raw) : g.variables && Object.keys(g.variables).length ? JSON.parse(JSON.stringify(g.variables), (_k, v) => (typeof v === 'string' ? normalizeTemplate(v) : v)) : undefined;
+    node = { kind: 'graphql', id: shortId('gql-'), name, request: { endpoint: url, query: normalizeTemplate(g.query ?? ''), variables, operationName: g.operationName || undefined, headers, auth } };
   } else {
     const pathParams = kv(r.pathParameters);
     const description = r.description ?? r.meta?.description;

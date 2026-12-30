@@ -27,6 +27,8 @@ export const LAZY_ENGINE = {
   openapi: ['fuzz', 'fuzz-stateful', 'tests-from-spec', 'flows-from-spec', 'overlay', 'from-collection'].map((f) => `openapi/${f}.js`),
   // the Debugger's sessions as files: Fiddler's, a bundle to share, a failed run to reproduce, two sessions compared
   sessions: ['farx', 'saz', 'saz-export', 'bundle', 'share-bundle', 'repro', 'session-diff', 'har-annotate'].map((f) => `debugger/${f}.js`),
+  // jq filters: a check, an extractor or `send --jq` that has one
+  jq: ['util/jq.js'],
   // mock servers that are started by hand (a collection's own mock stays: generated flows are checked against it)
   mocks: ['simulation', 'grpc-mock', 'graphql-mock', 'ws-mock', 'asyncapi-mock'].map((f) => `mock/${f}.js`),
 };

@@ -188,8 +188,14 @@ export interface Edit {
 
 /** Apply non-overlapping edits (an insertion has start === end). */
 export function applyEdits(code: string, edits: Edit[]): string {
+  // from the end to the start, as pieces: a text cut anew at every edit takes seconds for a script with thousands of them
   const sorted = [...edits].sort((a, b) => b.start - a.start || b.end - a.end);
-  let out = code;
-  for (const e of sorted) out = out.slice(0, e.start) + e.text + out.slice(e.end);
-  return out;
+  const pieces: string[] = [];
+  let upTo = code.length;
+  for (const e of sorted) {
+    pieces.push(code.slice(e.end, upTo), e.text);
+    upTo = e.start;
+  }
+  pieces.push(code.slice(0, upTo));
+  return pieces.reverse().join('');
 }

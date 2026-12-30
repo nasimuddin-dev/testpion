@@ -120,7 +120,7 @@ function conventionsInWords(store: WorkspaceStore): string[] {
   if (c.requests?.name) out.push(`a request's name matches /${c.requests.name}/`);
   if (c.environments?.name) out.push(`an environment's name matches /${c.environments.name}/`);
   if (c.environments?.group === 'required') out.push('every environment is in a group (a tenant)');
-  if (c.monitors?.webhook === 'required') out.push('every monitor has an alert webhook');
+  if (c.monitors?.webhook === 'required') out.push('every monitor alerts somewhere (webhook or alertMail)');
   if (c.monitors?.environment === 'required') out.push('every monitor says which environment (or group) it runs in');
   return out;
 }

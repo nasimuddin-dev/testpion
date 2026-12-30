@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { GraphQLFieldResolver, GraphQLOutputType, GraphQLSchema, GraphQLTypeResolver } from 'graphql';
+import { isLoopbackHostHeader } from '../net/local-guard.js';
 import { nodeRequire } from '../util/lazy-require.js';
 
 // graphql loads at first use, not at startup (see util/lazy-require.ts)
@@ -153,14 +154,26 @@ export async function startGraphQLMockServer(schema: GraphQLSchema, opts: GraphQ
     res.end(JSON.stringify(body));
   };
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
+    // DNS rebinding: a page on another name that resolves to this computer sends its own Host header
+    if (!isLoopbackHostHeader(req.headers.host)) {
+      res.writeHead(421, { 'content-type': 'text/plain' });
+      return void res.end('The mock server answers to localhost only.');
+    }
     if (req.method === 'OPTIONS') {
       res.writeHead(204, cors);
       return res.end();
     }
     const u = new URL(req.url ?? '/', 'http://mock');
     let payload: { query?: string; variables?: Record<string, unknown>; operationName?: string } = {};
-    if (req.method === 'GET') payload = { query: u.searchParams.get('query') ?? undefined, operationName: u.searchParams.get('operationName') ?? undefined, variables: u.searchParams.get('variables') ? JSON.parse(u.searchParams.get('variables')!) : undefined };
-    else {
+    if (req.method === 'GET') {
+      let variables: Record<string, unknown> | undefined;
+      try {
+        variables = u.searchParams.get('variables') ? JSON.parse(u.searchParams.get('variables')!) : undefined;
+      } catch {
+        return send(res, 400, { errors: [{ message: 'The parameter "variables" must be JSON' }] });
+      }
+      payload = { query: u.searchParams.get('query') ?? undefined, operationName: u.searchParams.get('operationName') ?? undefined, variables };
+    } else {
       const chunks: Buffer[] = [];
       let size = 0;
       for await (const c of req) {
@@ -174,7 +187,8 @@ export async function startGraphQLMockServer(schema: GraphQLSchema, opts: GraphQ
         return send(res, 400, { errors: [{ message: 'The body must be JSON: { "query": "…", "variables": { … } }' }] });
       }
     }
-    if (!payload.query) return send(res, 400, { errors: [{ message: 'Missing "query"' }] });
+    if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return send(res, 400, { errors: [{ message: 'The body must be one request: { "query": "…", "variables": { … } }' }] });
+    if (typeof payload.query !== 'string' || !payload.query) return send(res, 400, { errors: [{ message: 'Missing "query"' }] });
     if (opts.delayMs) await new Promise((ok) => setTimeout(ok, opts.delayMs));
     const r = mock.run(payload.query, payload.variables, payload.operationName);
     send(res, r.data === undefined && r.errors ? 400 : 200, r);

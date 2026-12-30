@@ -62,6 +62,7 @@ import {
   type TestResult,
   MonitorScheduler,
   listMonitors,
+  alertSentText,
   lastMonitorResult,
   type WorkspaceInfo,
   NetConfig,
@@ -316,7 +317,7 @@ export class Backend {
           void ctx.dispose();
         }
       },
-      onWebhook: (m, r) => (r.ok ? this.logger.info(`Monitor ${m.name}: webhook notified`) : this.logger.warn(`Monitor ${m.name}: webhook failed: ${r.error ?? `HTTP ${r.status}`}`)),
+      onAlert: (m, r) => this.logger[r.ok && !r.rejected ? 'info' : 'warn'](`Monitor ${m.name}: ${alertSentText(r)}`),
       onError: (m, e) => this.logger.error(`Monitor ${m.name} could not run: ${(e as Error).message}`),
     });
     // (once the window is up: nothing of them is needed in the first seconds)

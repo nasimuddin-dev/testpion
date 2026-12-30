@@ -464,6 +464,7 @@ export interface RpcParamTypes {
   'monitor.resume': RpcCommonParams & { id: string };
   'monitor.run': RpcCommonParams & { id: string };
   'monitor.save': RpcCommonParams & { monitor: Record<string, unknown> };
+  'monitor.testMail': RpcCommonParams & { alertMail: Record<string, unknown>; name?: string };
   'monitor.testWebhook': RpcCommonParams & { webhook: string; name?: string };
   'mqtt.close': RpcCommonParams & { id?: string };
   'mqtt.connect': RpcCommonParams & { url: string; subscriptions?: unknown[] };
@@ -712,4 +713,4 @@ export interface RpcParamTypes {
   'wsock.send': RpcCommonParams & { id: string; data: string };
 }
 
-export const RPC_METHOD_COUNT = 695;
+export const RPC_METHOD_COUNT = 696;

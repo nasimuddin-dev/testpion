@@ -67,8 +67,8 @@ Ordered by value for the effort. None needs the cloud.
 | 12 | **HTTP Message Signatures (RFC 9421) and `Content-Digest`** | Few | **Built 2026-12-29** | M | Medium |
 | 13 | **`RateLimit` headers explained** | Few | **Built 2026-12-28** | S | Medium |
 | 14 | **Path of the field under the cursor in an answer** | Yaak, Kreya | **Built 2026-12-28** | S | Medium |
-| 15 | **`jq` filters** | Much voted for in Insomnia and Bruno | JSONPath and JMESPath | M | Medium |
-| 16 | **Alerts by mail** | Postman | Slack, Teams, Discord and any webhook | S | Low–medium |
+| 15 | **`jq` filters** (built 2026-12-30, an own subset) | Much voted for in Insomnia and Bruno | JSONPath and JMESPath | M | Medium |
+| 16 | **Alerts by mail** (built 2026-12-30) | Postman | Slack, Teams, Discord and any webhook | S | Low–medium |
 | 17 | **Monitor from several entries of the history** (built 2026-12-30) | Postman | "Monitor on a schedule…" on one item | S | Low–medium |
 | 18 | **Smithy and TypeSpec import** | Postman (Smithy) | Not found | M each | Low |
 | 19 | **HTTP/3** | curl | Not found | XL | Low: wait for Node.js |

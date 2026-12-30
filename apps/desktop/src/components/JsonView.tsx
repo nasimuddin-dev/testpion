@@ -10,6 +10,7 @@ import { jsonPathProblem, jsonPaths, rootedJsonPath, suggestJsonPaths } from '..
 import { copyText } from '../lib/clipboard';
 import { plural } from '../lib/format';
 import { variableNameOf } from '@testpion/shared';
+import { jq, looksLikeJq } from '@testpion/shared/jq';
 
 const ROW = 20;
 
@@ -115,7 +116,7 @@ function PathLine({ show }: { show: MutableRefObject<(path?: string) => void> })
 }
 
 export function JsonTree({ data: full, query, onAssert: assertOnFull, onSaveVariable, pickItems: pickOnFull, hint }: { data: unknown; query?: string; onAssert?(a: TreeAssertion): void; onSaveVariable?(v: TreeVariable): void; /** More items for a key's menu (Connect a RAG system: "This is the answer" …); like checks, only offered unfiltered. */ pickItems?(row: { path: string; key: string; value: unknown }): MenuItem[]; /** The toolbar's hint when a menu is offered. */ hint?: string }) {
-  // "Filter with JSONPath": show only what the expression selects (evaluated a moment after typing stops: a big body
+  // "Filter with JSONPath" (or jq, told apart by how it begins): show only what the expression selects (evaluated a moment after typing stops: a big body
   // is not searched on every keystroke); the field suggests the body's own paths (lib/json-paths.ts)
   const [filter, setFilter] = useState('');
   const applied = useDebounced(filter, 150);
@@ -124,6 +125,13 @@ export function JsonTree({ data: full, query, onAssert: assertOnFull, onSaveVari
   const filtered = useMemo(() => {
     const f = applied.trim();
     if (!f) return undefined;
+    if (looksLikeJq(f)) {
+      try {
+        return { data: jq(f, full), error: undefined };
+      } catch (e) {
+        return { data: undefined, error: (e as Error).message, jq: true };
+      }
+    }
     const problem = jsonPathProblem(f);
     if (problem) return { data: undefined, error: problem };
     try {
@@ -220,7 +228,7 @@ export function JsonTree({ data: full, query, onAssert: assertOnFull, onSaveVari
           <SuggestInput
             className="field-sm text-xs mono"
             listClassName="max-w-[min(32rem,100%)]!"
-            placeholder="Filter with JSONPath, e.g. $.items[*].name"
+            placeholder="Filter: $.items[*].name (JSONPath) or .items[] | .name (jq)"
             aria-label="Filter with JSONPath"
             value={filter}
             onChange={setFilter}
@@ -229,7 +237,7 @@ export function JsonTree({ data: full, query, onAssert: assertOnFull, onSaveVari
             onKeyDown={(e) => e.key === 'Escape' && filter && (e.preventDefault(), setFilter(''))}
           />
         }
-        status={filtered && (filtered.error ? `Not a valid JSONPath: ${filtered.error}` : plural((filtered.data ?? []).length, 'match', 'matches'))}
+        status={filtered && (filtered.error ? `${filtered.jq ? 'jq' : 'Not a valid JSONPath'}: ${filtered.error}` : plural((filtered.data ?? []).length, 'match', 'matches'))}
         statusTitle={filtered?.error}
         statusTone={filtered?.error ? 'bad' : undefined}
         hint={

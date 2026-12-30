@@ -2,7 +2,7 @@ import type { AuthConfig, BodyConfig, Collection, CollectionNode, Environment, H
 import { retargetScript } from '../scripts/convert/retarget.js';
 import { stringifyYaml } from '../util/lazy-yaml.js';
 import { assertionsToTests, joinScripts, pushCollectionDefaultsDown, stableId } from './export-common.js';
-import { parseAsk } from '@testpion/shared';
+import { environmentRef, parseAsk } from '@testpion/shared';
 
 /**
  * Export a collection as an Insomnia file: **v5 YAML** (what Insomnia 10+ exports and imports; `collection.insomnia.rest/5.0`)
@@ -142,9 +142,18 @@ function requestFields(r: Req, ctx: Ctx): { fields: Any; scripts: { preRequest?:
   const auth = authOf(r.request.auth, notes, r.name, t);
   if (r.kind === 'graphql') {
     const g = r.request;
-    const vars = typeof g.variables === 'string' ? (() => { try { return JSON.parse(g.variables as string); } catch { return {}; } })() : g.variables ?? {};
+    // the texts inside get Insomnia's spelling too; variables that are JSON only once {{x}} is filled in go in as written
+    let vars: string;
+    try {
+      const parsed: unknown = typeof g.variables === 'string' ? (g.variables.trim() ? JSON.parse(g.variables) : {}) : (g.variables ?? {});
+      vars = JSON.stringify(parsed, (_k, v) => (typeof v === 'string' ? t(v) : v));
+    } catch {
+      vars = t(g.variables as string);
+      notes.add(`"${r.name}": its variables are JSON only after {{variables}} are filled in, so Insomnia sends them but may not show them in its editor`);
+    }
+    const text = `{"query":${JSON.stringify(t(g.query))},"variables":${vars}${g.operationName ? `,"operationName":${JSON.stringify(g.operationName)}` : ''}}`;
     return {
-      fields: { name: r.name, url: t(g.endpoint), method: 'POST', body: { mimeType: 'application/graphql', text: JSON.stringify({ query: t(g.query), variables: vars, ...(g.operationName ? { operationName: g.operationName } : {}) }) }, headers: [{ name: 'Content-Type', value: 'application/json' }, ...headers], parameters: [], ...(auth ? { authentication: auth } : {}) },
+      fields: { name: r.name, url: t(g.endpoint), method: 'POST', body: { mimeType: 'application/graphql', text }, headers: [{ name: 'Content-Type', value: 'application/json' }, ...headers], parameters: [], ...(auth ? { authentication: auth } : {}) },
       scripts,
     };
   }
@@ -172,10 +181,10 @@ function requestFields(r: Req, ctx: Ctx): { fields: Any; scripts: { preRequest?:
 const envData = (vars: KeyValue[] | Environment['variables'], t: (s: string | undefined) => string): Record<string, string> =>
   Object.fromEntries(vars.filter((v) => v.key && v.enabled !== false).map((v) => [v.key, t(v.value)]));
 
-function environments(c: Collection, envs: Environment[], ctx: Ctx): { base: Record<string, string>; subs: Array<{ name: string; data: Record<string, string>; color?: string }> } {
+function environments(c: Collection, envs: Environment[], ctx: Ctx): { base: Record<string, string>; subs: Array<{ id: string; name: string; data: Record<string, string>; color?: string }> } {
   const secrets = envs.flatMap((e) => e.variables.filter((v) => v.secret).map((v) => `${e.name} › ${v.key}`));
   if (secrets.length) ctx.notes.add(`Secret variable values are never exported (${secrets.slice(0, 4).join(', ')}${secrets.length > 4 ? ' …' : ''}): enter them in Insomnia`);
-  return { base: envData(c.variables ?? [], ctx.t), subs: envs.map((e) => ({ name: e.name, data: envData(e.variables, ctx.t), ...(e.color ? { color: e.color } : {}) })) };
+  return { base: envData(c.variables ?? [], ctx.t), subs: envs.map((e) => ({ id: e.id, name: environmentRef(envs, e), data: envData(e.variables, ctx.t), ...(e.color ? { color: e.color } : {}) })) };
 }
 
 export interface ExportResult {
@@ -225,7 +234,7 @@ export function collectionToInsomniaV5(c: Collection, envs: Environment[] = []):
     meta: { id: wrk, created: now, modified: now, ...(c.description ? { description: c.description } : {}) },
     collection: convert(items),
     cookieJar: { name: 'Default Jar', meta: { id: stableId('jar', c.id), created: now, modified: now }, cookies: [] },
-    environments: { name: 'Base Environment', meta: { id: stableId('env', c.id), created: now, modified: now, isPrivate: false }, data: env.base, ...(env.subs.length ? { subEnvironments: env.subs.map((e) => ({ name: e.name, meta: { id: stableId('env', `${c.id}/${e.name}`), created: now, modified: now, isPrivate: false }, data: e.data, ...(e.color ? { color: e.color } : {}) })) } : {}) },
+    environments: { name: 'Base Environment', meta: { id: stableId('env', c.id), created: now, modified: now, isPrivate: false }, data: env.base, ...(env.subs.length ? { subEnvironments: env.subs.map((e) => ({ name: e.name, meta: { id: stableId('env', `${c.id}/${e.id}`), created: now, modified: now, isPrivate: false }, data: e.data, ...(e.color ? { color: e.color } : {}) })) } : {}) },
   };
   return { text: stringifyYaml(doc, { lineWidth: 0 }), notes: [...notes] };
 }
@@ -262,7 +271,7 @@ export function collectionToInsomniaV4(c: Collection, envs: Environment[] = []):
   const env = environments(c, envs, ctx);
   const baseId = stableId('env', c.id);
   resources.push({ _id: baseId, _type: 'environment', parentId: wrk, name: 'Base Environment', data: env.base, isPrivate: false });
-  for (const e of env.subs) resources.push({ _id: stableId('env', `${c.id}/${e.name}`), _type: 'environment', parentId: baseId, name: e.name, data: e.data, isPrivate: false, ...(e.color ? { color: e.color } : {}) });
+  for (const e of env.subs) resources.push({ _id: stableId('env', `${c.id}/${e.id}`), _type: 'environment', parentId: baseId, name: e.name, data: e.data, isPrivate: false, ...(e.color ? { color: e.color } : {}) });
   const doc = { _type: 'export', __export_format: 4, __export_date: c.updatedAt, __export_source: 'testpion', resources };
   return { text: JSON.stringify(doc, null, 2) + '\n', notes: [...notes] };
 }

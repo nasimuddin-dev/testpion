@@ -38,7 +38,7 @@ describe('team conventions (conventions.yaml)', () => {
       'collections.owner: Collection "Scratch" has no owner in CODEOWNERS',
       'environments.group: Environment "Local" is in no group (a tenant, a customer, a deployment)',
       'monitors.environment: Monitor "Quiet" says no environment',
-      'monitors.webhook: Monitor "Quiet" alerts nowhere: give it a webhook',
+      'monitors.webhook: Monitor "Quiet" alerts nowhere: give it a webhook or a mail address',
       "requests.name: Request \"Scratch › try it\" does not match the team's pattern ^[A-Z]",
     ]);
     expect(f.find((x) => x.rule === 'requests.name')!.ref).toEqual({ kind: 'request', collectionId: 'scratch', requestId: 'r2' });

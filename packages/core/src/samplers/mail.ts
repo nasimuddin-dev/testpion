@@ -183,7 +183,10 @@ export class MailRefused extends Error {
 export class MailConn {
   secure: boolean;
   private socket!: Socket;
+  /** What came and was not read yet. With `store`: the part of it that is used, with room behind it for what comes next. */
   private buf: Buffer = Buffer.alloc(0);
+  private store?: Buffer;
+  private storeEnd = 0;
   private failed?: ApsError;
   private waiter?: { take: () => Buffer | undefined; ok: (b: Buffer) => void; fail: (e: Error) => void; timer: ReturnType<typeof setTimeout> };
   private readonly until: number;
@@ -248,8 +251,30 @@ export class MailConn {
     });
   }
 
+  /**
+   * Put `d` behind what is kept. The room doubles when it runs out, so a long message is not copied anew for each piece of
+   * it; bytes that were handed out are never written over.
+   */
+  private append(d: Buffer): void {
+    if (!this.buf.length) {
+      this.buf = d;
+      this.store = undefined;
+      return;
+    }
+    const kept = this.buf.length;
+    if (!this.store || this.store.length - this.storeEnd < d.length) {
+      const store = Buffer.allocUnsafeSlow(2 * (kept + d.length));
+      this.buf.copy(store);
+      this.store = store;
+      this.storeEnd = kept;
+    }
+    d.copy(this.store, this.storeEnd);
+    this.storeEnd += d.length;
+    this.buf = this.store.subarray(this.storeEnd - kept - d.length, this.storeEnd);
+  }
+
   private onData(d: Buffer): void {
-    this.buf = this.buf.length ? Buffer.concat([this.buf, d]) : d;
+    this.append(d);
     // (a server that keeps sending what nobody reads does not fill the memory)
     if (this.buf.length > MAX_BUFFERED) return this.fail(new ApsError('ProtocolError', `${this.o.name} sent more than ${MAX_BUFFERED} bytes that the step did not ask for`));
     const w = this.waiter;
@@ -484,8 +509,8 @@ function numberAtRun(v: number | string, key: string, last: boolean, name: strin
 }
 
 /** The address without the user and password, for the results. */
-const shown = (a: MailAddress) => `${a.scheme}://${a.host.includes(':') ? `[${a.host}]` : a.host}:${a.port}`;
-const hostUrl = (a: MailAddress) => new URL(`http://${a.host.includes(':') ? `[${a.host}]` : a.host}:${a.port}`);
+export const shownMailAddress = (a: MailAddress) => `${a.scheme}://${a.host.includes(':') ? `[${a.host}]` : a.host}:${a.port}`;
+export const mailHostUrl = (a: MailAddress) => new URL(`http://${a.host.includes(':') ? `[${a.host}]` : a.host}:${a.port}`);
 const round = (ms: number) => Math.round(ms * 100) / 100;
 
 const sampler = {
@@ -541,7 +566,7 @@ const sampler = {
     for (const secret of secrets) svc.redactor.addSecret(secret);
     const clean = (s: string) => svc.redactor.redactString(secrets.reduce((text, secret) => text.split(secret).join('***'), s));
     const op = checkOperation(at.protocol, at.scheme, operationsOf(test as unknown as Record<string, unknown>), !!test.write, `in "${test.name}"`);
-    const name = shown(at);
+    const name = shownMailAddress(at);
     const timeoutMs = test.timeoutMs ?? svc.defaultTimeoutMs;
     // a test server on this computer or its network may have no TLS; to any other the password needs it
     const clearPassword = !!test.allowClearPassword || isLocalHost(at.host);
@@ -613,7 +638,7 @@ const sampler = {
       });
     }
 
-    await assertUrlAllowed(hostUrl(at));
+    await assertUrlAllowed(mailHostUrl(at));
     const tlsWith = stepTls(test, (t) => scope.resolve(t), svc);
     const s = span.child(`${name} ${op}`, 'internal', { attributes: { protocol: at.protocol, operation: op } });
     const t0 = performance.now();
@@ -670,7 +695,7 @@ const sampler = {
   },
   targets(test: MailTest, resolve: (text: string) => string): string[] {
     const a = parseMailUrl(resolve(test.url));
-    return a ? [hostUrl(a).origin] : [];
+    return a ? [mailHostUrl(a).origin] : [];
   },
 };
 

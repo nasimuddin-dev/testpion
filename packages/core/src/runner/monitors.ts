@@ -8,7 +8,6 @@ import { dirname, join } from 'node:path';
 import type { LibraryItem, RunSummary } from '../model/types.js';
 import type { ExecServices } from './execute.js';
 import { ApsError } from '../errors.js';
-import { assertUrlAllowed } from '../net/policy.js';
 import { allowProductionFor, productionAllowed } from '../net/production-guard.js';
 import { shortId } from '../util/ids.js';
 import { recordRun } from './run-records.js';
@@ -23,8 +22,8 @@ import { findSavedEvaluation } from './saved-evaluations.js';
 import { runMonitorEvaluation, type MonitorRagInfo } from './monitor-rag.js';
 import { runMonitorPromptEvaluation } from './monitor-prompt.js';
 import { resolveMetric } from '../eval/rag/metric-registry.js';
-import { netFetch } from '../net/proxy.js';
 import { prefetchEnvironmentSecrets } from '../vars/external-secrets.js';
+import { alertMailProblem, monitorAlerts, sendMonitorAlerts, tidyAlertMail, type MonitorAlertMail, type MonitorAlertSent } from './monitor-alerts.js';
 import { quietProblem, quietText, quietUntil, type QuietWindow } from './monitor-quiet.js';
 
 /**
@@ -94,6 +93,8 @@ interface MonitorData {
    * URL (POST JSON with `text`, `content` and the details). May be a {{variable}} of the environment.
    */
   webhook?: string;
+  /** And, or instead, a message by mail (monitor-alerts.ts): the server, who gets it and from whom. */
+  alertMail?: MonitorAlertMail;
   /** Post the alert only at this many failures in a row (1, the default: at the first); recovery is told when an alert went out. A blip stays quiet. */
   alertAfter?: number;
   /** Fail a run whose requests' p95 response time is over this many ms (even when every check passed). */
@@ -137,43 +138,6 @@ export async function monitorOwners(store: WorkspaceStore, m: Monitor): Promise<
     return file ? (await ownershipOf(store.root, file)).owners : [];
   } catch {
     return [];
-  }
-}
-
-/** The metric means, the sample and the regressions of a RAG monitor run, as lines under the alert's text. */
-function ragLines(r: MonitorResult): string {
-  if (!r.rag) return '';
-  const x = r.rag;
-  const lines = [x.sample ? `Sample: ${x.sample}` : '', x.means.length ? `Metrics: ${x.means.join('; ')}` : '', x.regressions?.length ? `Regressions: ${x.regressions.join('; ')}` : '', x.budget ?? '', x.judgeCostUsd ? `Judging cost: $${x.judgeCostUsd.toFixed(4)}` : ''].filter(Boolean);
-  return lines.length ? `\n${lines.join('\n')}` : '';
-}
-
-/**
- * Tell the monitor's webhook that it started failing or recovered. Never throws (a failing webhook must
- * not break the schedule); returns what happened for logs.
- */
-export async function notifyMonitorWebhook(url: string, monitor: Pick<Monitor, 'id' | 'name'> & { owners?: string[] }, result: MonitorResult, opts: { signal?: AbortSignal } = {}): Promise<{ ok: boolean; status?: number; error?: string }> {
-  const bad = result.status !== 'passed';
-  // several teams: the owners of what the monitor runs (CODEOWNERS) come first, so a shared channel pages the right people
-  const who = monitor.owners?.length ? `${monitor.owners.join(' ')} ` : '';
-  const text = who + (bad
-    ? `🔴 Monitor "${monitor.name}" ${result.status === 'error' ? `could not run: ${result.error ?? 'error'}` : result.reason && !(result.failed + result.errors) ? (result.reason.startsWith('p95') ? 'is too slow' : 'needs attention') : `failed: ${result.failed + result.errors} of ${result.total} requests`}`
-    : `🟢 Monitor "${monitor.name}" passes again (${result.passed} of ${result.total} requests)`);
-  const why = bad && result.reason ? ` (${result.reason})` : '';
-  try {
-    if (!/^https?:\/\//i.test(url)) throw new Error('the webhook must be an http(s) URL');
-    await assertUrlAllowed(url); // a server must not let a webhook reach its internal network (169.254.169.254 …)
-    const res = await netFetch(url, {
-      method: 'POST',
-      redirect: 'error', // a redirect would leave the address that was checked
-      headers: { 'content-type': 'application/json' },
-      // Slack and Teams show `text`, Discord shows `content`; the rest is for any other receiver
-      body: JSON.stringify({ text: text + why + ragLines(result), content: text + why + ragLines(result), rag: result.rag, reason: result.reason, p95Ms: result.p95Ms, monitor: { id: monitor.id, name: monitor.name }, status: result.status, total: result.total, passed: result.passed, failed: result.failed, errors: result.errors, p50Ms: result.p50Ms, startedAt: result.startedAt, runId: result.runId, error: result.error }),
-      signal: opts.signal ?? AbortSignal.timeout(15_000),
-    });
-    return { ok: res.ok, status: res.status };
-  } catch (e) {
-    return { ok: false, error: (e as Error).message };
   }
 }
 
@@ -352,6 +316,8 @@ export function validateMonitor(store: WorkspaceStore, m: Pick<Monitor, 'name'> 
   if (m.environment && !store.getEnvironment(m.environment)) throw invalid(`No environment "${m.environment}"`);
   if (m.environmentGroup && !environmentsOfGroup(store.listEnvironments(), m.environmentGroup).length) throw invalid(`No environment is in the group "${m.environmentGroup}"`);
   if (m.webhook && !/^https?:\/\//i.test(m.webhook.trim()) && !/^\{\{[^}]+\}\}/.test(m.webhook.trim())) throw invalid('The alert webhook must be an http(s) URL or a {{variable}}');
+  const mail = m.alertMail === undefined ? undefined : alertMailProblem(m.alertMail);
+  if (mail) throw invalid(mail);
   if (m.maxP95Ms !== undefined && !(m.maxP95Ms > 0)) throw invalid('The response time limit must be a positive number of milliseconds');
   if (m.minCertDays !== undefined && !(Number.isInteger(m.minCertDays) && m.minCertDays >= 1 && m.minCertDays <= 365)) throw invalid('The certificate warning must be 1 to 365 days');
 }
@@ -424,6 +390,7 @@ export function saveMonitor(store: WorkspaceStore, m: Monitor): Monitor {
   if (m.testFile !== undefined) m = { ...m, testFile: m.testFile.trim() ? monitorTestFile(m.testFile) : undefined };
   if (!m.collectionId) m = { ...m, collectionId: undefined };
   if (m.evaluation !== undefined) m = { ...m, evaluation: m.evaluation.trim() || undefined };
+  if (m.alertMail !== undefined) m = { ...m, alertMail: tidyAlertMail(m.alertMail) };
   validateMonitor(store, m);
   const lib = store.getLibrary<MonitorData>(MONITORS_LIBRARY);
   const { id, name, folder, tenant: _tenant, ...data } = m;
@@ -828,10 +795,10 @@ async function soonestCertificate(file: string): Promise<{ host: string; daysLef
 }
 
 interface MonitorSchedulerOptions {
-  /** Resolve {{variables}} in a monitor's webhook URL (with its environment). */
+  /** Resolve {{variables}} in where a monitor's alert goes (with its environment). */
   resolve?: (m: Monitor, text: string) => string;
-  /** After a webhook call (for logs). */
-  onWebhook?: (m: Monitor, r: { ok: boolean; status?: number; error?: string }) => void;
+  /** After an alert was sent or could not be, once for each place it goes to (for logs). */
+  onAlert?: (m: Monitor, r: MonitorAlertSent) => void;
   /** Current monitors (read on every tick, so edits apply without a restart). */
   list(): Monitor[];
   last(id: string): MonitorResult | undefined;
@@ -885,14 +852,14 @@ export class MonitorScheduler {
         if (!isDue(m, previous, now)) continue;
         try {
           // the results before this run, read before it: the run records its own result, which is not one of them
-          const before = m.webhook ? (this.o.recent ? this.o.recent(m.id, alertAfterOf(m)) : previous ? [previous] : []) : [];
+          const before = monitorAlerts(m) ? (this.o.recent ? this.o.recent(m.id, alertAfterOf(m)) : previous ? [previous] : []) : [];
           const r = await this.o.run(m);
           ran++;
           this.o.onResult?.(m, r, previous);
-          if (m.webhook && monitorAlert(m, r, before.filter((x) => x.runId !== r.runId))) {
-            const url = this.o.resolve ? this.o.resolve(m, m.webhook) : m.webhook;
-            const sent = await notifyMonitorWebhook(url, { ...m, owners: this.o.owners ? await this.o.owners(m) : [] }, r);
-            this.o.onWebhook?.(m, sent);
+          if (monitorAlerts(m) && monitorAlert(m, r, before.filter((x) => x.runId !== r.runId))) {
+            const resolve = this.o.resolve;
+            const sent = await sendMonitorAlerts(m, r, { owners: this.o.owners ? await this.o.owners(m) : [], ...(resolve ? { resolve: (text) => resolve(m, text) } : {}) });
+            for (const s of sent) this.o.onAlert?.(m, s);
           }
         } catch (e) {
           this.o.onError?.(m, e);

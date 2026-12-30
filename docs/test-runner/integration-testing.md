@@ -142,6 +142,7 @@ extract:
   title:  { css: 'h1.title' }                           # an element's text; attr: href for an attribute
   price:  { xpath: '//order[1]/price' }                 # XML: a node's text, an attribute (@id), count(…)
   first:  { jmespath: 'items[0].name' }
+  dear:   { jq: '.items[] | select(.price > 20) | .name' }   # the first value a jq filter gives; match: all for every one
   ids:    { jsonpath: '$.items[*].id', match: all }     # every match, as a list
   next:   { header: Location, regex: '(\d+)$' }         # from a response header (alone: the header's value)
   sid:    { cookie: sid }
@@ -151,7 +152,7 @@ extract:
 
 `match` picks which of several matches: `1` (the default), `2`, …, `all` (a list) or `random`. Without a `default`, a variable whose extractor finds nothing is left as it was. A wrong extractor (two selectors, a regular expression that does not compile) is named when the file is checked, before anything runs.
 
-The same selectors are checks: `{ type: css, path: h1.title, expected: Welcome }`, `{ type: xpath, path: 'count(//order)', expected: 2 }`, `{ type: jmespath, path: 'items[0].name', expected: Rex }` (without `expected`, the value must be there), `{ type: size, max: 100000 }` (the body in bytes) and `{ type: is-xml }`.
+The same selectors are checks: `{ type: css, path: h1.title, expected: Welcome }`, `{ type: xpath, path: 'count(//order)', expected: 2 }`, `{ type: jmespath, path: 'items[0].name', expected: Rex }`, `{ type: jq, path: '.items | length > 1' }` (without `expected`, the value must be there, and a jq condition must be true), `{ type: size, max: 100000 }` (the body in bytes) and `{ type: is-xml }`.
 
 Three more checks for what a body is as a whole: `{ type: is-html }` (every element is closed, in the right order; the message names the line; `max: 3` allows that many problems on a page being cleaned up), `{ type: hash, algorithm: sha256, expected: "9f86d0…" }` (md5 by default; a download that must be byte for byte what it was) and `{ type: same-as, expected: "{{firstBody}}", ignore: ['"at":"[^"]*"'] }` (this response says the same as another one, kept by an earlier step with `extract: { firstBody: $text }`; what `ignore` matches is left out of both, and a difference names its line).
 

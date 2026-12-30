@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { createServer, type AddressInfo, type Server, type Socket } from 'node:net';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -7,7 +7,7 @@ import { fakeServices, tempDir } from '../helpers.js';
 import { Tracer } from '../../packages/core/src/trace/tracer.js';
 import { ensureRootCertificate, leafSigner } from '../../packages/core/src/debugger/certificate.js';
 import { setDnsResolverForTests, setNetworkPolicy } from '../../packages/core/src/net/policy.js';
-import { mailSampler } from '../../packages/core/src/samplers/mail.js';
+import { MailConn, mailSampler } from '../../packages/core/src/samplers/mail.js';
 import { linksOf, parseHeaderParams, parseMessage } from '../../packages/core/src/samplers/mail-message.js';
 
 /*
@@ -77,6 +77,10 @@ afterAll(async () => {
   for (const s of sockets) s.destroy();
   await Promise.all(servers.map((s) => new Promise((ok) => s.close(ok))));
 });
+
+/** A connection as the step opens it, without the step. */
+const openConn = (port: number, timeoutMs: number) =>
+  MailConn.open({ name: `imap://127.0.0.1:${port}`, host: '127.0.0.1', port, tls: false, tlsWith: {}, timeoutMs, signal: new AbortController().signal });
 
 /** An IMAP server that says OK to everything, but for the commands `answer` knows (by their verb: LOGIN, UID STORE …). */
 function imapServer(answer: (verb: string, tag: string, w: Wire) => string | undefined, o: { greeting?: string; seen?: string[]; starttls?: { key: string; cert: string } } = {}) {
@@ -305,6 +309,7 @@ describe('mail step: a server that is wrong', () => {
     });
 
     // while the step waits between two looks nobody reads: what comes then is kept only up to a limit
+    // (on a slow computer the next look can come first: then the bytes count as its answers, up to the limit above)
     const unasked = await serve(
       imapServer((verb, tag, w) => {
         if (verb !== 'UID SEARCH') return undefined;
@@ -314,10 +319,34 @@ describe('mail step: a server that is wrong', () => {
     );
     await expect(run({ url: `imap://ada:{{mailPassword}}@127.0.0.1:${unasked}`, waitFor: { subject: 'never', timeoutMs: 4000 } })).rejects.toMatchObject({
       name: 'ProtocolError',
-      message: expect.stringMatching(/sent more than \d+ bytes that the step did not ask for/),
+      message: expect.stringMatching(/sent more than \d+ bytes (that the step did not ask for|of answers to one command)/),
     });
     expect(Date.now() - t0).toBeLessThan(8000);
-  });
+
+    // and a connection that nobody reads at all, so only the first limit can end it
+    const port = await serve(async (w) => flood(w));
+    const conn = await openConn(port, 20_000);
+    await vi.waitFor(() => expect(() => conn.write('A1 NOOP\r\n')).toThrow(/sent more than \d+ bytes that the step did not ask for/), { timeout: 15_000, interval: 20 });
+    conn.close();
+  }, 30_000);
+
+  it('a long answer in many small pieces: every byte once, in order, and lines read earlier stay as they were', async () => {
+    const line = Buffer.from('first line\r\n');
+    const body = Buffer.alloc(3_000_000);
+    for (let i = 0; i < body.length; i++) body[i] = 97 + (i % 25);
+    const port = await serve(async (w) => {
+      w.say(Buffer.concat([line, body.subarray(0, 1000)]));
+      for (let at = 1000; at < body.length; at += 997) w.say(body.subarray(at, at + 997));
+      w.say('last line\r\n');
+    });
+    const conn = await openConn(port, 20_000);
+    const first = await conn.readLine();
+    const got = await conn.readBytes(body.length);
+    expect((await conn.readLine()).toString()).toBe('last line');
+    expect(got.equals(body)).toBe(true);
+    expect(first.toString()).toBe('first line');
+    conn.close();
+  }, 30_000);
 });
 
 describe('mail step: the switch to TLS', () => {

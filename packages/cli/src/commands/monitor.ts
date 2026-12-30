@@ -5,7 +5,10 @@ import {
   alertAfterOf,
   monitorAlert,
   monitorOwners,
-  notifyMonitorWebhook,
+  alertSentText,
+  monitorAlerts,
+  sampleAlertResult,
+  sendMonitorAlerts,
   deleteMonitor,
   executeMonitor,
   findMonitor,
@@ -60,11 +63,11 @@ function target(store: WorkspaceStore, m: Monitor): string {
   }
 }
 
-/** A monitor's webhook URL with the {{variables}} of its environment resolved. */
-function webhookUrl(store: WorkspaceStore, m: Monitor): string {
+/** Where a monitor's alert goes, with the {{variables}} of its environment resolved. */
+function alertText(store: WorkspaceStore, m: Monitor, text: string): string {
   const ctx = cliContext(store, m.environment);
   try {
-    return ctx.vars.resolve(m.webhook ?? '');
+    return ctx.vars.resolve(text);
   } finally {
     void ctx.dispose();
   }
@@ -144,6 +147,10 @@ export function registerMonitorCommands(program: Command): void {
     .option('-n, --iteration-count <n>', 'iterations per run')
     .option('--bail', 'stop a run at the first failure')
     .option('--webhook <url>', 'POST an alert here when the monitor starts failing or recovers (Slack / Teams / Discord webhook or any URL; {{variables}} work)')
+    .option('--mail-to <addresses>', 'send the alert by mail to these addresses (commas between them); with --mail-server')
+    .option('--mail-server <url>', 'the mail server: "smtps://user:{{mailPassword}}@smtp.example.com" or smtp:// (TLS when the server offers it); the password is a {{variable}} of the environment')
+    .option('--mail-from <address>', 'the sender (default: the user of the server, or the first address of --mail-to)')
+    .option('--no-mail', 'remove the mail alert')
     .option('--maintenance <cron>', 'a maintenance window that comes back, when no scheduled run starts (cron in local time: "0 2 * * 0" is Sundays at 02:00); with --maintenance-for')
     .option('--maintenance-for <duration>', 'how long the window lasts: 30m, 2h (at most 24h)')
     .option('--maintenance-reason <text>', 'why (shown while it lasts)')
@@ -173,6 +180,13 @@ export function registerMonitorCommands(program: Command): void {
           iterations: o.iterationCount ? Number(o.iterationCount) : undefined,
           bail: o.bail || undefined,
           webhook: o.webhook || existing?.webhook,
+          // the mail alert: given (a part of it changes that part), removed (--no-mail), or kept as it was
+          alertMail:
+            o.mail === false
+              ? undefined
+              : o.mailTo !== undefined || o.mailServer !== undefined || o.mailFrom !== undefined
+                ? { server: String(o.mailServer ?? existing?.alertMail?.server ?? ''), to: String(o.mailTo ?? existing?.alertMail?.to ?? ''), from: o.mailFrom !== undefined ? String(o.mailFrom) : existing?.alertMail?.from }
+                : existing?.alertMail,
           alertAfter: o.alertAfter !== undefined ? Number(o.alertAfter) : existing?.alertAfter,
           maxP95Ms: o.maxP95 !== undefined ? Number(o.maxP95) : existing?.maxP95Ms,
           minCertDays: o.minCertDays !== undefined ? Number(o.minCertDays) : existing?.minCertDays,
@@ -295,10 +309,10 @@ export function registerMonitorCommands(program: Command): void {
           if (!o.json) process.stdout.write(`${m.name} … `);
           const recent = monitorResults(store, m.id, alertAfterOf(m));
           const r = await run(m, ref || o.all ? 'manual' : 'schedule');
-          // cron (`--due`) and manual runs alert the webhook too: at the failure that makes the streak, and at the recovery after one
-          if (m.webhook && monitorAlert(m, r, recent)) {
-            const sent = await notifyMonitorWebhook(webhookUrl(store, m), { ...m, owners: await monitorOwners(store, m) }, r);
-            if (!sent.ok && !o.json) console.error(yellow(`webhook for ${m.name} failed: ${sent.error ?? `HTTP ${sent.status}`}`));
+          // cron (`--due`) and manual runs alert too: at the failure that makes the streak, and at the recovery after one
+          if (monitorAlerts(m) && monitorAlert(m, r, recent)) {
+            const sent = await sendMonitorAlerts(m, r, { resolve: (text) => alertText(store, m, text), owners: await monitorOwners(store, m) });
+            if (!o.json) for (const s of sent) if (!s.ok || s.rejected) console.error(yellow(`alert of ${m.name}: ${alertSentText(s)}`));
           }
           results.push({ ...r, name: m.name, environment: m.environment ?? null });
           if (!o.json) console.log(`${statusText(r)} ${dim(`${formatDuration(r.durationMs)} · run ${r.runId}`)}`);
@@ -308,6 +322,25 @@ export function registerMonitorCommands(program: Command): void {
         process.exitCode = results.some((r) => r.status === 'error') ? EXIT.EXECUTION_ERROR : results.some((r) => r.status === 'failed') ? EXIT.TEST_FAILURE : EXIT.SUCCESS;
       });
     });
+
+  mon
+    .command('test-alert')
+    .description('send a sample alert of a monitor to its webhook and by mail now, to check both before relying on them. Exit code 3 when one could not be sent')
+    .argument('<nameOrId>')
+    .requiredOption('-w, --workspace <nameOrPath>')
+    .option(...JSON_OPTION)
+    .action((ref: string, o) =>
+      withWorkspace(o.workspace, async (store) => {
+        const found = findMonitor(store, ref);
+        // (a monitor of every tenant: one of them, for the values of its environment)
+        const m = monitorTenants(store, found)[0] ?? found;
+        if (!monitorAlerts(m)) throw new CliError(`"${m.name}" alerts nowhere: give it --webhook, or --mail-to and --mail-server (testpion monitor add)`, EXIT.CONFIG_ERROR);
+        const sent = await sendMonitorAlerts({ ...m, name: `${m.name} (test alert)` }, sampleAlertResult(), { resolve: (text) => alertText(store, m, text), owners: await monitorOwners(store, m) });
+        if (o.json) printJson({ monitor: m.name, alerts: sent });
+        else for (const s of sent) console.log((s.ok && !s.rejected ? green : yellow)(alertSentText(s)));
+        if (sent.some((s) => !s.ok)) process.exitCode = EXIT.EXECUTION_ERROR;
+      }),
+    );
 
   addOutputOptions(
     mon
@@ -396,9 +429,9 @@ export function registerMonitorCommands(program: Command): void {
             console.log(`${dim(new Date().toISOString())}  ${m.name}  ${statusText(r)}${changed}`);
           },
           onError: (m, e) => console.error(red(`${m.name}: ${(e as Error).message}`)),
-          resolve: (m) => webhookUrl(store, m),
-          onWebhook: (m, r) => {
-            if (!r.ok) console.error(yellow(`webhook for ${m.name} failed: ${r.error ?? `HTTP ${r.status}`}`));
+          resolve: (m, text) => alertText(store, m, text),
+          onAlert: (m, r) => {
+            if (!r.ok || r.rejected) console.error(yellow(`alert of ${m.name}: ${alertSentText(r)}`));
           },
         });
         const count = listMonitors(store).filter((m) => m.enabled).length;

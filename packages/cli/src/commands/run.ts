@@ -598,6 +598,7 @@ export function registerRunCommands(program: Command): void {
       .option('-X, --method <method>', 'HTTP method for a URL', 'GET')
       .option('-H, --header <header...>', 'headers "Name: value" for a URL; "User-Agent:" leaves an automatic one out')
       .option('-d, --data <body>', 'request body for a URL (JSON is detected)')
+      .option('--jq <filter>', 'print only what a jq filter finds in the JSON body, texts without quotes: --jq ".items[] | .name" (with --json: the values as `result`, without the body)')
       .option('-i, --include', 'print the status line and response headers')
       .option('--fail', 'exit 1 on an HTTP error status (400+) or a failed check')
       .option('--var <key=value>', 'runtime variable (repeatable); "?Label=value" answers a {{?Label}} the request asks for', collectVar)

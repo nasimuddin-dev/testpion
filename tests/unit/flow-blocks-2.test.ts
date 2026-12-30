@@ -212,15 +212,16 @@ describe('Wait until', () => {
     const u = untilOf({ until: { if: 'x', every: '100ms', backoff: 2, maxEvery: '300ms' } });
     expect(typeof u).toBe('object');
     expect(untilWaits(u as Exclude<typeof u, string | undefined>, 6)).toEqual([100, 200, 300, 300, 300]);
-    await run([{ id: 'poll', name: 'Poll', url: `${base}/jobs/backoff?after=4`, until: { if: "$.status == 'done'", every: 20, backoff: 3, maxEvery: 60 } }]);
+    await run([{ id: 'poll', name: 'Poll', url: `${base}/jobs/backoff?after=4`, until: { if: "$.status == 'done'", every: 100, backoff: 3, maxEvery: 300 } }]);
     const t = pollTimes.get('backoff')!;
     const gaps = t.slice(1).map((x, i) => x - t[i]!);
     expect(gaps.length).toBe(4);
-    // 20, 60 (capped), 60, 60 — with a little slack for the requests themselves
-    expect(gaps[0]!).toBeLessThan(55);
+    // 100, 300 (capped), 300, 300: far enough apart that a slow runner does not take one for the other (900 is the uncapped next)
+    expect(gaps[0]!).toBeGreaterThanOrEqual(90);
+    expect(gaps[0]!).toBeLessThan(280);
     for (const g of gaps.slice(1)) {
-      expect(g).toBeGreaterThanOrEqual(50);
-      expect(g).toBeLessThan(160);
+      expect(g).toBeGreaterThanOrEqual(290);
+      expect(g).toBeLessThan(800);
     }
   });
 

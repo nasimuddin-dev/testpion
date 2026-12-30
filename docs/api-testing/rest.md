@@ -215,6 +215,7 @@ To find something in a big response, type a JSONPath in **Filter with JSONPath**
 - As you type, the field **suggests the response's own paths** (arrays as `[*]`, the keys of their items merged): `$.it` offers `$.items`, `$.items[*]`, `$.items[*].id` …, the next level first; a plain word (`name`) finds that key anywhere. <kbd>↑</kbd> / <kbd>↓</kbd> move, <kbd>Enter</kbd> or <kbd>Tab</kbd> takes one, <kbd>Esc</kbd> closes the list (again: clears the filter).
 - A path that can't be right says why (`Not a valid JSONPath: “]” is missing`) instead of matching something by accident.
 - The same filter (and its suggestions) is on every JSON tree in the app: History, Traces, the Debugger, JWTs.
+- **jq works too.** A filter that begins with a dot, or has a pipe, is read as [jq](https://jqlang.org): `.items[] | select(.price > 20) | .name`, `.items | length`, `[.items[] | {id, name}]`. TestPion has its own reader of the usual part of the language; what it does not have (`def`, modules, `input`, `env`) it names. Regular expressions (`test`, `match`, `sub`) run in checks, in `extract:` and in the terminal, not in this field. In the terminal: `testpion send "List items" --jq ".items[] | .name"`.
 
 <figure class="aps-screenshot">
   <img src="/images/response-filter.jpg" alt="The JSONPath filter of a response with $.it typed: the suggestions $.items, $.items[*], $.items[*].id, name, ownerId and species, from the response itself" width="1440" height="900" loading="lazy">

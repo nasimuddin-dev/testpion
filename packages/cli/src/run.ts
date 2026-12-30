@@ -68,6 +68,8 @@ import {
   assertProductionStep,
   isDataChangingMethod,
   removeScratchDir,
+  jqProblem,
+  jqValues,
 } from '@testpion/core';
 import { cli, emitEvent, machine, noteError, noteWarning } from './output.js';
 import { triageAfterRun } from './run-triage.js';
@@ -602,9 +604,14 @@ export async function executeCollectionRun(ref: string, o: CollectionCliOptions)
 /** `testpion send`: one saved request (scripts, auth, checks) or an ad-hoc URL; prints the response like curl. */
 export async function executeSend(
   target: string,
-  o: { workspace?: string; environment?: string; method: string; header?: string[]; data?: string; include?: boolean; fail?: boolean; json?: boolean; out?: string; format?: string; var?: Record<string, string> },
+  o: { workspace?: string; environment?: string; method: string; header?: string[]; data?: string; include?: boolean; fail?: boolean; json?: boolean; out?: string; format?: string; var?: Record<string, string>; jq?: string },
 ): Promise<number> {
-  // a format the body cannot be saved in is told before the request is sent
+  // a filter that cannot be read, like a format the body cannot be saved in, is told before the request is sent
+  if (o.jq !== undefined) {
+    if (o.out) throw new CliError('--jq prints what it finds; --out saves the whole body: give one of them', EXIT.CONFIG_ERROR);
+    const problem = jqProblem(o.jq);
+    if (problem) throw new CliError(`--jq: ${problem}`, EXIT.CONFIG_ERROR);
+  }
   if (o.out) sendFormat(o.format);
   // {{?One-time code}}: asked here when a person sits at the terminal; else --var "?One-time code=…" or its default
   const answer = async (vars: VariableScope, questions: () => AskQuestion[]) => {
@@ -688,6 +695,15 @@ export async function executeSend(
     return EXIT.EXECUTION_ERROR;
   }
   const failed = response.status >= 400 || checks.some((c) => !c.passed);
+  let picked: unknown[] | undefined;
+  if (o.jq !== undefined) {
+    try {
+      picked = jqValues(JSON.parse(response.body), o.jq);
+    } catch (e) {
+      const why = e instanceof SyntaxError ? `the body is not JSON (HTTP ${response.status}): ${response.body.slice(0, 200)}` : (e as Error).message;
+      throw new CliError(`--jq: ${why}`, EXIT.EXECUTION_ERROR);
+    }
+  }
   // --out: the body goes to the file (the same writer as the app's Save as…), not to the screen
   const saved = o.out ? await saveResponseBody(response.body, { out: o.out, format: o.format }) : undefined;
   const serverTiming = serverTimingOf(response.headers);
@@ -699,7 +715,7 @@ export async function executeSend(
     } catch {
       /* not JSON */
     }
-    printJson({ status: response.status, statusText: response.statusText, url: response.url, durationMs: response.durationMs, ...(response.redirects ? { redirects: response.redirects } : {}), timing: response.timing, ...(serverTiming.length ? { serverTiming } : {}), ...(rateLimit ? { rateLimit } : {}), ...(response.signatureBase ? { signatureBase: response.signatureBase } : {}), headers: Object.fromEntries(response.headers), body: saved ? undefined : body, ...(saved ? { saved } : {}), checks });
+    printJson({ status: response.status, statusText: response.statusText, url: response.url, durationMs: response.durationMs, ...(response.redirects ? { redirects: response.redirects } : {}), timing: response.timing, ...(serverTiming.length ? { serverTiming } : {}), ...(rateLimit ? { rateLimit } : {}), ...(response.signatureBase ? { signatureBase: response.signatureBase } : {}), headers: Object.fromEntries(response.headers), body: saved || picked ? undefined : body, ...(picked ? { result: picked } : {}), ...(saved ? { saved } : {}), checks });
   } else {
     if (o.include) {
       for (const r of response.redirects ?? []) console.log(`${yellow(String(r.status))} ${r.method} ${r.url} ${dim(`→ ${r.location} · ${formatDuration(r.durationMs)}`)}`);
@@ -723,6 +739,8 @@ export async function executeSend(
       /* not JSON: as is */
     }
     if (saved) console.log(savedLine(saved));
+    // (a text as it is, so a script can use it; anything else as JSON)
+    else if (picked) for (const v of picked) console.log(typeof v === 'string' ? v : JSON.stringify(v, null, 2));
     else process.stdout.write(text.endsWith('\n') ? text : text + '\n');
     for (const c of checks) console.error(`${c.passed ? green('✓') : red('✗')} ${c.name}${c.passed ? '' : dim(`: ${c.message ?? ''}`)}`);
   }

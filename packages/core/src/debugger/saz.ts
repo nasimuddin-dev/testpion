@@ -1,6 +1,7 @@
 import { shortId } from '../util/ids.js';
 import { readZip, type ZipEntry } from '../transfer/zip.js';
 import type { DebuggerExchange } from './proxy.js';
+import { decodeBody } from './shaping.js';
 
 /**
  * Fiddler's SAZ archives (DBG-4): a zip with `raw/<n>_c.txt` (the request as sent), `raw/<n>_s.txt` (the response)
@@ -16,12 +17,52 @@ export function parseRawHttp(text: string): { line: string; headers: Record<stri
   const body = at >= 0 ? text.slice(at + sep.length) : '';
   const lines = head.split(/\r?\n/);
   const line = lines.shift() ?? '';
-  const headers: Record<string, string> = {};
+  const headers = new Map<string, string>();
   for (const l of lines) {
     const i = l.indexOf(':');
-    if (i > 0) headers[l.slice(0, i).trim().toLowerCase()] = l.slice(i + 1).trim();
+    if (i <= 0) continue;
+    // one that is there more than once (each Set-Cookie) is one value, joined as the capture joins it
+    const name = l.slice(0, i).trim().toLowerCase();
+    const value = l.slice(i + 1).trim();
+    const had = headers.get(name);
+    headers.set(name, had === undefined ? value : `${had}${name === 'cookie' ? '; ' : ', '}${value}`);
   }
-  return { line, headers, body };
+  return { line, headers: Object.fromEntries(headers), body };
+}
+
+/** The bytes of a chunked body put together; undefined when they are not chunks (a file whose body was unchunked already). */
+function unchunked(body: Buffer): Buffer | undefined {
+  const parts: Buffer[] = [];
+  let at = 0;
+  for (;;) {
+    const nl = body.indexOf('\r\n', at, 'latin1');
+    if (nl < 0 || nl - at > 200) return undefined;
+    const size = /^([0-9a-f]{1,8})\s*(;.*)?$/i.exec(body.toString('latin1', at, nl));
+    if (!size) return undefined;
+    const n = parseInt(size[1]!, 16);
+    if (!n) return Buffer.concat(parts);
+    const from = nl + 2;
+    if (from + n > body.length) return undefined;
+    parts.push(body.subarray(from, from + n));
+    at = from + n + 2;
+  }
+}
+
+/**
+ * One side of a session. Fiddler keeps the bytes as they came over the wire: chunked and compressed bodies are opened
+ * here, so the text can be read. A body that is not text is left out, but for images, which are shown.
+ */
+function readSide(data: Buffer): { line: string; headers: Record<string, string>; text?: string; base64?: string; bytes: number } {
+  const crlf = data.indexOf('\r\n\r\n');
+  const at = crlf >= 0 ? crlf : data.indexOf('\n\n');
+  const { line, headers } = parseRawHttp(data.toString('utf8', 0, at >= 0 ? at : data.length));
+  const sent = at >= 0 ? data.subarray(at + (crlf >= 0 ? 4 : 2)) : Buffer.alloc(0);
+  const whole = /chunked/i.test(headers['transfer-encoding'] ?? '') ? (unchunked(sent) ?? sent) : sent;
+  // (a body another tool wrote as text, although the header still names the compression, is taken as it is)
+  const body = decodeBody(whole, headers['content-encoding']) ?? whole;
+  const type = headers['content-type'] ?? '';
+  if (/^image\//i.test(type) && !/svg/i.test(type)) return { line, headers, bytes: whole.length, ...(body.length && body.length <= 675_000 ? { base64: body.toString('base64') } : {}) };
+  return { line, headers, bytes: whole.length, ...(body.length && !body.includes(0) ? { text: body.toString('utf8') } : {}) };
 }
 
 /** The exchanges of a SAZ file, in Fiddler's order. */
@@ -38,7 +79,7 @@ export function exchangesFromSaz(zip: Buffer): DebuggerExchange[] {
   const out: DebuggerExchange[] = [];
   for (const [id, slot] of [...byId.entries()].sort((a, b) => Number(a[0]) - Number(b[0]))) {
     if (!slot.c) continue;
-    const req = parseRawHttp(slot.c.data.toString('utf8'));
+    const req = readSide(slot.c.data);
     const [method = 'GET', target = '/'] = req.line.split(' ');
     let url = target;
     let host = req.headers.host ?? '';
@@ -67,20 +108,21 @@ export function exchangesFromSaz(zip: Buffer): DebuggerExchange[] {
       clientPort,
       application: process,
       requestHeaders: req.headers,
-      requestBody: req.body || undefined,
-      requestBodyBytes: Buffer.byteLength(req.body),
+      requestBody: req.text,
+      requestBodyBytes: req.bytes,
       responseBodyBytes: 0,
       rules: [`Fiddler session ${id}`],
     };
     if (slot.s) {
-      const res = parseRawHttp(slot.s.data.toString('utf8'));
+      const res = readSide(slot.s.data);
       const m = /^HTTP\/[\d.]+\s+(\d{3})\s*(.*)$/.exec(res.line);
       e.status = m ? Number(m[1]) : undefined;
       e.statusText = m?.[2] ?? '';
       e.responseHeaders = res.headers;
       e.contentType = res.headers['content-type'];
-      e.responseBody = res.body || undefined;
-      e.responseBodyBytes = Buffer.byteLength(res.body);
+      e.responseBody = res.text;
+      if (res.base64) e.responseBodyBase64 = res.base64;
+      e.responseBodyBytes = res.bytes;
     }
     if (!Number.isNaN(started) && !Number.isNaN(firstByte)) e.waitMs = Math.max(0, firstByte - started);
     if (!Number.isNaN(started) && !Number.isNaN(done)) e.durationMs = Math.max(0, done - started);

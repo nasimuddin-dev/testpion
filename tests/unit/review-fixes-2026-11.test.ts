@@ -66,7 +66,7 @@ describe('the scheduler alerts at the failure that makes the streak', () => {
         return r;
       },
       // never reached: the webhook is refused before any request (the scheme), which is all this test needs to see
-      onWebhook: (_m, sent) => alerts.push(sent.ok ? 'sent' : 'tried'),
+      onAlert: (_m, sent) => alerts.push(sent.ok ? 'sent' : 'tried'),
     });
     return { s, alerts, recorded };
   };

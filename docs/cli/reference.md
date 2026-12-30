@@ -367,6 +367,7 @@ testpion send "{{baseUrl}}/patients?limit=2" -e Development --json   # a URL use
 testpion send https://api.example.com/items -X POST -H "Content-Type: application/json" -d '{"name":"Rex"}'
 testpion send "Shop/Get order" --var "?Order=4711"   # answers a {{?Order}} the request asks for; without it, send asks on the terminal
 testpion send https://api.example.com/items -H "User-Agent:"   # leaves out a header TestPion adds by itself, as with curl
+testpion send https://api.example.com/items --jq ".items[] | select(.price > 20) | .name"   # only what a jq filter finds, texts without quotes; with --json: `result`
 ```
 
 | Option | Description |
@@ -379,7 +380,7 @@ testpion send https://api.example.com/items -H "User-Agent:"   # leaves out a he
 | `--json` | The envelope, with `{ status, statusText, url, durationMs, headers, body, checks }` in `data`. |
 | `--out <file>` | Write the body to a file instead of printing it: as received by default (like `curl -o`), or laid out with `--format json`, minified with `--format json-min`, or `text`, `html`, `xml`. With `--json`, `data.saved` says where and how big. |
 
-Check results go to stderr, so `testpion send … | jq` gets only the body.
+Check results go to stderr, so `testpion send … | jq` gets only the body. `--jq <filter>` does the same without jq installed (the usual part of the language; no `def`, modules or `input`).
 
 ## `output` {#output}
 
@@ -1424,6 +1425,8 @@ testpion monitor add "Checkout flow" --test-file flows/checkout.yaml --every 15m
 testpion monitor add "Checkout" --collection "Shop API" --every 15m --env-group Acme -w my-workspace   # one monitor per environment of the group (a tenant each), from one definition
 testpion monitor add "API health" --collection "My API" --every 5m --max-p95 800 -w my-workspace   # also fail when p95 > 800 ms
 testpion monitor add "API health" --collection "My API" --every 1h --min-cert-days 21 -w my-workspace   # and when a certificate expires within 21 days
+testpion monitor add "API health" --collection "My API" --every 15m -e Staging --mail-to team@example.com --mail-server "smtps://robot%40example.com:{{mailPassword}}@smtp.example.com" -w my-workspace   # alert by mail (--mail-from, --no-mail)
+testpion monitor test-alert "API health" -w my-workspace   # send a sample alert to its webhook and by mail now
 testpion monitor add "Morning check" --collection "My API" --every "0 9 * * 1-5" -w my-workspace   # at set times: 09:00 on weekdays (cron, local time)
 testpion monitor add "API health" --collection "My API" --every 15m --maintenance "0 2 * * 0" --maintenance-for 2h --maintenance-reason deploy -w my-workspace   # no run in that window (--no-maintenance removes it)
 testpion monitor add "Morning check" --collection "My API" --every "0 9 * * 1-5" --timezone Europe/Berlin -w my-workspace   # 09:00 in Berlin, whatever the zone of the computer that runs it

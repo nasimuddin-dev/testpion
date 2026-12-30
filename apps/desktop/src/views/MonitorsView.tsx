@@ -73,6 +73,8 @@ interface MonitorDraft {
   iterations?: number;
   bail?: boolean;
   webhook?: string;
+  /** The alert by mail: the server (its password is a {{variable}}), who gets it, from whom. */
+  alertMail?: { server: string; to: string; from?: string };
   alertAfter?: number;
   /** Fail runs whose p95 response time is over this (ms). */
   maxP95Ms?: number;
@@ -764,12 +766,16 @@ function CronPreview({ text, timeZone }: { text: string; timeZone?: string }) {
 
 function monitorSnapshot(m: Partial<MonitorDraft>): string {
   const x = m as Record<string, unknown>;
-  return JSON.stringify(['name', 'folder', 'collectionId', 'selection', 'testFile', 'evaluation', 'limit', 'gates', 'judgeSample', 'judgeBudgetUsdPerDay', 'rotate', 'maxCostUsd', 'baseline', 'maxDrop', 'environment', 'environmentGroup', 'everyMinutes', 'cron', 'enabled', 'iterations', 'bail', 'webhook', 'alertAfter', 'maxP95Ms', 'minCertDays', 'quiet', 'timezone'].map((k) => x[k] ?? null));
+  return JSON.stringify(['name', 'folder', 'collectionId', 'selection', 'testFile', 'evaluation', 'limit', 'gates', 'judgeSample', 'judgeBudgetUsdPerDay', 'rotate', 'maxCostUsd', 'baseline', 'maxDrop', 'environment', 'environmentGroup', 'everyMinutes', 'cron', 'enabled', 'iterations', 'bail', 'webhook', 'alertMail', 'alertAfter', 'maxP95Ms', 'minCertDays', 'quiet', 'timezone'].map((k) => x[k] ?? null));
 }
 
 function MonitorEditor({ draft, collections, onCancel, onSave }: { draft: MonitorDraft; collections: Collection[]; onCancel(): void; onSave(d: MonitorDraft): Promise<void> }) {
   const unit0 = draft.everyMinutes % 1440 === 0 ? UNITS[2] : draft.everyMinutes % 60 === 0 ? UNITS[1] : UNITS[0];
   const [d, setD] = useState<MonitorDraft>(draft);
+  const setMail = (part: Partial<NonNullable<MonitorDraft['alertMail']>>) => {
+    const next = { server: '', to: '', ...d.alertMail, ...part };
+    setD({ ...d, alertMail: next.server.trim() || next.to.trim() || next.from?.trim() ? next : undefined });
+  };
   const [every, setEvery] = useState(String(draft.everyMinutes / unit0.f));
   // 'cron': at set times (the schedule in `cronText`) instead of every N minutes, hours or days
   const [unit, setUnit] = useState<string>(draft.cron ? 'cron' : unit0.id);
@@ -791,6 +797,8 @@ function MonitorEditor({ draft, collections, onCancel, onSave }: { draft: Monito
   );
   // the tenant groups of the environments (an environment's `group`): a monitor may run in every environment of one
   const envs = useApp(selectEnvironments);
+  // a test alert of a monitor of every tenant: the values of one of them
+  const tenantOf = (group?: string) => (group ? envs.find((e) => (e as { group?: string }).group?.trim() === group)?.id : undefined);
   const groups = useMemo(() => [...new Set(envs.map((e) => (e as { group?: string }).group?.trim()).filter((g): g is string => !!g))].sort(), [envs]);
   // the gates as the person writes them: metric=minimum, comma separated (the same names as `testpion rag run --min`)
   const [gatesText, setGatesText] = useState(Object.entries(draft.gates ?? {}).map(([k, v]) => `${k}=${v}`).join(', '));
@@ -1113,7 +1121,33 @@ function MonitorEditor({ draft, collections, onCancel, onSave }: { draft: Monito
             </Button>
           </div>
         </Field>
-        <Field label="Alert after" hint="Failures in a row before the alert is posted (1: at the first failure). A single blip stays quiet; the recovery is posted only after an alert.">
+        <Field as="group" label="Alert by mail (optional)" hint="Sent through your own mail server when the monitor starts failing or passes again. The password must be a {{variable}}: monitors are saved in the workspace, its value belongs in a secret variable of the environment.">
+          <div className="grid grid-cols-2 gap-2" data-monitor-mail>
+            <Field label="To">
+              <VarInput placeholder="team@example.com, ada@example.com" value={d.alertMail?.to ?? ''} onChange={(to) => setMail({ to })} ariaLabel="Mail alert to" />
+            </Field>
+            <Field label="From (optional)">
+              <VarInput placeholder="the user of the server" value={d.alertMail?.from ?? ''} onChange={(from) => setMail({ from })} ariaLabel="Mail alert from" />
+            </Field>
+          </div>
+          <Field label="Mail server">
+            <div className="flex gap-2">
+              <VarInput className="flex-1" placeholder="smtps://user:{{mailPassword}}@smtp.example.com" value={d.alertMail?.server ?? ''} onChange={(server) => setMail({ server })} ariaLabel="Mail server" />
+              <Button
+                disabled={!d.alertMail?.to.trim() || !d.alertMail.server.trim()} reason="Enter the mail server and an address first"
+                onClick={() =>
+                  void call<{ rejected: string[] }>('monitor.testMail', { alertMail: d.alertMail, environment: d.environment ?? tenantOf(d.environmentGroup), name: (d as { name?: string }).name }).then(
+                    (r) => useApp.getState().toast(r.rejected.length ? `Test mail sent, but not to ${r.rejected.join('; ')}` : 'Test mail sent', r.rejected.length ? 'warning' : 'success'),
+                    (e) => toastError(e),
+                  )
+                }
+              >
+                Send test mail
+              </Button>
+            </div>
+          </Field>
+        </Field>
+        <Field label="Alert after" hint="Failures in a row before the alert is sent (1: at the first failure). A single blip stays quiet; the recovery is sent only after an alert.">
           <Input type="number" min={1} max={10} className="w-24" aria-label="Alert after this many failures in a row" value={d.alertAfter ?? 1} onChange={(e) => setD({ ...d, alertAfter: Math.min(10, Math.max(1, Number(e.target.value) || 1)) })} data-monitor-alert-after />
         </Field>
         <Field

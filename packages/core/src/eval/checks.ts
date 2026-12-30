@@ -12,6 +12,7 @@ import './legacy-rag-checks.js';
 import '../trace/span-checks.js';
 import './xsd-check.js';
 import { compileUserRegex, safeReplace, safeTest } from '../util/safe-regex.js';
+import { jqValues } from '../util/jq.js';
 import { jmespathValue, selectAll, xmlProblem, xpathResult } from '../util/extractors.js';
 import { htmlProblems } from '../util/html-check.js';
 import { createHash } from 'node:crypto';
@@ -314,10 +315,11 @@ registerCheck('header', (cfg, ctx) => {
 
 /**
  * A check over what a selector finds: it is there (no `expected`), or it equals `expected`. xpath and css compare their first
- * match; jmespath compares its whole answer (a list is one value: `items[*].id` against `[1, 2, 3]`).
+ * match; jmespath compares its whole answer (a list is one value: `items[*].id` against `[1, 2, 3]`), and so does jq: the
+ * one value it gives, or the list of them when it gives several.
  */
 const selectorCheck =
-  (kind: 'jmespath' | 'xpath' | 'css'): CheckFn =>
+  (kind: 'jmespath' | 'jq' | 'xpath' | 'css'): CheckFn =>
   (cfg, ctx) => {
     const expr = String(cfg.path ?? cfg[kind] ?? cfg.selector ?? cfg.query ?? '');
     if (!expr) return res(cfg, false, `the ${kind} check needs a path`);
@@ -328,6 +330,10 @@ const selectorCheck =
         // the whole answer, as the extractor takes it: a list is not flattened into its items
         const whole = jmespathValue(ctx.body, expr);
         found = whole === undefined ? [] : [whole];
+      } else if (kind === 'jq') {
+        const all = jqValues(ctx.body, expr);
+        const whole = all.length === 1 ? all[0] : all;
+        found = !all.length || whole === null ? [] : [whole];
       } else if (kind === 'xpath') {
         const r = xpathResult(ctx.text, expr, cfg.namespaces ? (cfg.namespaces as Record<string, string>) : undefined);
         found = r.values;
@@ -345,8 +351,10 @@ const selectorCheck =
         const why = typeof scalar === 'boolean' ? `${expr} is ${scalar}` : typeof scalar === 'number' ? `${expr} is ${scalar}${ok ? '' : ' (a number passes when it is more than 0; say expected: to compare it)'}` : ok ? `${expr} is there (${short(scalar, 80)})` : `${expr} is an empty text`;
         return res(cfg, ok, why, { actual: typeof scalar === 'string' ? short(scalar, 500) : scalar });
       }
-      // (a JMESPath answer that is an empty list found nothing)
-      const there = found.length > 0 && !(kind === 'jmespath' && Array.isArray(found[0]) && !found[0].length);
+      // (a jq condition says yes or no: `.items | length > 3`)
+      if (kind === 'jq' && typeof found[0] === 'boolean') return res(cfg, found[0], `${expr} is ${found[0]}`, { actual: found[0] });
+      // (an answer that is an empty list found nothing)
+      const there = found.length > 0 && !((kind === 'jmespath' || kind === 'jq') && Array.isArray(found[0]) && !found[0].length);
       return res(cfg, there, there ? `${expr} is there (${short(found[0], 80)})` : `${expr} not found`, { actual: short(found[0], 500) });
     }
     if (!found.length) return res(cfg, false, `${expr} not found`, { expected: cfg.expected });
@@ -355,6 +363,7 @@ const selectorCheck =
     return res(cfg, ok, ok ? `equals ${short(cfg.expected, 80)}` : `expected ${short(cfg.expected, 80)}, got ${short(actual, 80)}`, { expected: cfg.expected, actual: short(actual, 500), score: ok ? 1 : 0 });
   };
 registerCheck('jmespath', selectorCheck('jmespath'));
+registerCheck('jq', selectorCheck('jq'));
 registerCheck('xpath', selectorCheck('xpath'));
 registerCheck('css', selectorCheck('css'));
 // the bytes the body really had when the response says (HTTP: `text` is decoded, cut at the preview limit, and a sentence for a
@@ -444,15 +453,16 @@ for (const [type, fields, example] of [
   ['greater-than', 'path, expected (a number)', { type: 'greater-than', path: '$.total', expected: 0 }],
   ['less-than', 'path, expected (a number)', { type: 'less-than', path: '$.price', expected: 1000 }],
   ['latency', 'max: milliseconds', { type: 'latency', max: 2000 }],
-  ['header', 'header, expected (optional: text it contains)', { type: 'header', header: 'content-type', expected: 'json' }],
-  ['is-json', 'nothing: the body is JSON', { type: 'is-json' }],
-  ['jmespath', 'path (JMESPath), expected (optional)', { type: 'jmespath', path: 'length(items)', expected: 2 }],
-  ['xpath', 'path (XPath), expected (optional), namespaces', { type: 'xpath', path: '//order/@status', expected: 'paid' }],
-  ['css', 'path (CSS selector), expected (optional), attr', { type: 'css', path: 'h1.title', expected: 'Welcome' }],
+  ['header', 'header, expected? (text it contains)', { type: 'header', header: 'content-type', expected: 'json' }],
+  ['is-json', 'the body is JSON', { type: 'is-json' }],
+  ['jmespath', 'path (JMESPath), expected?', { type: 'jmespath', path: 'length(items)', expected: 2 }],
+  ['jq', 'path (jq), expected?', { type: 'jq', path: '.items | length > 1' }],
+  ['xpath', 'path (XPath), expected?, namespaces?', { type: 'xpath', path: '//order/@status', expected: 'paid' }],
+  ['css', 'path (CSS selector), expected?, attr?', { type: 'css', path: 'h1.title', expected: 'Welcome' }],
   ['size', 'max / min / expected: body bytes', { type: 'size', max: 100000 }],
-  ['is-xml', 'nothing: well-formed XML', { type: 'is-xml' }],
-  ['xml-schema', 'schema: the XSD text, or schemaFile: a workspace path; maxErrors', { type: 'xml-schema', schemaFile: 'schemas/order.xsd' }],
-  ['is-html', 'nothing: elements closed in order; max: problems allowed', { type: 'is-html' }],
+  ['is-xml', 'well-formed XML', { type: 'is-xml' }],
+  ['xml-schema', 'schema: XSD text, or schemaFile: a workspace path; maxErrors?', { type: 'xml-schema', schemaFile: 'schemas/order.xsd' }],
+  ['is-html', 'elements closed in order; max: problems allowed', { type: 'is-html' }],
   ['hash', 'expected (hex), algorithm: md5 | sha1 | sha256 | sha512', { type: 'hash', algorithm: 'sha256', expected: '{{sha}}' }],
   ['same-as', 'expected: another response (extract: { first: $text }); ignore: patterns', { type: 'same-as', expected: '{{first}}', ignore: ['\\d+'] }],
   ['json-schema', 'schema: a JSON Schema (or a file path)', { type: 'json-schema', schema: { type: 'object', required: ['id'] } }],

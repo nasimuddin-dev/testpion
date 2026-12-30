@@ -7,6 +7,7 @@
  *   title:   { css: 'h1.title' }                                 an element's text (attr: href for an attribute)
  *   price:   { xpath: '//item[1]/price' }                        XML: a node's text, an attribute, a number
  *   name:    { jmespath: 'items[0].name' }
+ *   name:    { jq: '.items[] | select(.active) | .name' }    its first value (match: all for every one)
  *   id:      { jsonpath: '$.items[*].id', match: all }
  *   next:    { header: Location }                                a response header (with a selector: taken from it)
  *   sid:     { cookie: sid }
@@ -16,12 +17,14 @@
  * matches (without one the variable is left as it was).
  */
 import { queryAll } from './jsonpath.js';
+import { jqProblem, jqValues } from './jq.js';
 import { nodeRequire } from './lazy-require.js';
 import { compileUserRegex, MAX_REGEX_INPUT, safeMatchAll, unsafeRegexReason } from './safe-regex.js';
 
 export interface ExtractSpec {
   jsonpath?: string;
   jmespath?: string;
+  jq?: string;
   regex?: string;
   between?: [string, string];
   xpath?: string;
@@ -50,7 +53,7 @@ export interface ExtractSource {
   url?: string;
 }
 
-const SELECTORS = ['jsonpath', 'jmespath', 'regex', 'between', 'xpath', 'css'] as const;
+const SELECTORS = ['jsonpath', 'jmespath', 'jq', 'regex', 'between', 'xpath', 'css'] as const;
 const KEYS = [...SELECTORS, 'namespaces', 'from', 'header', 'cookie', 'group', 'attr', 'match', 'default'];
 const FROM = ['body', 'headers', 'status', 'url'];
 /** The most text a regular expression, a boundary search or a parser reads. */
@@ -104,7 +107,7 @@ export function extractProblem(name: string, value: unknown): string | undefined
   if (!used.length && !s.header && !s.cookie && !s.from) return `extract.${name} says neither how (${SELECTORS.join(', ')}) nor from where (header, cookie, from)`;
   if (s.from !== undefined && !FROM.includes(s.from)) return `extract.${name}: from is ${FROM.join(', ')}, not ${JSON.stringify(s.from)}`;
   if ([s.header, s.cookie, s.from].filter((x) => x !== undefined).length > 1) return `extract.${name} reads one place: header, cookie or from`;
-  for (const k of ['jsonpath', 'jmespath', 'regex', 'xpath', 'css', 'header', 'cookie', 'attr'] as const) if (s[k] !== undefined && (typeof s[k] !== 'string' || !s[k]!.trim())) return `extract.${name}: ${k} is a text`;
+  for (const k of ['jsonpath', 'jmespath', 'jq', 'regex', 'xpath', 'css', 'header', 'cookie', 'attr'] as const) if (s[k] !== undefined && (typeof s[k] !== 'string' || !s[k]!.trim())) return `extract.${name}: ${k} is a text`;
   if (s.between !== undefined && !(Array.isArray(s.between) && s.between.length === 2 && s.between.every((b) => typeof b === 'string') && s.between[0])) return `extract.${name}: between is the two texts around the value, e.g. ['orderId=', '&'] (the second may be '' for the end)`;
   if (s.regex !== undefined) {
     const unsafe = unsafeRegexReason(s.regex);
@@ -122,6 +125,8 @@ export function extractProblem(name: string, value: unknown): string | undefined
       return `extract.${name}: not a JMESPath expression: ${(e as Error).message}`;
     }
   }
+  const jqWrong = s.jq === undefined ? undefined : jqProblem(s.jq);
+  if (jqWrong) return `extract.${name}: not a jq filter: ${jqWrong}`;
   if (s.group !== undefined && s.regex === undefined) return `extract.${name}: group goes with regex`;
   if (s.attr !== undefined && s.css === undefined) return `extract.${name}: attr goes with css`;
   if (s.namespaces !== undefined && (s.xpath === undefined || typeof s.namespaces !== 'object' || s.namespaces === null)) return `extract.${name}: namespaces is a map of prefix: URI, with xpath`;
@@ -210,6 +215,8 @@ export function selectAll(s: Pick<ExtractSpec, (typeof SELECTORS)[number] | 'gro
     const v: unknown = jmes().search(body as never, s.jmespath);
     return v === null || v === undefined ? [] : Array.isArray(v) ? v : [v];
   }
+  // (null is what jq gives for a field that is not there)
+  if (s.jq !== undefined) return jqValues(body, s.jq).filter((v) => v !== null);
   if (s.regex !== undefined) return regexMatches(text, s.regex, s.group, notes);
   if (s.between !== undefined) return betweenMatches(t, s.between);
   if (s.css !== undefined)

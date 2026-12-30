@@ -37,7 +37,7 @@ A monitor on an environment marked as [production](/api-testing/environments#pro
 
 **Run now** runs it immediately. **Pause** stops the schedule until you resume it; **Pause ▸ For 1 hour / For 4 hours / Until tomorrow 09:00** pauses it for a while, with why (*deploy*), and the schedule goes on by itself when the time comes: the monitor says *paused until 14:30 (deploy)* meanwhile. From a pipeline: `testpion monitor pause <name> --for 2h --why "deploy"` (or `--until <time>`) and `testpion monitor resume <name>`; `monitor list --json` carries `paused`, `pausedUntil` and `pauseReason`.
 
-**A monitor that came from a teammate.** Monitors are saved in the workspace and shared through git. One that arrives with a pull or a clone, or that was changed outside the app, shows **waits for you** in the list and does not run on its schedule on your computer until you open it and choose **Allow on this computer**: look at what it runs, in which environment, how often and where its alert goes. The answer is kept on this computer (never in the workspace) and is for the monitor as it is: a pulled change to its target, environment, schedule, webhook or production consent asks again. A monitor you create or save in the app is allowed already, and **Run now** always works. `testpion monitor start` in a terminal runs every enabled monitor of the workspace it is pointed at.
+**A monitor that came from a teammate.** Monitors are saved in the workspace and shared through git. One that arrives with a pull or a clone, or that was changed outside the app, shows **waits for you** in the list and does not run on its schedule on your computer until you open it and choose **Allow on this computer**: look at what it runs, in which environment, how often and where its alert goes. The answer is kept on this computer (never in the workspace) and is for the monitor as it is: a pulled change to its target, environment, schedule, webhook, mail alert or production consent asks again. A monitor you create or save in the app is allowed already, and **Run now** always works. `testpion monitor start` in a terminal runs every enabled monitor of the workspace it is pointed at.
 
 **A tenant's deploy.** `testpion monitor pause --group Acme --for 30m --why deploy` pauses every monitor that runs in an environment of Acme (a monitor of every tenant pauses for Acme only); `testpion monitor resume --group Acme` ends those pauses.
 
@@ -66,6 +66,20 @@ To be warned before a certificate expires, set the monitor's **Certificate warni
 ```
 
 **Watch an AI prompt or agent.** Right-click a saved evaluation and choose **Monitor on a schedule…**, or choose **An evaluation** here and pick one. It runs on the schedule, and a failing case fails the monitor. Tick **Fail on a drop in pass rate** to also fail when the pass rate falls by more than a number of points against the run before (default 10). A hosted model can change without a word, and this is how you find out. Nobody is there to be asked, so a run with a paid model stops at the evaluation's spend cap (its own, else $1 per run) and the monitor fails with *Stopped at $1.00 after 14 of 20 cases*. From the terminal: `testpion monitor add "Intents nightly" --evaluation "Support intents" --baseline previous --every 1d`. A bot with sources has its own, richer monitor: [RAG monitoring](/ai-testing/rag-monitoring).
+
+### Alerts by mail
+
+Under **Alert by mail** enter who gets it (**To**, commas between addresses) and your **Mail server**: `smtps://user:{{mailPassword}}@smtp.example.com`, or `smtp://…`, which switches to TLS as soon as the server offers it. **Send test mail** checks it. The mail goes out at the same moments as the webhook, and a monitor can have both. The subject says what happened (*Monitor "Checkout" failed: 2 of 5 requests*); the text has the reason, the environment, the response times and the run.
+
+- The password must be a `{{variable}}`: monitors are saved in the workspace, so a typed password is refused. Keep its value in a secret variable of the monitor's environment. A user name that is an address is written with `%40` or `@`, both work.
+- Without **From**, the sender is the user of the server, or the first address of **To**.
+- A password is not sent without TLS, except to a mail server on your own computer or network.
+- Many providers want an *app password* for this instead of the one you sign in with.
+- An address the server refuses is named, in the test and in the log; the others still get the mail.
+
+In the terminal: `testpion monitor add … --mail-to team@example.com --mail-server "smtps://…"`, and `testpion monitor test-alert "API health"` sends a sample to the webhook and by mail.
+
+### Keep the webhook URL out of the file
 
 A webhook URL is a credential: write it as a `{{variable}}` (for example `{{alertWebhook}}`) and keep the value in a secret variable of the monitor's environment. Alerts are sent by whichever host runs the monitor: the app while it's open, `testpion monitor start`, or `testpion monitor run --due` from cron.
 

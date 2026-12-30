@@ -55,6 +55,7 @@ const READS = new Set([
 
 /** Commands that send, run or serve what was named: what they keep is the record of that (runs, history, results), as the app keeps it; a copy of the workspace would not show what they do. */
 const RUNS = new Set([
+  'monitor test-alert',
   'test', 'run', 'run-collection', 'load', 'load agent', 'send', 'eval run', 'eval sample', 'serve flows', 'mcp-server', 'graphql-subscribe', 'record', 'mcp', 'ws', 'mqtt', 'kafka', 'grpc', 'a2a card', 'a2a send',
   'merge-driver', 'monitor run', 'monitor start', 'security run', 'ai attempt-fix', 'rag sample', 'rag run', 'rag rescore', 'rag map', 'rag ablate', 'rag probe', 'auth token',
   'mock collection', 'mock mcp', 'mock graphql', 'mock grpc', 'mock ws', 'mock up', 'openapi fuzz', 'debug launch',

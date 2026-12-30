@@ -3,7 +3,7 @@
  * shares through git: one that arrives with a pull or a clone (or was changed outside this app) could send requests
  * every minute, with this person's secrets, to wherever its author chose, with no click at all. So the schedule runs a
  * monitor only once the person approved it here: by saving it in this app, or with "Allow on this computer". The
- * approval is for what the monitor does (its target, environment, schedule, webhook and production consent): a pulled
+ * approval is for what the monitor does (its target, environment, schedule, webhook, mail alert and production consent): a pulled
  * change to any of those waits again. Kept in the app's own folder, never in the workspace. Run now always works: the
  * person clicked.
  */
@@ -24,7 +24,9 @@ const definitionId = (m: Pick<Monitor, 'id' | 'tenant'>) => m.tenant?.of ?? m.id
 
 /** What an approval covers: change any of it and the monitor waits again. */
 export function monitorFingerprint(m: Monitor): string {
-  const what = [m.collectionId ?? '', m.selection ?? [], m.testFile ?? '', m.evaluation ?? '', m.environment ?? '', m.environmentGroup ?? '', m.cron ? `cron ${m.cron}` : m.everyMinutes, m.enabled, m.webhook ?? '', !!m.allowProduction, [...(m.allowProductionFor ?? [])].sort()];
+  const what = [m.collectionId ?? '', m.selection ?? [], m.testFile ?? '', m.evaluation ?? '', m.environment ?? '', m.environmentGroup ?? '', m.cron ? `cron ${m.cron}` : m.everyMinutes, m.enabled, m.webhook ?? '', !!m.allowProduction, [...(m.allowProductionFor ?? [])].sort(),
+    // (added only when it is there: the approvals given before this field existed stay)
+    ...(m.alertMail ? [[m.alertMail.server, m.alertMail.to, m.alertMail.from ?? '']] : [])];
   return createHash('sha256').update(JSON.stringify(what)).digest('hex').slice(0, 32);
 }
 

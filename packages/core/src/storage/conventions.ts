@@ -124,7 +124,7 @@ export async function conventionFindings(store: WorkspaceStore, conventions = re
     if (conventions.environments?.group === 'required' && !e.group?.trim()) out.push({ rule: 'environments.group', message: `Environment "${e.name}" is in no group (a tenant, a customer, a deployment)`, ref: { kind: 'environment', environmentId: e.id } });
   }
   for (const m of listMonitorDefinitions(store)) {
-    if (conventions.monitors?.webhook === 'required' && !m.webhook?.trim()) out.push({ rule: 'monitors.webhook', message: `Monitor "${m.name}" alerts nowhere: give it a webhook`, ref: { kind: 'monitor', monitorId: m.id } });
+    if (conventions.monitors?.webhook === 'required' && !m.webhook?.trim() && !m.alertMail) out.push({ rule: 'monitors.webhook', message: `Monitor "${m.name}" alerts nowhere: give it a webhook or a mail address`, ref: { kind: 'monitor', monitorId: m.id } });
     if (conventions.monitors?.environment === 'required' && !m.environment && !m.environmentGroup) out.push({ rule: 'monitors.environment', message: `Monitor "${m.name}" says no environment`, ref: { kind: 'monitor', monitorId: m.id } });
   }
   return out;

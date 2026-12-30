@@ -388,6 +388,7 @@ export const RPC_PARAMS: Record<string, ParamSpec> = {
   'monitor.resume': { id: 's' },
   'monitor.save': { monitor: 'o' },
   'monitor.testWebhook': { webhook: 's', name: 's?' },
+  'monitor.testMail': { alertMail: 'o', name: 's?' },
   'mqtt.connect': { url: 's', subscriptions: 'a?' },
   'openapi.bodySchema': { method: 's', url: 's' },
   'openapi.diff': { old: 'o', new: 'o' },

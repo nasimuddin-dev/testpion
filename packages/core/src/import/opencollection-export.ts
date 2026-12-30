@@ -2,6 +2,7 @@ import type { AuthConfig, BodyConfig, Collection, CollectionFolder, CollectionNo
 import { tpToBruno } from '../scripts/bruno.js';
 import { stringifyYaml } from '../util/lazy-yaml.js';
 import { slugify } from '../util/ids.js';
+import { environmentRef } from '@testpion/shared';
 import { assertionsToTests, joinScripts, safeFileName } from './export-common.js';
 
 /**
@@ -154,8 +155,8 @@ function requestItem(r: Req, seq: number, notes: Set<string>): Any {
   };
 }
 
-function envFile(e: Environment): Any {
-  return { name: e.name, variables: e.variables.filter((v) => v.key).map((v) => ({ name: v.key, value: v.secret ? '' : v.value, ...(v.secret ? { secret: true } : {}), ...(v.enabled === false ? { disabled: true } : {}) })), ...(e.color ? { color: e.color } : {}) };
+function envFile(e: Environment, envs: readonly Environment[]): Any {
+  return { name: environmentRef(envs, e), variables: e.variables.filter((v) => v.key).map((v) => ({ name: v.key, value: v.secret ? '' : v.value, ...(v.secret ? { secret: true } : {}), ...(v.enabled === false ? { disabled: true } : {}) })), ...(e.color ? { color: e.color } : {}) };
 }
 
 export interface OcExport {
@@ -172,7 +173,8 @@ export function collectionToOpenCollection(c: Collection, envs: Environment[] = 
   if (rootReq) root.request = rootReq;
   files.push({ path: 'opencollection.yml', text: y(root) });
   const names = (dir: string, list: CollectionNode[]) => {
-    const used = new Set<string>();
+    // what the format keeps for itself: the file of the folder or the collection, and the folder of the environments
+    const used = new Set<string>((dir ? ['folder'] : ['opencollection', 'environments', 'folder']).map((x) => `${dir}${x}`));
     return list.map((n) => {
       const base = safeFileName(slugify(n.name), 'item');
       let stem = base;
@@ -194,7 +196,15 @@ export function collectionToOpenCollection(c: Collection, envs: Environment[] = 
     });
   };
   walk(c.items, '');
-  for (const e of envs) files.push({ path: `environments/${safeFileName(slugify(e.name), 'env')}.yml`, text: y(envFile(e)) });
+  const usedEnv = new Set<string>();
+  for (const e of envs) {
+    // (two groups can each have an environment of the same name)
+    const base = safeFileName(slugify(environmentRef(envs, e)), 'env');
+    let stem = base;
+    for (let i = 2; usedEnv.has(stem); i++) stem = `${base}-${i}`;
+    usedEnv.add(stem);
+    files.push({ path: `environments/${stem}.yml`, text: y(envFile(e, envs)) });
+  }
   if (envs.some((e) => e.variables.some((v) => v.secret))) notes.add('Secret variable values are never exported: enter them in Bruno');
   return { files, notes: [...notes] };
 }
@@ -213,6 +223,6 @@ export function collectionToOpenCollectionBundle(c: Collection, envs: Environmen
       return { info: { name: n.name, type: 'folder', seq: i + 1 }, ...(n.description ? { docs: n.description } : {}), ...(def ? { request: def } : {}), items: item(n.items) };
     });
   root.items = item(c.items);
-  root.config = { environments: envs.map((e) => ({ name: e.name, ...envFile(e) })) };
+  root.config = { environments: envs.map((e) => envFile(e, envs)) };
   return { text: y(root), notes: [...notesSet] };
 }

@@ -246,6 +246,7 @@ describe('the backend boundary: every send and run method', () => {
       'tests.flowRuns',
       'tests.flowRunResults',
       'monitor.testWebhook',
+      'monitor.testMail',
       'mcp.mock.call',
       'tests.deployStatus',
       'runs.resume',

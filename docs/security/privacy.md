@@ -104,7 +104,7 @@ There is no telemetry and no account. Request bodies, API keys, prompts and resp
 | AI actions | The AI provider you set up, or a model on this computer | The context of the action you started, secrets and personal data masked (see "What will be sent") | Only when you use an AI action | Settings ▸ AI Assistant ▸ Hide all AI actions, or Local only |
 | Send feedback | Nowhere by itself: it builds a report and a link to a pre-filled GitHub issue that you open | What you typed and the diagnostics you ticked | Only when you open the link | Do not use it |
 | Background git fetch | The open workspace's own git remote | What a fetch carries; nothing from the workspace | Every few minutes, only for workspaces you have pushed or synced from on this computer (never a repository you only cloned) | Settings ▸ Git ▸ Fetch in the background |
-| Monitors | The URLs and webhooks you set | The requests of the monitor and its webhook message | On the schedule you set | Pause or delete the monitor |
+| Monitors | The URLs, the webhooks and the mail server you set | The requests of the monitor and its alert: a webhook message, a mail | On the schedule you set | Pause or delete the monitor |
 
 The update check has two endpoints, both GitHub, sending only a `TestPion/<version>` user agent: where the app can update itself (the Windows installer, the Linux AppImage) `github.com/nasimuddin-dev/testpion/releases` serves `latest.yml` and, if you accept, the installer, whose SHA-512 is checked against `latest.yml`; everywhere else `api.github.com/repos/nasimuddin-dev/testpion/releases/latest` returns the newest release number and notes, which the app compares with its own.
 

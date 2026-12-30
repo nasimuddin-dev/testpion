@@ -12,7 +12,11 @@ import {
   monitorConsent,
   listMonitorDefinitions,
   monitorStatus,
+  notifyMonitorMail,
   notifyMonitorWebhook,
+  sampleAlertResult,
+  tidyAlertMail,
+  type MonitorAlertMail,
   saveMonitor,
   shortId,
   type Monitor,
@@ -88,10 +92,21 @@ export function monitorHandlers(be: Backend): Handlers {
       const ctx = be.context({ environment });
       try {
         const url = ctx.vars.resolve(webhook);
-        const sample: MonitorResult = { monitorId: 'test', runId: 'test', startedAt: new Date().toISOString(), durationMs: 0, status: 'failed', total: 1, passed: 0, failed: 1, errors: 0, trigger: 'manual' };
-        const r = await notifyMonitorWebhook(url, { id: 'test', name: `${name || 'Monitor'} (test alert)` }, sample);
+        const r = await notifyMonitorWebhook(url, { id: 'test', name: `${name || 'Monitor'} (test alert)` }, sampleAlertResult());
         if (!r.ok) throw new ApsError('NetworkError', r.error ? `Couldn't reach the webhook: ${r.error}` : `The webhook answered HTTP ${r.status}`, { suggestions: ['Check the URL (and the variable it uses, if any).'] });
         return { status: r.status };
+      } finally {
+        void ctx.dispose();
+      }
+    },
+    /** Send a sample "failed" alert by mail, with the monitor's environment. */
+    'monitor.testMail': async ({ alertMail, environment, name }: { alertMail: MonitorAlertMail; environment?: string; name?: string }) => {
+      const ctx = be.context({ environment });
+      try {
+        const mail = tidyAlertMail(alertMail) ?? { server: '', to: '' };
+        const r = await notifyMonitorMail(mail, { id: 'test', name: `${name || 'Monitor'} (test alert)`, environment }, sampleAlertResult(), { resolve: (text) => ctx.vars.resolve(text) });
+        if (!r.ok) throw new ApsError('NetworkError', `The test mail was not sent: ${r.error}`, { suggestions: ['Check the server, the port, the user and the password variable.'] });
+        return { rejected: r.rejected ?? [] };
       } finally {
         void ctx.dispose();
       }

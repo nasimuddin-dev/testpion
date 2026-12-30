@@ -173,7 +173,7 @@ describe('scope and syntax edge cases', () => {
   });
   it('a long script converts quickly', () => {
     const big = Array.from({ length: 3000 }, (_, i) => `pm.test("t${i}", function () { pm.expect(pm.response.code).to.equal(200); });`).join('\n');
-    // best of three: a shared CI runner can stall one sample (2.1 s was measured once against a 2 s budget)
+    // best of three: a shared CI runner can stall one sample
     let best = Infinity;
     for (let i = 0; i < 3; i++) {
       const t0 = performance.now();

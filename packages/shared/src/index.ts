@@ -35,6 +35,7 @@ export * from './ai-actions.js';
 export * from './automatic-headers.js';
 export * from './production.js';
 export * from './selection-value.js';
+// (jq.ts is an entry of its own, '@testpion/shared/jq': what has this file bundled should not read it at every start)
 export * from './run-status.js';
 export * from './response-diff.js';
 export * from './text-diff.js';

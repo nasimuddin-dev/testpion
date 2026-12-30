@@ -47,6 +47,14 @@ describe('a monitor runs on its schedule only where it was allowed', () => {
     expect(monitorApproved(be, monitor())).toBe(false);
   });
 
+  it('a mail alert added or redirected by a pull waits again', async () => {
+    const saved = (await be.invoke('monitor.save', { monitor: { name: 'Mailed', collectionId: 'api', everyMinutes: 5, enabled: true, alertMail: { server: 'smtps://u:{{pw}}@mail.invalid', to: 'me@example.com' } } })) as Row;
+    expect((await row(saved.id)).needsApproval).toBeUndefined();
+    await pulled((items) => items.map((i) => (i.id === saved.id ? { ...i, data: { ...i.data, alertMail: { server: 'smtps://u:{{pw}}@elsewhere.invalid', to: 'me@example.com' } } } : i)));
+    expect((await row(saved.id)).needsApproval).toBe(true);
+    await be.invoke('monitor.delete', { id: saved.id });
+  });
+
   it("a grouped monitor's own row pauses and resumes every tenant (the list's parent row)", async () => {
     await be.invoke('env.save', { env: { id: 'pt-a', name: 'A', group: 'PauseCo', variables: [] } });
     await be.invoke('env.save', { env: { id: 'pt-b', name: 'B', group: 'PauseCo', variables: [] } });

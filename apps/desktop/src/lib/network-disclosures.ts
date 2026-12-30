@@ -40,8 +40,8 @@ export const NETWORK_DISCLOSURES: NetworkDisclosure[] = [
   {
     id: 'monitors',
     title: 'Monitors',
-    to: 'The URLs and the webhooks you set',
-    carries: "The monitor's requests and its webhook message.",
+    to: 'The URLs, the webhooks and the mail server you set',
+    carries: "The monitor's requests and its alert: a webhook message, a mail.",
     when: 'On the schedule you set.',
     off: 'pause or delete the monitor',
     files: [],
