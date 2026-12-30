@@ -11,7 +11,7 @@ type Format = 'testpion' | 'postman' | 'openapi' | 'bruno' | 'http' | 'asyncapi'
 const FORMATS: Array<[Format, string, string]> = [
   ['testpion', 'TestPion collection (.json)', 'Everything: requests, scripts, examples, and its gRPC calls and connections. Imports back as it was.'],
   ['postman', 'Postman v2.1 collection (.json)', 'For Postman and tools that read its format. gRPC calls and connections are left out.'],
-  ['openapi', 'OpenAPI 3.1 (.yaml)', "A description of the collection's HTTP requests, for documentation and code generators."],
+  ['openapi', 'OpenAPI 3.1 (.yaml)', "A description of the collection's HTTP requests, for documentation and code generators. It is 3.2 when a request uses QUERY or a method of its own."],
   ['http', '.http file', 'One file of requests for VS Code REST Client and the JetBrains HTTP Client. HTTP requests only; scripts are left out.'],
   ['asyncapi', 'AsyncAPI 3.0 (.yaml)', "The collection's Kafka, MQTT, WebSocket and Socket.IO connections as channels, with their saved messages as examples."],
   ['pact', 'Pact contract (.json)', 'What a consumer expects of this API, one interaction per saved example. Keep it with the provider\'s tests: testpion test runs it. Secret values never.'],

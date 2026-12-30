@@ -3,6 +3,8 @@
  * already on its way out before the server says so with a header (storage/deprecations.ts). Needs attention lists them;
  * `what_needs_attention` and `testpion problems` carry them as `kind: "deprecation"`.
  */
+import { deref } from '../util/json-ref.js';
+import { pathOperations } from './operations.js';
 import { readFileSync } from 'node:fs';
 import { collectionRequests } from '../runner/collection-run.js';
 import { mockPathOf } from '../mock/mock-server.js';
@@ -47,7 +49,7 @@ export function deprecatedOperationCalls(store: WorkspaceStore): DeprecatedOpera
     } catch {
       continue; // not an OpenAPI document, or unreadable
     }
-    const hasDeprecated = Object.values(doc.paths ?? {}).some((item) => item && typeof item === 'object' && Object.values(item as Record<string, unknown>).some((op) => !!op && typeof op === 'object' && (op as { deprecated?: unknown }).deprecated === true));
+    const hasDeprecated = Object.values(doc.paths ?? {}).some((item) => pathOperations(deref(doc, item)).some((o) => o.op.deprecated === true));
     if (!hasDeprecated) continue;
     for (const c of collections)
       for (const r of collectionRequests(c)) {

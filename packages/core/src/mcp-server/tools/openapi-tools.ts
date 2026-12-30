@@ -175,7 +175,7 @@ export function openApiTools(d: { store: WorkspaceStore; readSpecRef(ref: string
       name: 'openapi_edit',
       write: true,
       description:
-        'Design an API definition: make `edits` in its text (comments and order kept), all or none. `new`: a title, for a new definition. Operations: { op: add-operation, method, path, summary }, set-operation { method, path, set: { summary, tag, deprecated } }, move-operation { to: { path } }, set-parameter { method, path, name, in, set: { type, required } }, set-body { set: { type } }, set-response { status, set: { type } }. Schemas: set-schema { name }, set-property { schema, name, set: { type, required, enum } }. A type: string, uuid …, a schema name; [] for a list.',
+        'Design an API definition: make `edits` in its text (comments and order kept), all or none; QUERY and own methods need openapi 3.2. `new`: a title, for a new definition. Operations: { op: add-operation, method, path, summary }, set-operation { method, path, set: { summary, tag, deprecated } }, move-operation { to: { path } }, set-parameter { method, path, name, in, set: { type, required } }, set-body { set: { type } }, set-response { status, set: { type } }. Schemas: set-schema { name }, set-property { schema, name, set: { type, required, enum } }. A type: string, uuid …, a schema name; [] for a list.',
       inputSchema: {
         type: 'object',
         properties: { spec: str('specs/x.yaml'), new: str('Title of a new one'), edits: { type: 'array', items: { type: 'object', properties: { op: { type: 'string', enum: [...DESIGN_EDITS] } }, required: ['op'] } } },
@@ -197,7 +197,7 @@ export function openApiTools(d: { store: WorkspaceStore; readSpecRef(ref: string
         type: 'object',
         properties: {
           spec: str('OpenAPI document: link, workspace path or text (default: every document in specs/)'),
-          disable: { type: 'array', items: { type: 'string', enum: OPENAPI_LINT_RULES.map((r) => r.id) }, description: 'Rules to leave out' },
+          disable: { type: 'array', items: { type: 'string' }, description: 'Rule ids to leave out (each problem names its `rule`)' },
           severity: { type: 'string', enum: ['error', 'warning', 'info'], description: 'Only this level and worse (default info: everything)' },
         },
       },

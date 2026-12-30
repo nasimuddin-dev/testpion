@@ -1,9 +1,10 @@
+import { exampleValue, isSequential, jsonMediaType, mediaSchema, pathOperations, sequenceText } from '../openapi/operations.js';
 import type { AuthConfig, BodyConfig, Collection, CollectionFolder, CollectionNode, Environment, KeyValue, SavedExample, SavedHttpRequest } from '../model/types.js';
 import { SCHEMA_VERSION } from '../model/types.js';
 import { parseYaml } from '../util/lazy-yaml.js';
 import { ApsError } from '../errors.js';
 import { shortId, slugify } from '../util/ids.js';
-import { deref, jsonPointerGet } from '../util/json-ref.js';
+import { deref, jsonPointerGet, localRef } from '../util/json-ref.js';
 import { successCode } from '../openapi/success-code.js';
 import { Findings, newDocument, type ImportDocument } from './model.js';
 
@@ -11,7 +12,7 @@ function newCollection(name: string, items: CollectionNode[], extra: Partial<Col
   return { schemaVersion: SCHEMA_VERSION, id: slugify(name) + '-' + shortId().slice(-4), name, version: 0, variables: [], items, updatedAt: new Date().toISOString(), ...extra };
 }
 
-/** OpenAPI 2 / 3 / 3.1 (JSON or YAML) as an import document: a request per operation, folders by tag, saved examples from the responses. */
+/** OpenAPI 2 / 3.0 / 3.1 / 3.2 (JSON or YAML) as an import document: a request per operation, folders by tag, saved examples from the responses. */
 export function parseOpenApi(text: string, format: 'openapi' | 'swagger' = 'openapi'): ImportDocument {
   const r = importOpenApi(text);
   const findings = new Findings();
@@ -79,7 +80,7 @@ export function importOpenApi(text: string): { collection: Collection; environme
   const lost = new Set<string>();
   const resolve = (node: any, where: string, what: string): any => {
     if (!node || typeof node !== 'object' || typeof node.$ref !== 'string') return node;
-    const ref: string = node.$ref;
+    const ref = localRef(spec, node.$ref);
     const target = ref.startsWith('#') ? deref(spec, jsonPointerGet(spec, ref), new Set([ref])) : undefined;
     if (target && typeof target === 'object' && Object.keys(target).length) return target;
     if (!lost.has(`${where}|${ref}`)) {
@@ -102,7 +103,8 @@ export function importOpenApi(text: string): { collection: Collection; environme
 
   const authFor = (security: any[] | undefined): AuthConfig | undefined => {
     const first = security?.[0] ? Object.keys(security[0])[0] : undefined;
-    const s = first ? securitySchemes[first] : undefined;
+    // (3.2 may name a scheme by its address: one of this document is read)
+    const s = first ? (securitySchemes[first] ?? (localRef(spec, first).startsWith('#/') ? jsonPointerGet(spec, localRef(spec, first)) : undefined)) : undefined;
     if (!s) return undefined;
     if ((s.type === 'http' && s.scheme === 'bearer') || s.type === 'oauth2' || s.type === 'openIdConnect') return { type: 'bearer', token: '{{accessToken}}' };
     if (s.type === 'http' && s.scheme === 'basic') return { type: 'basic', username: '{{username}}', password: '{{password}}' };
@@ -111,14 +113,42 @@ export function importOpenApi(text: string): { collection: Collection; environme
   };
 
   const list = (v: unknown): any[] => (Array.isArray(v) ? v : []);
+  // a tag is a folder; one with a `parent` (3.2) stands in its parent's
+  const parents = new Map<string, string>();
+  for (const t of list(spec.tags)) if (typeof t?.name === 'string' && typeof t.parent === 'string' && list(spec.tags).some((x) => x?.name === t.parent)) parents.set(t.name, t.parent);
+  const folderOf = (tag: string, above: string[] = []): CollectionFolder => {
+    const have = folders.get(tag);
+    if (have) return have;
+    const f: CollectionFolder = { kind: 'folder', id: shortId('fld-'), name: tag, items: [] };
+    folders.set(tag, f);
+    const parent = parents.get(tag);
+    // (tags that are each other's parent: the first one stands at the top)
+    if (parent && parent !== tag && !above.includes(parent)) folderOf(parent, [...above, tag]).items.push(f);
+    else root.push(f);
+    return f;
+  };
   for (const [path, ops0] of Object.entries<any>(spec.paths ?? {})) {
     const ops = resolve(ops0, path, 'path reference');
-    for (const method of ['get', 'post', 'put', 'patch', 'delete', 'head', 'options']) {
-      const op = ops?.[method];
-      if (!op || typeof op !== 'object') continue;
-      const opName = String(op.summary ?? op.operationId ?? `${method.toUpperCase()} ${path}`);
+    for (const { method, op } of pathOperations(ops)) {
+      if (method === 'TRACE') continue;
+      const opName = String(op.summary ?? op.operationId ?? `${method} ${path}`);
       const params = [...list(ops.parameters), ...list(op.parameters)].map((p: any) => resolve(p, opName, 'parameter reference')).filter((p: any) => p && typeof p === 'object');
       const query: KeyValue[] = params.filter((p: any) => p.in === 'query').map((p: any) => ({ key: p.name, value: String(p.example ?? p.schema?.example ?? ''), enabled: !!p.required, description: p.description }));
+      // the whole query string as one parameter (3.2): a form is its fields; anything else has no place in a request's parameters
+      for (const p of params.filter((x: any) => x.in === 'querystring')) {
+        const [ct, media0] = Object.entries<any>(p.content ?? {})[0] ?? [];
+        const media = resolve(media0, opName, 'media type reference');
+        const fields = resolve(media?.schema, opName, 'schema reference');
+        if (ct !== 'application/x-www-form-urlencoded' || !fields?.properties) {
+          notes.push(`"${opName}": its query string is ${ct ? `written as ${ct}` : 'not described'}: write it into the URL yourself`);
+          continue;
+        }
+        const example = media.example ?? (sampleFromSchema(fields, spec) as Record<string, unknown>);
+        for (const [k, s] of Object.entries<any>(fields.properties)) {
+          const v = example?.[k];
+          query.push({ key: k, value: v === undefined || v === null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v), enabled: list(fields.required).includes(k), description: s?.description });
+        }
+      }
       const headers: KeyValue[] = params.filter((p: any) => p.in === 'header').map((p: any) => ({ key: p.name, value: String(p.example ?? ''), enabled: !!p.required }));
       const url = '{{baseUrl}}' + path.replace(/\{([^}]+)\}/g, '{{$1}}');
       let body: BodyConfig | undefined;
@@ -136,9 +166,14 @@ export function importOpenApi(text: string): { collection: Collection; environme
         }
       } else if (op.requestBody) {
         const rb = resolve(op.requestBody, opName, 'request body reference');
-        const content = rb?.content ?? {};
+        const content: Record<string, any> = {};
+        for (const [k, m] of Object.entries<any>(rb?.content ?? {})) content[k] = resolve(m, opName, 'media type reference') ?? {};
         const ct = Object.keys(content)[0];
-        if (ct && /json/.test(ct)) body = { type: 'json', content: JSON.stringify(content[ct].example ?? sampleFromSchema(content[ct].schema, spec), null, 2) };
+        const sample = ct ? sampleOf(content[ct], spec, (node) => resolve(node, opName, 'example reference')) : undefined;
+        if (ct && isSequential(ct)) {
+          body = { type: 'text', content: textOf(ct, sample) };
+          headers.push({ key: 'Content-Type', value: ct, enabled: true });
+        } else if (ct && /json/.test(ct)) body = { type: 'json', content: sample && 'text' in sample ? sample.text : JSON.stringify(sample?.value ?? null, null, 2) };
         else if (ct === 'application/x-www-form-urlencoded')
           body = { type: 'form-urlencoded', fields: Object.keys(content[ct].schema?.properties ?? {}).map((k) => ({ key: k, value: '' })) };
         else if (ct === 'multipart/form-data') body = { type: 'multipart', fields: Object.keys(content[ct].schema?.properties ?? {}).map((k) => ({ key: k, value: '' })) };
@@ -149,7 +184,7 @@ export function importOpenApi(text: string): { collection: Collection; environme
         kind: 'http',
         id: shortId('req-'),
         name: opName,
-        request: { method: method.toUpperCase(), url, params: query, headers, body, auth: authFor(op.security ?? spec.security) ?? { type: 'inherit' } },
+        request: { method, url, params: query, headers, body, auth: authFor(op.security ?? spec.security) ?? { type: 'inherit' } },
         assertions: [{ type: 'status', expected: Number(successCode(Object.keys(op.responses ?? {})) ?? 200) }],
         ...(examples.length ? { examples } : {}),
       };
@@ -157,9 +192,7 @@ export function importOpenApi(text: string): { collection: Collection; environme
       if (tag) {
         let f = folders.get(tag);
         if (!f) {
-          f = { kind: 'folder', id: shortId('fld-'), name: tag, items: [] };
-          folders.set(tag, f);
-          root.push(f);
+          f = folderOf(tag);
         }
         f.items.push(req);
       } else root.push(req);
@@ -167,6 +200,25 @@ export function importOpenApi(text: string): { collection: Collection; environme
   }
   const collection = newCollection(name, root, { description: spec.info?.description, variables: [{ key: 'baseUrl', value: baseUrl, enabled: true }] });
   return { collection, notes };
+}
+
+/** What a media type's body looks like: its own example, its first named one, or a sample of its schema. */
+function sampleOf(media: any, spec: any, resolve: (node: any) => any): { value: unknown } | { text: string } | undefined {
+  if (!media || typeof media !== 'object') return undefined;
+  if (media.example !== undefined) return { value: media.example };
+  const named = media.examples ? exampleValue(resolve(Object.values<any>(media.examples)[0])) : undefined;
+  if (named) return named;
+  const schema = mediaSchema(spec, media);
+  return schema ? { value: sampleFromSchema(schema, spec) } : undefined;
+}
+
+/** A sample as the text of a body of this content type. */
+function textOf(ct: string, sample: { value: unknown } | { text: string } | undefined): string {
+  if (!sample) return '';
+  if ('text' in sample) return sample.text;
+  if (sample.value === undefined) return '';
+  if (typeof sample.value === 'string' && !/json/.test(ct)) return sample.value;
+  return isSequential(ct) ? sequenceText(ct, Array.isArray(sample.value) ? sample.value : [sample.value]) : JSON.stringify(sample.value, null, 2);
 }
 
 /**
@@ -184,25 +236,20 @@ function openApiExamples(responses: any, spec: any, isV2: boolean, produces: str
     const r = resolve(responses[code], 'response reference');
     if (!r || typeof r !== 'object') continue;
     let ct: string | undefined;
-    let body: unknown;
+    let sample: { value: unknown } | { text: string } | undefined;
     if (isV2) {
       ct = (produces ?? []).find((p) => /json/.test(p)) ?? (r.schema ? 'application/json' : undefined);
       const ex = r.examples?.[ct ?? ''] ?? r.examples?.['application/json'];
-      body = ex !== undefined ? ex : r.schema ? sampleFromSchema(r.schema, spec) : undefined;
+      sample = ex !== undefined ? { value: ex } : r.schema ? { value: sampleFromSchema(r.schema, spec) } : undefined;
     } else {
       const content = r.content ?? {};
-      ct = Object.keys(content).find((k) => /json/.test(k)) ?? Object.keys(content)[0];
-      const media = ct ? content[ct] : undefined;
-      if (media) {
-        const named = media.examples ? Object.values<any>(media.examples)[0] : undefined;
-        const namedValue = resolve(named, 'example reference')?.value;
-        body = media.example !== undefined ? media.example : namedValue !== undefined ? namedValue : media.schema ? sampleFromSchema(media.schema, spec) : undefined;
-      }
+      ct = jsonMediaType(content) ?? Object.keys(content)[0];
+      sample = ct ? sampleOf(resolve(content[ct], 'media type reference'), spec, (node) => resolve(node, 'example reference')) : undefined;
     }
-    const text = body === undefined ? '' : typeof body === 'string' && !/json/.test(ct ?? '') ? body : JSON.stringify(body, null, 2);
+    const text = textOf(ct ?? '', sample);
     out.push({
       id: shortId('ex-'),
-      name: `${code} ${String(r.description ?? '').split('\n')[0]!.slice(0, 60)}`.trim(),
+      name: `${code} ${String(r.description ?? r.summary ?? '').split('\n')[0]!.slice(0, 60)}`.trim(),
       status: Number(code),
       headers: ct && text ? [{ key: 'Content-Type', value: ct, enabled: true }] : [],
       body: text,

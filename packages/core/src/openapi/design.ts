@@ -7,6 +7,7 @@
  * A type is one word: string, integer, number, boolean, object, any, date, date-time, uuid, email, uri, binary, int32, int64,
  * float, double, the name of a schema of the document, or one of these with [] for a list.
  */
+import { OPENAPI_METHODS, isOpenApiMethod, mediaSchema, openApiAtLeast, operationPlace, pathOperation, pathOperations } from './operations.js';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { isRecord } from '@testpion/shared';
@@ -22,7 +23,7 @@ import { atomicWrite } from '../storage/fsutil.js';
 type Json = Record<string, any>;
 type At = Array<string | number>;
 
-export const DESIGN_METHODS = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'trace'] as const;
+export const DESIGN_METHODS = OPENAPI_METHODS;
 const PLACES = ['query', 'path', 'header', 'cookie'] as const;
 
 const WORDS: Record<string, Json> = {
@@ -224,7 +225,7 @@ const contentOf = (doc: Json, content: unknown): (DesignType & { media: string; 
   const media = all.find((k) => /json/.test(k)) ?? all[0];
   if (!media) return undefined;
   const more = all.filter((k) => k !== media);
-  return { media, ...typed(doc, (content[media] as Json | null)?.schema), ...(more.length ? { more } : {}) };
+  return { media, ...typed(doc, mediaSchema(doc, content[media])), ...(more.length ? { more } : {}) };
 };
 const sharedName = (x: unknown): string | undefined => (isRecord(x) && typeof x.$ref === 'string' ? x.$ref.split('/').pop() : undefined);
 
@@ -264,16 +265,14 @@ export function specDesign(source: string): SpecDesign {
           },
         ];
       });
-    for (const method of DESIGN_METHODS) {
-      const op = item[method] as Json | undefined;
-      if (!isRecord(op)) continue;
+    for (const { method, op } of pathOperations(item)) {
       const own = parameters(op.parameters, false);
       const body = isRecord(op.requestBody) ? (deref(doc, op.requestBody) as Json) : undefined;
       const content = body && contentOf(doc, body.content);
       const tag = Array.isArray(op.tags) && op.tags.length ? String(op.tags[0]) : undefined;
       if (tag) tags.add(tag);
       operations.push({
-        method: method.toUpperCase(),
+        method,
         path,
         ...(text(op.operationId) ? { operationId: String(op.operationId) } : {}),
         ...(text(op.summary) ? { summary: String(op.summary) } : {}),
@@ -294,7 +293,7 @@ export function specDesign(source: string): SpecDesign {
         responses: Object.entries(isRecord(op.responses) ? op.responses : {}).map(([status, r0]) => {
           const r = (deref(doc, r0) ?? {}) as Json;
           const shared = sharedName(r0);
-          return { status, description: String(r.description ?? ''), ...contentOf(doc, r.content), ...(shared ? { shared } : {}) };
+          return { status, description: String(r.description ?? r.summary ?? ''), ...contentOf(doc, r.content), ...(shared ? { shared } : {}) };
         }),
       });
     }
@@ -344,11 +343,13 @@ const inPath = (path: string): string[] => [...path.matchAll(/\{([^}/]+)\}/g)].m
 
 class Designer {
   private readonly v31: boolean;
+  private readonly v32: boolean;
   constructor(
     private ed: Editor,
     version: string,
   ) {
     this.v31 = !/^3\.0/.test(version);
+    this.v32 = openApiAtLeast({ openapi: version }, '3.2');
   }
 
   private has = (at: At): boolean => this.ed.get(at) !== undefined;
@@ -370,8 +371,17 @@ class Designer {
     if ((Array.isArray(v) && !v.length) || (isRecord(v) && !Object.keys(v).length)) this.ed.del(at);
   }
 
+  /** Where an operation stands, or would stand. */
+  private placeOf(path: string, method: string): At {
+    return ['paths', path, ...(pathOperation(this.ed.get(['paths', path]), method)?.at ?? operationPlace(method))];
+  }
+  /** After an operation went: no empty list of own methods, and no path without a method. */
+  private tidyPath(path: string): void {
+    this.tidy(['paths', path, 'additionalOperations']);
+    if (!pathOperations(this.ed.get(['paths', path])).length && this.has(['paths', path])) this.ed.del(['paths', path]);
+  }
   private operation(o: OpAt): At {
-    const at: At = ['paths', o.path, o.method.toLowerCase()];
+    const at = this.placeOf(o.path, o.method);
     if (!this.has(at)) throw wrong(`There is no operation ${o.method.toUpperCase()} ${o.path} in the document`, ...this.like(o.path));
     return at;
   }
@@ -381,7 +391,11 @@ class Designer {
     return all.length ? [`Its paths: ${(near.length ? near : all.slice(0, 5)).join(', ')}.`] : [];
   }
   private address(method: string | undefined, path: string | undefined): void {
-    if (method !== undefined && !DESIGN_METHODS.includes(method.toLowerCase() as 'get')) throw wrong(`${method} is not a method of an OpenAPI operation (${DESIGN_METHODS.join(', ').toUpperCase()})`);
+    if (method !== undefined) {
+      if (!/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(method) || /^connect$/i.test(method)) throw wrong(`${method} is not a method of an OpenAPI operation (${DESIGN_METHODS.join(', ').toUpperCase()}, or one of your own)`);
+      if (!this.v32 && (method.toLowerCase() === 'query' || !isOpenApiMethod(method)))
+        throw wrong(`${method.toUpperCase()} is not a method of an OpenAPI operation before version 3.2`, 'Write openapi: 3.2.0 at the top of the document first: the rest of a 3.1 document stays valid.');
+    }
     if (path === undefined) return;
     if (!path.startsWith('/') || /[\s?#]/.test(path)) throw wrong(`A path starts with / and has no blanks, ? or #: "${path}"`, 'Query parameters are added to the operation, not to its path.');
     const names = inPath(path);
@@ -503,10 +517,10 @@ class Designer {
       }
       case 'add-operation': {
         this.address(e.method, e.path);
-        const at: At = ['paths', e.path, e.method.toLowerCase()];
+        const at = this.placeOf(e.path, e.method);
         if (this.has(at)) throw wrong(`${e.method.toUpperCase()} ${e.path} is there already`);
         const taken = new Set<unknown>();
-        for (const item of Object.values((ed.get(['paths']) as Json) ?? {})) for (const m of DESIGN_METHODS) taken.add((item as Json | null)?.[m]?.operationId);
+        for (const item of Object.values((ed.get(['paths']) as Json) ?? {})) for (const o of pathOperations(item)) taken.add(o.op.operationId);
         const base =
           e.method.toLowerCase() +
           e.path
@@ -532,19 +546,22 @@ class Designer {
       }
       case 'move-operation': {
         const at = this.operation(e);
-        const method = (e.to.method ?? e.method).toLowerCase();
+        const method = e.to.method ?? e.method;
         const path = e.to.path ?? e.path;
         this.address(method, path);
-        if (method === e.method.toLowerCase() && path === e.path) return;
-        const to: At = ['paths', path, method];
+        const to = this.placeOf(path, method);
+        if (to.join('\n') === at.join('\n')) return;
         if (this.has(to)) throw wrong(`${method.toUpperCase()} ${path} is there already`);
-        if (path === e.path) return ed.rename(at, method);
+        if (path === e.path && to.length === at.length) return ed.rename(at, String(to.at(-1)));
         // (what stood on the old path for all its methods goes along)
         const onPath = ((ed.get(['paths', e.path, 'parameters']) as unknown[]) ?? []).filter(isRecord);
         const op = ed.get(at) as Json;
         ed.del(at);
-        const left = ed.get(['paths', e.path]);
-        if (isRecord(left) && !DESIGN_METHODS.some((m) => left[m])) ed.del(['paths', e.path]);
+        if (path === e.path) {
+          ed.set(to, op);
+          return this.tidyPath(path);
+        }
+        this.tidyPath(e.path);
         const own = (Array.isArray(op.parameters) ? op.parameters : []) as Json[];
         // (a shared one has no name of its own here: two of them are the same only when they point at the same place)
         const same = (o: Json, p: Json) => (o.$ref || p.$ref ? o.$ref === p.$ref : o.name === p.name && o.in === p.in);
@@ -561,7 +578,7 @@ class Designer {
         ed.rename(['paths', e.path], e.to);
         const before = inPath(e.path);
         const after = inPath(e.to);
-        const lists: At[] = [['paths', e.to, 'parameters'], ...DESIGN_METHODS.map((m): At => ['paths', e.to, m, 'parameters'])];
+        const lists: At[] = [['paths', e.to, 'parameters'], ...pathOperations(item).map((o): At => ['paths', e.to, ...o.at, 'parameters'])];
         // the same places with other names: the parameters are renamed; otherwise they follow the path
         if (before.length === after.length) {
           for (const at of lists)
@@ -572,14 +589,12 @@ class Designer {
         const onPath = (ed.get(lists[0]!) as unknown[]) ?? [];
         for (let i = onPath.length - 1; i >= 0; i--) if (isRecord(onPath[i]) && (onPath[i] as Json).in === 'path' && !after.includes(String((onPath[i] as Json).name))) ed.del([...lists[0]!, i]);
         this.tidy(lists[0]!);
-        for (const m of DESIGN_METHODS) if (item[m]) this.matchPath(['paths', e.to, m], e.to);
+        for (const o of pathOperations(item)) this.matchPath(['paths', e.to, ...o.at], e.to);
         return;
       }
       case 'delete-operation': {
         ed.del(this.operation(e));
-        const left = ed.get(['paths', e.path]);
-        if (!isRecord(left) || !DESIGN_METHODS.some((m) => left[m])) ed.del(['paths', e.path]);
-        return;
+        return this.tidyPath(e.path);
       }
       case 'set-parameter': {
         const set = e.set ?? {};
@@ -786,9 +801,10 @@ function usersOf(doc: Json, self: string): string[] {
     if (!o || typeof o !== 'object') return;
     for (const [k, v] of Object.entries(o)) {
       if (typeof v === 'string' && schemaRef(v)?.name === self) {
-        const [a, b, c] = at;
+        const [a, b, c0, d0] = at;
+        const c = c0 === 'additionalOperations' ? d0 : c0;
         if (a === 'components' && b === 'schemas' && c === self) continue;
-        out.add(a === 'paths' ? `${c && DESIGN_METHODS.includes(c as 'get') ? `${c.toUpperCase()} ` : ''}${b}` : a === 'components' ? `${b === 'schemas' ? 'schema' : b} ${c}` : at.join('/'));
+        out.add(a === 'paths' ? `${c && (isOpenApiMethod(c) || c !== c0) ? `${c !== c0 ? c : c.toUpperCase()} ` : ''}${b}` : a === 'components' ? `${b === 'schemas' ? 'schema' : b} ${c}` : at.join('/'));
       } else walk(v, [...at, k]);
     }
   };

@@ -12,6 +12,7 @@
  * dialog show; the AI task `tests-from-spec` starts from it, and computes coverage before → after from the same function
  * with the proposed tests added, so "coverage went up" is never a claim of the model.
  */
+import { jsonMediaType, pathOperations } from './operations.js';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseYaml } from '../util/lazy-yaml.js';
@@ -115,7 +116,6 @@ export interface SpecGapReport {
   operations: SpecOperationGap[];
 }
 
-const METHODS = ['get', 'put', 'post', 'delete', 'patch', 'head', 'options'];
 
 /* ------------------------------------------------------------------ the requests that exist */
 
@@ -281,8 +281,9 @@ export function bodySchemaOf(doc: Json, op: Json, item: Json): { schema: Json; r
     return bp?.schema ? { schema: deref(doc, bp.schema) as Json, required: !!bp.required } : undefined;
   }
   const rb = deref(doc, op.requestBody) as Json | undefined;
-  const ct = Object.keys(rb?.content ?? {}).find((k) => /json/.test(k));
-  return ct && rb?.content[ct]?.schema ? { schema: deref(doc, rb.content[ct].schema) as Json, required: !!rb.required } : undefined;
+  const ct = jsonMediaType(rb?.content);
+  const schema = ct ? (deref(doc, rb!.content[ct]) as Json | undefined)?.schema : undefined;
+  return rb && schema ? { schema: deref(doc, schema) as Json, required: !!rb.required } : undefined;
 }
 
 /** Properties of an object schema (allOf merged). */
@@ -321,17 +322,16 @@ export function specOperations(doc: OpenApiDoc): SpecOperation[] {
   for (const [path, item0] of Object.entries((d.paths as Json) ?? {})) {
     const item = deref(d, item0) as Json;
     if (!item || typeof item !== 'object') continue;
-    for (const m of METHODS) {
-      const op = item[m] as Json | undefined;
-      if (!op || typeof op !== 'object') continue;
+    for (const { method, op } of pathOperations(item)) {
+      if (method === 'TRACE') continue;
       const params = operationParameters(d, item, op).filter((p) => p && p.in !== 'body' && p.name);
       const body = bodySchemaOf(d, op, item);
       const bodyProps = body ? propertiesOf(d, body.schema) : { properties: {}, required: [] as string[] };
       const security = (op.security ?? d.security ?? []) as Json[];
       const schemes = [...new Set(security.flatMap((s) => Object.keys(s ?? {})))];
       out.push({
-        key: `${m.toUpperCase()} ${path}`,
-        method: m.toUpperCase(),
+        key: `${method} ${path}`,
+        method,
         path,
         op,
         item,

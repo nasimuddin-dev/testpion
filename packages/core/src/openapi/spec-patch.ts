@@ -8,6 +8,7 @@
  * Operations are idempotent and independent (adding what is already there changes nothing), so a reviewer can accept any
  * subset of them, and applying them to a document that changed since the proposal still does the right thing.
  */
+import { pathOperation } from './operations.js';
 import { isMap, isScalar, isSeq, parseDocument, visit } from '../util/lazy-yaml.js';
 import type { OpenApiDoc } from './contract.js';
 import { jsonType, resolveRef, type DriftFinding } from './drift.js';
@@ -111,27 +112,29 @@ function locate(doc: OpenApiDoc, start: Array<string | number>, segments: Array<
 }
 
 /** Where a response's schema starts: the media type's schema (OpenAPI 3) or the response's (Swagger 2). */
-function responseSchemaPath(doc: OpenApiDoc, op: { path: string; method: string; operation: Json }, status: string): Array<string | number> | undefined {
+function responseSchemaPath(doc: OpenApiDoc, op: { path: string; at: string[]; operation: Json }, status: string): Array<string | number> | undefined {
   const responses = isRecord(op.operation.responses) ? op.operation.responses : {};
   const key = [status, `${status[0]}XX`, `${status[0]}xx`, 'default'].find((k) => isRecord(responses[k]));
   if (!key) return undefined;
   // (a response of components/responses: patched where it is written)
-  const found = follow(doc, ['paths', op.path, op.method, 'responses', key]);
+  const found = follow(doc, ['paths', op.path, ...op.at, 'responses', key]);
   if (!found) return undefined;
   const { path: base, schema: resp } = found;
   if (isRecord(resp.content)) {
     const media = Object.keys(resp.content).find((k) => /json/.test(k)) ?? Object.keys(resp.content)[0];
-    return media ? [...base, 'content', media, 'schema'] : undefined;
+    if (!media) return undefined;
+    // (a media type of components/mediaTypes is patched where it is written)
+    const at = follow(doc, [...base, 'content', media]);
+    return at ? [...at.path, 'schema'] : undefined;
   }
   return doc.swagger ? [...base, 'schema'] : undefined;
 }
 
-const operationOf = (doc: OpenApiDoc, name: string): { path: string; method: string; operation: Json } | undefined => {
-  const m = /^([A-Z]+) (.+)$/.exec(name);
+const operationOf = (doc: OpenApiDoc, name: string): { path: string; at: string[]; operation: Json } | undefined => {
+  const m = /^(\S+) (.+)$/.exec(name);
   if (!m) return undefined;
-  const item = (doc.paths ?? {})[m[2]!];
-  const operation = item?.[m[1]!.toLowerCase()];
-  return isRecord(operation) ? { path: m[2]!, method: m[1]!.toLowerCase(), operation } : undefined;
+  const hit = pathOperation((doc.paths ?? {})[m[2]!], m[1]!);
+  return hit ? { path: m[2]!, at: hit.at, operation: hit.op } : undefined;
 };
 
 /* ------------------------------------------------------------------ planning */
@@ -148,7 +151,7 @@ export function planPatch(doc: OpenApiDoc, f: Pick<DriftFinding, 'kind' | 'opera
   const where = `${f.operation}${f.status ? ` ${f.status}` : ''}`;
   if (f.kind === 'undocumented-status') {
     const status = f.status ?? '';
-    const path: Array<string | number> = ['paths', op.path, op.method, 'responses'];
+    const path: Array<string | number> = ['paths', op.path, ...op.at, 'responses'];
     const json = isRecord(sample) || Array.isArray(sample);
     return {
       ops: [{ op: 'add-response', at: path, status, description: 'Observed in traffic', ...(json ? { ...(doc.swagger ? {} : { media: 'application/json' }), schema: inferSchemaOf(sample) } : {}) }],

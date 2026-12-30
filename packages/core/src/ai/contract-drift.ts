@@ -12,6 +12,7 @@
  * appear — and by linting the patched document. Without a model the additive findings (a new field, a new status, a new
  * enum value) are offered as patches and the rest is listed.
  */
+import { pathOperation } from '../openapi/operations.js';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import type { ItemRef } from '@testpion/shared';
@@ -224,8 +225,8 @@ function schemasFor(doc: OpenApiDoc, report: DriftReport): Array<Record<string, 
     const key = `${f.operation}|${f.status}`;
     if (seen.has(key) || out.length >= 8 || !f.status) continue;
     seen.add(key);
-    const m = /^([A-Z]+) (.+)$/.exec(f.operation);
-    const resp = m ? ((doc.paths ?? {})[m[2]!]?.[m[1]!.toLowerCase()] as { responses?: Record<string, unknown> } | undefined)?.responses?.[f.status] : undefined;
+    const m = /^(\S+) (.+)$/.exec(f.operation);
+    const resp = m ? (pathOperation((doc.paths ?? {})[m[2]!], m[1]!)?.op as { responses?: Record<string, unknown> } | undefined)?.responses?.[f.status] : undefined;
     if (resp) out.push({ operation: f.operation, status: f.status, response: slim(resp) });
   }
   return out;

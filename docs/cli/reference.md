@@ -543,7 +543,7 @@ testpion openapi edit specs/pets.yaml --edits '[{"op":"add-operation","method":"
 ]
 ```
 
-The edits: `set-info` (`title`, `version`, `description`), `set-servers`; `add-operation`, `set-operation`, `move-operation` (`to: { method, path }`), `rename-path` (`path`, `to`), `delete-operation`; `set-parameter`, `delete-parameter`; `set-body`, `delete-body`; `set-response`, `delete-response`; `set-schema` (`set: { name }` renames it everywhere), `delete-schema`; `set-property`, `delete-property`. A `type` is one word: `string`, `integer`, `number`, `boolean`, `object`, `any`, `date`, `date-time`, `uuid`, `email`, `uri`, `binary`, `int32`, `int64`, `float`, `double`, or a schema of the definition; `[]` after it makes a list. What the fields cannot say (alternatives, shared responses) stays as it is and is changed in the text.
+The edits: `set-info` (`title`, `version`, `description`), `set-servers`; `add-operation`, `set-operation`, `move-operation` (`to: { method, path }`), `rename-path` (`path`, `to`), `delete-operation`; `set-parameter`, `delete-parameter`; `set-body`, `delete-body`; `set-response`, `delete-response`; `set-schema` (`set: { name }` renames it everywhere), `delete-schema`; `set-property`, `delete-property`. A `type` is one word: `string`, `integer`, `number`, `boolean`, `object`, `any`, `date`, `date-time`, `uuid`, `email`, `uri`, `binary`, `int32`, `int64`, `float`, `double`, or a schema of the definition; `[]` after it makes a list. A `method` is one of the usual ones, or in an OpenAPI 3.2 definition also `QUERY` or one of the API's own (`COPY`, `PURGE`). What the fields cannot say (alternatives, shared responses) stays as it is and is changed in the text.
 
 | Option | Description |
 |---|---|

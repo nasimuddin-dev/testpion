@@ -1,3 +1,4 @@
+import { mediaSchema, pathOperations } from './operations.js';
 import { loadOpenApi, type OpenApiDoc } from './contract.js';
 import { deref, typeOf as schemaType } from '../util/json-ref.js';
 
@@ -25,7 +26,6 @@ export interface OpenApiDiff {
 }
 
 type Json = Record<string, any>;
-const METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'];
 const MAX_DEPTH = 10;
 
 /** Every non-null type of a schema (`string|integer`), inferred from properties / items when it does not say. */
@@ -36,11 +36,7 @@ function operations(doc: OpenApiDoc): Map<string, { label: string; op: Json; pat
   const out = new Map<string, { label: string; op: Json; pathItem: Json }>();
   for (const [path, item0] of Object.entries(doc.paths ?? {})) {
     const item = deref(doc, item0) as Json;
-    for (const m of METHODS) {
-      const op = item?.[m];
-      if (!op) continue;
-      out.set(`${m.toUpperCase()} ${path.replace(/\{[^}]+\}/g, '{}')}`, { label: `${m.toUpperCase()} ${path}`, op, pathItem: item });
-    }
+    for (const { method, op } of pathOperations(item)) out.set(`${method} ${path.replace(/\{[^}]+\}/g, '{}')}`, { label: `${method} ${path}`, op, pathItem: item });
   }
   return out;
 }
@@ -62,7 +58,7 @@ function requestSchema(doc: OpenApiDoc, pathItem: Json, op: Json): { schema?: an
     const rb = deref(doc, op.requestBody);
     const content = rb?.content ?? {};
     const ct = Object.keys(content).find((k) => /json/.test(k)) ?? Object.keys(content)[0];
-    return { schema: ct ? content[ct]?.schema : undefined, required: !!rb?.required };
+    return { schema: ct ? mediaSchema(doc, content[ct]) : undefined, required: !!rb?.required };
   }
   const body = [...(pathItem.parameters ?? []), ...(op.parameters ?? [])].map((p) => deref(doc, p)).find((p) => p?.in === 'body');
   return body ? { schema: body.schema, required: !!body.required } : { required: false };
@@ -74,7 +70,7 @@ function responseSchema(doc: OpenApiDoc, response: any): any {
   if (r.schema) return r.schema;
   const content = r.content ?? {};
   const ct = Object.keys(content).find((k) => /json/.test(k)) ?? Object.keys(content)[0];
-  return ct ? content[ct]?.schema : undefined;
+  return ct ? mediaSchema(doc, content[ct]) : undefined;
 }
 
 /**

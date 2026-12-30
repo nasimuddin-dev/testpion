@@ -56,7 +56,7 @@ Ordered by value for the effort. None needs the cloud.
 | 1 | **Simulation: several mocks started together** | Postman Simulator | **Built 2026-12-30** | M | High |
 | 2 | **AI answers from a cache** (**Built 2026-12-29**) | Fiddler (Agent Cache) | **Reply with this response from now on** answers by address; an AI call always has the same address, so every question would get the same answer | M | High |
 | 3 | **Capture programs that ignore the proxy** | HTTP Debugger, Proxyman, Fiddler | Program launcher only | L–XL | High on Windows, risky |
-| 4 | **OpenAPI 3.2** | Insomnia, Bruno in part | 3.0 and 3.1 | M | High |
+| 4 | **OpenAPI 3.2** (built 2026-12-30) | Insomnia, Bruno in part | 3.0 and 3.1 | M | High |
 | 5 | **Hide secrets on screen** | Insomnia, Kreya | **Built 2026-12-28** | S | High |
 | 6 | **Record a browser flow into a test** | k6 Studio, Katalon | Browser steps are written by hand; HTTP traffic can be recorded | L | High |
 | 7 | **SOCKS proxies and PAC files** | Proxyman, curl; companies need PAC | HTTP proxies only; `--socks5` of a pasted cURL is not used | M | Medium |

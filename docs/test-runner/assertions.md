@@ -97,12 +97,14 @@ In the app, **Snapshot** above a JSON response adds one for the whole body, and 
 
 ## OpenAPI contract testing
 
-The `openapi` check verifies that a response keeps the API's contract, as documented in its OpenAPI (3.0, 3.1) or Swagger 2.0 document:
+The `openapi` check verifies that a response keeps the API's contract, as documented in its OpenAPI (3.0, 3.1, 3.2) or Swagger 2.0 document:
 
 1. The request is matched to an operation by method and path. Server base paths (`servers`, `basePath`) and templates such as `/pets/{id}` are understood, and literal paths win over templated ones. Give `operationId` to name the operation yourself.
 2. The response status must be documented for that operation (exactly, as `2XX`, or through `default`).
 3. Its content type must be documented.
 4. The body must match the documented schema, including `$ref`s, `nullable`, enums, formats and `additionalProperties`. Every violation is listed, e.g. `/species must be equal to one of the allowed values: cat, dog`. A response, path or request body that is itself a `$ref` is followed. Only references inside the document are read: one that points at another file or a link fails the check and says which reference it is (bundle the document into one file first).
+
+In an OpenAPI 3.2 document, a stream (JSON Lines, server-sent events) with an `itemSchema` is checked item by item. See [OpenAPI 3.2](/api-testing/collections#openapi-3-2).
 
 ```yaml
 name: Get a pet

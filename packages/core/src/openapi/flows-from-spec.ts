@@ -1,3 +1,4 @@
+import { pathOperation } from './operations.js';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { stringifyYaml as stringify } from '../util/lazy-yaml.js';
@@ -103,13 +104,13 @@ function resourcesOf(ops: OutlineOperation[]): Resource[] {
 
 /** The success response's JSON schema of an operation, dereferenced (undefined when it has none). */
 function responseSchema(doc: Json, op: OutlineOperation): Json | undefined {
-  const node = deref(doc, (doc.paths as Json)?.[op.path])?.[op.method.toLowerCase()];
+  const node = pathOperation(deref(doc, (doc.paths as Json)?.[op.path]), op.method)?.op;
   const code = success(op);
   const res = code ? deref(doc, node?.responses?.[code]) : undefined;
   if (!res) return undefined;
   if (res.schema) return deref(doc, res.schema); // Swagger 2
   const content = (res.content ?? {}) as Json;
-  const media = content['application/json'] ?? Object.values(content)[0];
+  const media = deref(doc, content['application/json'] ?? Object.values(content)[0]) as Json | undefined;
   return media?.schema ? deref(doc, media.schema) : undefined;
 }
 
@@ -151,7 +152,7 @@ function bodyOf(req: HttpRequestSpec, unique: boolean): Record<string, unknown> 
 
 /** The login step: the operation's body fields mapped to environment variables, the token saved as `accessToken`. */
 function loginStep(doc: Json, op: OutlineOperation, valid: FuzzCase | undefined): { step: Record<string, unknown>; variables: string[]; assumed?: string } | undefined {
-  const node = deref(doc, (doc.paths as Json)?.[op.path])?.[op.method.toLowerCase()];
+  const node = pathOperation(deref(doc, (doc.paths as Json)?.[op.path]), op.method)?.op;
   const schema = responseSchema(doc, op);
   const documented = Object.keys((schema?.properties as Json) ?? {}).find((k) => TOKEN_FIELD.test(k));
   // a login operation whose answer is not documented (a collection without a saved example): the usual field, said so

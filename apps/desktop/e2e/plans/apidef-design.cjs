@@ -69,6 +69,26 @@ const steps = [
       return 'saved: ' + /summary: One pet/.test(t);
     })()`,
   ],
+  [
+    'query-once-the-document-says-3-2',
+    `(async () => {${H}
+      const methods = () => [...(field('Method')?.options ?? [])].map((o) => o.value);
+      const before = methods().includes('QUERY');
+      await __t.tab('Definition'); await __t.sleep(500);
+      const ed = (window.__monaco?.editor.getEditors() ?? []).find((e) => e.getDomNode()?.offsetParent);
+      ed.setValue(ed.getValue().replace(/openapi: 3\\.1\\.0/, 'openapi: 3.2.0'));
+      await __t.tab('Design');
+      const offered = await __t.waitFor(() => methods().includes('QUERY'), 6000);
+      if (!offered) return 'before: ' + before + ' | not offered: ' + methods().join();
+      const sel = field('Method');
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, 'QUERY');
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      const moved = await __t.waitFor(() => vis('[data-design-operation="QUERY /pets/{petId}"]')[0], 5000);
+      const t = await doc();
+      return 'before: ' + before + ' | shown: ' + !!moved + ' | written: ' + /\\/pets\\/\\{petId\\}:\\s*query:/.test(t);
+    })()`,
+    true,
+  ],
 ];
 
 module.exports = withExpect(steps, {
@@ -77,4 +97,5 @@ module.exports = withExpect(steps, {
   'a-refused-change-says-why-and-goes-back': /^said: true \| back: true$/,
   'undo-and-redo': /^undone: true \| redone: true$/,
   'save-writes-the-file': /^saved: true$/,
+  'query-once-the-document-says-3-2': /^before: false \| shown: true \| written: true$/,
 });

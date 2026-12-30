@@ -30,9 +30,16 @@ export function jsonPointerGet(doc: unknown, pointer: string): unknown {
  */
 export function deref(doc: Json | undefined, node: any, seen: Set<string> = new Set()): any {
   if (!doc || !node || typeof node !== 'object' || typeof node.$ref !== 'string') return node;
-  if (seen.has(node.$ref) || !node.$ref.startsWith('#/')) return {};
-  seen.add(node.$ref);
-  return deref(doc, jsonPointerGet(doc, node.$ref), seen);
+  const ref = localRef(doc, node.$ref);
+  if (seen.has(ref) || !ref.startsWith('#/')) return {};
+  seen.add(ref);
+  return deref(doc, jsonPointerGet(doc, ref), seen);
+}
+
+/** A reference as one inside the document (`#/…`) when it names the document by its own address (`$self`, OpenAPI 3.2); any other as it is. */
+export function localRef(doc: Json | undefined, ref: string): string {
+  const self = doc?.$self;
+  return typeof self === 'string' && self && ref.startsWith(`${self}#`) ? ref.slice(self.length) : ref;
 }
 
 /**

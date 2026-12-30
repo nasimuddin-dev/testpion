@@ -1,3 +1,4 @@
+import { jsonMediaType, pathOperation, pathOperations } from './operations.js';
 import { stringifyYaml } from '../util/lazy-yaml.js';
 import { ApsError } from '../errors.js';
 import { importOpenApi, sampleFromSchema } from '../import/importers.js';
@@ -57,7 +58,7 @@ export interface FuzzReport {
   serverErrors: number;
 }
 
-const METHODS = ['get', 'post', 'put', 'patch', 'delete'];
+const FUZZED = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'QUERY']);
 
 /** An object schema with allOf merged and $refs followed one level. */
 function objectSchema(doc: Json, s0: any): { properties: Json; required: string[] } | undefined {
@@ -151,11 +152,12 @@ export function fuzzCases(
   let operations = 0;
   for (const [path, item0] of Object.entries((doc.paths as Json) ?? {})) {
     const item = deref(doc, item0) as Json;
-    for (const method of METHODS) {
-      const op = item?.[method] as Json | undefined;
-      if (!op) continue;
-      const label = `${method.toUpperCase()} ${path}`;
-      if (method === 'delete' && !opts.includeDelete) continue;
+    for (const { method, op, at } of pathOperations(item)) {
+      // (what a method of the API's own does is unknown: it is asked for like DELETE)
+      const own = at.length > 1;
+      if (!own && !FUZZED.has(method)) continue;
+      const label = `${method} ${path}`;
+      if ((own || method === 'DELETE') && !opts.includeDelete) continue;
       if (wanted && !wanted.includes(label.toLowerCase()) && !wanted.includes(String(op.operationId ?? '').toLowerCase())) continue;
       operations++;
       const params = operationParameters(doc, item, op).filter(Boolean);
@@ -171,12 +173,13 @@ export function fuzzCases(
         if (bp) [bodySchema, bodyRequired] = [bp.schema, !!bp.required];
       } else if (op.requestBody) {
         const rb = deref(doc, op.requestBody) as Json;
-        const ct = Object.keys(rb?.content ?? {}).find((k) => /json/.test(k));
-        if (ct) [bodySchema, bodyExample, bodyRequired] = [rb.content[ct].schema, rb.content[ct].example, !!rb.required];
+        const ct = jsonMediaType(rb?.content);
+        const media = ct ? (deref(doc, rb.content[ct]) as Json) : undefined;
+        if (media) [bodySchema, bodyExample, bodyRequired] = [media.schema, media.example, !!rb.required];
       }
       const validBody = bodySchema ? (bodyExample ?? sampleFromSchema(bodySchema, doc)) : undefined;
       const importUrl = '{{baseUrl}}' + path.replace(/\{([^}]+)\}/g, '{{$1}}');
-      const reqAuth = auth.get(`${method.toUpperCase()} ${importUrl}`);
+      const reqAuth = auth.get(`${method} ${importUrl}`);
 
       const build = (o: { path?: Record<string, string>; query?: KeyValue[]; body?: { raw?: string; json?: unknown } | null } = {}): HttpRequestSpec => {
         const values = Object.fromEntries(pathParams.map((p) => [p.name, paramValue(doc, p)]));
@@ -186,7 +189,7 @@ export function fuzzCases(
         const headers: KeyValue[] = headerParams.map((p) => ({ key: String(p.name), value: paramValue(doc, p), enabled: true }));
         const b = o.body === undefined ? (validBody !== undefined ? { json: validBody } : null) : o.body;
         if (b) headers.push({ key: 'Content-Type', value: 'application/json', enabled: true });
-        return { method: method.toUpperCase(), url, params: q, headers, auth: reqAuth, body: b ? { type: 'json', content: b.raw ?? JSON.stringify(b.json) } : undefined };
+        return { method, url, params: q, headers, auth: reqAuth, body: b ? { type: 'json', content: b.raw ?? JSON.stringify(b.json) } : undefined };
       };
       const mine: FuzzCase[] = [];
       const add = (name: string, mutation: FuzzMutation, request: HttpRequestSpec) =>
@@ -260,7 +263,7 @@ export function assertFuzzTarget(url: string, allowRemote?: boolean): void {
 /** The documented response codes of an operation (`200`, `4XX`, `default`). */
 function documented(doc: Json, operation: string): string[] {
   const [m, ...rest] = operation.split(' ');
-  const op = deref(doc, (doc.paths as Json)?.[rest.join(' ')])?.[m!.toLowerCase()];
+  const op = pathOperation(deref(doc, (doc.paths as Json)?.[rest.join(' ')]), m!)?.op;
   return Object.keys((op?.responses as Json) ?? {});
 }
 

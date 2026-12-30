@@ -1,3 +1,4 @@
+import { pathOperations } from '../openapi/operations.js';
 import { readFileSync } from 'node:fs';
 import type { Collection } from '../model/types.js';
 import { collectionOwners } from '../git/owners.js';
@@ -61,8 +62,6 @@ interface SpecInfo {
   operations: string[];
 }
 
-const METHODS = ['get', 'put', 'post', 'delete', 'patch', 'head', 'options', 'trace'];
-
 /** A URL's path as segments, a parameter (`{id}`, `:id`, `{{id}}`) as `*`; the scheme, host and a leading `{{baseUrl}}` are not part of it. */
 function pathKey(url: string): string {
   let p = url.trim().split(/[?#]/)[0]!;
@@ -80,7 +79,7 @@ function readSpecs(store: WorkspaceStore): SpecInfo[] {
     try {
       const doc = loadOpenApi(readFileSync(store.safePath(path), 'utf8')) as unknown as { info?: { title?: string; version?: string }; paths?: Record<string, Record<string, unknown>> };
       const operations: string[] = [];
-      for (const [p, item] of Object.entries(doc.paths ?? {})) for (const m of METHODS) if (item && typeof item === 'object' && m in item) operations.push(`${m.toUpperCase()} ${pathKey(p)}`);
+      for (const [p, item] of Object.entries(doc.paths ?? {})) for (const o of pathOperations(item)) operations.push(`${o.method} ${pathKey(p)}`);
       out.push({ path, title: doc.info?.title, version: doc.info?.version !== undefined ? String(doc.info.version) : undefined, operations });
     } catch {
       // a definition that cannot be read is listed with no operations (Problems says why it cannot be read)

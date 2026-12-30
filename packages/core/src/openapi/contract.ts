@@ -6,7 +6,8 @@ import type { CheckConfig, CheckResult } from '../model/types.js';
 import { compileSchema } from '../util/json-schema.js';
 import { BoundedMap } from '../util/collections.js';
 import { sha1Hex } from '../util/hash.js';
-import { deref } from '../util/json-ref.js';
+import { deref, localRef } from '../util/json-ref.js';
+import { isSequential, jsonMediaType, mediaSchema, openApiAtLeast, pathOperation, pathOperations, sequenceItems } from './operations.js';
 
 /**
  * Contract testing against an OpenAPI 3.x (or Swagger 2.0) document: the response of a request must
@@ -21,7 +22,6 @@ export interface OpenApiDoc extends Json {
   paths?: Record<string, Json>;
 }
 
-const METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'];
 /** Parsed documents by content hash: the newest 20 (a spec can be megabytes). */
 const docs = new BoundedMap<string, OpenApiDoc>(20);
 
@@ -41,10 +41,21 @@ export function loadOpenApi(text: string): OpenApiDoc {
     }
     d = parsed as OpenApiDoc;
     if (!d || typeof d !== 'object' || !(d.openapi || d.swagger) || !d.paths) throw new ApsError('ValidationError', 'Not an OpenAPI 3 or Swagger 2 document (no "openapi"/"swagger" version or no "paths")');
+    if (typeof d.$self === 'string') ownRefs(d, d);
     if (docs.size > 20) docs.clear();
     docs.set(key, d);
   }
   return d;
+}
+
+/** References that name the document by its own address (`$self`) as local ones: the schema validator knows no other. */
+function ownRefs(doc: OpenApiDoc, node: unknown, seen = new WeakSet<object>()): void {
+  // (a YAML alias is the same object again, and may stand inside itself)
+  if (!node || typeof node !== 'object' || seen.has(node)) return;
+  seen.add(node);
+  const o = node as Json;
+  if (typeof o.$ref === 'string') o.$ref = localRef(doc, o.$ref);
+  for (const v of Object.values(o)) ownRefs(doc, v, seen);
 }
 
 /** Base paths the API is served under (from `servers` or Swagger's `basePath`), longest first. */
@@ -65,7 +76,10 @@ export function basePaths(doc: OpenApiDoc): string[] {
 
 interface OpenApiOperation {
   path: string;
+  /** In lower case; one of `additionalOperations` as it is written. */
   method: string;
+  /** Where it stands in its path item: `['get']`, `['additionalOperations', 'COPY']`. */
+  at: string[];
   operationId?: string;
   operation: Json;
   /** Path parameters taken from the URL. */
@@ -80,7 +94,6 @@ export function findOperation(doc: OpenApiDoc, method: string, url: string): Ope
   } catch {
     return undefined;
   }
-  const m = method.toLowerCase();
   const candidates: Array<OpenApiOperation & { score: number }> = [];
   for (const base of basePaths(doc)) {
     if (base && !(pathname === base || pathname.startsWith(`${base}/`))) continue;
@@ -88,15 +101,16 @@ export function findOperation(doc: OpenApiDoc, method: string, url: string): Ope
     for (const [path, item0] of Object.entries(doc.paths ?? {})) {
       // (a path item may be a reference into the document)
       const item = deref(doc, item0) as Json | undefined;
-      const op = item?.[m] as Json | undefined;
-      if (!op) continue;
+      const hitOp = pathOperation(item, method);
+      if (!hitOp) continue;
+      const { op, at } = hitOp;
       const names: string[] = [];
       // escape everything but the {param} placeholders, which match one path segment (not escapeRegex: the braces must stay as they are for the replace that follows)
       const re = new RegExp(`^${path.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{([^}]+)\}/g, (_x, name: string) => (names.push(name), '([^/]+)'))}/?$`);
       const hit = re.exec(rest);
       if (!hit) continue;
       const params = Object.fromEntries(names.map((n, i) => [n, decodeURIComponent(hit[i + 1]!)]));
-      candidates.push({ path, method: m, operationId: op.operationId as string | undefined, operation: op, params, score: names.length * 1000 - base.length });
+      candidates.push({ path, method: at.at(-1)!, at, operationId: op.operationId as string | undefined, operation: op, params, score: names.length * 1000 - base.length });
     }
     if (candidates.length) break;
   }
@@ -110,10 +124,7 @@ export function findOperation(doc: OpenApiDoc, method: string, url: string): Ope
 /** An operation by its operationId. */
 function operationById(doc: OpenApiDoc, operationId: string): OpenApiOperation | undefined {
   for (const [path, item0] of Object.entries(doc.paths ?? {}))
-    for (const m of METHODS) {
-      const op = (deref(doc, item0) as Json | undefined)?.[m] as Json | undefined;
-      if (op?.operationId === operationId) return { path, method: m, operationId, operation: op, params: {} };
-    }
+    for (const { op, at } of pathOperations(deref(doc, item0))) if (op.operationId === operationId) return { path, method: at.at(-1)!, at, operationId, operation: op, params: {} };
   return undefined;
 }
 
@@ -198,6 +209,7 @@ export function validateAgainstOpenApi(
 
   // OpenAPI 3: content by media type; Swagger 2: one schema
   let schema: unknown;
+  let itemSchema: unknown;
   const ct = (res.contentType ?? '').split(';')[0]!.trim().toLowerCase();
   const content = documented.content as Record<string, Json> | undefined;
   if (content && Object.keys(content).length) {
@@ -209,7 +221,10 @@ export function validateAgainstOpenApi(
       return { passed: false, operation: label, errors: [], message: `content type "${ct || 'none'}" is not documented for ${label} ${res.status} (documented: ${Object.keys(content).join(', ')})` };
     }
     schema = media.schema;
+    itemSchema = media.itemSchema;
   } else if (doc.swagger) schema = documented.schema;
+  // a sequence (OpenAPI 3.2): `itemSchema` is about each item, `schema` about the list of them
+  if (isSequential(ct) && (itemSchema || (schema && openApiAtLeast(doc, '3.2')))) return validateSequence(doc, label, res, ct, code, schema, itemSchema);
   if (!schema) return { passed: true, operation: label, errors: [], message: `status ${res.status} documented for ${label} (no schema to check the body against)` };
 
   let data = res.body;
@@ -231,6 +246,25 @@ export function validateAgainstOpenApi(
     errors,
     message: ok ? `matches ${label} ${written === responses[code] ? res.status : 'response'} schema` : `does not match ${label} ${res.status} schema: ${errors.slice(0, 5).join('; ')}`,
   };
+}
+
+/** Check the items of a stream, read from the text of the body. */
+function validateSequence(doc: OpenApiDoc, label: string, res: { status: number; body: unknown; text?: string }, ct: string, code: string, schema: unknown, itemSchema: unknown): ContractResult {
+  const text = res.text ?? (typeof res.body === 'string' ? res.body : undefined);
+  if (text === undefined) return { passed: true, operation: label, errors: [], message: `status ${res.status} documented for ${label} (the text of the stream was not kept, so its items were not checked)` };
+  const { items, problem } = sequenceItems(ct, text);
+  const errors = problem ? [problem] : [];
+  const check = (s: unknown, values: unknown[], name: (i: number) => string) => {
+    const v = validator(doc, s, `${sha1Hex(JSON.stringify(s))}|${sectionsKey(doc)}|${label}|${code}|${ct}`);
+    for (const [i, value] of values.entries()) {
+      if (errors.length >= 50) return;
+      if (!v(value)) errors.push(...(v.errors ?? []).map((e) => `${name(i)}${e.instancePath} ${e.message}`));
+    }
+  };
+  if (itemSchema) check(itemSchema, items, (i) => `item ${i + 1}: `);
+  if (schema && !problem) check(schema, [items], () => 'the sequence: ');
+  const count = `${items.length} item${items.length === 1 ? '' : 's'}`;
+  return { passed: !errors.length, operation: label, errors, message: errors.length ? `does not match ${label} ${res.status} schema: ${errors.slice(0, 5).join('; ')}` : `matches ${label} ${res.status} schema (${count})` };
 }
 
 const safePath = (url: string) => {
@@ -275,10 +309,10 @@ export function requestBodySchema(doc: OpenApiDoc, method: string, url: string):
   let contentType = 'application/json';
   const content = (deref(doc, o.requestBody) as { content?: Record<string, { schema?: Json }> } | undefined)?.content;
   if (content) {
-    const ct = Object.keys(content).find((k) => /json/i.test(k)) ?? Object.keys(content)[0];
+    const ct = jsonMediaType(content) ?? Object.keys(content)[0];
     if (ct) {
       contentType = ct;
-      schema = content[ct]?.schema;
+      schema = mediaSchema(doc, content[ct]);
     }
   } else {
     const body = ((o.parameters as Array<{ in?: string; schema?: Json }> | undefined) ?? []).map((p) => deref(doc, p) as { in?: string; schema?: Json } | undefined).find((p) => p?.in === 'body');

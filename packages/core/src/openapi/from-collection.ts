@@ -1,3 +1,4 @@
+import { operationPlace } from './operations.js';
 import { stringifyYaml } from '../util/lazy-yaml.js';
 import type { AuthConfig, BodyConfig, Collection, SavedExample } from '../model/types.js';
 import { collectionRequests } from '../runner/collection-run.js';
@@ -138,6 +139,7 @@ export function collectionToOpenApi(collection: Collection, opts: { serverUrl?: 
   const ids = new Set<string>();
   const tags = new Set<string>();
   let skipped = 0;
+  let newer = false;
   for (const ref of collectionRequests(collection)) {
     const n = ref.node;
     if (n.kind !== 'http') {
@@ -146,12 +148,17 @@ export function collectionToOpenApi(collection: Collection, opts: { serverUrl?: 
     }
     const r = n.request;
     const method = (r.method || 'GET').toLowerCase();
-    if (!['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'].includes(method)) continue;
+    // QUERY and methods of the API's own are described since OpenAPI 3.2 (CONNECT opens a tunnel: it is no operation)
+    if (method === 'connect') continue;
+    const place = operationPlace(r.method || 'GET');
+    if (place.length > 1 || method === 'query') newer = true;
     const { path, params: pathParams } = pathOf(r.url);
     const pathItem = (paths[path] ??= {});
-    if (pathItem[method]) {
+    const holder: Json = place.length > 1 ? (pathItem.additionalOperations ??= {}) : pathItem;
+    const key = place.at(-1)!;
+    if (holder[key]) {
       // two requests for the same operation: keep the first, add the other's examples as responses
-      for (const ex of n.examples ?? []) pathItem[method].responses[String(ex.status)] ??= responseOf(ex);
+      for (const ex of n.examples ?? []) holder[key].responses[String(ex.status)] ??= responseOf(ex);
       continue;
     }
     const parameters: Json[] = [
@@ -167,7 +174,7 @@ export function collectionToOpenApi(collection: Collection, opts: { serverUrl?: 
     if (tag) tags.add(tag);
     const security = securityFor(ref.auth, schemes);
     const body = requestBody(r.body);
-    pathItem[method] = {
+    holder[key] = {
       operationId: opId(n.name, ids),
       summary: n.name,
       ...(n.description ? { description: n.description } : {}),
@@ -180,7 +187,7 @@ export function collectionToOpenApi(collection: Collection, opts: { serverUrl?: 
   }
   const baseUrl = opts.serverUrl ?? collection.variables?.find((v) => v.key === 'baseUrl' && v.value && !hasVar(v.value))?.value;
   return {
-    openapi: '3.1.0',
+    openapi: newer ? '3.2.0' : '3.1.0',
     info: { title: collection.name, version: `${collection.version ?? 1}.0.0`, ...(collection.description ? { description: collection.description } : {}) },
     ...(baseUrl ? { servers: [{ url: baseUrl }] } : {}),
     ...(tags.size ? { tags: [...tags].map((name) => ({ name })) } : {}),

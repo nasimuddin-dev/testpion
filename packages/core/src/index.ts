@@ -43,6 +43,7 @@ export { signJwtWithKey, type DeviceCodeNotice } from './protocols/http/oauth-mo
 export * from './protocols/http/signing.js';
 export * from './protocols/http/sse.js';
 export * from './openapi/contract.js';
+export * from './openapi/operations.js';
 export * from './openapi/diff.js';
 export * from './openapi/lint.js';
 export * from './openapi/outline.js';

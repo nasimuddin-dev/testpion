@@ -1,7 +1,8 @@
+import { exampleValue, isOpenApiMethod, openApiAtLeast, pathOperations } from './operations.js';
 import type { Node, Pair, YAMLMap } from 'yaml';
 import { isMap, isScalar, isSeq, lineCounter, parseDocument } from '../util/lazy-yaml.js';
 import { schemaProblems, type OpenApiDoc } from './contract.js';
-import { jsonPointerGet } from '../util/json-ref.js';
+import { jsonPointerGet, localRef } from '../util/json-ref.js';
 import { findLintRules, readLintRulesFile, runLintRules, type LintRuleset } from './lint-rules.js';
 
 /**
@@ -50,6 +51,11 @@ export const OPENAPI_LINT_RULES: OpenApiLintRule[] = [
   { id: 'operation-id-unique', severity: 'error', description: 'operationIds are unique (code generators and links use them).' },
   { id: 'operation-responses', severity: 'error', description: 'Every operation documents at least one response.' },
   { id: 'security-scheme-defined', severity: 'error', description: 'Security requirements name defined security schemes.' },
+  { id: 'additional-operations', severity: 'error', description: 'additionalOperations (3.2) has no method that has a field of its own (post, query …).' },
+  { id: 'querystring-parameter', severity: 'error', description: 'A parameter in: querystring (3.2) has one content entry, is the only one, and stands beside no in: query parameter.' },
+  { id: 'tag-parent', severity: 'error', description: "A tag's parent (3.2) is a declared tag, and tags are not each other's parents." },
+  { id: 'example-fields', severity: 'error', description: 'An example does not have fields that exclude each other (value and dataValue, serializedValue and externalValue …).' },
+  { id: 'openapi-version', severity: 'warning', description: 'Fields of OpenAPI 3.2 stand in a document that says openapi: 3.2 (older tools ignore them).' },
   { id: 'example-valid', severity: 'warning', description: 'Examples match their schema.' },
   { id: 'operation-id', severity: 'warning', description: 'Every operation has an operationId.' },
   { id: 'operation-success-response', severity: 'warning', description: 'Every operation documents a success (2xx / 3xx) or default response.' },
@@ -65,7 +71,6 @@ export const OPENAPI_LINT_RULES: OpenApiLintRule[] = [
   { id: 'component-unused', severity: 'info', description: 'Every component is used somewhere.' },
 ];
 
-const METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'];
 /** The lint rules a team keeps in its workspace (`.spectral.yaml`), when it does. */
 export const workspaceLintRules = (root: string): LintRuleset | undefined => findLintRules(root, OPENAPI_LINT_RULES.map((r) => r.id));
 /** The same from a file somebody names. */
@@ -180,28 +185,36 @@ export function lintOpenApi(text: string, opts: { disable?: string[]; minSeverit
   // $refs: every local one resolves; remember what is used
   const used = new Set<string>();
   const resolve = (ref: string): unknown => jsonPointerGet(doc, ref);
+  const v32 = openApiAtLeast(doc, '3.2');
+  const needs32 = (what: string, path: Seg[]) => {
+    if (!v32 && !v2) add('openapi-version', `${what} is new in OpenAPI 3.2, and this document says ${String(doc.openapi)}: tools read it as it was before`, path, where(path));
+  };
   const walk = (node: unknown, path: Seg[], depth: number) => {
     if (depth > 60 || !node || typeof node !== 'object') return;
     if (Array.isArray(node)) return node.forEach((x, i) => walk(x, [...path, i], depth + 1));
     const o = node as Json;
     if (typeof o.$ref === 'string') {
-      if (o.$ref.startsWith('#/')) {
-        used.add(o.$ref);
-        if (resolve(o.$ref) === undefined) add('ref-unresolved', `${o.$ref} points at nothing in this document`, [...path, '$ref'], where(path));
+      const ref = localRef(doc, o.$ref);
+      if (ref.startsWith('#/')) {
+        used.add(ref);
+        if (resolve(ref) === undefined) add('ref-unresolved', `${o.$ref} points at nothing in this document`, [...path, '$ref'], where(path));
       }
     }
     for (const [k, v] of Object.entries(o)) {
       // example values are literal data, not the document (a property named "example" or "value" is a schema)
-      const literal = (k === 'example' && path.at(-1) !== 'properties') || (k === 'value' && path.at(-2) === 'examples');
+      const literal = (k === 'example' && path.at(-1) !== 'properties') || ((k === 'value' || k === 'dataValue') && path.at(-2) === 'examples');
       if (!literal) walk(v, [...path, k], depth + 1);
     }
   };
   function where(path: Seg[]): string {
-    if (path[0] === 'paths' && typeof path[1] === 'string') return typeof path[2] === 'string' && METHODS.includes(path[2]) ? `${path[2].toUpperCase()} ${path[1]}` : path[1];
+    if (path[0] === 'paths' && typeof path[1] === 'string') {
+      if (path[2] === 'additionalOperations' && typeof path[3] === 'string') return `${path[3]} ${path[1]}`;
+      return typeof path[2] === 'string' && isOpenApiMethod(path[2]) ? `${path[2].toUpperCase()} ${path[1]}` : path[1];
+    }
     return path.slice(0, 3).join('.') || 'document';
   }
   walk(doc, [], 0);
-  const deref = (x: any, seen = 0): any => (x && typeof x.$ref === 'string' && seen < 20 ? deref(resolve(x.$ref), seen + 1) : x);
+  const deref = (x: any, seen = 0): any => (x && typeof x.$ref === 'string' && seen < 20 ? deref(resolve(localRef(doc, x.$ref)), seen + 1) : x);
 
   // components
   const sections: Array<[string, Json | undefined, Seg[]]> = v2
@@ -210,7 +223,7 @@ export function lintOpenApi(text: string, opts: { disable?: string[]; minSeverit
         ['parameters', doc.parameters, ['parameters']],
         ['responses', doc.responses, ['responses']],
       ]
-    : ['schemas', 'parameters', 'responses', 'requestBodies', 'headers', 'examples'].map((k) => [k, doc.components?.[k], ['components', k]] as [string, Json | undefined, Seg[]]);
+    : ['schemas', 'parameters', 'responses', 'requestBodies', 'headers', 'examples', 'mediaTypes'].map((k) => [k, doc.components?.[k], ['components', k]] as [string, Json | undefined, Seg[]]);
   const schemes: Json = (v2 ? doc.securityDefinitions : doc.components?.securitySchemes) ?? {};
 
   // security requirements, at the top and per operation
@@ -219,8 +232,11 @@ export function lintOpenApi(text: string, opts: { disable?: string[]; minSeverit
     if (!Array.isArray(reqs)) return;
     reqs.forEach((r, i) => {
       for (const name of Object.keys((r as Json) ?? {})) {
-        usedSchemes.add(name);
-        if (!(name in schemes)) add('security-scheme-defined', `Security scheme "${name}" is not defined in ${v2 ? 'securityDefinitions' : 'components.securitySchemes'}`, [...path, i, name], label);
+        // (3.2 names a scheme by its address too: one outside the document is not looked at)
+        const own = name in schemes ? name : /^#\/components\/securitySchemes\/([^/]+)$/.exec(localRef(doc, name))?.[1];
+        usedSchemes.add(own ?? name);
+        if (!own && v32 && /[:/]/.test(name)) continue;
+        if (!own || !(own in schemes)) add('security-scheme-defined', `Security scheme "${name}" is not defined in ${v2 ? 'securityDefinitions' : 'components.securitySchemes'}`, [...path, i, name], label);
       }
     });
   };
@@ -241,6 +257,21 @@ export function lintOpenApi(text: string, opts: { disable?: string[]; minSeverit
     for (const [name, s] of Object.entries((doc.components?.schemas as Json) ?? {}))
       if (s && typeof s === 'object' && (s as Json).example !== undefined) checkExample(s, (s as Json).example, ['components', 'schemas', name, 'example'], `components.schemas.${name}`);
 
+  // tags under tags
+  const tagList = (Array.isArray(doc.tags) ? doc.tags : []) as Json[];
+  const parentOf = new Map(tagList.filter((t) => t && typeof t.parent === 'string').map((t) => [String(t.name), String(t.parent)]));
+  tagList.forEach((t, i) => {
+    if (typeof t?.parent !== 'string') return;
+    const tat: Seg[] = ['tags', i, 'parent'];
+    needs32('parent of a tag', tat);
+    if (!tagList.some((x) => x?.name === t.parent)) return add('tag-parent', `Tag "${t.name}" stands under "${t.parent}", which is not declared in the top-level tags`, tat, 'tags');
+    const seen = new Set<string>();
+    for (let n: string | undefined = String(t.name); n !== undefined; n = parentOf.get(n)) {
+      if (seen.has(n)) return n === t.name ? add('tag-parent', `Tag "${t.name}" stands under itself: ${[...seen, n].join(' → ')}`, tat, 'tags') : undefined;
+      seen.add(n);
+    }
+  });
+
   // operations
   const tagsDeclared = new Set(((doc.tags as Array<{ name?: string }>) ?? []).map((t) => t?.name));
   const opIds = new Map<string, string>();
@@ -258,12 +289,16 @@ export function lintOpenApi(text: string, opts: { disable?: string[]; minSeverit
     const template = [...path.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]!);
     const pathParams = ((item.parameters as unknown[]) ?? []).map((p, i) => ({ p: deref(p) as Json, at: [...at, 'parameters', i] as Seg[] }));
 
-    for (const m of METHODS) {
-      const op = item[m] as Json | undefined;
-      if (!op || typeof op !== 'object') continue;
+    for (const m of Object.keys((item.additionalOperations as Json) ?? {}))
+      if (isOpenApiMethod(m)) add('additional-operations', `${m} has a field of its own: write it as ${m.toLowerCase()}, beside additionalOperations`, [...at, 'additionalOperations', m], `${m} ${path}`);
+    if (item.additionalOperations) needs32('additionalOperations', [...at, 'additionalOperations']);
+    if (item.query) needs32('A query operation', [...at, 'query']);
+
+    for (const { method, op, at: place } of pathOperations(item)) {
+      const m = method.toLowerCase();
       operations++;
-      const label = `${m.toUpperCase()} ${path}`;
-      const oat: Seg[] = [...at, m];
+      const label = `${method} ${path}`;
+      const oat: Seg[] = [...at, ...place];
       const own = ((op.parameters as unknown[]) ?? []).map((p, i) => ({ p: deref(p) as Json, at: [...oat, 'parameters', i] as Seg[] }));
       // an operation's parameter replaces the path item's one of the same name and place
       const params = [...own, ...pathParams.filter((x) => !own.some((o) => o.p?.name === x.p?.name && o.p?.in === x.p?.in))];
@@ -273,6 +308,13 @@ export function lintOpenApi(text: string, opts: { disable?: string[]; minSeverit
         const key = `${p.in}:${p.name}`;
         if (seen.has(key)) add('parameter-duplicate', `Parameter "${p.name}" (in ${p.in}) is declared twice`, pat, label);
         seen.add(key);
+      }
+      const whole = params.filter((x) => x.p?.in === 'querystring');
+      for (const [i, { p, at: pat }] of whole.entries()) {
+        needs32('in: querystring', pat);
+        if (Object.keys((p.content as Json) ?? {}).length !== 1) add('querystring-parameter', `"${p.name}" is the whole query string: it needs content with exactly one media type (and no schema)`, pat, label);
+        if (i) add('querystring-parameter', `${label} describes its whole query string twice`, pat, label);
+        else if (params.some((x) => x.p?.in === 'query')) add('querystring-parameter', `${label} has a parameter for its whole query string and others in: query: one or the other`, pat, label);
       }
       for (const name of template)
         if (!params.some((x) => x.p?.in === 'path' && x.p?.name === name)) add('path-param-undeclared', `{${name}} is in the path but not declared as a path parameter`, oat, label);
@@ -300,7 +342,7 @@ export function lintOpenApi(text: string, opts: { disable?: string[]; minSeverit
       }
       if (!v2 && op.requestBody) {
         const rb = deref(op.requestBody) as Json;
-        for (const [mt, media] of Object.entries((rb?.content as Json) ?? {})) mediaExamples(media as Json, [...oat, 'requestBody', 'content', mt], label);
+        for (const [mt, media] of Object.entries((rb?.content as Json) ?? {})) mediaExamples(deref(media) as Json, [...oat, 'requestBody', 'content', mt], label);
       }
 
       const responses = op.responses as Json | undefined;
@@ -313,8 +355,8 @@ export function lintOpenApi(text: string, opts: { disable?: string[]; minSeverit
           const r = deref(responses[code]) as Json;
           if (!r || v2) continue;
           for (const [mt, media0] of Object.entries((r.content as Json) ?? {})) {
-            const media = media0 as Json;
-            if (/^2/.test(code) && code !== '204' && !media?.schema && !/^(text\/|application\/octet-stream|\*\/\*)/.test(mt))
+            const media = deref(media0) as Json;
+            if (/^2/.test(code) && code !== '204' && !media?.schema && !media?.itemSchema && !/^(text\/|application\/octet-stream|\*\/\*)/.test(mt))
               add('response-schema', `The ${code} response (${mt}) has no schema`, [...oat, 'responses', code, 'content', mt], label);
             mediaExamples(media, [...oat, 'responses', code, 'content', mt], label);
           }
@@ -325,11 +367,21 @@ export function lintOpenApi(text: string, opts: { disable?: string[]; minSeverit
   }
 
   function mediaExamples(media: Json | undefined, at: Seg[], label: string) {
-    if (!media?.schema) return;
+    if (!media) return;
+    if (media.itemSchema) needs32('itemSchema', [...at, 'itemSchema']);
+    for (const [name, ex0] of Object.entries((media.examples as Json) ?? {})) {
+      const ex = deref(ex0) as Json;
+      const has = ['value', 'dataValue', 'serializedValue', 'externalValue'].filter((k) => ex?.[k] !== undefined);
+      if (has.includes('dataValue') || has.includes('serializedValue')) needs32(has.includes('dataValue') ? 'dataValue' : 'serializedValue', [...at, 'examples', name]);
+      // (dataValue goes with the text form of the same example)
+      if (has.length > 1 && !(has.length === 2 && has[0] === 'dataValue')) add('example-fields', `The example "${name}" has ${has.join(' and ')}: they exclude each other`, [...at, 'examples', name], label);
+    }
+    if (!media.schema) return;
     if (media.example !== undefined) checkExample(media.schema, media.example, [...at, 'example'], label);
     for (const [name, ex0] of Object.entries((media.examples as Json) ?? {})) {
       const ex = deref(ex0) as Json;
-      if (ex && ex.value !== undefined) checkExample(media.schema, ex.value, [...at, 'examples', name], label);
+      const v = exampleValue(ex);
+      if (v && 'value' in v) checkExample(media.schema, v.value, [...at, 'examples', name], label);
     }
   }
 

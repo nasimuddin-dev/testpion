@@ -10,6 +10,8 @@
  * No model is involved: the findings are facts about the traffic. The AI half (ai/contract-drift.ts) explains their
  * impact and proposes the spec or test fix; the patches themselves are made by spec-patch.ts from what was observed.
  */
+import { isSequential, openApiAtLeast } from './operations.js';
+import { deref } from '../util/json-ref.js';
 import type { ItemRef } from '@testpion/shared';
 import { findOperation, type OpenApiDoc } from './contract.js';
 import { isRecord } from '@testpion/shared';
@@ -247,7 +249,9 @@ function schemaFor(doc: OpenApiDoc, response: Json, contentType: string | undefi
     const type = ct.split('/')[0];
     const media = content[ct] !== undefined ? ct : content[`${type}/*`] !== undefined ? `${type}/*` : content['*/*'] !== undefined ? '*/*' : /[+/]json$/.test(ct) ? Object.keys(content).find((k) => /json/.test(k)) : undefined;
     if (!media) return { contentKnown: false };
-    return { schema: (content[media] as Json | undefined)?.schema, media, contentKnown: true };
+    // (since 3.2 the schema of a stream is about the list of its items, not about the text that was observed)
+    if (isSequential(media) && openApiAtLeast(doc, '3.2')) return { media, contentKnown: true };
+    return { schema: (deref(doc, content[media]) as Json | undefined)?.schema, media, contentKnown: true };
   }
   return { schema: doc.swagger ? response.schema : undefined, contentKnown: true };
 }

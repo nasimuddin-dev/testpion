@@ -23,6 +23,8 @@ export const LAZY_ENGINE = {
   import: dirModules('import', ['convert-api.js']),
   // a load test as a JMeter plan
   jmx: ['load/jmx-export.js', 'load/jmx-export-load.js'],
+  // what is made from an API definition when somebody asks for it: fuzzing, tests, flows, an overlay applied, a collection described
+  openapi: ['fuzz', 'fuzz-stateful', 'tests-from-spec', 'flows-from-spec', 'overlay', 'from-collection'].map((f) => `openapi/${f}.js`),
   // the Debugger's sessions as files: Fiddler's, a bundle to share, a failed run to reproduce, two sessions compared
   sessions: ['farx', 'saz', 'saz-export', 'bundle', 'share-bundle', 'repro', 'session-diff', 'har-annotate'].map((f) => `debugger/${f}.js`),
   // mock servers that are started by hand (a collection's own mock stays: generated flows are checked against it)

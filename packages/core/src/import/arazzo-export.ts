@@ -1,3 +1,4 @@
+import { operationPlace, pathOperation } from '../openapi/operations.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, extname } from 'node:path';
 import { parseYaml, stringifyYaml } from '../util/lazy-yaml.js';
@@ -33,7 +34,6 @@ interface ArazzoExportResult {
   notes: string[];
 }
 
-const METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'];
 
 /** `# arazzo-workflow: x` and `# arazzo-source: name type url` comments an Arazzo import leaves at the top. */
 function arazzoMarks(text: string): { workflowId?: string; sources: ArazzoSource[] } {
@@ -146,8 +146,6 @@ function serverOrigins(doc: ArazzoJson): string[] {
 
 /** The operation of a source a request calls, by method and path. */
 function matchOperation(sources: ArazzoSource[], method: string, url: string): { source: ArazzoSource; path: string; op: ArazzoJson; pathParams: Record<string, string> } | undefined {
-  const m = method.toLowerCase();
-  if (!METHODS.includes(m)) return undefined;
   for (const s of sources) {
     if (!s.doc || s.type !== 'openapi') continue;
     // the request's path: after a {{…baseUrl}} prefix, or after one of the document's server URLs
@@ -169,7 +167,7 @@ function matchOperation(sources: ArazzoSource[], method: string, url: string): {
       // the path with the fewest parameters: /pets/mine before /pets/{petId}, wherever the document lists them
       let best: { source: ArazzoSource; path: string; op: ArazzoJson; pathParams: Record<string, string> } | undefined;
       for (const [path, item] of Object.entries<any>(s.doc.paths ?? {})) {
-        const op = item?.[m];
+        const op = pathOperation(item, method)?.op;
         if (!op) continue;
         const pathParams = matchPath(path, p);
         if (pathParams && (!best || Object.keys(pathParams).length < Object.keys(best.pathParams).length)) best = { source: s, path, op, pathParams };
@@ -297,7 +295,7 @@ export function exportArazzo(text: string, opts: ArazzoExportOptions = {}): Araz
       if (match) {
         const single = sources.filter((s) => s.doc).length === 1;
         if (match.op.operationId) step.operationId = single ? String(match.op.operationId) : `$sourceDescriptions.${match.source.name}.${match.op.operationId}`;
-        else step.operationPath = `{$sourceDescriptions.${match.source.name}.url}#/paths/${escapePointer(match.path)}/${method.toLowerCase()}`;
+        else step.operationPath = `{$sourceDescriptions.${match.source.name}.url}#/paths/${escapePointer(match.path)}/${operationPlace(method).join('/')}`;
         for (const [name, value] of Object.entries(match.pathParams)) parameters.push({ name, in: 'path', value: valueOf(decoded(value)) });
         const qs = url.split('?')[1];
         if (qs) for (const [name, value] of new URLSearchParams(qs)) parameters.push({ name, in: 'query', value: valueOf(value) });

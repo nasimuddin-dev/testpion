@@ -1,3 +1,4 @@
+import { isOpenApiMethod, pathOperation, pathOperations } from '../openapi/operations.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import { parseYaml, yaml } from '../util/lazy-yaml.js';
@@ -284,11 +285,9 @@ interface Op {
   pathItem?: ArazzoJson;
 }
 
-const METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'];
-
 /** `{$sourceDescriptions.petstore.url}#/paths/~1pets~1{petId}/get` → the source name, the path and the method. */
 export function parseOperationPath(p: string): { source?: string; path: string; method: string } | undefined {
-  const m = /^(?:\{\$sourceDescriptions\.([^.}]+)\.url\}|[^#]*)#\/paths\/([^/]+)\/([a-z]+)$/i.exec(p.trim());
+  const m = /^(?:\{\$sourceDescriptions\.([^.}]+)\.url\}|[^#]*)#\/paths\/([^/]+)\/(?:additionalOperations\/)?([^/]+)$/.exec(p.trim());
   if (!m) return undefined;
   let path = m[2]!;
   try {
@@ -296,7 +295,7 @@ export function parseOperationPath(p: string): { source?: string; path: string; 
   } catch {
     /* a stray %: the text as it is */
   }
-  return { source: m[1], path: path.replace(/~1/g, '/').replace(/~0/g, '~'), method: m[3]!.toLowerCase() };
+  return { source: m[1], path: path.replace(/~1/g, '/').replace(/~0/g, '~'), method: isOpenApiMethod(m[3]!) ? m[3]!.toLowerCase() : m[3]! };
 }
 
 /** The base URL variable of a source: {{baseUrl}} for the first OpenAPI source, {{<name>_baseUrl}} for others. */
@@ -320,7 +319,7 @@ function findOperation(sources: ArazzoSource[], step: ArazzoJson): { op?: Op; pr
     if (!p) return { problem: `operationPath ${JSON.stringify(step.operationPath)} is not {$sourceDescriptions.<name>.url}#/paths/<path>/<method>` };
     const source = p.source ? sources.find((s) => s.name === p.source) : (sources.find((s) => s.type === 'openapi') ?? sources[0]);
     const pathItem = source?.doc?.paths?.[p.path];
-    return { op: { method: p.method, path: p.path, source, pathItem, op: pathItem?.[p.method] } };
+    return { op: { method: p.method, path: p.path, source, pathItem, op: pathOperation(pathItem, p.method)?.op } };
   }
   const raw = String(step.operationId);
   const m = /^\$sourceDescriptions\.([^.]+)\.(.+)$/.exec(raw);
@@ -328,7 +327,7 @@ function findOperation(sources: ArazzoSource[], step: ArazzoJson): { op?: Op; pr
   const candidates = m ? sources.filter((s) => s.name === m[1]) : sources;
   for (const s of candidates)
     for (const [path, item] of Object.entries<any>(s.doc?.paths ?? {}))
-      for (const method of METHODS) if (item?.[method]?.operationId === id) return { op: { method, path, source: s, pathItem: item, op: item[method] } };
+      for (const o of pathOperations(item)) if (o.op.operationId === id) return { op: { method: o.at.at(-1)!, path, source: s, pathItem: item, op: o.op } };
   const missing = candidates.filter((s) => !s.doc).map((s) => s.name);
   return { problem: `operation ${id} was not found${missing.length ? ` (the document of ${missing.join(', ')} was not found)` : ' in the OpenAPI documents'}` };
 }

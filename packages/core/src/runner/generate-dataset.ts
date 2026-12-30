@@ -1,3 +1,4 @@
+import { jsonMediaType, pathOperations } from '../openapi/operations.js';
 import { randomInt, randomUUID } from 'node:crypto';
 import { ApsError } from '../errors.js';
 import { dynamicValue } from '../vars/dynamic.js';
@@ -146,13 +147,12 @@ export function rowsToCsv(rows: DatasetRow[]): string {
 export function operationBodySchema(doc: Json, operation: string): unknown {
   const [m, ...rest] = operation.trim().split(/\s+/);
   for (const [path, item] of Object.entries((doc.paths as Json) ?? {})) {
-    for (const [method, op] of Object.entries((deref(doc, item) as Json) ?? {})) {
-      if (!op || typeof op !== 'object') continue;
+    for (const { method, op } of pathOperations(deref(doc, item))) {
       const hit = (op as Json).operationId === operation || (rest.length && method.toLowerCase() === m!.toLowerCase() && path === rest.join(' '));
       if (!hit) continue;
       const rb = deref(doc, (op as Json).requestBody) as Json | undefined;
-      const ct = Object.keys(rb?.content ?? {}).find((k) => /json/.test(k));
-      const body = ct ? rb!.content[ct].schema : ((op as Json).parameters as Json[] | undefined)?.map((p) => deref(doc, p)).find((p) => p?.in === 'body')?.schema;
+      const ct = jsonMediaType(rb?.content);
+      const body = ct ? deref(doc, rb!.content[ct])?.schema : ((op as Json).parameters as Json[] | undefined)?.map((p) => deref(doc, p)).find((p) => p?.in === 'body')?.schema;
       if (!body) throw new ApsError('ValidationError', `${operation} has no JSON request body`);
       return body;
     }

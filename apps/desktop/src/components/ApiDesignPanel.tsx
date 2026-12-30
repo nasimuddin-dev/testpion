@@ -10,6 +10,8 @@ import { TreeBadge } from './CollectionTree';
 import { Badge, Bar, Button, Checkbox, cx, EmptyNote, Empty, ErrorNote, Field, IconButton, Input, SectionTitle, Select, Split, Textarea } from './ui';
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'TRACE'];
+/** The methods an operation of this definition can have: QUERY since OpenAPI 3.2; one of the API's own (COPY, PURGE …) is offered where it is. */
+const methodsFor = (openapi: string, now: string) => [...new Set([...METHODS, ...(/^3\.[01]\b/.test(openapi) ? [] : ['QUERY']), now])];
 const TYPES = ['string', 'integer', 'number', 'boolean', 'object', 'any', 'date', 'date-time', 'uuid', 'email', 'uri', 'binary', 'int32', 'int64', 'float', 'double'];
 const IN_DEFINITION = 'Shared by several operations (components): change it in the Definition tab';
 
@@ -82,7 +84,7 @@ function Heads({ columns, names }: { columns: string; names: string[] }) {
   );
 }
 
-function Operation({ op, types, edit }: { op: DesignOperation; types: string; edit: Edit }) {
+function Operation({ op, openapi, types, edit }: { op: DesignOperation; openapi: string; types: string; edit: Edit }) {
   const at = { method: op.method, path: op.path };
   const shown = (o: Partial<typeof at>): Shown => ({ kind: 'operation', ...at, ...o });
   const set = (s: Extract<DesignEdit, { op: 'set-operation' }>['set']) => edit([{ op: 'set-operation', ...at, set: s }]);
@@ -105,7 +107,7 @@ function Operation({ op, types, edit }: { op: DesignOperation; types: string; ed
       <div className="flex items-end gap-2">
         <Field label="Method">
           <Select aria-label="Method" value={op.method} onChange={(e) => void edit([{ op: 'move-operation', ...at, to: { method: e.target.value } }], shown({ method: e.target.value }))}>
-            {METHODS.map((m) => (
+            {methodsFor(openapi, op.method).map((m) => (
               <option key={m}>{m}</option>
             ))}
           </Select>
@@ -152,13 +154,13 @@ function Operation({ op, types, edit }: { op: DesignOperation; types: string; ed
         )}
         {op.parameters.map((p) => {
           const change = (s: NonNullable<Extract<DesignEdit, { op: 'set-parameter' }>['set']>) => edit([{ op: 'set-parameter', ...at, name: p.name, in: p.in, set: s }]);
-          const off = p.shared ? IN_DEFINITION : undefined;
+          const off = p.shared ? IN_DEFINITION : p.in === 'querystring' ? 'It describes the whole query string: change it in the Definition tab' : undefined;
           const inPath = p.in === 'path' ? 'The path names it: change the path' : undefined;
           return (
             <div key={`${p.in}:${p.name}`} className={cx(GRID, parameters)} data-design-parameter={p.name}>
               <EditText aria-label={`Name of ${p.name}`} className="mono" value={p.name} disabled={!!(off ?? inPath)} title={off ?? inPath} onCommit={(name) => change({ name })} />
               <Select aria-label={`Place of ${p.name}`} value={p.in} disabled={!!(off ?? inPath)} title={off ?? inPath} onChange={(e) => void change({ in: e.target.value })}>
-                {(p.in === 'path' ? ['path'] : ['query', 'header', 'cookie']).map((x) => (
+                {(p.in === 'path' || p.in === 'querystring' ? [p.in] : ['query', 'header', 'cookie']).map((x) => (
                   <option key={x}>{x}</option>
                 ))}
               </Select>
@@ -553,7 +555,7 @@ export function ApiDesignPanel({ spec, text, onText, history, onHistory, readOnl
             {/* a definition shared from another workspace is read here, changed there */}
             <fieldset disabled={!!readOnly} className="contents">
               {op ? (
-                <Operation key={`${op.method} ${op.path}`} op={op} types={types} edit={edit} />
+                <Operation key={`${op.method} ${op.path}`} op={op} openapi={design.openapi} types={types} edit={edit} />
               ) : schema ? (
                 <Schema key={schema.name} schema={schema} types={types} edit={edit} />
               ) : shown.kind === 'info' ? (

@@ -1,3 +1,5 @@
+import { deref } from '../util/json-ref.js';
+import { pathOperations } from './operations.js';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { HistoryEntry, TestResult } from '../model/types.js';
@@ -64,7 +66,6 @@ interface ApiCoverageReport {
   unmatched: Array<{ method: string; path: string; count: number; statuses: number[] }>;
 }
 
-const METHODS = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'];
 
 /** Does an observed status match a documented response key (`200`, `2XX`, `2xx`)? */
 function statusMatches(key: string, status: number): boolean {
@@ -86,12 +87,10 @@ interface ApiCoverageOptions {
 export function apiCoverage(doc: OpenApiDoc, observations: Iterable<ApiObservation>, opts: ApiCoverageOptions = {}): ApiCoverageReport {
   const ops = new Map<string, OperationCoverage & { hasDefault: boolean }>();
   for (const [path, item] of Object.entries(doc.paths ?? {})) {
-    for (const m of METHODS) {
-      const op = item?.[m] as Record<string, unknown> | undefined;
-      if (!op || typeof op !== 'object') continue;
+    for (const { op, method, at } of pathOperations(deref(doc, item))) {
       const responses = Object.keys((op.responses as Record<string, unknown>) ?? {});
-      ops.set(`${m} ${path}`, {
-        method: m.toUpperCase(),
+      ops.set(`${at.at(-1)} ${path}`, {
+        method,
         path,
         operationId: op.operationId as string | undefined,
         summary: op.summary as string | undefined,

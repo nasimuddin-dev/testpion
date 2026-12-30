@@ -9,6 +9,7 @@
  * fails both times on the mock needs a rule the document does not state, so it is a warning, never a failure: the mock
  * is the document, not the real API.
  */
+import { mediaExample, mediaSchema, isSequential } from '../openapi/operations.js';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { ExecServices } from '../runner/execute.js';
@@ -68,10 +69,11 @@ function answer(doc: OpenApiDoc, method: string, url: string, headers: Record<st
   }
   const ok = codes.find((c) => /^2\d\d$/.test(c)) ?? '200';
   const response = deref(doc as Json, op.responses?.[ok]) as Json | undefined;
-  const media = Object.entries((response?.content ?? {}) as Json).find(([k]) => /json/.test(k))?.[1] as Json | undefined;
+  const media = Object.entries((response?.content ?? {}) as Json).find(([k]) => /json/.test(k) && !isSequential(k))?.[1] as Json | undefined;
   if (!media) return [Number(ok), ''];
-  const example = media.example ?? (media.examples && Object.values(media.examples as Json)[0]?.value) ?? sampleFromSchema(media.schema, doc);
-  return [Number(ok), example ?? {}];
+  const example = mediaExample(doc, media);
+  if (example && 'text' in example) return [Number(ok), example.text];
+  return [Number(ok), (example?.value ?? sampleFromSchema(mediaSchema(doc, media), doc)) ?? {}];
 }
 
 /** A server on 127.0.0.1 that answers as the document says. */

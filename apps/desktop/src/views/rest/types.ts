@@ -5,7 +5,7 @@ import type { CheckConfig, CheckResult, HttpRequestSpec, HttpResponseData, Saved
 import { uid } from '../../lib/format';
 
 
-export const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
+export const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS', 'QUERY'];
 
 /** A saved request as text, to tell whether it changed on disk since a tab was opened or saved. */
 export function savedSnapshot(n: { name: string; request: unknown; preRequestScript?: string; testScript?: string; assertions?: unknown; description?: string }): string {
