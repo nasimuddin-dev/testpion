@@ -1043,7 +1043,7 @@ testpion import clinic.testpion.zip -w my-workspace --on-conflict keep-both  # t
 testpion import --undo imp-1a2b3c4d5e6f -w my-workspace                      # take the import back
 testpion import --list -w my-workspace                                       # imports that can be undone
 testpion import openapi.yaml -w my-workspace
-testpion import https://api.example.com/scalar -w my-workspace     # the API definitions a Scalar API reference page shows
+testpion import https://api.example.com/scalar -w my-workspace     # the API definitions a documentation page shows (Scalar, Swagger UI, Redoc …)
 testpion import openapi-v2.yaml -w my-workspace --replace-spec   # replace the document of the same name (default: keep both)
 testpion import ./bruno/clinic-api -w my-workspace      # a Bruno collection folder (bruno.json + .bru files)
 testpion export "Clinic API" -w my-workspace --format bruno --out ./bruno/clinic-api   # and back

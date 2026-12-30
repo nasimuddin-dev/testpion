@@ -2,7 +2,8 @@ import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { bundleWsdl, isWsdl } from './wsdl.js';
 import type { ImportInput, SkippedFile } from './inputs.js';
-import { isScalarPage, readScalarPage, sourcesOfConfiguration, type ScalarSource } from './scalar-page.js';
+import { readDocsPage, readSwaggerScript, swaggerSources } from './docs-page.js';
+import { sourcesOfConfiguration, type PageSource } from './scalar-page.js';
 import { assertUrlAllowed, isPlainHttpAllowed, isPrivateAddress } from '../net/policy.js';
 import { ApsError } from '../errors.js';
 import { netFetch } from '../net/proxy.js';
@@ -42,7 +43,7 @@ export function rawImportUrl(link: string): string {
 
 /**
  * Download an API definition or collection from a link (OpenAPI URL, a Postman collection link, a raw
- * GitHub file, a Scalar API reference …) for import. http(s) only, at most 20 MB, through the app's proxy settings; the
+ * GitHub file, an API documentation page …) for import. http(s) only, at most 20 MB, through the app's proxy settings; the
  * text then goes through the normal importers. Returns the text and a file name taken from the URL. A page that shows
  * several definitions is refused with their links: a caller that can take them all uses `fetchImportInputs`.
  */
@@ -51,15 +52,15 @@ export async function fetchImportText(link: string, opts: FetchOptions = {}): Pr
   if (!isWebPage(got.text)) return asImport(got, opts);
   const sources = await sourcesOfPage(got, link, opts);
   if (sources.length > 1)
-    throw new ApsError('ValidationError', `This Scalar page shows ${sources.length} API definitions: give the link of one of them`, {
+    throw new ApsError('ValidationError', `This page shows ${sources.length} API definitions: give the link of one of them`, {
       suggestions: sources.slice(0, MAX_PAGE_SOURCES).map((s) => `${s.title ?? s.slug}: ${s.url ?? sourceLink(got.url, s)}`),
     });
   return fetchSource(sources[0]!, got.url, opts);
 }
 
 /**
- * What a link brings for an import: one document, or every API definition a Scalar API reference shows (`?api=<name>` in the
- * link: only that one). A definition that cannot be read is listed in `skipped`; when none can, that is the error.
+ * What a link brings for an import: one document, or every API definition a documentation page shows (`?api=<name>` in the
+ * link of a Scalar page: only that one). A definition that cannot be read is listed in `skipped`; when none can, that is the error.
  */
 export async function fetchImportInputs(link: string, opts: FetchOptions = {}): Promise<{ inputs: ImportInput[]; skipped: SkippedFile[] }> {
   const input = (f: FetchedText): ImportInput => ({ name: f.fileName ?? link, text: f.text, source: f.url, fileCount: 1 });
@@ -80,26 +81,36 @@ export async function fetchImportInputs(link: string, opts: FetchOptions = {}): 
 }
 
 const isWebPage = (text: string): boolean => /^\s*(<!--[\s\S]*?-->\s*)*<(!doctype html|html)/i.test(text);
-const sourceLink = (page: string, s: ScalarSource): string => {
+const sourceLink = (page: string, s: PageSource): string => {
   const u = new URL(page);
   u.searchParams.set('api', s.slug);
   return u.toString();
 };
 
 /** The API definitions a downloaded web page shows; an error that says what to do when it shows none. */
-async function sourcesOfPage(page: { text: string; url: string }, link: string, opts: FetchOptions): Promise<ScalarSource[]> {
-  const { configUrl, sources: own } = readScalarPage(page.text, page.url);
-  let sources = own;
+async function sourcesOfPage(page: { text: string; url: string }, link: string, opts: FetchOptions): Promise<PageSource[]> {
+  const docs = readDocsPage(page.text, page.url);
+  let { sources, configUrl } = docs;
+  // Swagger UI keeps its configuration in a file beside the page
+  for (const url of docs.scripts ?? []) {
+    const found = await download(url, opts).then((f) => readSwaggerScript(f.text, page.url), () => undefined);
+    if (!found?.sources.length && !found?.configUrl) continue;
+    ({ sources, configUrl } = found);
+    break;
+  }
   if (configUrl) {
-    // the Docker image's list of the files put into it; without one the page's own configuration counts
-    const listed = await download(configUrl, opts).then((f) => sourcesOfConfiguration(JSON.parse(f.text), page.url), () => []);
+    // a list the server makes (Scalar's Docker image, springdoc); without one the page's own configuration counts
+    const read = docs.tool === 'Scalar' ? sourcesOfConfiguration : swaggerSources;
+    const listed = await download(configUrl, opts).then((f) => read(JSON.parse(f.text), page.url), () => []);
     if (listed.length) sources = listed;
   }
   if (!sources.length) {
-    if (isScalarPage(page.text))
-      throw new ApsError('ValidationError', 'This Scalar page does not say where its API definition is', { suggestions: ['Open the page, choose Download OpenAPI Document, and import that file.'] });
+    if (docs.tool)
+      throw new ApsError('ValidationError', `This ${docs.tool} page does not say where its API definition is`, {
+        suggestions: [docs.tool === 'Scalar' ? 'Open the page, choose Download OpenAPI Document, and import that file.' : 'Open the page and use the link to the definition that it shows under its title (often /openapi.json or /swagger.json).'],
+      });
     throw new ApsError('ValidationError', 'The link opens a web page, not a file', {
-      suggestions: ['Use the link of the raw file (for example the "Raw" button on GitHub).', 'For an API documentation page, use the address of its definition (often /openapi.json or /swagger.json). Scalar pages are read as they are.'],
+      suggestions: ['Use the link of the raw file (for example the "Raw" button on GitHub).', 'For an API documentation page, use the address of its definition (often /openapi.json or /swagger.json). Swagger UI, Scalar, Redoc, RapiDoc and Stoplight pages are read as they are.'],
     });
   }
   const wanted = new URL(link.trim()).searchParams.get('api') ?? new URL(page.url).searchParams.get('api');
@@ -110,7 +121,7 @@ async function sourcesOfPage(page: { text: string; url: string }, link: string, 
 }
 
 /** One definition of a page: downloaded like any link, or the text the page holds. */
-async function fetchSource(s: ScalarSource, page: string, opts: FetchOptions): Promise<FetchedText> {
+async function fetchSource(s: PageSource, page: string, opts: FetchOptions): Promise<FetchedText> {
   if (s.content !== undefined) return { text: s.content, url: sourceLink(page, s), fileName: `${s.slug}.${/^\s*\{/.test(s.content) ? 'json' : 'yaml'}` };
   // a page on the internet does not make this computer ask addresses of its own network
   if ((await isPrivateHost(new URL(s.url!).hostname)) && !(await isPrivateHost(new URL(page).hostname)))

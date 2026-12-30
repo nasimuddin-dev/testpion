@@ -197,7 +197,11 @@ export function readScript(src: string, opts: { origin?: string; href?: string }
     }
     if (/^((window|document|self|globalThis)\.)?location\.origin$/.test(path)) return opts.origin;
     if (/^((window|document|self|globalThis)\.)?location\.href$/.test(path)) return opts.href;
-    return variable(path);
+    // `options.swaggerDoc`: a member of a variable
+    const [root, ...members] = path.split('.');
+    let v = variable(root!);
+    for (const m of members) v = v && typeof v === 'object' && !Array.isArray(v) && Object.hasOwn(v, m) ? (v as Record<string, unknown>)[m] : undefined;
+    return v;
   };
 
   const readValue = (): unknown => {

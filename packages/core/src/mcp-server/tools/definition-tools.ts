@@ -85,7 +85,7 @@ export function definitionTools(d: ModuleToolDeps): Tool[] {
       name: 'import_definition',
       write: true,
       description:
-        'Import an API definition or collection into the workspace from a public http(s) link (`url`: OpenAPI/Swagger URL, a Scalar page, a GitHub/GitLab/Bitbucket file page, a Postman collection API link) or from `text` (OpenAPI, AsyncAPI, Postman collection or environment, Insomnia, Bruno, Hoppscotch, WSDL, HAR, .env, GraphQL SDL). OpenAPI imports keep the document in specs/ and add contract checks to each request. Postman / Insomnia scripts are converted to TestPion\'s tp.* (pm.* still runs; `keep_pm: true` leaves pm.*); `scripts` reports how many were converted and which were left. Returns what was created; secret values from a .env are never written to files (listed in `secretsToSet`); `notes` lists everything that did not map one to one (unsupported auth set to none with a placeholder header, Insomnia template tags, values needed …), naming the item; `report` is the same as a compatibility report and `importId` takes it back (undo_definition_import) or reads it again (get_import_report). import_preview shows all of it before anything is written.',
+        'Import an API definition or collection into the workspace from a public http(s) link (`url`: OpenAPI/Swagger URL, an API docs page, a GitHub/GitLab/Bitbucket file page, a Postman collection API link) or from `text` (OpenAPI, AsyncAPI, Postman collection or environment, Insomnia, Bruno, Hoppscotch, WSDL, HAR, .env, GraphQL SDL). OpenAPI imports keep the document in specs/ and add contract checks to each request. Postman / Insomnia scripts are converted to TestPion\'s tp.* (pm.* still runs; `keep_pm: true` leaves pm.*); `scripts` reports how many were converted and which were left. Returns what was created; secret values from a .env are never written to files (listed in `secretsToSet`); `notes` lists everything that did not map one to one (unsupported auth set to none with a placeholder header, Insomnia template tags, values needed …), naming the item; `report` is the same as a compatibility report and `importId` takes it back (undo_definition_import) or reads it again (get_import_report). import_preview shows all of it before anything is written.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -103,7 +103,7 @@ export function definitionTools(d: ModuleToolDeps): Tool[] {
       run: async (a) => {
         if (importsMany(a)) return runImportMany(store, a);
         const link = typeof a.url === 'string' && a.url ? await fetchImportInputs(a.url) : undefined;
-        // a Scalar page with several API definitions: each is imported, and the answer lists them
+        // a documentation page with several API definitions: each is imported, and the answer lists them
         if (link && link.inputs.length + link.skipped.length > 1) return runImportMany(store, a, link);
         const f = link?.inputs[0];
         const text = f?.text ?? (typeof a.text === 'string' ? a.text : '');

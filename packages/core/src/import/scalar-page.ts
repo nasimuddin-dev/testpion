@@ -7,9 +7,11 @@ import { readScript, type JsScript } from './js-literal.js';
  * `createApiReference(…)` (HTML, Express, Hono, NestJS, FastAPI, Java, Rust …), `initialize(…)` (.NET), the
  * `<script id="api-reference">` tag, and the Docker image, which keeps its list in `configuration.json`.
  */
-export interface ScalarSource {
+
+/** One API definition a documentation page shows. */
+export interface PageSource {
   title?: string;
-  /** The name Scalar gives it in the page's own links (`?api=<slug>`). */
+  /** A name for links to the page (`?api=<slug>`, as Scalar writes them). */
   slug: string;
   /** Where the definition is, or the definition itself. */
   url?: string;
@@ -17,7 +19,7 @@ export interface ScalarSource {
 }
 
 export interface ScalarPage {
-  sources: ScalarSource[];
+  sources: PageSource[];
   /** A file with the configuration (the Docker image): it counts before `sources` when it can be read. */
   configUrl?: string;
 }
@@ -35,16 +37,16 @@ const decodeEntities = (s: string): string =>
     const code = dec ? Number(dec) : parseInt(hex!, 16);
     return code <= 0x10ffff ? String.fromCodePoint(code) : all;
   });
-function attributes(tag: string): Record<string, string> {
+export function attributes(tag: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const m of tag.matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g)) out[m[1]!.toLowerCase()] ??= decodeEntities(m[2] ?? m[3] ?? m[4] ?? '');
   return out;
 }
 
 /** The sources of a configuration: one object, or several, each with one definition or a list (`sources`). */
-export function sourcesOfConfiguration(config: unknown, base: string, script?: JsScript): ScalarSource[] {
+export function sourcesOfConfiguration(config: unknown, base: string, script?: JsScript): PageSource[] {
   const flat = (Array.isArray(config) ? config : [config]).filter(isObject).flatMap((c) => (Array.isArray(c.sources) && c.sources.length ? c.sources.filter(isObject) : [c]));
-  const out: ScalarSource[] = [];
+  const out: PageSource[] = [];
   const slugs = new Set<string>();
   for (const s of flat) {
     // `spec: { url, content }` is the form of older versions
@@ -90,7 +92,7 @@ export function readScalarPage(html: string, pageUrl: string): ScalarPage {
   if (!isScalarPage(html)) return { sources: [] };
   const page = new URL(pageUrl);
   let configUrl: string | undefined;
-  let tag: ScalarSource[] = [];
+  let tag: PageSource[] = [];
   // comments are passed over, scripts are taken whole
   for (const m of html.matchAll(/<!--[\s\S]*?-->|<script\b((?:"[^"]*"|'[^']*'|[^"'>])*)>([\s\S]*?)<\/script\s*>|<\w[\w-]*\s(?:"[^"]*"|'[^']*'|[^"'<>])*>/gi)) {
     if (m[0].startsWith('<!--')) continue;

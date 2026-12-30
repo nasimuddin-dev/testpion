@@ -115,7 +115,7 @@ export function importHandlers(be: Backend): Handlers {
           inputs.push(...r.inputs);
           skipped.push(...fetched.skipped, ...r.skipped);
         } else {
-          // one document, or every API definition a Scalar API reference shows
+          // one document, or every API definition a documentation page shows
           const r = await fetchImportInputs(p.url.trim());
           inputs.push(...r.inputs);
           skipped.push(...r.skipped);
