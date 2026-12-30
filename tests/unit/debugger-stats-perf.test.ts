@@ -145,12 +145,18 @@ describe('deep search', () => {
       turns.push(now - last);
       last = now;
     }, 5);
+    // the turns of the loop themselves: a macOS runner can fire a timer late although the loop is free
+    let loops = 0;
+    let scanning = true;
+    const turn = () => (loops++, scanning && setImmediate(turn));
+    setImmediate(turn);
     const t0 = performance.now();
     const ids = (await be.invoke('debug.exchanges', { text: 'zebra-crossing', deep: true, idsOnly: true })) as string[];
     const first = performance.now() - t0;
     clearInterval(probe);
+    scanning = false;
     expect(ids).toEqual([exchanges[1497].id]);
-    const longest = Math.max(...turns);
+    const longest = Math.max(0, ...turns);
     console.log(`deep search over 1,500 x 20 KB bodies: ${first.toFixed(0)} ms, longest block between ticks ${longest.toFixed(0)} ms`);
     // a second search of the same text: nothing changed, nothing is read
     const t1 = performance.now();
@@ -160,7 +166,7 @@ describe('deep search', () => {
     expectWithin(second, 15, 'the same deep search again');
     // the scan gives the loop a turn every few ms: what the loop was held beyond the machine's own idle lateness stays within a slice
     // (a scan finished inside two timer periods on a fast machine has nothing to yield for)
-    if (first > 30) expect(turns.length, 'the loop ran during the scan').toBeGreaterThan(1);
+    if (first > 30) expect(loops, 'the loop ran during the scan').toBeGreaterThan(2);
     expectWithin(Math.max(0, longest - idle), 16, 'longest block of a deep search beyond the idle timer lateness');
     // a change to one exchange: it is read again, the answer follows
     await be.invoke('debug.bookmark', { id: exchanges[3].id, on: true });

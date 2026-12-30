@@ -81,6 +81,8 @@ Next to review: `scripts/convert/index.ts` (still slow to parse: twice for each 
 
 **Regression:** unit and AI 7,618 passed, 6 skipped; integration 464 passed, 1 skipped; typecheck, dependency audit and docs build clean. Two tests failed beside the others and passed alone (`cli-fast-path`, the flood of `terminal-pty`). One failed rightly: the check reference was over its token budget after `jq` was added, so older lines were shortened (it is at 1,250 of 1,250 now). End to end: 60 different plans (99 to 159, and `response-tools`, `trace-filter`, `monitor-*`); all passed. `perf-debugger` was flaky once: a worst frame of 50 ms at its limit of 50. After the last change (words of the check reference) 7 plans and 557 unit tests were run again, not the whole suite.
 
+**CI of that commit (ae1d5bdd):** green on Windows and Ubuntu; on macOS one test failed, `debugger-stats-perf` (*deep search*): it counted the ticks of a 5 ms timer, which macOS fires late. It counts the turns of the event loop now (and still fails when the search never yields). Look at the CI run of that second commit first.
+
 ## 2026-12-30, 09:03 (started by hand)
 
 **Research:** Postman's Simulator (https://learning.postman.com/docs/design-apis/simulate-conditions) keeps a simulation in a file in Git, starts it from the terminal and runs a collection against it; faults are a delay, an error status and a limit of requests a minute. Mockoon's CLI (https://mockoon.com/cli) starts several mocks from several files. TestPion's file also takes GraphQL, gRPC, WebSocket, MCP and real services.
