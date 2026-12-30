@@ -57,7 +57,7 @@ const READS = new Set([
 const RUNS = new Set([
   'test', 'run', 'run-collection', 'load', 'load agent', 'send', 'eval run', 'eval sample', 'serve flows', 'mcp-server', 'graphql-subscribe', 'record', 'mcp', 'ws', 'mqtt', 'kafka', 'grpc', 'a2a card', 'a2a send',
   'merge-driver', 'monitor run', 'monitor start', 'security run', 'ai attempt-fix', 'rag sample', 'rag run', 'rag rescore', 'rag map', 'rag ablate', 'rag probe', 'auth token',
-  'mock collection', 'mock mcp', 'mock graphql', 'mock grpc', 'mock ws', 'openapi fuzz', 'debug launch',
+  'mock collection', 'mock mcp', 'mock graphql', 'mock grpc', 'mock ws', 'mock up', 'openapi fuzz', 'debug launch',
 ]);
 
 /**

@@ -142,6 +142,11 @@ function bruRequest(text: string, fallbackName: string): Any | undefined {
       const file = /^@file\((.*)\)$/.exec(e.value);
       return file ? { name: e.key, value: file[1]!.split('|'), type: 'file', enabled: e.enabled } : { name: e.key, value: e.value, type: 'text', enabled: e.enabled };
     });
+  if (find('body:file'))
+    body.file = find('body:file')!.entries.map((e) => {
+      const file = /^@file\((.*?)\)(?:\s*@contentType\((.*?)\))?$/.exec(e.value.trim());
+      return { filePath: file?.[1] ?? e.value, contentType: file?.[2], selected: e.enabled };
+    });
   if (find('body:graphql')) body.graphql = { query: find('body:graphql')!.text, variables: find('body:graphql:vars')?.text };
   const params = [
     ...nv(find('params:query')).map((p) => ({ ...p, type: 'query' })),

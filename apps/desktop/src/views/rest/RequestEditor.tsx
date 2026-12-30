@@ -1,6 +1,7 @@
 /** The request editor: params, auth, headers, body, cookies, scripts, tests, examples, docs and settings. */
 import { editorLanguageOfText } from '../../data-languages';
 import { useEffect, useMemo, useState } from 'react';
+import { prettyJsonTemplate } from '../../lib/pretty';
 import { useApp } from '../../store';
 import type { BodyConfig, HttpRequestSpec, HttpResponseData, KeyValue, SavedExample } from '../../types';
 import { ExamplesPanel } from '../../components/ExamplesPanel';
@@ -136,11 +137,8 @@ function answerFor(r: HttpResponseData | undefined, examples: SavedExample[] | u
 /** Pretty-print JSON (keeping {{variables}} intact) or indent XML. */
 export function beautify(text: string, type: string): string {
   if (type === 'json') {
-    // protect unquoted {{vars}} so the JSON parses, then restore them
-    const vars: string[] = [];
-    const safe = text.replace(/\{\{[^{}]+\}\}/g, (m) => `"__VAR${vars.push(m) - 1}__"`);
     try {
-      return JSON.stringify(JSON.parse(safe), null, 2).replace(/"__VAR(\d+)__"/g, (_, i) => vars[Number(i)]!);
+      return prettyJsonTemplate(text);
     } catch {
       useApp.getState().toast('The body is not valid JSON', 'error');
       return text;

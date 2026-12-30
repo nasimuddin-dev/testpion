@@ -26,13 +26,22 @@ features, review, regression, documents, push to main. No releases.
 | `load/access-log.ts`, `load/access-log-replay.ts` (reading) | 2026-12-29 | `author=` taken for a credential |
 | `ai/context.ts` | 2026-12-29 | the query values of a path were sent at the level *metadata* |
 | `protocols/http/oauth-callback.ts`, and how each local server reads an address | 2026-12-29 | a request for `//` ended the process while a sign-in waited |
+| `import/curl.ts`, `import/graphql-sdl.ts` | 2026-12-30 | long numbers of a JSON body changed; `-G --data-urlencode` split at `&`; `;type=` taken into a form value; line breaks inside quotes lost; nothing in `graphql-sdl` |
+| `import/bru-export.ts` | 2026-12-30 | headers of the collection and folders, folder texts and file bodies left out; two files with one name; an unknown auth dropped without a note |
+| JSON laid out for reading (all `JSON.stringify(JSON.parse(…))`) | 2026-12-30 | long numbers changed in the Pretty view, Beautify, documentation; Beautify refused `"{{x}}"` |
+| `debugger/har.ts`, `har-file.ts`, `protocols/http/fast-send.ts` | 2026-12-30 | opening a HAR: the last of several `Set-Cookie` won, base64 text and form fields lost; nothing in the other two |
+| `mcp-server` when its client goes | 2026-12-30 | a running capture kept the process alive with the system proxy on |
 
-Next to review: `import/graphql-sdl.ts`, `import/bru-export.ts` (an auth Bruno does not have becomes No auth without a note), `import/curl.ts`, `protocols/http/fast-send.ts`, `debugger/har-file.ts`. (YAML aliases are not looked at in `spec-patch.ts` and `design.ts`.)
+Next to review: `import/insomnia-export.ts`, `import/opencollection-export.ts`, `import/http-file.ts`, `mock/graphql-mock.ts` (no check of the Host header, unlike the other mocks), `debugger/saz.ts`. (YAML aliases are not looked at in `spec-patch.ts` and `design.ts`.)
 
-**End-to-end plans**, in the order of the file names (`ls apps/desktop/e2e/plans`, without `_`): 1–46 (`a11y-names` … `datasets`) on 2026-12-27; 47–96 (`debugger-ai` … `git-identity`) and `git-item-ops` … `pact-contract` on 2026-12-28. `perf-console` … `test-file-intel` and `tests-tabs` … `workspace-note` on 2026-12-29: every plan was run once in three days. Second round: 1–46 (`a11y-names` … ) on 2026-12-29, in the evening. Next: 47 onwards.
+**End-to-end plans**, in the order of the file names (`ls apps/desktop/e2e/plans`, without `_`): 1–46 (`a11y-names` … `datasets`) on 2026-12-27; 47–96 (`debugger-ai` … `git-identity`) and `git-item-ops` … `pact-contract` on 2026-12-28. `perf-console` … `test-file-intel` and `tests-tabs` … `workspace-note` on 2026-12-29: every plan was run once in three days. Second round: 1–46 (`a11y-names` … ) on 2026-12-29, in the evening; 47–98 (`core` … `friendlier`) on 2026-12-30. Next: 99 onwards.
 
 **Candidates** (source, why):
 
+- Simulations, what is left: a limit of requests a minute per service (429 with `RateLimit` headers; Postman has it), counting GraphQL and MCP requests, `testpion mock up <name> -- <command>`, an example in the Examples workspace, a form beside the text, `--watch` that follows edited examples (the mocks keep the ones of the start).
+- A stateful mock whose only example is one item (`GET /payments/1`) answers 404 for that item until it is created: the example could seed it. Found by a test of the simulations.
+- JSON trees and tables show a long number rounded (they read the parsed value); the Pretty and Raw views are right.
+- A HAR written by the Debugger leaves `queryString`, `cookies` and `redirectURL` empty; some tools read them.
 - AI answers from a cache, what is left: a match that leaves out changing parts of a question (a date, an id), stored answers that grow old, the cache for a test step or an evaluation without the proxy (record and replay: https://pypi.org/project/pytest-agentcontract, https://www.docker.com/blog/deterministic-ai-testing-with-session-recording-in-cagent/).
 - Votes in other clients' issue lists, looked up on 2026-12-29: Hoppscotch gRPC-Web 103; Insomnia temporary tabs 72, shared fragments 44, several items selected in the tree 28, comments in a JSON body 14; Bruno plugins 49, reset an OAuth token 29, a `.env` file per environment 24; Hoppscotch own redirect address for OAuth 26, saved WebSocket messages 18. First check which of these TestPion has.
 - Hide secrets: a value broken over two lines of the terminal, a visualizer page and pictures are not covered; a list of what was covered would help before a recording.
@@ -52,6 +61,20 @@ Next to review: `import/graphql-sdl.ts`, `import/bru-export.ts` (an auth Bruno d
 - The verbose MCP tool list is at its limit (330 KB, 228 tools): the next tool or parameter has to shorten older descriptions first.
 - A secret typed straight into the `key` of a `jwt` check: the commit check for typed secrets should know the field.
 - Socket.IO, MQTT, gRPC-Web, HAR import, `.env` and MCP are wanted elsewhere too; TestPion has them.
+
+## 2026-12-30, 09:03 (started by hand)
+
+**Research:** Postman's Simulator (https://learning.postman.com/docs/design-apis/simulate-conditions) keeps a simulation in a file in Git, starts it from the terminal and runs a collection against it; faults are a delay, an error status and a limit of requests a minute. Mockoon's CLI (https://mockoon.com/cli) starts several mocks from several files. TestPion's file also takes GraphQL, gRPC, WebSocket, MCP and real services.
+
+**Built** (gap 1 of the market comparison; 1, 2, 5 and 8 to 14 are built now): simulations.
+- `mock/simulation.ts` reads `mocks/<name>.simulation.yaml` (in `mocks/`, so git, bundles and exports know the file already) and starts all or none; fixed ports first. `SimulationDialog.tsx`, `backend/handlers/simulations.ts` (methods `mock.simulation.*`: the group `mock` is refused on a shared server, a group of its own would not have been), `commands/mock-up.ts` (`mock up`, and `withSimulation` for `--simulation`), MCP `simulation`.
+- The mock servers that are started by hand are a lazy group of the desktop bundle now (`engine-mocks.cjs`): the bundle was over its limit.
+
+**Fixed:** the faults in the table above (tests: `import-export-review-1230`, `simulation-cli` for the MCP server that never ended).
+
+**Regression:** on the final code: unit and AI 7,329 passed, 6 skipped, none failed; integration 462 passed, 1 skipped; typecheck, dependency audit and docs build clean. End to end: 60 plans (47–98 and eight that touch the change) passed on the build before two late changes (the methods renamed to `mock.simulation.*`, the HAR reader); on the final build 9 plans that touch the change and the four speed plans, alone. All passed. The first unit run found five breaches of the project's own rules in the new code (capabilities, confirmation, production guard, icon size, names of protocols): run `capabilities`, `mcp-tool-contract`, `production-guard`, `ui-consistency` and `architecture` right after writing new code; they take seconds.
+
+**Not done:** `npm run screenshots` was not run: the docs have no picture of the dialog.
 
 ## 2026-12-29, evening (asked for by the owner: research the market and build what is recommended)
 

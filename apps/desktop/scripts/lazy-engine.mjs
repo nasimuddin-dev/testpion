@@ -25,6 +25,8 @@ export const LAZY_ENGINE = {
   jmx: ['load/jmx-export.js', 'load/jmx-export-load.js'],
   // the Debugger's sessions as files: Fiddler's, a bundle to share, a failed run to reproduce, two sessions compared
   sessions: ['farx', 'saz', 'saz-export', 'bundle', 'share-bundle', 'repro', 'session-diff', 'har-annotate'].map((f) => `debugger/${f}.js`),
+  // mock servers that are started by hand (a collection's own mock stays: generated flows are checked against it)
+  mocks: ['simulation', 'grpc-mock', 'graphql-mock', 'ws-mock', 'asyncapi-mock'].map((f) => `mock/${f}.js`),
 };
 
 const HOST = "globalThis[Symbol.for('testpion.engine')]";

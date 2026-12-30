@@ -1,5 +1,6 @@
 import type { AuthConfig, BodyConfig, Collection, CollectionNode, KeyValue, SavedExample } from '../model/types.js';
 import { Redactor } from '../util/redact.js';
+import { prettyJsonText } from '@testpion/shared';
 
 export interface CollectionDocsOptions {
   /** Masks sensitive header, parameter and body values (defaults to the standard redactor). */
@@ -77,7 +78,7 @@ function exampleText(ex: SavedExample): string[] {
     let body = ex.body;
     if (langOf(body, ct) === 'json') {
       try {
-        body = JSON.stringify(JSON.parse(body), null, 2);
+        body = prettyJsonText(body);
       } catch {
         /* keep */
       }

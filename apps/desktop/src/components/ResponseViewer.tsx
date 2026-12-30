@@ -1,5 +1,5 @@
 import { copyText } from '../lib/clipboard';
-import { prettyBody } from '../lib/pretty';
+import { prettyBody, prettyJsonBody } from '../lib/pretty';
 import { AiAction } from './ai/AiAction';
 import { BookmarkPlus, Camera, Copy, ExternalLink, GitCompareArrows, Sparkles } from 'lucide-react';
 import { ResponseDiffPanel } from './ResponseDiffPanel';
@@ -115,7 +115,7 @@ export function ResponseViewer({
   const isHtml = /html/i.test(response.contentType);
   const isSvg = /^image\/svg/i.test(response.contentType);
   // Pretty: JSON indented, HTML and XML laid out by nesting (the one formatter, lib/pretty)
-  const prettyText = useMemo(() => (isJson ? JSON.stringify(response.json, null, 2) : prettyBody(response.bodyPreview, response.contentType)), [response, isJson]);
+  const prettyText = useMemo(() => (isJson ? prettyJsonBody(response.json, response.bodyPreview) : prettyBody(response.bodyPreview, response.contentType)), [response, isJson]);
   const tabs: Array<{ id: Tab; label: string; badge?: number }> = [
     ...(response.events ? [{ id: 'events' as Tab, label: 'Events', badge: response.events.length }] : []),
     { id: 'body', label: 'Body' },

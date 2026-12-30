@@ -237,6 +237,8 @@ interface AppState {
   issueFor?: { runId: string };
   /** The API catalog dialog (every API of the workspace with what belongs to it). */
   catalogOpen?: boolean;
+  /** The Simulations dialog: several mocks started together. */
+  simulationsOpen?: boolean;
   /** The "Uses and used by" dialog of an item. */
   usesOf?: ItemRef;
   /** What the evaluations view shows (R-1): the Checks of AI quality, or of RAG bots; the rail highlights that item. */

@@ -71,6 +71,7 @@ import {
 } from '@testpion/core';
 import { cli, emitEvent, machine, noteError, noteWarning } from './output.js';
 import { triageAfterRun } from './run-triage.js';
+import { SIMULATION_OPTION } from './commands/mock-up.js';
 import { EXIT, green, red, yellow, dim, bold, cyan, CliError, printJson, collectVar, openWorkspace, cliContext, requireCollection, requireEnvironment, readImport, loadCollectionRef, cleanupFailedRun, readResults, numberOption, reporterNames, headerOption, onStopSignals } from './shared.js';
 import { saveResponseBody, savedLine, sendFormat } from './output-save.js';
 
@@ -115,6 +116,8 @@ export interface RunCliOptions {
   require?: string[];
   requireWait?: string;
   var?: Record<string, string>;
+  /** The mocks to start for the length of the run (withSimulation gives their addresses to `var`). */
+  simulation?: string;
   baseline?: string;
   saveBaseline?: string;
   trace: 'all' | 'failures' | 'none';
@@ -377,7 +380,7 @@ export async function finishRun(a: {
   return summary.failed + summary.errors > 0 || (o.failOnRegression && regressionFailed) ? EXIT.TEST_FAILURE : EXIT.SUCCESS;
 }
 
-export interface CollectionCliOptions extends Pick<RunCliOptions, 'workspace' | 'environment' | 'maxDuration' | 'require' | 'requireWait' | 'bail' | 'timeout' | 'reporter' | 'out' | 'var' | 'baseline' | 'saveBaseline' | 'failOnRegression' | 'trace' | 'verbose' | 'quiet' | 'logLevel' | 'otlp' | 'otlpHeader' | 'rerunFailed' | 'triage'> {
+export interface CollectionCliOptions extends Pick<RunCliOptions, 'workspace' | 'environment' | 'maxDuration' | 'require' | 'requireWait' | 'bail' | 'timeout' | 'reporter' | 'out' | 'var' | 'simulation' | 'baseline' | 'saveBaseline' | 'failOnRegression' | 'trace' | 'verbose' | 'quiet' | 'logLevel' | 'otlp' | 'otlpHeader' | 'rerunFailed' | 'triage'> {
   iterationData?: string;
   iterationQuery?: string;
   iterationCount?: string;
@@ -853,6 +856,7 @@ export function runOptions(cmd: Command): Command {
     .option('--bail', 'stop after the first failure')
     .option('--resume <runId>', 'resume a cancelled/crashed run')
     .option('--var <key=value>', 'runtime variable (repeatable)', collectVar)
+    .option(...SIMULATION_OPTION)
     .option('--baseline <name>', 'compare results against a saved baseline')
     .option('--save-baseline <name>', 'save this run as a baseline')
     .option('--fail-on-regression', 'exit 1 when the baseline comparison finds regressions')

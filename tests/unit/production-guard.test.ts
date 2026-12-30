@@ -235,6 +235,8 @@ describe('the backend boundary: every send and run method', () => {
       'gql.mock.start',
       'mock.grpc.start',
       'mock.ws.start',
+      // starts the mocks of a file, as the four above: nothing is sent (a service that stays real is only named)
+      'mock.simulation.start',
       'record.start',
       'tests.scaleRun',
       'tests.scaleCancel',

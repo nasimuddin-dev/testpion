@@ -120,7 +120,7 @@ export function exportCollectionPackage(store: WorkspaceStore, collectionId: str
     copy(of('dataset'), 'data', (p) => /\.(csv|json)$/i.test(p));
   } else {
     const wsEnvs = envs;
-    for (const f of collectionToBru(c, wsEnvs)) files.push({ path: f.path, data: text(f.text) });
+    for (const f of collectionToBru(c, wsEnvs, notes)) files.push({ path: f.path, data: text(f.text) });
     copy(of('spec'), 'specs', () => true);
     copy(of('dataset'), 'datasets', (p) => /\.(csv|json|jsonl)$/i.test(p));
     const globals = store.workspace.variables ?? [];

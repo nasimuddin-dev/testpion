@@ -1,5 +1,5 @@
 import type { AuthConfig, BodyConfig, HttpRequestSpec, KeyValue } from '../model/types.js';
-import { OMITTABLE_HEADERS } from '@testpion/shared';
+import { OMITTABLE_HEADERS, prettyJsonText } from '@testpion/shared';
 import { ApsError } from '../errors.js';
 
 /**
@@ -8,18 +8,20 @@ import { ApsError } from '../errors.js';
  * and ANSI-C `$'…'` strings as produced by browser "Copy as cURL".
  */
 export function shellSplit(input: string): string[] {
-  const s = input.replace(/\\\r?\n|\^\r?\n|`\r?\n/g, ' ');
+  const s = input;
   const out: string[] = [];
   let cur = '';
   let has = false;
   let i = 0;
   while (i < s.length) {
     const c = s[i]!;
-    if (/\s/.test(c)) {
+    // a line that goes on: only outside quotes (in quotes the same characters are part of a value)
+    const goesOn = /[\\^`]/.test(c) ? /^.\r?\n/.exec(s.slice(i, i + 3)) : null;
+    if (goesOn || /\s/.test(c)) {
       if (has) out.push(cur);
       cur = '';
       has = false;
-      i++;
+      i += goesOn ? goesOn[0].length : 1;
     } else if (c === "'" || (c === '$' && s[i + 1] === "'")) {
       const ansi = c === '$';
       i += ansi ? 2 : 1;
@@ -35,6 +37,11 @@ export function shellSplit(input: string): string[] {
     } else if (c === '"') {
       i++;
       while (i < s.length && s[i] !== '"') {
+        const joined = s[i] === '\\' ? /^\\\r?\n/.exec(s.slice(i, i + 3)) : null;
+        if (joined) {
+          i += joined[0].length; // a shell takes a line break after a backslash out of a quoted text
+          continue;
+        }
         if (s[i] === '\\' && i + 1 < s.length && /["\\$`]/.test(s[i + 1]!)) i++;
         cur += s[i++];
       }
@@ -124,7 +131,7 @@ export function parseCurlArgs(args: string[]): HttpRequestSpec {
   const omit: string[] = [];
   const data: string[] = [];
   const urlencoded: string[] = [];
-  const form: Array<KeyValue & { kind?: 'text' | 'file' }> = [];
+  const form: Array<KeyValue & { kind?: 'text' | 'file'; contentType?: string }> = [];
   /** The data options in the order given (`-d` text and `--data-urlencode` values make one body). */
   const parts: Array<{ kind: 'data' | 'urlencode'; value: string }> = [];
   /** A body read from a file: `-d @file`, `--data-binary @file`, `-T file`. */
@@ -230,9 +237,16 @@ export function parseCurlArgs(args: string[]): HttpRequestSpec {
       case '--form-string': {
         const f = val();
         const e = f.indexOf('=');
+        if (e < 0) throw new ApsError('ValidationError', `${flag} is name=value, not "${f.slice(0, 40)}"`);
         const key = f.slice(0, e);
         const v = f.slice(e + 1);
-        form.push(v.startsWith('@') && flag !== '--form-string' ? { key, value: v.slice(1).replace(/;type=.*$/, ''), kind: 'file' } : { key, value: v, kind: 'text' });
+        if (flag === '--form-string') form.push({ key, value: v, kind: 'text' });
+        else {
+          // `;type=application/json` is the content type of the part, `;filename=` and `;headers=` say more about it: none is part of the value
+          const value = v.replace(/(;\s*(type|filename|headers|encoder)=("[^"]*"|[^;]*(;\s*charset=[^;]*)?))+$/i, '');
+          const type = /;\s*type=([^;]+(?:;\s*charset=[^;]*)?)/i.exec(v.slice(value.length))?.[1]?.trim();
+          form.push({ key, ...(value.startsWith('@') ? { value: value.slice(1).replace(/^"(.*)"$/, '$1'), kind: 'file' as const } : { value, kind: 'text' as const }), ...(type ? { contentType: type } : {}) });
+        }
         break;
       }
       case '-u':
@@ -291,7 +305,10 @@ export function parseCurlArgs(args: string[]): HttpRequestSpec {
         break;
       case '-m':
       case '--max-time':
-        settings.timeoutMs = Number(val()) * 1000;
+        {
+          const seconds = Number(val());
+          if (seconds > 0) settings.timeoutMs = Math.round(seconds * 1000);
+        }
         break;
       default:
         // options whose value is not part of the request: read past it, so it is never taken for the URL
@@ -333,37 +350,15 @@ export function parseCurlArgs(args: string[]): HttpRequestSpec {
   // a body that is a file (`-d @body.json`, `-T file`) and nothing else: the file, never the text "@body.json"
   if (!get && !form.length && bodyFile !== undefined && (upload || parts.length === 1)) body = { type: 'binary', filePath: bodyFile, ...(contentType ? { contentType: contentType.split(';')[0]!.trim() } : {}) };
   else if (get) {
-    for (const d of [...data, ...urlencoded]) for (const part of d.split('&')) {
-      const e = part.indexOf('=');
-      params.push({ key: e >= 0 ? part.slice(0, e) : part, value: e >= 0 ? part.slice(e + 1) : '' });
-    }
+    params.push(...fieldsOf(parts));
   } else if (form.length) body = { type: 'multipart', fields: form };
   else if (urlencoded.length) {
     // `-d a=1 --data-urlencode "b=x y"` is one form body: every part is a field, in the order written
-    const dec = (x: string) => {
-      try {
-        return decodeURIComponent(x.replace(/\+/g, ' '));
-      } catch {
-        return x;
-      }
-    };
-    body = {
-      type: 'form-urlencoded',
-      fields: parts.flatMap((p) => {
-        if (p.kind === 'urlencode') {
-          const e = p.value.indexOf('=');
-          return [{ key: e >= 0 ? p.value.slice(0, e) : p.value, value: e >= 0 ? p.value.slice(e + 1) : '' }];
-        }
-        return p.value.split('&').filter(Boolean).map((x) => {
-          const e = x.indexOf('=');
-          return { key: dec(e >= 0 ? x.slice(0, e) : x), value: dec(e >= 0 ? x.slice(e + 1) : '') };
-        });
-      }),
-    };
+    body = { type: 'form-urlencoded', fields: fieldsOf(parts) };
     const i = headers.findIndex((h) => /^content-type$/i.test(h.key) && /x-www-form-urlencoded/i.test(h.value));
     if (i >= 0) headers.splice(i, 1);
   } else if (data.length) {
-    const raw = data.join('&');
+    const raw = data.join(json ? '' : '&'); // (several --json are one document, written one after the other)
     const ct = headers.find((h) => /^content-type$/i.test(h.key))?.value ?? '';
     if (/json/i.test(ct) || (!ct && /^\s*[{[]/.test(raw))) body = { type: 'json', content: prettyMaybe(raw) };
     else if (/x-www-form-urlencoded/i.test(ct) || (!ct && /^[^=&\s]+=[^&]*(&[^=&\s]+=[^&]*)*$/.test(raw)))
@@ -417,9 +412,25 @@ export function parseCurlArgs(args: string[]): HttpRequestSpec {
   };
 }
 
+/** The fields that `-d` text (encoded already: decoded here, since a field holds the plain value) and `--data-urlencode` values (plain, one field each) make. */
+function fieldsOf(parts: Array<{ kind: 'data' | 'urlencode'; value: string }>): KeyValue[] {
+  const dec = (x: string) => {
+    try {
+      return decodeURIComponent(x.replace(/\+/g, ' '));
+    } catch {
+      return x;
+    }
+  };
+  const field = (x: string, read: (x: string) => string): KeyValue => {
+    const e = x.indexOf('=');
+    return { key: read(e >= 0 ? x.slice(0, e) : x), value: read(e >= 0 ? x.slice(e + 1) : '') };
+  };
+  return parts.flatMap((p) => (p.kind === 'urlencode' ? [field(p.value, (x) => x)] : p.value.split('&').filter(Boolean).map((x) => field(x, dec))));
+}
+
 function prettyMaybe(s: string): string {
   try {
-    return JSON.stringify(JSON.parse(s), null, 2);
+    return prettyJsonText(s); // (a long number keeps its digits)
   } catch {
     return s;
   }

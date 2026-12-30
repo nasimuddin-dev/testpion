@@ -68,6 +68,7 @@ import { EXIT, green, red, yellow, dim, bold, CliError, printJson, JSON_RESULT_O
 import { beginCommand, cli, emitEvent, finishOutput, machine, noteError } from '../output.js';
 import { addOutputOptions } from '../output-save.js';
 import { runWatching, watchTargets } from '../watch.js';
+import { SIMULATION_OPTION, withSimulation } from './mock-up.js';
 import { executeScaleRun, isScaleRun, type ScaleCliOptions } from './flow-scale.js';
 import { accessLogReplay, addLoadExtraOptions, checkLoadExtraOptions, exportLoadJmx, replayOverrides } from './load-extras.js';
 import { type RunCliOptions, executeRun, type CollectionCliOptions, executeCollectionRun, executeSend, resolveSelection, runLimitOptions, runOptions } from '../run.js';
@@ -104,8 +105,8 @@ export function registerRunCommands(program: Command): void {
     .option('--allow-skipped', 'with --data or --env-matrix: a run where nothing ran (every step skipped) exits 0 instead of 1')
     .action(async (paths: string[], o: RunCliOptions & ScaleCliOptions & { watch?: boolean; list?: boolean }) => {
       if (o.list) return listTests(paths, o);
-      if (isScaleRun(o)) return void (process.exitCode = await executeScaleRun(paths, o));
-      process.exitCode = o.watch ? await runWatching(watchTargets(o.workspace, paths), () => executeRun(paths, o)) : await executeRun(paths, o);
+      if (isScaleRun(o)) return void (process.exitCode = await withSimulation(o, (o) => executeScaleRun(paths, o)));
+      process.exitCode = await withSimulation(o, (o) => (o.watch ? runWatching(watchTargets(o.workspace, paths), () => executeRun(paths, o)) : executeRun(paths, o)));
     });
   program
     .command('lint-tests')
@@ -158,7 +159,7 @@ export function registerRunCommands(program: Command): void {
   ).action(async (file: string | undefined, o: RunCliOptions & { watch?: boolean }) => {
     if (!file && !o.suite) throw new CliError('Give a suite (-s <name>) or a test file', EXIT.CONFIG_ERROR);
     const paths = file && !o.suite ? [file] : [];
-    process.exitCode = o.watch ? await runWatching(watchTargets(o.workspace, paths), () => executeRun(paths, o)) : await executeRun(paths, o);
+    process.exitCode = await withSimulation(o, (o) => (o.watch ? runWatching(watchTargets(o.workspace, paths), () => executeRun(paths, o)) : executeRun(paths, o)));
   });
   runLimitOptions(
     program
@@ -193,6 +194,7 @@ export function registerRunCommands(program: Command): void {
       .addOption(new Option('-r, --reporter <formats...>', 'reporters: console, junit, json, html, markdown, and sarif (report.sarif for code scanning: every failed check, safety checks with their OWASP LLM Top 10 category; not written unless named)').default(['console', 'junit', 'json', 'html', 'markdown']))
       .option('-o, --out <dir>', 'output directory for results and reports')
       .option('--var <key=value>', 'runtime variable (repeatable)', collectVar)
+      .option(...SIMULATION_OPTION)
       .option('--baseline <name>', 'compare results against a saved baseline')
       .option('--save-baseline <name>', 'save this run as a baseline')
       .option('--fail-on-regression', 'exit 1 when the baseline comparison finds regressions')
@@ -208,7 +210,7 @@ export function registerRunCommands(program: Command): void {
   )
     .action(async (ref: string, o: CollectionCliOptions & { watch?: boolean }) => {
       const dataFile = o.iterationData && !/^https?:/i.test(o.iterationData) ? [o.iterationData] : [];
-      process.exitCode = o.watch ? await runWatching(watchTargets(o.workspace, [ref, ...dataFile]), () => executeCollectionRun(ref, o)) : await executeCollectionRun(ref, o);
+      process.exitCode = await withSimulation(o, (o) => (o.watch ? runWatching(watchTargets(o.workspace, [ref, ...dataFile]), () => executeCollectionRun(ref, o)) : executeCollectionRun(ref, o)));
     });
   const load = program
     .command('load')
@@ -599,10 +601,11 @@ export function registerRunCommands(program: Command): void {
       .option('-i, --include', 'print the status line and response headers')
       .option('--fail', 'exit 1 on an HTTP error status (400+) or a failed check')
       .option('--var <key=value>', 'runtime variable (repeatable); "?Label=value" answers a {{?Label}} the request asks for', collectVar)
+      .option(...SIMULATION_OPTION)
       .option('--json', 'print { status, headers, body, durationMs, checks } as JSON'),
     'response.body',
-  ).action(async (target: string, o: { workspace?: string; environment?: string; method: string; header?: string[]; data?: string; include?: boolean; fail?: boolean; json?: boolean; out?: string; format?: string; var?: Record<string, string> }) => {
-    process.exitCode = await executeSend(target, o);
+  ).action(async (target: string, o: { workspace?: string; environment?: string; method: string; header?: string[]; data?: string; include?: boolean; fail?: boolean; json?: boolean; out?: string; format?: string; var?: Record<string, string>; simulation?: string }) => {
+    process.exitCode = await withSimulation(o, (o) => executeSend(target, o));
   });
 
   load

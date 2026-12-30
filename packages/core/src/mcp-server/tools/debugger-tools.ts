@@ -39,7 +39,7 @@ import type { SecretReader } from '../../vars/variables.js';
  * The HTTP Debugger for agents: start the proxy, point a program at it, read what it sent and got. The capture lives
  * in this server process; secrets in URLs, headers and bodies pass the redactor before an agent sees them.
  */
-export function debuggerTools(d: { redactor: Redactor; store?: WorkspaceStore; /** The capture's list, when other tools read it too (flow_from_exchanges). */ session?: DebuggerExchange[]; /** A read-only server: nothing here may change the capture. */ readOnly?: boolean; /** The secret store: a gateway password or a key passphrase is read by name. */ secrets?: SecretReader }): Tool[] {
+export function debuggerTools(d: { redactor: Redactor; store?: WorkspaceStore; /** The capture's list, when other tools read it too (flow_from_exchanges). */ session?: DebuggerExchange[]; /** A read-only server: nothing here may change the capture. */ readOnly?: boolean; /** The secret store: a gateway password or a key passphrase is read by name. */ secrets?: SecretReader; /** The client is gone: the proxy and the computer's proxy setting must not outlive it. */ onClose?(stop: () => Promise<unknown>): void }): Tool[] {
   let proxy: DebuggerProxy | undefined;
   /** Listing is paused: the proxy forwards, rules act, nothing new is listed. */
   let paused = false;
@@ -138,13 +138,19 @@ export function debuggerTools(d: { redactor: Redactor; store?: WorkspaceStore; /
     rules: e.rules,
     error: e.error,
   });
+  d.onClose?.(async () => {
+    releaseAll();
+    await restoreSystem();
+    await proxy?.close();
+    proxy = undefined;
+  });
   return [
     ...debuggerReplayTools({ session, redactor: red, readOnly: d.readOnly }),
     {
       name: 'debugger_capture',
       write: true,
       description:
-        "Start or stop TestPion's HTTP Debugger proxy (forward proxy on 127.0.0.1). Run the program to watch with HTTP_PROXY set to the returned url (a browser: --proxy-server=url); traffic is captured for debugger_exchanges. HTTP is captured whole; HTTPS is a tunnel by host unless decrypt.",
+        "Start or stop TestPion's HTTP Debugger proxy (127.0.0.1). Run the program to watch with HTTP_PROXY set to the returned url (a browser: --proxy-server=url), then read debugger_exchanges. HTTP is captured whole; HTTPS is a tunnel by host unless decrypt.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -269,7 +275,7 @@ export function debuggerTools(d: { redactor: Redactor; store?: WorkspaceStore; /
     {
       name: 'debugger_exchanges',
       description:
-        'What the HTTP Debugger captured, newest last: method, URL, status, program, content type, bytes, timings (no bodies: debugger_exchange has them). Filter by host, method, status class (ok, redirect, client-error, server-error, error) or text.',
+        'What the HTTP Debugger captured, newest last: method, URL, status, program, content type, bytes, timings (bodies: debugger_exchange). Filter by host, method, status class (ok, redirect, client-error, server-error, error) or text.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -340,7 +346,7 @@ export function debuggerTools(d: { redactor: Redactor; store?: WorkspaceStore; /
     {
       name: 'debugger_exchange',
       description:
-        'One captured exchange whole: headers and bodies (redacted), timings, the sending program, its note and colour mark. annotate sets (empty removes) the note and mark; a note is saved in the HAR as the entry comment. view reads the body as the Debugger window shows it: list (which views fit), image, xml (tree), form, graphql (operation, query, variables, errors), ai (LLM call to OpenAI, Anthropic, Gemini or Ollama, or MCP messages: model, messages, tools, the answer with a stream put together, tool calls, tokens, cost estimate; keys redacted), msgpack, protobuf (no .proto needed), signalr, socketio, syntax, caching (would a browser cache it), tls (version, cipher, certificate findings); side: request or response (default response). Decoded text is redacted.',
+        'One captured exchange whole: headers and bodies (redacted), timings, program, note and colour mark. annotate sets (empty removes) the note and mark; the note is the HAR entry comment. view reads the body decoded (redacted): list (which views fit), image, xml, form, graphql, ai (LLM call or MCP messages: model, messages, tools, the streamed answer put together, tool calls, tokens, cost estimate), msgpack, protobuf (no .proto needed), signalr, socketio, syntax, caching (would a browser cache it), tls (version, cipher, certificate findings); side: request or response (default).',
       inputSchema: {
         type: 'object',
         properties: {
@@ -386,7 +392,7 @@ export function debuggerTools(d: { redactor: Redactor; store?: WorkspaceStore; /
       name: 'debugger_session',
       write: true,
       description:
-        "Save the captured session as a HAR file (redacted; every HTTP tool opens it), or open a HAR file (TestPion's or another tool's) into the session for debugger_exchanges. Writes: exports/ only. Reads: the workspace.",
+        "Save the captured session as a HAR file (redacted), or open a HAR file (any tool's) into the session for debugger_exchanges. Writes: exports/ only. Reads: the workspace.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -443,7 +449,7 @@ export function debuggerTools(d: { redactor: Redactor; store?: WorkspaceStore; /
       name: 'debugger_rules',
       write: true,
       description:
-        "What the HTTP Debugger's proxy does to matching traffic: list, add (a preset id for a host, or a rule), enable / disable, remove. Rule: kind ignore (filter out) | only (capture only what matches) | highlight | modify | reply | redirect | remap | fault | frame | cache; match {host, url, method, application} globs plus optional where {column: status|url|method|host|application|user|type|version|ip|duration|size, op: equals|not-equals|contains|starts-with|ends-with|between|greater-than|less-than|matches, value, value2, regex}; kind fields: color, style {dark, light (#rrggbb), bold, row}; requestHeaders / responseHeaders [{op: set|remove, name, value}], requestBody, responseBody, delayMs; reply {status, headers, body, or file / folder + stripPrefix: map local}; redirect {host, scheme, rewrite {from, to, regex}}; modify also requestReplace / responseReplace [{find, replace, regex, ignoreCase}], setStatus; remap {to, scheme: auto|http|https, preserveHost} (match.host is the host to move); fault {action: drop|timeout|truncate|error, percent, bytes, status, timeoutMs}; frame (WebSocket) {direction: sent|received|both, when, action: drop|replace|break|delay, find, replace, regex, delayMs}. cache {save, only} answers a repeated AI question as the model did (save: file debugger/ai-cache/<save>.json; only: never ask it, 424 instead); actions answers, forget (id: key). Speed: action speed with off | modem | edge | slow-3g | 3g | slow-4g, or custom with down_kbps / up_kbps / latency_ms, paces all traffic. Breakpoints: action breakpoints with mode off | request | response | post (POST only) | errors (status 400+) keeps one managed rule \"Auto breakpoint\"; an exchange is held until action resume or 2 minutes; held lists them; resume lets one (id) or all go on, or abort. Custom breakpoint rules need the app's window.",
+        "What the Debugger's proxy does to matching traffic: list, add (a preset id for a host, or a rule), enable / disable, remove. Rule: kind ignore (filter out) | only (capture only what matches) | highlight | modify | reply | redirect | remap | fault | frame | cache; match {host, url, method, application} globs plus optional where {column: status|url|method|host|application|user|type|version|ip|duration|size, op: equals|not-equals|contains|starts-with|ends-with|between|greater-than|less-than|matches, value, value2, regex}; kind fields: color, style {dark, light (#rrggbb), bold, row}; requestHeaders / responseHeaders [{op: set|remove, name, value}], requestBody, responseBody, delayMs; reply {status, headers, body, or file / folder + stripPrefix: map local}; redirect {host, scheme, rewrite {from, to, regex}}; modify also requestReplace / responseReplace [{find, replace, regex, ignoreCase}], setStatus; remap {to, scheme: auto|http|https, preserveHost} (moves match.host); fault {action: drop|timeout|truncate|error, percent, bytes, status, timeoutMs}; frame (WebSocket) {direction: sent|received|both, when, action: drop|replace|break|delay, find, replace, regex, delayMs}. cache {save, only} answers a repeated AI question as the model did (save: file debugger/ai-cache/<save>.json; only: never ask it, 424 instead); actions answers, forget (id: key). Speed: action speed with off | modem | edge | slow-3g | 3g | slow-4g, or custom with down_kbps / up_kbps / latency_ms, paces all traffic. Breakpoints: action breakpoints with mode off | request | response | post (POST only) | errors (status 400+) keeps one managed rule \"Auto breakpoint\"; held for 2 minutes at most; held lists them; resume lets one (id) or all go on, or abort. Custom breakpoint rules: in the app.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -545,7 +551,7 @@ export function debuggerTools(d: { redactor: Redactor; store?: WorkspaceStore; /
       name: 'debugger_scripts',
       write: true,
       description:
-        "JavaScript rule scripts for the HTTP Debugger: a script defines onRequest(ctx) and / or onResponse(ctx) and runs for the traffic its match selects, in a sandbox with no network, files or secrets (100 ms a hook by default, 2 s at most; a failing or slow hook is skipped). ctx.request: method, url, host, headers (lower-case), body (text or undefined); onResponse also ctx.response: status, headers, body. Change them to rewrite; ctx.reply(status, body, headers) answers without the server; ctx.delay(ms); ctx.highlight(color); ctx.ignore(); console.log(...). Actions: list (script rules, last run), set (add, or replace the one with id: code or file, match host / url / method, timeout_ms, enabled, name), enable / disable / remove (by id), test (run a saved rule by id, or code given here, against a captured exchange; nothing is sent or changed).",
+        "JavaScript rule scripts for the HTTP Debugger: onRequest(ctx) and / or onResponse(ctx) run for the traffic the match selects, sandboxed: no network, files or secrets (100 ms a hook, 2 s at most; a failing or slow hook is skipped). ctx.request: method, url, host, headers (lower-case), body (text or undefined); onResponse also ctx.response: status, headers, body. Change them to rewrite; ctx.reply(status, body, headers) answers itself; ctx.delay(ms); ctx.highlight(color); ctx.ignore(); console.log(...). Actions: list (script rules, last run), set (add, or replace the one with id: code or file, match host / url / method, timeout_ms, enabled, name), enable / disable / remove (by id), test (run a saved rule by id, or code given here, against a captured exchange; nothing is sent or changed).",
       inputSchema: {
         type: 'object',
         properties: {

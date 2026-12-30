@@ -3,6 +3,8 @@
  * The one formatter behind every Pretty view (a response, a trace's payload, a Debugger exchange). Texts past
  * MAX_PRETTY are shown as they are.
  */
+import { jsonNumbersAtRisk, prettyJsonText } from '@testpion/shared';
+
 export const MAX_PRETTY = 2_000_000;
 
 /** HTML elements that never have content or a closing tag. */
@@ -65,13 +67,35 @@ export function prettyMarkup(text: string, indent = '  '): string {
   return out.join('\n');
 }
 
+/**
+ * A parsed JSON body laid out. The numbers are the ones of its text when that is whole (parsed, a long id is another number);
+ * a text that was cut is no JSON, and the parsed value is what there is.
+ */
+export function prettyJsonBody(value: unknown, text: string): string {
+  if (jsonNumbersAtRisk(text)) {
+    try {
+      return prettyJsonText(text);
+    } catch {
+      /* cut, or masked: not JSON */
+    }
+  }
+  return JSON.stringify(value, null, 2);
+}
+
+/** JSON with {{variables}} in it, laid out: one that stands outside a text makes it no JSON, so it is taken out first and put back. Throws when the rest is not JSON. */
+export function prettyJsonTemplate(text: string): string {
+  const vars: string[] = [];
+  const safe = text.replace(/"(?:\\.|[^"\\])*"|\{\{[^{}]+\}\}/g, (m) => (m.startsWith('"') ? m : `"__VAR${vars.push(m) - 1}__"`));
+  return prettyJsonText(safe).replace(/"__VAR(\d+)__"/g, (m, i) => vars[Number(i)] ?? m);
+}
+
 /** The body in its pretty form: JSON indented, HTML / XML laid out by nesting, other text unchanged. */
 export function prettyBody(text: string, contentType = ''): string {
   if (!text || text.length > MAX_PRETTY) return text;
   const t = text.trimStart();
   if (/json/i.test(contentType) || /^[[{]/.test(t)) {
     try {
-      return JSON.stringify(JSON.parse(text), null, 2);
+      return prettyJsonText(text);
     } catch {
       return text;
     }

@@ -1,9 +1,11 @@
 /** The running mock servers of a session: following their collection, and the status the window shows (the Backend methods delegate here). */
 import { collectMockRoutes, describeMockFaults, type MockRoute } from '@testpion/core';
 import type { Backend } from './backend.js';
+import { refreshSimulation } from './handlers/simulations.js';
 
 /** A running mock server follows its collection: new or edited examples are served straight away. */
 export function refreshMock(be: Backend, collectionId: string): void {
+  refreshSimulation(be, collectionId);
   const m = be.mocks.get(collectionId);
   if (!m) return;
   try {

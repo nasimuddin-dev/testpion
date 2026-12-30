@@ -83,13 +83,13 @@ export function ragCalibrateTools({ store, secrets, settings }: { store: Workspa
     {
       name: 'rag_make_metric_example',
       doc: {
-        when: 'A custom metric judged a sample differently from the person (see rag_calibrate’s disagreements) and the person wants that case kept as a test of the metric: the sample becomes an example of the metric’s file, with the person’s verdict as what it must say.',
-        whenNot: 'Built-in metrics (they have no file), or deciding the verdict yourself: the verdict is the person’s label or what they tell you.',
+        when: 'A custom metric judged a sample differently from the person (see rag_calibrate’s disagreements) and the person wants that case kept as a test of the metric.',
+        whenNot: 'Built-in metrics (they have no file), or deciding the verdict yourself: it is the person’s.',
         example: { metric: 'custom/polite-tone', run_id: 'run_2026-10-20_ab12', result: 'eval:q-17', expect: 'fail' },
       },
       write: true,
       description:
-        'Add one example to the `examples:` list of a custom metric’s file (metrics/<id>.yaml) from a result of a finished run: the question, the answer, the reference and the retrieved chunks (a conversation: its last turns) with `expect` pass or fail, or the person’s label of that result when `expect` is left out. `rag_validate_metric` with examples then runs it, so a later edit of the metric cannot quietly break the case. The file is edited as text (comments stay); at most 50 examples; the same sample is not added twice.',
+        'Add one example to the `examples:` list of a custom metric’s file (metrics/<id>.yaml) from a result of a finished run: the question, the answer, the reference and the retrieved chunks (a conversation: its last turns) with `expect` pass or fail, or the person’s label of that result when `expect` is left out. `rag_validate_metric` with examples then runs it, so a later edit of the metric cannot quietly break the case. The file is edited as text (comments stay); at most 50 examples; no duplicates.',
       inputSchema: {
         type: 'object',
         properties: {

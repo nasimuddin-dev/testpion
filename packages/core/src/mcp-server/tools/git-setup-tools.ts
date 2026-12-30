@@ -28,7 +28,7 @@ export function gitSetupTools({ store, redactor }: { store: WorkspaceStore; reda
       name: 'git_fix_setup',
       write: true,
       description:
-        "Fix git setup in one previewed, undoable step: complete .gitignore and .gitattributes (one line-ending policy, merge and diff drivers for every JSON kind), rewrite existing files into the stable format once (fixed key order, no save counter or time, LF), optionally install the pre-commit secret check, and list the rest (tracked files that should be ignored, big files, CRLF documents). Idempotent. With `dryRun: true` it returns the plan (`steps`, `rewritten`, `files`). A real run returns an `undoId` for git_undo (the files go back; git config is left). The merge and diff drivers are registered by the app or `testpion git fix`, which know their own program path. Needs `confirm: true` (or the user's yes) unless `dryRun`.",
+        "Fix git setup in one previewed, undoable step: complete .gitignore and .gitattributes (line endings, merge and diff drivers for every JSON kind), rewrite existing files into the stable format once (key order, no save counter or time, LF), optionally install the pre-commit secret check, and list the rest (tracked files that should be ignored, big files, CRLF). Idempotent. With `dryRun: true` it returns the plan (`steps`, `rewritten`, `files`). A real run returns an `undoId` for git_undo (the files go back; git config is left). The merge and diff drivers are registered by the app or `testpion git fix`, which know their own program path. Needs `confirm: true` (or the user's yes) unless `dryRun`.",
       inputSchema: {
         type: 'object',
         properties: {

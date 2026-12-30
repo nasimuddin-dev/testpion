@@ -502,7 +502,8 @@ export function collectionsHandlers(be: Backend): Handlers {
       }
       if (format === 'bruno') {
         // a Bruno collection folder, with the workspace's environments (secret values never); written into a chosen folder
-        const files = collectionToBru(c, be.ws.listEnvironments());
+        const notes: string[] = [];
+        const files = collectionToBru(c, be.ws.listEnvironments(), notes);
         const parent = await be.host.openDialog?.({ directory: true });
         if (!parent) {
           if (!be.host.openDialog) throw new ApsError('ValidationError', 'Exporting a Bruno folder needs the desktop app', { suggestions: ['Use testpion export "<collection>" --format bruno --out <folder>.'] });
@@ -516,7 +517,7 @@ export function collectionsHandlers(be: Backend): Handlers {
           mkdirSync(dirname(p), { recursive: true });
           writeFileSync(p, f.text);
         }
-        return { path: out, name: c.name, notes: [] as string[] };
+        return { path: out, name: c.name, notes };
       }
       if (format === 'asyncapi') {
         // the collection's connections as channels (AsyncAPI 3.0)

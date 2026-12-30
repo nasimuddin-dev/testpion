@@ -183,14 +183,18 @@ export async function startGraphQLMockServer(schema: GraphQLSchema, opts: GraphQ
     handle(req, res).catch((e) => send(res, 500, { errors: [{ message: (e as Error).message }] }));
   });
   await new Promise<void>((ok, fail) => {
-    server.once('error', fail);
+    server.once('error', (e: NodeJS.ErrnoException) => fail(e.code === 'EADDRINUSE' ? new ApsError('ConfigurationError', `Port ${opts.port} is already in use`, { suggestions: ['Pick another port, or 0 for any free port.'] }) : e));
     server.listen(opts.port ?? 0, host, () => ok());
   });
   const port = (server.address() as AddressInfo).port;
   return {
     url: `http://${host === '::1' ? '[::1]' : host}:${port}/graphql`,
     port,
-    close: () => new Promise((ok) => server.close(() => ok())),
+    close: () =>
+      new Promise((ok) => {
+        server.close(() => ok());
+        server.closeAllConnections(); // (an answer with a long delay would hold the stop up)
+      }),
     update: (s, o) => (mock = createGraphQLMock(s, { ...opts, ...o })),
   };
 }

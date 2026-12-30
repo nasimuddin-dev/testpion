@@ -16,12 +16,12 @@ export function ragReferencesTools({ store, secrets, settings }: { store: Worksp
       name: 'rag_draft_references',
       write: true,
       doc: {
-        when: 'A dataset made from real calls (rag_capture_dataset) has questions, answers and retrieved passages but no reference answers, and the person wants drafts to review.',
-        whenNot: 'Making questions from documents (rag_generate_testset), or writing a reference yourself: a reference is what the person accepts, not what the system said.',
+        when: 'A dataset made from real calls (rag_capture_dataset) has no reference answers, and the person wants drafts to review.',
+        whenNot: 'Making questions from documents (rag_generate_testset), or writing a reference yourself: the person accepts it.',
         example: { dataset: 'captured-2026-10-20.jsonl', limit: 8, dry_run: true },
       },
       description:
-        'Have TestPion\'s configured model draft reference answers for the records of a dataset (datasets/<name>.jsonl) that have none. Each draft is written from the passages the record retrieved (`contexts`), NOT from the system\'s own answer, so a wrong answer is not copied; a record whose passages do not hold the answer is marked unanswerable. Every draft is checked against its passages (the share of its words in them, and a judge\'s claim-by-claim check when a judge is available) and returned as ONE proposal; accepting an item replaces the record of the same id and keeps the rest of it. Up to 12 records per call (`limit`, `ids`); run it again for the next ones. The questions and passages are sent to the model (redacted; the AI privacy level must be Full). `dry_run` returns what would be sent with the token and cost estimate and calls no model. Show the person the drafts and badges; once they agree add the ticked ones with ai_apply_proposal { id } (undo with ai_undo_proposal).',
+        'Have TestPion\'s configured model draft reference answers for the records of a dataset (datasets/<name>.jsonl) that have none. Each draft is written from the passages the record retrieved (`contexts`), NOT from the system\'s own answer; a record whose passages do not hold the answer is marked unanswerable. Every draft is checked against its passages (the share of its words in them, and a judge\'s claim-by-claim check when a judge is available) and returned as ONE proposal; accepting an item replaces the record of the same id and keeps the rest of it. Up to 12 records per call (`limit`, `ids`); run it again for the next ones. The questions and passages are sent to the model (redacted; the AI privacy level must be Full). `dry_run` returns what would be sent with the token and cost estimate and calls no model. Show the person the drafts and badges; once they agree add the ticked ones with ai_apply_proposal { id } (undo with ai_undo_proposal).',
       inputSchema: {
         type: 'object',
         properties: {

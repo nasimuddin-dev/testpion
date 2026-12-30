@@ -242,13 +242,13 @@ export const TOOL_DOCS: Record<string, ToolDoc> = {
     example: {},
   },
   ai_run_task: {
-    when: "Use it when the user wants TestPion's own configured model (their key or a local model) to explain or generate: verified checks for a response, a flow, tp tests, a request.",
+    when: "Use it when the user wants TestPion's own configured model to explain or generate: checks, a flow, tp tests, a request.",
     whenNot: 'To write a test file yourself, use `write_test_file`; to apply a proposal, use `ai_apply_proposal`. Use `dryRun: true` first when the user asks what would be sent.',
     example: { task: 'generate-assertions', item: 'request:veterinary-api:get-pet' },
   },
   flow_generate: {
-    when: "Use it when the user wants TestPion's own model to write an integration flow from a collection or folder; it proposes, verified.",
-    whenNot: 'For CRUD flows without a model, use `generate_flows`; to design one yourself, read the requests (`list_requests`, `get_request`) and `write_test_file`. Apply with `ai_apply_proposal`.',
+    when: "Use it when the user wants TestPion's own model to write an integration flow.",
+    whenNot: 'For CRUD flows without a model, use `generate_flows`; to design one yourself, `write_test_file`. Apply with `ai_apply_proposal`.',
     example: { collection: 'Veterinary API', folder: 'Patients', hint: 'also test pagination' },
   },
   spec_gaps: {
@@ -257,7 +257,7 @@ export const TOOL_DOCS: Record<string, ToolDoc> = {
     example: { spec: 'specs/veterinary-api.yaml' },
   },
   spec_tests_generate: {
-    when: "Use it when the user wants tests for the gaps in an API definition's tests: negative, boundary and security cases, built from the document (a model adds ideas), proposed validated with the coverage before and after.",
+    when: "Use it when the user wants tests an API definition's tests lack; the proposal says the coverage before and after.",
     whenNot: 'For one happy path and one invalid request per operation, `generate_tests`. Apply with `ai_apply_proposal` after the user agrees; `noAi: true` skips the model.',
     example: { spec: 'specs/veterinary-api.yaml', categories: ['negative', 'security'] },
   },
@@ -272,8 +272,8 @@ export const TOOL_DOCS: Record<string, ToolDoc> = {
     example: { collection: 'Veterinary API', identities: { owner: 'tokenA', other: 'tokenB' }, environment: 'staging' },
   },
   security_tests_run: {
-    when: 'Use it to run a security test file that `security_tests_generate` wrote, in a test environment: one step at a time, paced, with a verdict per step (finding, pass, inconclusive) and the checks that failed.',
-    whenNot: 'To run other test files, use `run_tests`. Never against production. A finding is a fact about the API: report it, do not change the checks to make it pass.',
+    when: 'Use it to run a security test file that `security_tests_generate` wrote, in a test environment.',
+    whenNot: 'To run other test files, use `run_tests`. Never against production. Report a finding; do not change the checks to make it pass.',
     example: { path: 'security/veterinary-api.yaml', environment: 'staging' },
   },
   contract_drift: {
@@ -570,7 +570,7 @@ export const TOOL_DOCS: Record<string, ToolDoc> = {
 
   // ── Bundles: move work between workspaces ──────────────────────────────
   export_bundle: {
-    when: 'Use it to hand a collection, a section or the whole workspace to someone else or another workspace in one file: a collection with `uses: true` takes its environments, API definitions, datasets, MCP servers, mocks and tests with it.',
+    when: 'Use it to hand a collection, a section or the whole workspace over in one file; `uses: true` takes what a collection needs (environments, API definitions, datasets, MCP servers, mocks, tests) with it.',
     whenNot: 'For one collection in Postman, OpenAPI or Bruno form, use `collection_openapi` or the app’s Export; for a response, `export_traces`.',
     example: { items: ['collection:clinic'], uses: true },
   },
@@ -600,6 +600,11 @@ export const TOOL_DOCS: Record<string, ToolDoc> = {
     when: 'Use it to read the tools an MCP mock file defines and the commands that serve it.',
     whenNot: 'For a real or saved server, use `mcp_server_tools`.',
     example: { file: 'mocks/weather.mcp-mock.yaml' },
+  },
+  simulation: {
+    when: 'Use it to run an app or tests against fake services instead of real ones.',
+    whenNot: 'For one MCP mock file, use `mock_tools`.',
+    example: { action: 'start', name: 'shop', environment: 'Simulation' },
   },
   list_mcp_servers: {
     when: 'Use it to see the MCP servers saved in the workspace before listing or calling their tools.',
@@ -769,7 +774,7 @@ export const TOOL_DOCS: Record<string, ToolDoc> = {
     example: { action: 'list' },
   },
   git_fix_setup: {
-    when: 'Use it to make a workspace ready for git: complete .gitignore and .gitattributes, write existing files in the stable format once, and see what else needs doing (big files, tracked files that should be ignored). Try `dryRun` first.',
+    when: 'Use it to make a workspace ready for git. Try `dryRun` first.',
     whenNot: 'To put an older version of an item back, use `git_restore_item`; to check a commit for secrets, use `git_propose_commit`.',
     example: { dryRun: true },
   },

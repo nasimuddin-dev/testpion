@@ -54,7 +54,10 @@ export function exportConvertTools({ store }: { store: WorkspaceStore }): Tool[]
             return { format: 'opencollection', files: r.files, notes: r.notes };
           }
           case 'bruno':
-            return { format: 'bruno', files: collectionToBru(c, envs), notes: [] };
+            {
+              const notes: string[] = [];
+              return { format: 'bruno', files: collectionToBru(c, envs, notes), notes };
+            }
           case 'http':
             return { format: 'http', ...collectionToHttpFile(c) };
           case 'openapi':

@@ -659,13 +659,15 @@ export function registerDataCommands(program: Command): void {
         const wsDir = o.workspace ? undefined : findWorkspaceUp(process.cwd());
         const envs: Environment[] = o.workspace || wsDir ? await withWorkspace(o.workspace ?? wsDir, (store) => store.listEnvironments()) : [];
         const out = resolve(o.out);
-        const files = collectionToBru(c, envs);
+        const notes: string[] = [];
+        const files = collectionToBru(c, envs, notes);
         for (const f of files) {
           const p = join(out, ...f.path.split('/'));
           mkdirSync(dirname(p), { recursive: true });
           writeFileSync(p, f.text);
         }
         console.error(dim(`Bruno collection written to ${out} (${files.length} files${envs.length ? `, ${envs.length} environments without secret values` : ''})`));
+        for (const n of notes) console.error(yellow(n));
         return;
       }
       if (await exportTextFormat(o.format, c, o)) return;

@@ -5,7 +5,7 @@ import { call } from '../api';
 import { confirmAction, toastError, useApp } from '../store';
 import { Badge, Busy, Button, Empty, IconButton, Menu, Modal, SectionTitle, Select, Textarea, EmptyNote } from './ui';
 import { finishSave, type SaveResult } from '../lib/files';
-import { tryDecodeJwt } from '@testpion/shared';
+import { minifyJsonText, prettyJsonText, tryDecodeJwt } from '@testpion/shared';
 import { copyText } from '../lib/clipboard';
 import { plural } from '../lib/format';
 
@@ -163,7 +163,7 @@ const timeOf = (s: string) => {
   return `${d.toISOString()} (${d.toLocaleString()})`;
 };
 
-const jsonOf = (s: string) => JSON.stringify(JSON.parse(s), null, 2);
+const jsonOf = (s: string) => prettyJsonText(s);
 const jwtOf = (s: string) => {
   const jwt = tryDecodeJwt(s.trim().replace(/^Bearer\s+/i, ''));
   if (!jwt) throw new Error('not a JWT');
@@ -191,7 +191,7 @@ const ENCODERS: Array<{ id: string; label: string; run(s: string): string }> = [
   { id: 'base64', label: 'Base64 encode', run: b64encode },
   { id: 'hex', label: 'Hex encode', run: hexOf },
   { id: 'html', label: 'HTML encode', run: htmlEncode },
-  { id: 'json-min', label: 'JSON minify', run: (s) => JSON.stringify(JSON.parse(s)) },
+  { id: 'json-min', label: 'JSON minify', run: minifyJsonText },
 ];
 
 /**

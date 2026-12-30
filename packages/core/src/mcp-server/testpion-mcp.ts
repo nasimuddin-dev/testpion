@@ -1,3 +1,4 @@
+import { stopsOnClose } from './on-close.js';
 import { ENGINE_VERSION } from '../version.js';
 import type { Server } from '@modelcontextprotocol/server';
 import { mcpServer } from './sdk.js';
@@ -86,7 +87,6 @@ export function createTestPionMcpServer(opts: TestPionMcpOptions): Server {
   const findCollection = (ref: unknown): Collection => requireCollection(store, String(ref ?? ''), { loadable: true });
   /** An OpenAPI document given as an http(s) link, a path inside the workspace (never outside it) or the text itself. */
   const readSpec = (ref: string): Promise<string> => readSpecRef(store, ref);
-  const findRequest = findRequestIn;
   const summarizeResult = resultSummarizer(store, redactor);
   const recordedRun = runRecorder({ store, secrets, settings }, summarizeResult);
   const checkEnvironment = (name: unknown): string | undefined => {
@@ -96,9 +96,9 @@ export function createTestPionMcpServer(opts: TestPionMcpOptions): Server {
     if (env.isProduction && !opts.allowProduction) throw new ApsError('ConfigurationError', `"${env.name}" is a production environment; the MCP server does not send to production unless started with --allow-production`);
     return env.name;
   };
-  /** What debugger_capture captured in this server; flow_from_exchanges reads it too. */
-  const captured: DebuggerExchange[] = [];
-  const deps: ModuleToolDeps = { store, secrets, settings, redactor, collections, findCollection, findRequest, readSpec, captured, checkEnvironment, readOnly: opts.readOnly, flatten, clip, requestFrom, summarizeResult, recordedRun };
+  const captured: DebuggerExchange[] = []; // what debugger_capture captured in this server (flow_from_exchanges reads it too)
+  const stops = stopsOnClose();
+  const deps: ModuleToolDeps = { store, secrets, settings, redactor, collections, findCollection, findRequest: findRequestIn, readSpec, captured, checkEnvironment, onClose: stops.onClose, readOnly: opts.readOnly, flatten, clip, requestFrom, summarizeResult, recordedRun };
   const all: Tool[] = [
     ...browseTools(deps),
     ...requestTools(deps),
@@ -232,7 +232,7 @@ export function createTestPionMcpServer(opts: TestPionMcpOptions): Server {
   });
   // a deleting or overwriting call without confirm: true asks the user when the client can (MCP elicitation, confirm-input.ts)
   confirmer = inputConfirmer;
-  return server;
+  return stops.watch(server);
 }
 
 /**

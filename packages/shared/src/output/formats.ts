@@ -326,6 +326,29 @@ export function createJsonPrettyPrinter(indent = '  '): { push(chunk: string): s
   };
 }
 
+/** A number JavaScript writes otherwise than it was: more than 15 digits, an exponent, a fraction that ends in 0 (`1.50`), -0. */
+const NUMBER_AT_RISK = /\d{16}|\d\.\d*0(?!\d)|\d[eE][-+\d]|-0(?![\d.])/;
+
+/** Whether parsing this JSON may change how a number of it is written (a quick look at the text: it can say yes for digits in a string). */
+export const jsonNumbersAtRisk = (text: string): boolean => NUMBER_AT_RISK.test(text);
+
+/**
+ * JSON laid out with two spaces, its numbers as they were written: `JSON.stringify(JSON.parse(text), null, 2)` turns the
+ * id 1234567890123456789 into 1234567890123456800. Throws when the text is not JSON.
+ */
+export function prettyJsonText(text: string): string {
+  const value: unknown = JSON.parse(text);
+  if (!jsonNumbersAtRisk(text)) return JSON.stringify(value, null, 2);
+  const p = createJsonPrettyPrinter();
+  return (p.push(text) + p.end()).replace(/\n$/, '');
+}
+
+/** JSON without the whitespace between its parts, its numbers as they were written. Throws when the text is not JSON. */
+export function minifyJsonText(text: string): string {
+  JSON.parse(text);
+  return createJsonMinifier().push(text);
+}
+
 /** Drops the whitespace outside strings as JSON streams in: `JSON.stringify(JSON.parse(text))` for valid JSON. */
 export function createJsonMinifier(): { push(chunk: string): string } {
   let inString = false;

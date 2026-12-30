@@ -2,7 +2,7 @@ import { Copy, Play, Radio, RotateCcw, Square } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { call, on } from '../api';
 import { attempt, toastError, useApp } from '../store';
-import { Badge, Button, cx, Empty, Field, Input, statusTone, Toggle } from './ui';
+import { Badge, Button, cx, Empty, Field, Input, LinkButton, statusTone, Toggle } from './ui';
 import { usePersisted } from '../lib/sticky';
 import { copyText } from '../lib/clipboard';
 import { plural } from '../lib/format';
@@ -101,7 +101,11 @@ export function MockPanel({ collectionId, onOpenRequest, onShowRequests }: { col
     <div className="p-4 flex flex-col gap-4 max-w-4xl">
       <p className="text-sm text-muted">
         The mock server answers requests with the <b>saved examples</b> of this collection, on this computer only. Point <span className="mono">{'{{baseUrl}}'}</span> at it to develop or test a client before the real API exists. Send
-        the header <span className="mono">x-mock-response-code: 404</span> or <span className="mono">x-mock-response-name</span> to pick a specific example.
+        the header <span className="mono">x-mock-response-code: 404</span> or <span className="mono">x-mock-response-name</span> to pick a specific example. Your application needs more than one service?{' '}
+        <LinkButton onClick={() => useApp.getState().set({ simulationsOpen: true })} data-open-simulations>
+          Start several mocks together
+        </LinkButton>
+        .
       </p>
       <div className="flex flex-wrap items-start gap-3">
         <Field label="Port" hint="Empty = any free port">

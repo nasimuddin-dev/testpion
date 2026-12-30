@@ -6,22 +6,33 @@ import { safeFileName } from './export-common.js';
  * A collection as a Bruno collection folder (the way Bruno keeps collections in git): bruno.json,
  * collection.bru, a folder per folder (with folder.bru), a .bru file per request and environments/*.bru.
  * Secret variables keep their names only. Scripts that came from Bruno go back with Bruno's bru.*; other
- * scripts use the tp.* API (Postman's too), which Bruno doesn't run, so they are marked.
+ * scripts use the tp.* API (Postman's too), which Bruno doesn't run, so they are marked. What Bruno has no place for
+ * (an authorization it does not know) goes into `notes`.
  */
-export function collectionToBru(collection: Collection, environments: Environment[] = []): Array<{ path: string; text: string }> {
+export function collectionToBru(collection: Collection, environments: Environment[] = [], notes: string[] = []): Array<{ path: string; text: string }> {
   const files: Array<{ path: string; text: string }> = [];
+  const auth = (a: AuthConfig | undefined, where: string) => {
+    if (a && !(a.type in AUTH_MODES)) notes.push(`${where}: Bruno has no ${a.type} authorization, so it is exported without one`);
+  };
+  auth(collection.auth, `The collection "${collection.name}"`);
   files.push({ path: 'bruno.json', text: JSON.stringify({ version: '1', name: collection.name, type: 'collection', ignore: ['node_modules', '.git'] }, null, 2) + '\n' });
-  const root = rootBlocks(collection.auth, collection.variables, collection.preRequestScript, collection.testScript, collection.description);
+  const root = rootBlocks(collection.auth, collection.variables, collection.preRequestScript, collection.testScript, collection.description, collection.headers);
   if (root) files.push({ path: 'collection.bru', text: root });
-  const used = new Set<string>();
+  // (names Bruno keeps for itself: a request called "Collection" must not replace collection.bru)
+  const used = new Set<string>(['collection', 'environments', 'folder']);
   const walk = (nodes: CollectionNode[], dir: string) => {
+    if (dir) used.add(`${dir}folder`.toLowerCase());
     nodes.forEach((n, i) => {
       const base = unique(used, `${dir}${fileName(n.name)}`);
       if (n.kind === 'folder') {
         const f = n as CollectionFolder;
-        files.push({ path: `${base}/folder.bru`, text: [block('meta', [['name', f.name], ['seq', String(i + 1)]]), rootBlocks(f.auth, f.variables, f.preRequestScript, f.testScript) ?? ''].filter(Boolean).join('\n') });
+        auth(f.auth, `The folder "${f.name}"`);
+        files.push({ path: `${base}/folder.bru`, text: [block('meta', [['name', f.name], ['seq', String(i + 1)]]), rootBlocks(f.auth, f.variables, f.preRequestScript, f.testScript, f.description, f.headers) ?? ''].filter(Boolean).join('\n') });
         walk(f.items, `${base}/`);
-      } else files.push({ path: `${base}.bru`, text: requestBru(n, i + 1) });
+      } else {
+        auth(n.request.auth, `"${n.name}"`);
+        files.push({ path: `${base}.bru`, text: requestBru(n, i + 1) });
+      }
     });
   };
   walk(collection.items, '');
@@ -30,7 +41,8 @@ export function collectionToBru(collection: Collection, environments: Environmen
     const secret = e.variables.filter((v) => v.secret);
     const parts = [block('vars', plain.map((v) => [v.key, v.value ?? '', v.enabled === false]))];
     if (secret.length) parts.push(`vars:secret [\n${secret.map((v) => `  ${v.enabled === false ? '~' : ''}${v.key}`).join(',\n')}\n]\n`);
-    files.push({ path: `environments/${fileName(e.name)}.bru`, text: parts.join('\n') });
+    // (two groups can each have an environment of the same name)
+    files.push({ path: `${unique(used, `environments/${fileName(e.name)}`)}.bru`, text: parts.join('\n') });
   }
   return files;
 }
@@ -63,11 +75,8 @@ function script(s: string | undefined): string | undefined {
   return `// Exported from TestPion: this script uses the tp.* script API (Postman-compatible); rewrite it with Bruno's bru / req / res to run it in Bruno.\n${s}`;
 }
 
-function authMode(a: AuthConfig | undefined): string {
-  if (!a) return 'inherit';
-  const map: Record<string, string> = { none: 'none', inherit: 'inherit', bearer: 'bearer', basic: 'basic', digest: 'digest', apiKey: 'apikey', awsv4: 'awsv4', oauth2: 'oauth2', ntlm: 'ntlm', edgegrid: 'akamai-edgegrid' };
-  return map[a.type] ?? 'none';
-}
+const AUTH_MODES: Record<string, string> = { none: 'none', inherit: 'inherit', bearer: 'bearer', basic: 'basic', digest: 'digest', apiKey: 'apikey', awsv4: 'awsv4', oauth2: 'oauth2', ntlm: 'ntlm', edgegrid: 'akamai-edgegrid' };
+const authMode = (a: AuthConfig | undefined): string => (a ? (AUTH_MODES[a.type] ?? 'none') : 'inherit');
 function authBlock(a: AuthConfig | undefined): string {
   if (!a) return '';
   const x = a as unknown as Record<string, string | undefined>;
@@ -92,8 +101,9 @@ function authBlock(a: AuthConfig | undefined): string {
   }
 }
 
-function rootBlocks(auth: AuthConfig | undefined, vars: KeyValue[] | undefined, pre?: string, post?: string, docs?: string): string | undefined {
+function rootBlocks(auth: AuthConfig | undefined, vars: KeyValue[] | undefined, pre?: string, post?: string, docs?: string, headers?: KeyValue[]): string | undefined {
   const parts = [
+    block('headers', kvEntries(headers)),
     auth && auth.type !== 'inherit' ? block('auth', [['mode', authMode(auth)]]) + authBlock(auth) : '',
     block('vars:pre-request', kvEntries(vars)),
     textBlock('script:pre-request', script(pre)),
@@ -116,6 +126,9 @@ function assertions(checks: CheckConfig[] | undefined): Array<[string, string, b
   return out;
 }
 
+/** What would end a query value in an address, encoded; the rest (and {{variables}}) as written. */
+const inUrl = (s: string) => s.replace(/[&#]/g, encodeURIComponent);
+
 function requestBru(n: SavedHttpRequest | SavedGraphQLRequest, seq: number): string {
   if (n.kind === 'graphql') {
     const r = n.request;
@@ -135,7 +148,7 @@ function requestBru(n: SavedHttpRequest | SavedGraphQLRequest, seq: number): str
   }
   const r = n.request;
   const b = r.body;
-  const bodyMode = !b || b.type === 'none' ? 'none' : b.type === 'form-urlencoded' ? 'form-urlencoded' : b.type === 'multipart' ? 'multipart-form' : b.type === 'json' || b.type === 'xml' || b.type === 'text' ? b.type : 'text';
+  const bodyMode = !b || b.type === 'none' ? 'none' : b.type === 'form-urlencoded' ? 'form-urlencoded' : b.type === 'multipart' ? 'multipart-form' : b.type === 'binary' ? 'file' : b.type === 'json' || b.type === 'xml' || b.type === 'text' ? b.type : 'text';
   const body =
     !b || b.type === 'none'
       ? ''
@@ -143,10 +156,12 @@ function requestBru(n: SavedHttpRequest | SavedGraphQLRequest, seq: number): str
         ? block('body:form-urlencoded', kvEntries(b.fields))
         : b.type === 'multipart'
           ? block('body:multipart-form', (b.fields ?? []).filter((f) => f.key).map((f) => [f.key, f.kind === 'file' ? `@file(${f.value})` : f.value, f.enabled === false]))
+          : b.type === 'binary'
+            ? block('body:file', [['file', `@file(${b.filePath})${b.contentType ? ` @contentType(${b.contentType})` : ''}`]])
           : 'content' in b
             ? textBlock(`body:${bodyMode}`, String(b.content ?? ''))
             : '';
-  const url = r.params?.some((p) => p.enabled !== false && p.key) ? `${r.url}${r.url.includes('?') ? '&' : '?'}${r.params.filter((p) => p.enabled !== false && p.key).map((p) => `${p.key}=${p.value ?? ''}`).join('&')}` : r.url;
+  const url = r.params?.some((p) => p.enabled !== false && p.key) ? `${r.url}${r.url.includes('?') ? '&' : '?'}${r.params.filter((p) => p.enabled !== false && p.key).map((p) => `${inUrl(p.key)}=${inUrl(p.value ?? '')}`).join('&')}` : r.url;
   return [
     block('meta', [['name', n.name], ['type', 'http'], ['seq', String(seq)]]),
     block(r.method.toLowerCase(), [['url', url], ['body', bodyMode], ['auth', authMode(r.auth)]]),

@@ -434,6 +434,14 @@ export interface RpcParamTypes {
   'mock.grpc.status': RpcCommonParams;
   'mock.grpc.stop': RpcCommonParams;
   'mock.resetState': RpcCommonParams & { collectionId: string };
+  'mock.simulation.check': RpcCommonParams & { text: string };
+  'mock.simulation.list': RpcCommonParams;
+  'mock.simulation.read': RpcCommonParams & { file?: string };
+  'mock.simulation.save': RpcCommonParams & { file?: string; text: string; was?: string };
+  'mock.simulation.start': RpcCommonParams & { file: string };
+  'mock.simulation.status': RpcCommonParams;
+  'mock.simulation.stop': RpcCommonParams;
+  'mock.simulation.useInEnvironment': RpcCommonParams;
   'mock.start': RpcCommonParams & { collectionId: string; port?: number; delayMs?: number; fallbackUrl?: string; stateful?: boolean; faults?: Record<string, unknown> };
   'mock.state': RpcCommonParams & { collectionId: string };
   'mock.status': RpcCommonParams;
@@ -702,4 +710,4 @@ export interface RpcParamTypes {
   'wsock.send': RpcCommonParams & { id: string; data: string };
 }
 
-export const RPC_METHOD_COUNT = 685;
+export const RPC_METHOD_COUNT = 693;

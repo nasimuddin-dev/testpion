@@ -13,7 +13,7 @@ import { runningScaleJobs } from './flow-scale.js';
 import { fuzzRuns } from './fuzz.js';
 import { monitorApproved } from '../monitor-trust.js';
 
-export type RunningKind = 'run' | 'load' | 'fuzz' | 'mock' | 'graphql-mock' | 'grpc-mock' | 'ws-mock' | 'recorder' | 'debugger' | 'websocket' | 'socketio' | 'mqtt' | 'kafka' | 'mcp' | 'subscription' | 'webhooks' | 'scale' | 'terminal' | 'call' | 'monitor' | 'schedule';
+export type RunningKind = 'run' | 'load' | 'fuzz' | 'mock' | 'graphql-mock' | 'grpc-mock' | 'ws-mock' | 'simulation' | 'recorder' | 'debugger' | 'websocket' | 'socketio' | 'mqtt' | 'kafka' | 'mcp' | 'subscription' | 'webhooks' | 'scale' | 'terminal' | 'call' | 'monitor' | 'schedule';
 
 /** How the controller of a download of data kept out of git is named (the file follows). */
 export const DOWNLOAD_ID = 'download-';
@@ -82,6 +82,7 @@ const STOP: Partial<Record<RunningKind, (id: string) => [string, Record<string, 
   'graphql-mock': () => ['gql.mock.stop', {}],
   'grpc-mock': () => ['mock.grpc.stop', {}],
   'ws-mock': () => ['mock.ws.stop', {}],
+  simulation: () => ['mock.simulation.stop', {}],
   recorder: () => ['record.stop', {}],
   debugger: () => ['debug.stop', {}],
   websocket: (id) => ['wsock.close', { id }],

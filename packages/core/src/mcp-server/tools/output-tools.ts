@@ -26,10 +26,10 @@ export function outputTools({ store, redactor }: { store: WorkspaceStore; redact
     {
       name: 'save_output',
       write: true,
-      description: `Get or save an output of TestPion as a file format: run results, History, traces, a flow's timeline, a data run's rows, an evaluation matrix, a monitor's runs, the runs list, the workspace's uncommitted changes, or a saved response body. Give the parameters the \`surface\` needs (run, file, data_run, runs, query, monitor, history_id …). Without \`save_to\` the content comes back (text; base64 for ZIP/PNG), cut at ${INLINE_TEXT.toLocaleString('en-US')} characters; with \`save_to\` it is written to a new file inside the workspace (never over an existing file or a definition) and only the path and size come back. Secrets stay masked.`,
+      description: `Get or save an output of TestPion as a file format: run results, History, traces, a flow's timeline, a data run's rows, an evaluation matrix, a monitor's runs, the runs list, uncommitted changes, or a saved response body. Give the parameters the \`surface\` needs (run, file, data_run, runs, query, monitor, history_id …). Without \`save_to\` the content comes back (text; base64 for ZIP/PNG), cut at ${INLINE_TEXT.toLocaleString('en-US')} characters; with \`save_to\` a new file is written (never over one that is there) and only its path and size come back. Secrets stay masked.`,
       doc: {
-        when: 'Use it to hand a report, an export or a list (run results as JUnit or CSV, History as HAR, the changes as a patch) to a person or a CI step as a file, in the format they asked for.',
-        whenNot: 'To look at results yourself, use the tools that return structured data (`run_breakdown`, `history_list`, `monitor_results`, `git_diff`); this one returns a file format.',
+        when: 'Use it to hand a report, an export or a list to a person or a CI step as a file (JUnit, CSV, HAR, a patch).',
+        whenNot: 'To look at results yourself: `run_breakdown`, `history_list`, `monitor_results`, `git_diff`.',
         example: { surface: 'run.results', format: 'csv', run: 'run-2026-10-18-0932', save_to: 'exports/last-run.csv' },
         narrow: 'Use `save_to` for big outputs, or `limit` / `query`.',
       },

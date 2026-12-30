@@ -24,6 +24,7 @@ import {
   type WsMockServer,
 } from '@testpion/core';
 import type { Backend, Handlers } from '../backend.js';
+import { closeSimulation, simulationHandlers, simulationItems } from './simulations.js';
 
 interface ExtraMocks {
   grpc?: GrpcMockServer;
@@ -112,13 +113,18 @@ actions:
 `;
 
 /** The running ones, for the status bar's list. */
-export function extraMockItems(be: Backend): Array<{ kind: 'grpc-mock' | 'ws-mock'; id: string; label: string; detail: string }> {
+export function extraMockItems(be: Backend): Array<{ kind: 'grpc-mock' | 'ws-mock' | 'simulation'; id: string; label: string; detail: string }> {
   const s = state.get(be);
-  return [...(s?.grpc ? [{ kind: 'grpc-mock' as const, id: 'grpc-mock', label: 'gRPC mock', detail: s.grpc.address }] : []), ...(s?.ws ? [{ kind: 'ws-mock' as const, id: 'ws-mock', label: 'WebSocket mock', detail: s.ws.url }] : [])];
+  return [...(s?.grpc ? [{ kind: 'grpc-mock' as const, id: 'grpc-mock', label: 'gRPC mock', detail: s.grpc.address }] : []), ...(s?.ws ? [{ kind: 'ws-mock' as const, id: 'ws-mock', label: 'WebSocket mock', detail: s.ws.url }] : []), ...simulationItems(be)];
 }
 
-/** Close both (the workspace is left, or the app ends). */
+/** Close them, and the simulation (the workspace is left, or the app ends). */
 export async function closeExtraMocks(be: Backend): Promise<void> {
+  const simulation = closeSimulation(be).catch(() => undefined);
+  await closeOwn(be);
+  await simulation;
+}
+async function closeOwn(be: Backend): Promise<void> {
   if (!state.has(be)) return;
   // (in turn: a start that is under way finishes first, so what it started is closed too)
   await inTurn(be, async () => {
@@ -211,6 +217,7 @@ export function extraMockHandlers(be: Backend): Handlers {
         return true;
       }),
     'mock.ws.status': wsStatus,
+    ...simulationHandlers(be),
 
     /** The overlay kept for a definition (overlays/<name>.overlay.yaml), or the sample a new one starts as. */
     'openapi.overlay.read': ({ path }: { path: string }) => {

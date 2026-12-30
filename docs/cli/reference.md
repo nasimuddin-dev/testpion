@@ -59,6 +59,7 @@ testpion mock-graphql --schema <file>   Fake data for any query against a GraphQ
 testpion mock <collection>    Serve a collection's saved examples on localhost
 testpion mock grpc --proto <files...>   Fake, typed data for every method of .proto files (a gRPC server on localhost)
 testpion mock ws <file>       A WebSocket conversation from a mock definition (*.ws-mock.yaml), or --echo
+testpion mock up [name]       The mocks of a simulation together (mocks/<name>.simulation.yaml); without a name: list them
 testpion graphql-subscribe <endpoint> -q <doc>   Run a GraphQL subscription and print the events
 testpion graphql-op <Type.field> --endpoint <url> Build a ready-to-run operation for a root field (or --schema <file>)
 testpion lint <collection>    Security review of a collection's requests (--fail-on high for CI)
@@ -218,7 +219,7 @@ A load test that is stopped (Ctrl+C, or the SIGTERM a CI server sends when a job
 
 **`--max-cost <usd>`** on the commands that call the AI model (`ai run`, `ai triage`, `ai script`, `generate tests`, `tidy --ai`, `flow generate`, `security generate`, `openapi-drift --ai`, `search --ask`, `rag generate-dataset / draft-references / author`): the command refuses before anything is sent when one call could cost more (the context plus the most the answer may use, at the price in Settings ▸ Model Pricing; a model on this computer is free). The MCP tools take `max_cost_usd` the same way, and every AI result carries `usage` and `costUsd`.
 
-**One structure.** Related commands live under one word, and `testpion --help` lists them in groups: `lint` (`lint <collection>`, `lint tests`, `lint openapi`, `lint checks`), `mock` (`mock <collection>`, `mock mcp`, `mock graphql`) and `openapi` (`diff`, `ops`, `drift`, `coverage`, `fuzz`). The old spellings `lint-tests`, `openapi-lint`, `mock-mcp`, `mock-graphql`, `openapi-diff`, `openapi-ops`, `openapi-drift`, `coverage` and `fuzz` keep working, and so does `openapi lint`. A collection called `tests`, `openapi`, `mcp` or `graphql` is reached with `lint collection tests` / `mock collection mcp`. `node packages/cli/dist/index.js` works like `bin/testpion.js`.
+**One structure.** Related commands live under one word, and `testpion --help` lists them in groups: `lint` (`lint <collection>`, `lint tests`, `lint openapi`, `lint checks`), `mock` (`mock <collection>`, `mock mcp`, `mock graphql`, `mock up`) and `openapi` (`diff`, `ops`, `drift`, `coverage`, `fuzz`). The old spellings `lint-tests`, `openapi-lint`, `mock-mcp`, `mock-graphql`, `openapi-diff`, `openapi-ops`, `openapi-drift`, `coverage` and `fuzz` keep working, and so does `openapi lint`. A collection called `tests`, `openapi`, `mcp` or `graphql` is reached with `lint collection tests` / `mock collection mcp`. `node packages/cli/dist/index.js` works like `bin/testpion.js`.
 
 **A wrong command** answers with a hint: a misspelt command says `Did you mean testpion agent-info?` (and in the `--json` envelope, `errors[].hint`).
 
@@ -283,6 +284,7 @@ The commands that already write files: `test`, `run-collection` and `eval run` (
 | `--require <target>` | Do not start until this answers: a URL (a status below 500) or `host:port` (repeatable; `{{variables}}` work). Also for `run-collection`. |
 | `--require-wait <time>` | With `--require`: keep trying this long. Default: one try. |
 | `--var k=v` | Runtime variable (repeatable). |
+| `--simulation <name>` | Start the mocks of a [simulation](/api-testing/mock-servers#simulations) first, give the run their addresses as variables, and stop them afterwards. Also on `run`, `run-collection` and `send`. |
 | `--baseline`, `--save-baseline`, `--fail-on-regression` | Regression testing. |
 | `--trace all\|failures\|none` | Trace persistence. |
 | `--log-level` | Enable debug logging; secrets stay redacted. |
@@ -657,6 +659,23 @@ testpion mock ws --echo
 | `--echo` | Send back every message no rule answers (also without a file). |
 | `--print` | Print the definition made from an AsyncAPI document instead of serving it. |
 | `-q, --quiet`, `--json` | No message log; or machine-readable lines (the URL first). |
+
+## `mock up`
+
+Starts the services of a [simulation](/api-testing/mock-servers#simulations) together on `127.0.0.1` until you press Ctrl+C.
+
+```bash
+testpion mock up                 # the simulations of the workspace, and what is wrong with one that cannot be read
+testpion mock up shop            # by name or file
+testpion mock up shop --json     # first line: every service with its address and variable; then one line per request to a collection
+```
+
+| Option | Meaning |
+|---|---|
+| `-w, --workspace <nameOrPath>` | The workspace (default: the nearest one). |
+| `-q, --quiet` | Do not log requests. |
+
+Exit code 2 when the definition is wrong or a service cannot start; none is left running then.
 
 ## `mock-mcp`
 

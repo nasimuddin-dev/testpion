@@ -19,6 +19,8 @@ export interface ModuleToolDeps {
   captured: DebuggerExchange[];
   /** The environment's name when it exists and may be sent to (the server's rule), undefined for none. */
   checkEnvironment(name: unknown): string | undefined;
+  /** What to do when the client is gone: stop what a tool started (a proxy, mocks), else the process never ends. */
+  onClose(stop: () => Promise<unknown>): void;
   /** The server runs read-only: only the browsing tools are listed. */
   readOnly?: boolean;
   /** Shared helpers (server-kit.ts): flatten a collection, clip text, read a request from a snippet, summarize and record runs. */

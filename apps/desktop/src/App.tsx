@@ -70,6 +70,7 @@ const DIALOG_FALLBACK = 'fixed bottom-9 left-1/2 -translate-x-1/2 z-[60] w-[min(
 const ShortcutsDialog = lazy(async () => ({ default: (await import('./components/ShortcutsDialog')).ShortcutsDialog }));
 const ExportBundleDialog = lazy(() => import('./components/ExportBundleDialog'));
 const ImportBundleDialog = lazy(() => import('./components/ImportBundleDialog'));
+const SimulationDialog = lazy(async () => ({ default: (await import('./components/SimulationDialog')).SimulationDialog }));
 const CiDialog = lazy(async () => ({ default: (await import('./components/CiDialog')).CiDialog }));
 const CatalogDialog = lazy(async () => ({ default: (await import('./components/CatalogDialog')).CatalogDialog }));
 const IssueDialog = lazy(async () => ({ default: (await import('./components/IssueDialog')).IssueDialog }));
@@ -251,6 +252,7 @@ export default function App() {
   const ci = useApp((s) => s.ci);
   const usesOf = useApp((s) => s.usesOf);
   const catalogOpen = useApp((s) => s.catalogOpen);
+  const simulationsOpen = useApp((s) => s.simulationsOpen);
   const issueFor = useApp((s) => s.issueFor);
   const flowGenerate = useApp((s) => s.flowGenerate);
   const askSearch = useApp((s) => s.askSearch);
@@ -558,6 +560,7 @@ export default function App() {
       { id: 'api-catalog', label: 'API catalog: every API with its definition, environments, monitors and tests…', hint: VIEW_NAME.collections, run: () => s.set({ catalogOpen: true }) },
       { id: 'run-collection', label: 'Run a collection…', hint: VIEW_NAME.collections, run: () => s.openIntent('collections', { run: true }) },
       { id: 'mock-server', label: 'Start a mock server for a collection…', hint: VIEW_NAME.collections, run: () => s.openIntent('collections', { mock: true }) },
+      { id: 'simulations', label: 'Simulations: Start several mock servers together…', hint: VIEW_NAME.collections, aliases: ['simulation', 'service virtualization', 'mock all services'], run: () => s.set({ simulationsOpen: true }) },
       { id: 'open-globals', label: 'Open globals', hint: VIEW_NAME.environments, run: () => void openRef({ kind: 'environment', scope: 'globals' } as never) },
       { id: 'm-migrate', label: 'Migrate from another tool (Postman, Insomnia, Bruno …)…', hint: 'File', run: () => openImport({ migrate: true }) },
     ];
@@ -714,6 +717,14 @@ export default function App() {
             <CiDialog />
           </Suspense>,
           close({ ci: undefined }),
+        )}
+      {simulationsOpen &&
+        guard(
+          'simulations',
+          <Suspense fallback={null}>
+            <SimulationDialog />
+          </Suspense>,
+          close({ simulationsOpen: false }),
         )}
       {catalogOpen &&
         guard(

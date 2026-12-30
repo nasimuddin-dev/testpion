@@ -100,6 +100,53 @@ For example, a test of a retry: the first request sends `x-mock-fault: error=503
 
 **Fresh data on every call:** [dynamic variables](/api-testing/environments#built-in-variables) in an example's body or headers are filled in each time, as in Postman's mocks. An example body like `{"id": "{{$guid}}", "name": "{{$randomFullName}}", "createdAt": "{{$isoTimestamp}}"}` returns a new id, name and time for every request. Other `{{variables}}` are sent as written.
 
+## Simulations
+
+An application rarely needs one service. A **simulation** starts all the mocks it needs together, on this computer, and stops them together: collections, a GraphQL schema, a gRPC service, a WebSocket conversation, an MCP mock. A service can also stay real. Each service has a variable with its address, so requests and tests that use `{{paymentsUrl}}` go to the simulation without a change.
+
+A simulation is a file in the workspace, `mocks/<name>.simulation.yaml`, so your team and CI start the same one:
+
+```yaml
+name: Shop on a bad day
+services:
+  - name: payments
+    collection: Payments API          # its saved examples
+    port: 4101                        # optional: any free port without it
+    stateful: true
+    faults: { errorRate: 20, errorStatus: 503, jitterMs: 300 }
+  - name: catalog
+    graphql: specs/graphql/catalog.graphql
+    delayMs: 150
+  - name: shipping
+    real: https://shipping.example.com   # not simulated
+    variable: shippingUrl
+```
+
+**In the app:** press **Start several mocks together** in the **Mock** tab of a collection, or choose **Simulations** in the command palette. A new simulation begins with every collection that has examples; change the text, and what is wrong with it is said as you type. **Start all** saves it and lists each service with its address, its variable and the requests so far. **Use in an environment** puts the addresses in the environment *Simulation* and switches to it. **Stop all** ends them, and so does leaving the workspace. The requests are in the [HTTP Debugger](/api-testing/http-debugger)'s **Incoming requests** too.
+
+**In a terminal or CI:**
+
+```bash
+testpion mock up                      # list the simulations of the workspace
+testpion mock up shop                 # start one, until Ctrl+C
+testpion test tests/checkout.yaml --simulation shop      # start it for this run only
+testpion run-collection "Checkout" --simulation shop
+```
+
+`--simulation` works with `test`, `run`, `run-collection` and `send`. The mocks start first, the run gets their addresses as variables, and they stop when it ends. A `--var` you give yourself counts before the simulation's. When one service cannot start (a port in use, a file that is missing), none is left running and the message names it.
+
+| Field | For | Meaning |
+|---|---|---|
+| `name` | all | What the service is called. Without it: the name of the collection, file or host. |
+| `collection`, `graphql`, `grpc`, `websocket`, `mcp`, `real` | one of them | What answers: a collection (name or id), a schema file, a `.proto` file or a list of them, a `*.ws-mock.yaml` or AsyncAPI file, a `*.mcp-mock.yaml` file, or the address of a real service. |
+| `variable` | all | The variable that holds the address. Default: the name with `Url` (`payments` gives `paymentsUrl`). |
+| `port` | mocks | A fixed port. |
+| `delayMs` | `collection`, `graphql`, `grpc` | Every answer is late by this time. |
+| `faults` | `collection`, `grpc` | [Faults](#faults): `errorRate`, `errorStatus`, `dropRate` and `jitterMs` (gRPC: `errorRate` and `jitterMs`). |
+| `stateful`, `fallback` | `collection` | As in the Mock tab. |
+
+An AI agent starts and stops one with the `simulation` tool of the [MCP server](/ai-testing/mcp-server).
+
 ## gRPC mock server
 
 A gRPC client needs a server that speaks its `.proto` files. `testpion mock grpc` is one: it implements **every method** of the files with fake, correctly typed data, so a client or a test can work before the real service exists.

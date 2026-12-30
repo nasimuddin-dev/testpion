@@ -21,7 +21,7 @@ export function ragTestsetTools({ store, secrets, settings }: { store: Workspace
       name: 'rag_generate_testset',
       write: true,
       doc: {
-        when: 'Making test questions for a RAG system from its documents: single-hop, multi-hop, abstract, unanswerable and adversarial questions with reference answers and the chunk ids they come from.',
+        when: 'Making test questions for a RAG system from its documents: single-hop, multi-hop, abstract, unanswerable, adversarial.',
         whenNot: 'Turning real calls into a dataset (rag_capture_dataset) or converting another tool’s dataset (rag_import_dataset).',
         example: { paths: ['docs/handbook.md'], count: 10, types: ['single-hop', 'unanswerable'], name: 'handbook', dry_run: true },
       },

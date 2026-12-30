@@ -374,6 +374,7 @@ export * from './mock/ws-mock.js';
 export { A2aClient, type A2aAgent, type A2aResult } from './protocols/a2a/client.js';
 export { asyncApiWsMockText, wsMockOf } from './mock/asyncapi-mock.js';
 export * from './mock/graphql-mock.js';
+export * from './mock/simulation.js';
 export * from './mcp-server/testpion-mcp.js';
 export { MINIMAL_TOOLS } from './mcp-server/tools/search-tools.js';
 export { CONFIRM_TOOLS } from './mcp-server/tool-contract.js';

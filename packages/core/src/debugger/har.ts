@@ -1,6 +1,7 @@
 import { maskSensitiveText, type Redactor } from '../util/redact.js';
 import { shortId } from '../util/ids.js';
 import type { DebuggerExchange } from './proxy.js';
+import { textLike } from './http-util.js';
 import type { DebuggerSseEvent, WebSocketFrame } from './frames.js';
 
 /**
@@ -206,10 +207,29 @@ export function exchangesFromHar(har: unknown): DebuggerExchange[] {
   const list = <T>(v: unknown): T[] | undefined => (Array.isArray(v) ? (v.filter((x) => obj(x)) as T[]) : undefined);
   const entries = obj(obj(har)?.log)?.entries;
   if (!Array.isArray(entries)) return [];
-  const flat = (h: unknown) =>
-    Object.fromEntries(
-      (Array.isArray(h) ? h : []).filter((x) => typeof obj(x)?.name === 'string').map((x: { name: string; value?: unknown }) => [x.name.toLowerCase(), x.value == null ? '' : String(x.value)]),
-    );
+  // a header that is there more than once (each `Set-Cookie` of a browser's HAR) is one value, joined as the capture joins it
+  const flat = (h: unknown) => {
+    const out = new Map<string, string>();
+    for (const x of Array.isArray(h) ? h : []) {
+      const name = str(obj(x)?.name)?.toLowerCase();
+      if (name === undefined) continue;
+      const value = x.value == null ? '' : String(x.value);
+      const had = out.get(name);
+      out.set(name, had === undefined ? value : `${had}${name === 'cookie' ? '; ' : ', '}${value}`);
+    }
+    return Object.fromEntries(out);
+  };
+  /** The body a form was sent with, from its fields: some tools write `params` and no `text`. Files are not in a HAR. */
+  const formText = (postData: Record<string, any> | undefined): string | undefined => {
+    const fields = (list<{ name?: unknown; value?: unknown }>(postData?.params) ?? []).filter((f) => typeof f.name === 'string');
+    return fields.length && /urlencoded/i.test(str(postData?.mimeType) ?? '') ? fields.map((f) => `${encodeURIComponent(f.name as string)}=${encodeURIComponent(str(f.value) ?? '')}`).join('&') : undefined;
+  };
+  /** A body a tool wrote as base64 although it is text (Proxyman, Charles and browsers do that with JSON). */
+  const textOfBase64 = (content: Record<string, any> | undefined): string | undefined => {
+    const mime = str(content?.mimeType);
+    const text = str(content?.text);
+    return mime && text && textLike(mime) && !/^image\//i.test(mime) ? Buffer.from(text, 'base64').toString('utf8') || undefined : undefined;
+  };
   return entries
     .filter((x) => typeof obj(obj(x)?.request)?.url === 'string')
     .map((x: Record<string, any>) => {
@@ -229,7 +249,7 @@ export function exchangesFromHar(har: unknown): DebuggerExchange[] {
       const total = num(x.time) ?? wait + Math.max(0, num(timings?.receive) ?? 0);
       const res = obj(x.response) ?? {};
       const content = obj(res.content);
-      const postText = str(obj(req.postData)?.text);
+      const postText = str(obj(req.postData)?.text) || formText(obj(req.postData));
       const comment = str(x.comment);
       const bodySize = num(req.bodySize);
       const httpVersion = str(req.httpVersion);
@@ -251,7 +271,7 @@ export function exchangesFromHar(har: unknown): DebuggerExchange[] {
         status: num(res.status) || undefined,
         statusText: str(res.statusText),
         responseHeaders,
-        responseBody: str(content?.encoding) === 'base64' ? undefined : str(content?.text) || undefined,
+        responseBody: str(content?.encoding) === 'base64' ? textOfBase64(content) : str(content?.text) || undefined,
         ...(str(content?.encoding) === 'base64' && /^image\//i.test(str(content?.mimeType) ?? '') && /^[A-Za-z0-9+/=\s]+$/.test(str(content?.text) ?? '') && (str(content?.text)?.length ?? 0) <= 900_000 ? { responseBodyBase64: str(content?.text)!.replace(/\s+/g, '') } : {}),
         ...(obj(t?.connection) ? { connection: obj(t?.connection) as DebuggerExchange['connection'] } : {}),
         responseBodyBytes: num(content?.size) ?? num(res.bodySize) ?? 0,

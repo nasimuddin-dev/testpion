@@ -94,6 +94,7 @@ describe('the shape of every tool', () => {
   const SENDS = 'its job is to send the requests the person asked for to the target they named (production needs --allow-production and allowProduction, the environment is the person’s)';
   const EDITS = 'edits a definition of the workspace the way the editor does: git brings the old version back and nothing leaves the computer';
   const NO_CONFIRM: Record<string, string> = {
+    simulation: 'starts and stops mocks of its own on this computer; the environment it fills is the one the call names, as set_environment_variable',
     ...Object.fromEntries(
       ['send_request', 'grpc_call', 'realtime_exchange', 'graphql_operation', 'graphql_subscribe', 'run_collection', 'run_tests', 'run_monitor', 'compare_request_across_environments', 'flow_data_run', 'flow_env_matrix', 'mcp_server_tools', 'mcp_call_tool', 'run_evaluation'].map((n) => [n, SENDS]),
     ),

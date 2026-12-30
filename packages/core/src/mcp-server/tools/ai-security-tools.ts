@@ -85,7 +85,7 @@ export function aiSecurityTools({
       name: 'security_tests_run',
       write: true,
       description:
-        "Run a generated security test file (security_tests_generate, applied) and judge it: one step at a time, paced by the file's own rate limit, in a test environment; production is refused unless the server allows it and allowProduction is true. Every step's verdict is computed from its checks: a finding (the API accepted what it must refuse), pass, or inconclusive (the owner's setup request failed, so nothing was proven). Findings first, each with the checks that failed. Only files made by security_tests_generate run here; run_tests runs the others.",
+        "Run a generated security test file (security_tests_generate, applied) and judge it: one step at a time, paced by the file's own rate limit, in a test environment; production is refused unless the server allows it and allowProduction is true. Every step's verdict is computed from its checks: a finding (the API accepted what it must refuse), pass, or inconclusive (the owner's setup request failed). Findings first, each with the checks that failed.",
       inputSchema: {
         type: 'object',
         properties: {
