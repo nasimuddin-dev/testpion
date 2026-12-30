@@ -5,6 +5,7 @@ import { Button, Callout, Field, Input, Select, Textarea, Toggle } from './ui';
 import { call } from '../api';
 import { toastError, useApp } from '../store';
 import { KeyValueEditor } from './KeyValueEditor';
+import { MessageSignatureFields } from './MessageSignatureFields';
 
 const TYPES: Array<{ id: AuthConfig['type']; label: string }> = [
   { id: 'inherit', label: 'Inherit from collection' },
@@ -20,6 +21,7 @@ const TYPES: Array<{ id: AuthConfig['type']; label: string }> = [
   { id: 'kerberos', label: 'Kerberos' },
   { id: 'hawk', label: 'Hawk' },
   { id: 'edgegrid', label: 'Akamai EdgeGrid' },
+  { id: 'httpsig', label: 'HTTP message signature' },
   { id: 'jwt', label: 'JWT (HMAC signed)' },
   { id: 'headers', label: 'Custom headers' },
 ];
@@ -46,6 +48,8 @@ function defaults(type: AuthConfig['type']): AuthConfig {
       return { type, id: '{{hawkId}}', key: '{{hawkKey}}', algorithm: 'sha256' };
     case 'edgegrid':
       return { type, clientToken: '{{edgegridClientToken}}', clientSecret: '{{edgegridClientSecret}}', accessToken: '{{edgegridAccessToken}}' };
+    case 'httpsig':
+      return { type, privateKey: '{{signingKey}}', components: '@method, @target-uri' };
     case 'oauth1':
       return { type, consumerKey: '{{consumerKey}}', consumerSecret: '{{consumerSecret}}', token: '{{accessToken}}', tokenSecret: '{{tokenSecret}}', signatureMethod: 'HMAC-SHA1' };
     case 'awsv4':
@@ -70,7 +74,9 @@ function describeAuth(a: AuthConfig): string {
             ? (x.clientId ?? x.consumerKey)
             : a.type === 'awsv4'
               ? x.service
-              : undefined;
+              : a.type === 'httpsig'
+                ? x.keyId
+                : undefined;
   return typeof what === 'string' && what ? `${label}: ${what}` : label;
 }
 
@@ -440,6 +446,7 @@ export function AuthEditor({
           <p className="text-xs text-muted">EG1-HMAC-SHA256: signed when the request is sent (the first 128 KB of a POST body are hashed).</p>
         </>
       )}
+      {a.type === 'httpsig' && <MessageSignatureFields auth={a} set={set} />}
       {a.type === 'headers' && <KeyValueEditor rows={a.headers} onChange={(headers) => set({ headers })} keyPlaceholder="Header" />}
     </div>
   );

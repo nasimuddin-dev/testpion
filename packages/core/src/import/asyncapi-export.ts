@@ -46,16 +46,35 @@ const id = (s: string) =>
     .replace(/[^\w]+/g, '_')
     .replace(/^_+|_+$/g, '') || 'channel';
 
+/** The names given in one section: each thing has its own, also when two are the same once written as a name (`a.b`, `a-b`). */
+function names() {
+  const given = new Map<string, string>();
+  const taken = new Set<string>();
+  return (what: string, wanted = what): string => {
+    const known = given.get(what);
+    if (known) return known;
+    let name = id(wanted);
+    for (let i = 2; taken.has(name); i++) name = `${id(wanted)}_${i}`;
+    given.set(what, name);
+    taken.add(name);
+    return name;
+  };
+}
+
 export function collectionToAsyncApi(c: Pick<Collection, 'name' | 'description'>, items: LibraryItem[]): { doc: Json; text: string; notes: string[] } {
   const notes: string[] = [];
-  const servers: Json = {};
-  const channels: Json = {};
-  const operations: Json = {};
+  // (without a prototype: a topic may be called "constructor")
+  const servers: Json = Object.create(null);
+  const channels: Json = Object.create(null);
+  const operations: Json = Object.create(null);
+  const serverName = names();
+  const channelName = names();
+  const messageNames = new Map<string, ReturnType<typeof names>>();
   const serverFor = (url: string, mode: string) => {
     // a URL kept in a {{variable}}: the server's host is an AsyncAPI server variable of the same name
     const v = /^\{\{\s*([\w.-]+)\s*\}\}(\/[^?#]*)?/.exec(url);
     if (v) {
-      const key = id(v[1]!);
+      const key = serverName(`{{${v[1]}}}`, v[1]!);
       servers[key] ??= { host: `{${v[1]}}`, protocol: mode === 'kafka' ? 'kafka' : mode === 'mqtt' ? 'mqtt' : mode === 'socketio' ? 'socket.io' : 'ws', variables: { [v[1]!]: { description: `The TestPion variable {{${v[1]}}}` } } };
       return { key, path: v[2] ?? '' };
     }
@@ -74,9 +93,16 @@ export function collectionToAsyncApi(c: Pick<Collection, 'name' | 'description'>
             : /^wss/i.test(url)
               ? 'wss'
               : 'ws';
-    const host = m?.[2] ?? url;
-    const key = id(`${protocol}_${host}`);
-    servers[key] ??= { host, protocol, ...(m?.[3] && mode !== 'websocket' ? { pathname: m[3] } : {}) };
+    // a user name and a password in the address stay here: the document is made to be passed on
+    const written = m?.[2] ?? url.replace(/[/?#].*$/, '');
+    const bare = written.replace(/^.*@/, '');
+    if (bare !== written) notes.push(`${bare}: the user name and password in its address were left out`);
+    // a {{variable}} in the host is a server variable
+    const inHost = [...bare.matchAll(/\{\{\s*([\w.-]+)\s*\}\}/g)].map((x) => x[1]!);
+    const host = bare.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, '{$1}');
+    const variables = inHost.length ? { variables: Object.fromEntries(inHost.map((n) => [n, { description: `The TestPion variable {{${n}}}` }])) } : {};
+    const key = serverName(`${protocol}_${host}`);
+    servers[key] ??= { host, protocol, ...variables, ...(m?.[3] && mode !== 'websocket' ? { pathname: m[3] } : {}) };
     return { key, path: m?.[3] ?? '' };
   };
   for (const item of items) {
@@ -91,8 +117,10 @@ export function collectionToAsyncApi(c: Pick<Collection, 'name' | 'description'>
     const sendTo = mode === 'websocket' ? server.path || '/' : mode === 'socketio' ? d.event || 'message' : d.topic;
     const reads = mode === 'kafka' ? (d.reads ?? []).map((r) => r.topic) : mode === 'mqtt' ? (d.subscriptions ?? []).map((s) => s.topic) : mode === 'websocket' ? [server.path || '/'] : [];
     const channel = (address: string) => {
-      const key = id(address);
-      channels[key] ??= { address, servers: [{ $ref: `#/servers/${server.key}` }], messages: {} };
+      const key = channelName(address);
+      const ref = `#/servers/${server.key}`;
+      const known = (channels[key] ??= { address, servers: [], messages: Object.create(null) });
+      if (!known.servers.some((s: Json) => s.$ref === ref)) known.servers.push({ $ref: ref });
       return key;
     };
     const examples = [{ name: item.name, message: d.message ?? '', topic: d.topic, event: d.event }, ...(d.savedMessages ?? [])].filter((m) => m.message?.trim());
@@ -102,7 +130,9 @@ export function collectionToAsyncApi(c: Pick<Collection, 'name' | 'description'>
         const where = mode === 'socketio' ? ex.event : ex.topic;
         const target = where && where !== sendTo ? channel(where) : ch;
         const payload = parse(ex.message);
-        const mid = id(ex.name);
+        // two messages of one name are two messages, unless they are the same
+        if (!messageNames.has(target)) messageNames.set(target, names());
+        const mid = messageNames.get(target)!(`${ex.name}\n${ex.message}`, ex.name);
         channels[target].messages[mid] ??= { name: ex.name, payload: schemaOf(payload), examples: [{ payload }] };
       }
       operations[`receive_${ch}`] ??= { action: 'receive', channel: { $ref: `#/channels/${ch}` }, summary: `${item.name} sends here` };

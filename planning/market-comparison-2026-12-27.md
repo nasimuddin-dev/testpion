@@ -64,7 +64,7 @@ Ordered by value for the effort. None needs the cloud.
 | 9 | **Automatic headers: shown, and left out per request** | Bruno, Postman | **Built 2026-12-29** | S | Medium |
 | 10 | **Ask for a value when sending** | Bruno, Kreya, Insomnia | **Built 2026-12-29** | S–M | Medium |
 | 11 | **"Save to variable" from any selected text** | Bruno | **Built 2026-12-29** | S | Medium |
-| 12 | **HTTP Message Signatures (RFC 9421) and `Content-Digest`** | Few | Not found | M | Medium |
+| 12 | **HTTP Message Signatures (RFC 9421) and `Content-Digest`** | Few | **Built 2026-12-29** | M | Medium |
 | 13 | **`RateLimit` headers explained** | Few | **Built 2026-12-28** | S | Medium |
 | 14 | **Path of the field under the cursor in an answer** | Yaak, Kreya | **Built 2026-12-28** | S | Medium |
 | 15 | **`jq` filters** | Much voted for in Insomnia and Bruno | JSONPath and JMESPath | M | Medium |

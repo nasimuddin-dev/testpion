@@ -131,6 +131,10 @@ export async function applyAuth(auth: AuthConfig | undefined, headers: Headers, 
       r?.addSecret(auth.clientSecret);
       r?.addSecret(auth.accessToken);
       return;
+    case 'httpsig':
+      r?.addSecret(auth.privateKey);
+      r?.addSecret(auth.secret);
+      return;
     case 'oauth2': {
       const tok = await getOAuth2Token(auth, ctx);
       r?.addSecret(tok.accessToken);

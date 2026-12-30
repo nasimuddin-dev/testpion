@@ -614,7 +614,7 @@ export async function executeSend(
   // the workspace as every command finds it (-w, else the nearest one up from here), also for a URL: its
   // environments and variables resolve `{{baseUrl}}`; outside a workspace an ephemeral one is used
   const { store, ephemeral } = openWorkspace(o.workspace, undefined, new WorkspaceManager());
-  let response: { status: number; statusText: string; headers: Array<[string, string]>; body: string; durationMs: number; url: string; redirects?: Array<{ status: number; method: string; url: string; location: string; durationMs: number }>; timing?: ReturnType<typeof timingSummary> } | undefined;
+  let response: { status: number; statusText: string; headers: Array<[string, string]>; body: string; durationMs: number; url: string; redirects?: Array<{ status: number; method: string; url: string; location: string; durationMs: number }>; timing?: ReturnType<typeof timingSummary>; signatureBase?: string } | undefined;
   let checks: Array<{ name: string; passed: boolean; message?: string }> = [];
   let error: string | undefined;
   try {
@@ -696,7 +696,7 @@ export async function executeSend(
     } catch {
       /* not JSON */
     }
-    printJson({ status: response.status, statusText: response.statusText, url: response.url, durationMs: response.durationMs, ...(response.redirects ? { redirects: response.redirects } : {}), timing: response.timing, ...(serverTiming.length ? { serverTiming } : {}), ...(rateLimit ? { rateLimit } : {}), headers: Object.fromEntries(response.headers), body: saved ? undefined : body, ...(saved ? { saved } : {}), checks });
+    printJson({ status: response.status, statusText: response.statusText, url: response.url, durationMs: response.durationMs, ...(response.redirects ? { redirects: response.redirects } : {}), timing: response.timing, ...(serverTiming.length ? { serverTiming } : {}), ...(rateLimit ? { rateLimit } : {}), ...(response.signatureBase ? { signatureBase: response.signatureBase } : {}), headers: Object.fromEntries(response.headers), body: saved ? undefined : body, ...(saved ? { saved } : {}), checks });
   } else {
     if (o.include) {
       for (const r of response.redirects ?? []) console.log(`${yellow(String(r.status))} ${r.method} ${r.url} ${dim(`→ ${r.location} · ${formatDuration(r.durationMs)}`)}`);
@@ -709,6 +709,7 @@ export async function executeSend(
         if (t.certificateDaysLeft !== undefined) console.log(dim(`certificate: ${t.tlsProtocol ?? 'TLS'} · `) + (t.certificateDaysLeft < 0 ? red('expired') : t.certificateDaysLeft < 14 ? yellow(`${t.certificateDaysLeft} days left`) : dim(`${t.certificateDaysLeft} days left`)));
       }
       if (rateLimit) console.log(dim('rate limit: ') + (rateLimit.low ? yellow(rateLimit.text) : dim(rateLimit.text)));
+      if (response.signatureBase) console.log(dim(`signed:\n${response.signatureBase.replace(/^/gm, '  ')}`));
       for (const [k, v] of response.headers) console.log(`${dim(k + ':')} ${v}`);
       console.log('');
     }

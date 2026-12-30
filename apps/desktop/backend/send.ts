@@ -260,6 +260,9 @@ export async function codeSnippet(be: Backend, p: { request: HttpRequestSpec; en
   if (spec.auth?.type === 'kerberos') headers.push(['Authorization', 'Negotiate <Kerberos ticket of the signed-in person>']);
   if (spec.auth?.type === 'digest') headers.push(['Authorization', 'Digest <answer to the server challenge>']);
   const body = spec.body;
+  // a form with files is written out again by the program that runs the code, with another boundary: its signature would be wrong
+  if (spec.auth?.type === 'httpsig' && body?.type === 'multipart')
+    headers.splice(0, headers.length, ...headers.filter(([k]) => !/^(content-type|content-digest|signature|signature-input)$/i.test(k)), ['Signature', '<made for the form as it is sent (RFC 9421)>']);
   const snippet: SnippetRequest = {
     method: prepared.method,
     url: prepared.url.toString(),

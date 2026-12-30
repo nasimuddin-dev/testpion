@@ -1,6 +1,7 @@
+import { copyText } from '../lib/clipboard';
 import { prettyBody } from '../lib/pretty';
 import { AiAction } from './ai/AiAction';
-import { BookmarkPlus, Camera, ExternalLink, GitCompareArrows, Sparkles } from 'lucide-react';
+import { BookmarkPlus, Camera, Copy, ExternalLink, GitCompareArrows, Sparkles } from 'lucide-react';
 import { ResponseDiffPanel } from './ResponseDiffPanel';
 import { rememberResponse, responseId } from '../lib/response-memory';
 import DOMPurify from 'dompurify';
@@ -283,6 +284,19 @@ export function ResponseViewer({
                     {rateLimitText(l)}
                   </p>
                 ))}
+              </section>
+            )}
+            {response.signatureBase && (
+              <section aria-label="What was signed" data-signature-base className="shrink-0 max-h-48 overflow-auto px-3 py-2 border-b border-line text-xs flex flex-col gap-1">
+                <div className="flex items-center gap-2">
+                  <h4 className="font-semibold text-muted" title="The signature base of the request (RFC 9421): a server that refuses the signature worked with a different text. Compare the two line by line.">
+                    What was signed
+                  </h4>
+                  <Button size="sm" variant="ghost" className="ml-auto" icon={<Copy size={12} />} onClick={() => void copyText(response.signatureBase!, 'what was signed')}>
+                    Copy
+                  </Button>
+                </div>
+                <pre className="mono whitespace-pre-wrap break-all">{response.signatureBase}</pre>
               </section>
             )}
             <div className="flex-1 min-h-0">

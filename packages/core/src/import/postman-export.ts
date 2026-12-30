@@ -86,8 +86,8 @@ function pmAuth(a: AuthConfig | undefined, notes: string[], where: string): PmAu
       notes.push(`${where}: "custom headers" auth was exported as request headers`);
       return undefined;
     default:
-      notes.push(`${where}: ${a.type} auth has no Postman equivalent and was left out`);
-      return undefined;
+      notes.push(`${where}: ${a.type} auth has no Postman equivalent and was exported as No auth`);
+      return { type: 'noauth' }; // (left out, it would take the credentials of the folder above)
   }
 }
 

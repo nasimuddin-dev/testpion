@@ -18,6 +18,7 @@ import { dpopProof } from './oauth-dpop.js';
 import { digestAuthorization, parseDigestChallenge, signAwsV4, signOAuth1 } from './signing.js';
 import { hawkAuthorization } from './hawk.js';
 import { edgeGridAuthorization } from './edgegrid.js';
+import { redactSignatureBase, signMessage } from './message-signature.js';
 import { negotiateAuthorization } from './negotiate.js';
 import { ntlmAuthenticate, ntlmNegotiate, ntlmTokenOf, parseNtlmChallenge } from './ntlm.js';
 import { isEventStream, SseParser, type SseEvent } from './sse.js';
@@ -312,7 +313,7 @@ export async function prepareHttpRequest(spec: HttpRequestSpec, opts: HttpExecOp
   const { body, preview } = await buildBody(spec.body, headers);
   if (leaveOut.includes('content-type')) headers.delete('content-type'); // (before anything is signed)
   const method = (spec.method || 'GET').toUpperCase();
-  const sent = method === 'GET' || method === 'HEAD' ? undefined : body;
+  let sent = method === 'GET' || method === 'HEAD' ? undefined : body;
   if (spec.auth?.type === 'oauth1') {
     signOAuth1(method, url, headers, sent, spec.auth);
     opts.redactor?.addSecret(headers.get('authorization') ?? undefined);
@@ -334,7 +335,20 @@ export async function prepareHttpRequest(spec: HttpRequestSpec, opts: HttpExecOp
     headers.set('authorization', edgeGridAuthorization(method, url, headers, signable, spec.auth));
     opts.redactor?.addSecret(headers.get('authorization') ?? undefined);
   }
-  return { url, headers, body: sent, bodyPreview: preview, method, explicitCookie, leaveOut };
+  let signatureBase: string | undefined;
+  if (spec.auth?.type === 'httpsig') {
+    const { FormData: Form, Response: Res } = await undici();
+    if (sent instanceof Form) {
+      // a form with files is written out here, so that what is signed is what is sent (its boundary is part of both)
+      const written = new Res(sent);
+      headers.set('content-type', written.headers.get('content-type')!);
+      sent = Buffer.from(await written.arrayBuffer());
+    }
+    const signed = await signMessage(method, url, headers, sent, spec.auth);
+    signatureBase = signed.base;
+    opts.redactor?.addSecret(signed.signature);
+  }
+  return { signatureBase, url, headers, body: sent, bodyPreview: preview, method, explicitCookie, leaveOut };
 }
 
 /**
@@ -369,6 +383,7 @@ function credentialHeaderNames(auth: HttpRequestSpec['auth']): string[] {
   if (auth?.type === 'apiKey') return auth.in === 'query' || !auth.key ? [] : [auth.key];
   if (auth?.type === 'headers') return auth.headers.filter((h) => h.enabled !== false && h.key).map((h) => h.key);
   if (auth?.type === 'awsv4') return ['x-amz-security-token'];
+  if (auth?.type === 'httpsig') return ['signature', 'signature-input'];
   return [];
 }
 
@@ -507,7 +522,8 @@ async function executeHttpAttemptOn(spec: HttpRequestSpec, opts: HttpExecOptions
   const timeline: TimelinePhase[] = [];
   const mark = (name: string, start: number) => timeline.push({ name, startMs: round(start - t0), durationMs: round(performance.now() - start) });
 
-  const { url, headers, body, bodyPreview, method, explicitCookie, leaveOut } = await prepareHttpRequest(spec, opts);
+  const { url, headers, body, bodyPreview, method, explicitCookie, leaveOut, signatureBase: signedFirst } = await prepareHttpRequest(spec, opts);
+  let signatureBase = signedFirst;
   mark('prepare', t0);
   const redact = (s: string) => opts.redactor?.redactUrl(s) ?? s;
   const prepared: PreparedRequest = {
@@ -650,6 +666,7 @@ async function executeHttpAttemptOn(spec: HttpRequestSpec, opts: HttpExecOptions
       curBody = undefined;
       headers.delete('content-type');
       headers.delete('content-length');
+      headers.delete('content-digest');
     }
     // credentials don't follow a redirect to another origin (unless the request says so): Authorization, the request's own Cookie
     // header, and the headers its auth added (an API key, an AWS session token). The jar's cookies for the new address still go.
@@ -661,6 +678,15 @@ async function executeHttpAttemptOn(spec: HttpRequestSpec, opts: HttpExecOptions
     current = next;
     hops++;
     if (jar) setJarCookies(headers, jar, current, ownCookie);
+    // a signature covers the method and the address: the next hop gets one of its own (none for another origin, see above)
+    if (spec.auth?.type === 'httpsig') {
+      signatureBase = undefined;
+      if (headers.has('signature')) {
+        const signed = await signMessage(curMethod, current, headers, curBody, spec.auth);
+        signatureBase = signed.base;
+        opts.redactor?.addSecret(signed.signature);
+      }
+    }
   }
   const sent = watch.result();
   watch.stop();
@@ -828,6 +854,7 @@ async function executeHttpAttemptOn(spec: HttpRequestSpec, opts: HttpExecOptions
     url: redact(hops ? current.toString() : res.url || url.toString()),
     redirected: hops > 0 || res.redirected,
     ...(redirects.length ? { redirects } : {}),
+    ...(signatureBase !== undefined ? { signatureBase: redactSignatureBase(signatureBase, opts.redactor) } : {}),
     httpVersion: !s.http1Only && alpnByOrigin.get(new URL(res.url || current.toString()).origin) === 'h2' ? '2' : '1.1',
     json,
   };

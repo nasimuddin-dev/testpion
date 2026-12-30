@@ -79,7 +79,31 @@ export type AuthConfig =
   /** Hawk (HTTP holder-of-key): a MAC over the method, host, path and (optionally) the payload. */
   | { type: 'hawk'; id: string; key: string; algorithm?: 'sha256' | 'sha1'; ext?: string; app?: string; dlg?: string; includePayloadHash?: boolean }
   /** Akamai EdgeGrid (EG1-HMAC-SHA256): the client token, access token and client secret of an API client. */
-  | { type: 'edgegrid'; clientToken: string; clientSecret: string; accessToken: string; headersToSign?: string; maxBodySize?: number };
+  | { type: 'edgegrid'; clientToken: string; clientSecret: string; accessToken: string; headersToSign?: string; maxBodySize?: number }
+  /** HTTP Message Signatures (RFC 9421) with Content-Digest: the named parts of the request, signed with a private key or a shared secret. */
+  | {
+      type: 'httpsig';
+      /** Which key signed (`keyid`). Empty: the thumbprint of the public key (RFC 7638); none for a shared secret. */
+      keyId?: string;
+      /** Empty: what the key is made for (Ed25519, ECDSA P-256 / P-384, RSA-PSS). */
+      algorithm?: 'ed25519' | 'ecdsa-p256-sha256' | 'ecdsa-p384-sha384' | 'rsa-pss-sha512' | 'rsa-v1_5-sha256' | 'hmac-sha256';
+      /** PEM or JWK (keep it in a secret variable). */
+      privateKey?: string;
+      /** hmac-sha256: the shared secret, as text or as Base64. */
+      secret?: string;
+      secretIsBase64?: boolean;
+      /** What is signed: `@method, @authority, @path, content-type, @query-param;name="page"`. Default: `@method, @target-uri`. */
+      components?: string;
+      /** The digest of the body, sent as Content-Digest and signed with the rest (default sha-256). */
+      digest?: 'sha-256' | 'sha-512' | 'none';
+      /** The name of the signature in both headers (default sig1). */
+      label?: string;
+      expiresInSec?: number;
+      nonce?: boolean;
+      tag?: string;
+      /** Name the algorithm in the signature (`alg`). */
+      includeAlg?: boolean;
+    };
 
 /** How a remote MCP server is signed in to (protocols/mcp/oauth.ts). All of it is optional: the server says where to sign in and most register the client by themselves. */
 export interface McpOAuthConfig {

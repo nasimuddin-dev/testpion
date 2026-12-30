@@ -97,6 +97,8 @@ export function requestTools(d: ModuleToolDeps): Tool[] {
             ...(serverTiming.length ? { serverTiming: ctx.redactor.redact(serverTiming) } : {}),
             // what is left of the server's rate limits (RateLimit, X-RateLimit-*, Retry-After)
             ...(rateLimit ? { rateLimit: ctx.redactor.redact(rateLimit) } : {}),
+            // a request with a message signature (RFC 9421): the text that was signed, to compare with the server's
+            ...(response.signatureBase ? { signatureBase: response.signatureBase } : {}),
             // HTTPS: the server's certificate (subject, issuer, validity, days left)
             ...(response.connection?.certificate ? { certificate: { subject: response.connection.certificate.subject, issuer: response.connection.certificate.issuer, validTo: response.connection.certificate.validTo, daysLeft: response.connection.certificate.daysLeft } } : {}),
             size: response.size,

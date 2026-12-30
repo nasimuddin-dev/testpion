@@ -21,10 +21,15 @@ features, review, regression, documents, push to main. No releases.
 | `ai/tasks` (runner, registry, the three RAG tasks), `ai/structured.ts` | 2026-12-29 | a suggested *equals null* lost its null and always failed; a test that starts with a comment was put inside a second test that always passes; a good JSON answer lost when its repair was cut off or broke the schema; JSON after a bracket in prose not found; notes of a discarded answer shown |
 | `openapi/design.ts` | 2026-12-29 | a `%` in a schema name stopped the Design tab; a reference that spells the name another way was missed on rename and delete; moving an operation lost shared path parameters |
 | `asyncapi/outline.ts`, `asyncapi/contract.ts`, `import/asyncapi.ts` (reading) | 2026-12-29 | messages without a name shown as one; a channel with a `/` in its id lost its direction and, on import, its messages |
+| `import/save-request.ts` (secrets of a request that is saved) | 2026-12-29 | a Hawk key, private keys, custom auth headers and secrets in the address were written to the file; the token URL and `Bearer {{token}}` were replaced; a JSON body was laid out anew and lost digits of long numbers |
+| `import/asyncapi-export.ts` | 2026-12-29 | names that look alike mixed up; the second server of a topic, a second message of one name lost; the password in a broker's address exported |
+| `load/access-log.ts`, `load/access-log-replay.ts` (reading) | 2026-12-29 | `author=` taken for a credential |
+| `ai/context.ts` | 2026-12-29 | the query values of a path were sent at the level *metadata* |
+| `protocols/http/oauth-callback.ts`, and how each local server reads an address | 2026-12-29 | a request for `//` ended the process while a sign-in waited |
 
-Next to review: `import/asyncapi-export.ts`, `import/save-request.ts`, `load/access-log.ts`, `ai/context.ts`. (YAML aliases are not looked at in `spec-patch.ts` and `design.ts`.)
+Next to review: `import/graphql-sdl.ts`, `import/bru-export.ts` (an auth Bruno does not have becomes No auth without a note), `import/curl.ts`, `protocols/http/fast-send.ts`, `debugger/har-file.ts`. (YAML aliases are not looked at in `spec-patch.ts` and `design.ts`.)
 
-**End-to-end plans**, in the order of the file names (`ls apps/desktop/e2e/plans`, without `_`): 1–46 (`a11y-names` … `datasets`) on 2026-12-27; 47–96 (`debugger-ai` … `git-identity`) and `git-item-ops` … `pact-contract` on 2026-12-28. `perf-console` … `test-file-intel` and `tests-tabs` … `workspace-note` on 2026-12-29: every plan was run once in three days. Next: again from the start (`a11y-names`).
+**End-to-end plans**, in the order of the file names (`ls apps/desktop/e2e/plans`, without `_`): 1–46 (`a11y-names` … `datasets`) on 2026-12-27; 47–96 (`debugger-ai` … `git-identity`) and `git-item-ops` … `pact-contract` on 2026-12-28. `perf-console` … `test-file-intel` and `tests-tabs` … `workspace-note` on 2026-12-29: every plan was run once in three days. Second round: 1–46 (`a11y-names` … ) on 2026-12-29, in the evening. Next: 47 onwards.
 
 **Candidates** (source, why):
 
@@ -32,19 +37,35 @@ Next to review: `import/asyncapi-export.ts`, `import/save-request.ts`, `load/acc
 - The Debugger often does not find the name of a program that hangs up at once (its connection is gone before the process list is read): a faster owner lookup on Windows (`GetExtendedTcpTable` instead of `netstat`) would name them. Seen in the plan `debugger-unreadable`.
 - `jq` filters for a response, beside JSONPath and JMESPath: 33 votes in Insomnia's issue list, 20 in Bruno's. Needs a package (owner) or an own subset.
 - `{{?Label}}` in WebSocket, Socket.IO, MQTT and Kafka messages, in MCP tool arguments and at the start of a collection run in the window (now the default, or an error that says how).
-- `{{?` in the list that opens after `{{` in a field, so that people find it.
+- `{{?` in the list that opens after `{{` in a field, so that people find it (`VarInput.tsx`; only in requests that ask: the same field is used for WebSocket and MCP addresses, which do not).
 - An AI repair can cost more than the first call: `max_cost_usd` and the daily limits are checked before the first call only.
-- HTTP Message Signatures have new drafts beside them (keys in a header, bots that sign their requests): https://datatracker.ietf.org/doc/draft-ietf-webbotauth-httpsig-protocol/
+- Message signatures, what is left: checking the signature of an answer, header parameters (`;sf`, `;bs`), the key in a header (https://datatracker.ietf.org/doc/draft-hardt-httpbis-signature-key/), cURL's new experimental signature options (https://daniel.haxx.se/blog/2026/07/27/) in import and code snippets.
+- MCP: the next revision of the protocol is planned for 2027-03-30 (https://microsoft.github.io/mcp-azure-security-guide/whats-new/); nothing newer than 2026-07-28 was found.
 - GraphQL schema imported as a collection of requests: Insomnia, 25 votes. Check what `import/graphql-sdl.ts` leaves out first.
-- HTTP Message Signatures (RFC 9421) as an auth type, with `Content-Digest`: nothing in the code; payment and open-banking APIs ask for it.
 - Rate limits in load runs: a warning when the server says few calls are left (the reader is `shared/rate-limit.ts` since 2026-12-28).
 - An Arazzo parameter that is a list is sent as JSON text; the usual form is one `name=value` per entry.
 - An Arazzo export does not say that a step waits for nothing, so steps that were independent come back one after another.
 - The check reference sent to AI models is at its token budget (1,700): `jwt` and `server-timing` are named there without fields or an example.
-- The main bundle of the desktop app is about 38 KB under its limit (8.2 MB) since the JMeter export loads at first use (`scripts/lazy-engine.mjs`); more groups can go the same way.
+- The main bundle of the desktop app is about 16 KB under its limit (8.2 MB), although the JMeter export loads at first use (`scripts/lazy-engine.mjs`); more groups can go the same way.
 - The verbose MCP tool list is at its limit (330 KB, 228 tools): the next tool or parameter has to shorten older descriptions first.
 - A secret typed straight into the `key` of a `jwt` check: the commit check for typed secrets should know the field.
 - Socket.IO, MQTT, gRPC-Web, HAR import, `.env` and MCP are wanted elsewhere too; TestPion has them.
+
+## 2026-12-29, 18:43 (started by hand)
+
+**Built** (gap 12 of the market comparison): requests signed with HTTP Message Signatures (RFC 9421) and `Content-Digest` (RFC 9530).
+- `protocols/http/message-signature.ts` signs in `prepareHttpRequest` and again for each redirect; auth type `httpsig`; `components/MessageSignatureFields.tsx`. The examples of the RFC (HMAC, Ed25519, digest, the parts of an address) are the tests.
+- `response.signatureBase` is the text that was signed, with secrets masked: the Headers tab, `send -i` / `--json`, `send_request`, a run result's metadata.
+- A form with files is written out before it is signed, so it is in memory as a whole.
+- Not in files of other tools (they have no form for it), and no MCP parameter: an auth is part of a saved request or a test file.
+
+**Fixed:** the faults in the table above (tests: `save-request-review`, `oauth-callback`), a Postman export that let an unknown auth inherit the folder's, and typed-in secrets that the check for auth secrets missed (OAuth private key, AWS session token).
+
+**Regression** on the final code: unit 6,851 passed, 6 skipped, 1 failed (`sqlite-hygiene-leftovers`, 1,000 appends: 11.1 s against 10 s beside the other suites; alone it passed twice). Integration 459 passed, 1 skipped, 1 failed (the 20 MB flood of `terminal-pty`; passed alone). AI 398 passed, before the last two small changes (the sign-in listener, a label in small letters). Typecheck, dependency audit and docs build clean, before the label changed. End to end: 51 plans (1-46 and what touches the change) on the build before those two changes, `ai-agents` only at its second try; on the final build `message-signature`, `oauth-device-code`, `response-tools` and `automatic-headers`. All passed.
+
+`vocabulary.test.ts` wants labels in sentence case and takes seconds: run it after adding a label, with `import-graph`.
+
+**Not done:** `npm run screenshots` was not run: the docs have no picture of the new fields. `{{?` in the completion list was looked at and left for a next run.
 
 ## 2026-12-29, 13:51 (the 13:00 run)
 

@@ -122,6 +122,8 @@ export interface HttpResponseData {
   /** Final URL (after redirects) with secrets redacted. */
   url: string;
   redirected: boolean; redirects?: Array<{ status: number; method: string; url: string; location: string; durationMs: number }>; // each hop that was followed, in order (addresses redacted)
+  /** A request with a message signature (RFC 9421): the text that was signed, with secrets redacted. */
+  signatureBase?: string;
   /** Parsed JSON body when the preview is complete and parses. */
   json?: unknown;
   /** Server-Sent Events of a text/event-stream response, in arrival order. */

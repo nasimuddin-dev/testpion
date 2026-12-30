@@ -3,6 +3,8 @@ import { ApsError } from '../errors.js';
 import { shortId } from '../util/ids.js';
 import { matchCollection } from '../storage/env-edit.js';
 import type { Redactor } from '../util/redact.js';
+import { literalAuthSecrets } from '../eval/security.js';
+import { templateVariables } from '../vars/variables.js';
 import { detectRequestSnippet, parseRequestSnippet } from './snippet.js';
 
 /** A secret value that was replaced by a `{{variable}}` so it is not written to workspace files. */
@@ -12,7 +14,15 @@ export interface SecretPlaceholder {
   where: string;
 }
 
-const isTemplate = (v: string) => /^\s*\{\{[^}]+\}\}\s*$/.test(v);
+/** A value that is a reference already: `{{token}}`, `Bearer {{token}}`, `{{user}}:{{password}}`. */
+const isTemplate = (v: string) => /^\s*(?:(?:bearer|basic|digest|token|jwt|dpop|api-?key|key)\s+)?(?:\{\{[^{}]+\}\}[\s:.]*)+$/i.test(v);
+const decoded = (s: string) => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
 /** `X-Api-Key` → `xApiKey`, `session_id` → `sessionId`. */
 const varName = (s: string) => {
   const parts = s.replace(/[^A-Za-z0-9]+/g, ' ').trim().split(/\s+/).filter(Boolean);
@@ -28,7 +38,8 @@ const varName = (s: string) => {
  */
 export function externalizeSecrets(spec: HttpRequestSpec, redactor: Redactor): { request: HttpRequestSpec; placeholders: SecretPlaceholder[] } {
   const placeholders: SecretPlaceholder[] = [];
-  const used = new Set<string>();
+  // a name the request uses already stands for another value
+  const used = new Set<string>(templateVariables(JSON.stringify(spec)));
   const take = (name: string, where: string) => {
     let v = varName(name) || 'secret';
     for (let i = 2; used.has(v); i++) v = `${varName(name)}${i}`;
@@ -45,29 +56,36 @@ export function externalizeSecrets(spec: HttpRequestSpec, redactor: Redactor): {
   // cookies copied from a browser are session credentials
   request.cookies = kv(spec.cookies, 'cookie', () => true);
 
-  if (spec.auth) {
+  // the address: a password in it, and the query parameters written into it
+  request.url = (spec.url ?? '')
+    .replace(/^([a-z][\w+.-]*:\/\/[^/?#@:]*:)([^/?#@]+)(?=@)/i, (all, before: string, password: string) => (isTemplate(password) ? all : before + take('password', 'URL password')))
+    .replace(/([?&])([^=&#]+)=([^&#]+)/g, (all, sep: string, name: string, value: string) => {
+      const key = decoded(name);
+      return isTemplate(value) || !redactor.isSensitiveKey(key) ? all : `${sep}${name}=${take(key, `query ${key}`)}`;
+    });
+
+  if (spec.auth?.type === 'headers') request.auth = { ...spec.auth, headers: kv(spec.auth.headers, 'auth header', (k) => redactor.isSensitiveKey(k))! };
+  else if (spec.auth) {
     const auth = { ...spec.auth } as Record<string, unknown>;
+    // (the fields that hold a secret, by the type of the auth: a token's URL or its type is none)
+    const secrets = new Set(literalAuthSecrets(spec.auth).map((s) => s.field));
     for (const [k, v] of Object.entries(auth)) {
-      if (k === 'type' || typeof v !== 'string' || !v || isTemplate(v)) continue;
-      const secret = redactor.isSensitiveKey(k) || /token|password|secret/i.test(k) || (spec.auth.type === 'apiKey' && k === 'value');
-      if (secret) auth[k] = take(k === 'value' ? 'apiKey' : k === 'token' ? 'accessToken' : k, `auth ${k}`);
+      if (typeof v !== 'string' || !v || isTemplate(v) || !(secrets.has(k) || (k !== 'type' && redactor.isSensitiveKey(k)))) continue;
+      auth[k] = take(k === 'value' ? 'apiKey' : k === 'token' ? 'accessToken' : k === 'key' ? `${spec.auth.type}Key` : k, `auth ${k}`);
     }
     request.auth = auth as AuthConfig;
   }
 
   const body = spec.body;
   if (body?.type === 'json') {
-    try {
-      const walk = (v: unknown): unknown => {
-        if (Array.isArray(v)) return v.map(walk);
-        if (v && typeof v === 'object')
-          return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, typeof x === 'string' && x && !isTemplate(x) && redactor.isSensitiveKey(k) ? take(k, `body ${k}`) : walk(x)]));
-        return v;
-      };
-      request.body = { ...body, content: JSON.stringify(walk(JSON.parse(body.content)), null, 2) };
-    } catch {
-      /* not JSON after all: keep as is */
-    }
+    // in the text itself, string by string: the rest of it stays as it was written (its layout, numbers with more digits than
+    // JavaScript has, a {{variable}} without quotes, which is not JSON)
+    request.body = {
+      ...body,
+      content: body.content.replace(/"((?:[^"\\]|\\.)*)"(?:(\s*:\s*)"((?:[^"\\]|\\.)*)")?/g, (all, name: string, colon: string | undefined, value: string | undefined) =>
+        colon && value && !isTemplate(value) && redactor.isSensitiveKey(name) ? `"${name}"${colon}"${take(name, `body ${name}`)}"` : all,
+      ),
+    };
   } else if (body?.type === 'form-urlencoded' || body?.type === 'multipart') {
     request.body = { ...body, fields: body.fields.map((f) => ((!('kind' in f) || f.kind !== 'file') && f.value && !isTemplate(f.value) && redactor.isSensitiveKey(f.key) ? { ...f, value: take(f.key, `body ${f.key}`) } : f)) } as typeof body;
   }

@@ -530,7 +530,7 @@ export interface AccessLogPlan {
 const SAFE_METHODS = ['GET', 'HEAD'];
 const WRITE_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE'];
 const STATIC_PATH = /\.(png|jpe?g|gif|svg|ico|webp|avif|bmp|tiff?|css|js|mjs|map|woff2?|ttf|otf|eot|mp4|webm|ogg|mp3|wav|m4a|wasm)$/i;
-const SECRET_PARAM = /(token|secret|passw(or)?d|pwd|signature|^sig$|api[-_]?key|^key$|auth|session|^sid$|^code$|jwt|credential)/i;
+const SECRET_PARAM = /(token|secret|passw(or)?d|pwd|signature|^sig$|api[-_]?key|^key$|auth(?!or)|session|^sid$|^code$|jwt|credential)/i;
 const MAX_STAGES = 200;
 /** A request this far from the middle one in time is not part of the same log. */
 const FAR_MS = 366 * 86_400_000;

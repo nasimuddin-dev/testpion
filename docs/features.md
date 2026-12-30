@@ -32,7 +32,7 @@ All the areas share one engine, which the [`testpion` command line](/cli/referen
 
 - Any method, params, headers and cookies; JSON, XML, text, HTML, form, multipart and binary bodies.
 - A per-workspace cookie jar, like Postman's: cookies from responses (including redirects) are sent with later requests and managed in a Cookies dialog. The jar is encrypted on your machine and never written to workspace files.
-- API key, Basic, Bearer, JWT, OAuth 1.0, OAuth 2.0 (client credentials, password, authorization code with PKCE, device code, token exchange; issuer discovery, a private key instead of a secret, tokens bound to a key with DPoP), AWS Signature v4, Digest, custom headers and mTLS, inherited from folders and collections.
+- API key, Basic, Bearer, JWT, OAuth 1.0, OAuth 2.0 (client credentials, password, authorization code with PKCE, device code, token exchange; issuer discovery, a private key instead of a secret, tokens bound to a key with DPoP), AWS Signature v4, HTTP Message Signatures (RFC 9421, with `Content-Digest`), Digest, custom headers and mTLS, inherited from folders and collections.
 - Responses as a virtualised JSON tree, raw text with search, or an HTML preview, plus headers, cookies and a timing breakdown. Large bodies stream to disk.
 
 ::: details More in this area (13 more)

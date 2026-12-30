@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+**New**
+
+- **Sign requests with HTTP Message Signatures (RFC 9421).** The new auth type **HTTP message signature** signs the parts of a request you name (its method, its address, headers) with your private key (Ed25519, ECDSA P-256 and P-384, RSA) or a shared secret, as payment, open-banking and bot-verification APIs ask for. A body gets a `Content-Digest`, signed with the rest; key ID, label, tag, expiry and nonce are there too. It works on requests, folders and collections, in runs, load tests and files. When a server refuses a signature, **What was signed** in the response's **Headers** tab shows the exact text, to compare with the server's; `testpion send -i`, `--json` and the `send_request` MCP tool return it as well.
+
+**Fixed**
+
+- Saving a request (from cURL, a HAR file, a recording, or by an AI agent) keeps more secrets out of the workspace files: private keys, a Hawk key, the headers of a **Custom headers** auth, a password or an API key written into the address. It no longer replaces the token URL of OAuth 2.0, or `Bearer {{token}}`, with a new variable.
+- Saving a request with a JSON body no longer changes the body: numbers with many digits lost their last ones, and the text was laid out anew.
+- The check for secrets typed into an auth now also finds the private key of an OAuth 2.0 client and an AWS session token.
+- While TestPion waited for an OAuth sign-in in the browser, a request to the waiting port with a malformed address could end the app. The page the browser shows now also says *failed* when the answer does not belong to this sign-in.
+- A request exported to Postman whose auth Postman does not have is now exported as **No auth**. Before, Postman sent it with the credentials of the folder above.
+- AsyncAPI export: topics, servers and messages with similar names (`orders.created`, `orders-created`) are no longer mixed up, a topic used on two servers names both, a variable in a host is a server variable, and a user name and password in a broker's address are left out.
+- A replayed access log keeps query values such as `author=`, which were taken for credentials.
+- AI features at the privacy level **metadata** no longer send the query values of a path.
+
 ## 0.62.0 — 2026-12-29
 
 Safer screen sharing, requests that ask for what they need, and a calmer interface.

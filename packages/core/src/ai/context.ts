@@ -131,7 +131,8 @@ export function applyPrivacy(v: unknown, level: AiPrivacy, key = '', depth = 0):
   if (typeof v === 'boolean') return v;
   if (typeof v !== 'string') return typeof v;
   if (looksUrl(v)) return level === 'metadata' ? stripQueryValues(v) : pathOnly(v);
-  if (NAME_KEY.test(key) && v.length <= 200) return /^(url|path)$/i.test(key) && level === 'names' ? pathOnly(v) : v;
+  // (a path may carry its query: at `metadata` its names stay and its values go, as in a URL)
+  if (NAME_KEY.test(key) && v.length <= 200) return !/^path$/i.test(key) ? v : level === 'names' ? pathOnly(v) : stripQueryValues(v);
   if (level === 'metadata' && v.length <= 160 && /^(message|error|why|what|reason|description|summary|hint|expected|actual|where|observed)$/i.test(key)) return v;
   return v.length ? `string (${v.length} chars)` : '';
 }

@@ -49,16 +49,23 @@ export async function listenForOAuthCallback(o: { state: string; redirectUri?: s
   };
   const timer = setTimeout(() => finish(() => settle.reject(new ApsError('TimeoutError', 'Timed out waiting for the OAuth redirect'))), 5 * 60_000);
   const handler = (req: IncomingMessage, res: ServerResponse) => {
-    const u = new URL(req.url ?? '/', 'http://127.0.0.1');
+    // (`//` is an address any page or program can ask this port for, and no URL: an error here would end the whole process)
+    let u: URL | undefined;
+    try {
+      u = new URL(req.url ?? '/', 'http://127.0.0.1');
+    } catch {
+      u = undefined;
+    }
     // only the callback path counts (a browser may also ask for /favicon.ico)
-    if (u.pathname !== (fixed?.path ?? '/callback')) {
+    if (u?.pathname !== (fixed?.path ?? '/callback')) {
       res.writeHead(404, { connection: 'close' }).end();
       return;
     }
     const code = u.searchParams.get('code');
     const err = u.searchParams.get('error');
+    const complete = !!code && !err && u.searchParams.get('state') === o.state;
     res.writeHead(200, { 'content-type': 'text/html', connection: 'close' });
-    res.end(`<html><body style="font-family:sans-serif"><h3>${code ? 'Authorization complete' : 'Authorization failed'}</h3><p>You can close this window and return to TestPion.</p></body></html>`);
+    res.end(`<html><body style="font-family:sans-serif"><h3>${complete ? 'Authorization complete' : 'Authorization failed'}</h3><p>You can close this window and return to TestPion.</p></body></html>`);
     finish(() => {
       if (err || !code) return settle.reject(new ApsError('AuthenticationError', `Authorization failed: ${err ?? 'no code returned'}`));
       if (u.searchParams.get('state') !== o.state) return settle.reject(new ApsError('AuthenticationError', 'OAuth state mismatch'));

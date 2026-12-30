@@ -52,7 +52,7 @@ function inheritedAuthOf(defaults: Record<string, unknown>, steps: FlowStep[], i
   const written = defaults.auth;
   if (!isMap(written) || typeof written.type !== 'string') return undefined;
   // for agents and the terminal: a credential typed into the file is not repeated ({{variables}} are kept)
-  const auth = o.redact ? Object.fromEntries(Object.entries(written).map(([k, v]) => [k, SECRET_AUTH_KEY.test(k) && typeof v === 'string' && !/^\s*\{\{[^{}]+\}\}\s*$/.test(v) ? '***' : v])) : written;
+  const auth = o.redact ? Object.fromEntries(Object.entries(written).map(([k, v]) => [k, (SECRET_AUTH_KEY.test(k) || (k === 'key' && written.type === 'hawk')) && typeof v === 'string' && !/^\s*\{\{[^{}]+\}\}\s*$/.test(v) ? '***' : v])) : written;
   const out: NonNullable<FlowOfFile['inheritedAuth']> = {};
   steps.forEach((s, i) => {
     if (s.type !== 'http') return;

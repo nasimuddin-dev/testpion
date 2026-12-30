@@ -116,6 +116,7 @@ export function literalAuthSecrets(auth: AuthConfig | undefined): Array<{ label:
     case 'oauth2':
       check('client secret', 'clientSecret', auth.clientSecret);
       check('password', 'password', auth.password);
+      check('client private key', 'privateKey', auth.privateKey);
       check('token to exchange', 'subjectToken', auth.subjectToken);
       check('actor token', 'actorToken', auth.actorToken);
       check('DPoP private key', 'dpopKey', auth.dpopKey);
@@ -126,6 +127,7 @@ export function literalAuthSecrets(auth: AuthConfig | undefined): Array<{ label:
       break;
     case 'awsv4':
       check('secret key', 'secretKey', auth.secretKey);
+      check('session token', 'sessionToken', auth.sessionToken);
       break;
     case 'hawk':
       check('Hawk key', 'key', auth.key);
@@ -133,6 +135,10 @@ export function literalAuthSecrets(auth: AuthConfig | undefined): Array<{ label:
     case 'edgegrid':
       check('EdgeGrid client secret', 'clientSecret', auth.clientSecret);
       check('EdgeGrid access token', 'accessToken', auth.accessToken);
+      break;
+    case 'httpsig':
+      check('signing key', 'privateKey', auth.privateKey);
+      check('signing secret', 'secret', auth.secret);
       break;
   }
   return out;
