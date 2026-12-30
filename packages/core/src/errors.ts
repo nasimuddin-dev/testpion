@@ -190,6 +190,9 @@ function mcpHttpFailure(e: { message?: string; data?: unknown } | undefined): No
 /** Convert any thrown value into a NormalizedError suitable for display or persistence. */
 export function normalizeError(err: unknown): NormalizedError {
   if (err instanceof ApsError) return err.toJSON();
+  // one of ours inside undici's "fetch failed" (a proxy that refused, a PAC file that cannot be read)
+  const inner = (err as { cause?: unknown } | undefined)?.cause;
+  if (inner instanceof ApsError && /fetch failed/i.test((err as Error).message ?? '')) return inner.toJSON();
   // already normalized (the backend normalizes before the IPC layer does again): keep its kind, why, suggestions and details
   const n = err as Partial<NormalizedError> | undefined;
   if (n && typeof n === 'object' && typeof n.kind === 'string' && typeof n.message === 'string' && Array.isArray(n.suggestions))

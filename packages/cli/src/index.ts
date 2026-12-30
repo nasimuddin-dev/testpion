@@ -243,7 +243,9 @@ export async function main(args = process.argv): Promise<number> {
   // HTTP_PROXY / HTTPS_PROXY / NO_PROXY apply to everything the CLI sends (curl-style)
   // TESTPION_RESOLVE: host addresses for everything the CLI sends (name=address, comma separated), like --resolve
   try {
-    setProxySettings({ mode: process.env.TESTPION_NO_PROXY ? 'off' : 'env', ...(process.env.TESTPION_RESOLVE ? { hosts: process.env.TESTPION_RESOLVE } : {}) });
+    // TESTPION_PAC: a proxy auto-configuration file (address or path) instead of the variables
+    const pacUrl = process.env.TESTPION_PAC?.trim();
+    setProxySettings({ mode: process.env.TESTPION_NO_PROXY ? 'off' : pacUrl ? 'pac' : 'env', ...(pacUrl ? { pacUrl } : {}), ...(process.env.TESTPION_RESOLVE ? { hosts: process.env.TESTPION_RESOLVE } : {}) });
   } catch (e) {
     console.error(red(`TESTPION_RESOLVE: ${(e as Error).message}`));
     return EXIT.CONFIG_ERROR;

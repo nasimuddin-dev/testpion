@@ -57,13 +57,43 @@ The choice is saved with the request (`settings: { omitHeaders: [User-Agent, Acc
 
 **Settings ▸ Proxy** chooses how TestPion reaches the network:
 
-- **Use the environment variables** (the default): `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY`, like curl.
+- **Use the environment variables** (the default): `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY`, like curl.
 - **Use this proxy**: a proxy URL, an optional user name and password, and a list of hosts that bypass it. The bypass list uses `NO_PROXY` rules: host names (subdomains included), `.domain` suffixes, `host:port`, IP addresses, or `*`. The password is kept in the OS secret store, never in the settings file.
+- **Use a PAC file**: the address or the path of a proxy auto-configuration file, which names the proxy of each address. Many companies have one.
 - **Don't use a proxy.**
+
+**Which proxy does an address use?**, at the bottom of the page, answers for one address with the settings above it. Nothing is sent to the address.
 
 The proxy applies to requests, `tp.sendRequest`, OAuth token calls, AI providers, MCP over HTTP, remote datasets, and WebSocket and Socket.IO connections (tunnelled with CONNECT). A request's own proxy (its **Settings** tab) wins. gRPC reads the environment variables itself.
 
-The CLI always uses the environment variables. Set `TESTPION_NO_PROXY=1` to connect directly instead.
+The CLI uses the environment variables, or the PAC file that `TESTPION_PAC` names (an address or a path). Set `TESTPION_NO_PROXY=1` to connect directly instead. To see which proxy an address goes through:
+
+```bash
+testpion doctor --proxy-for https://api.example.com
+```
+
+### SOCKS proxies
+
+A proxy address can be `http://`, `https://` or a SOCKS proxy, in the settings, in a request's own **Proxy** and in the environment variables. The schemes are curl's:
+
+| Address | Protocol | Who resolves the host name |
+|---|---|---|
+| `socks5h://host:1080` | SOCKS 5 | the proxy |
+| `socks5://host:1080` | SOCKS 5 | this computer |
+| `socks4a://host:1080` | SOCKS 4 | the proxy |
+| `socks4://host:1080` | SOCKS 4 (IPv4 only) | this computer |
+
+Use `socks5h://` for names that only the other network knows, for example behind `ssh -D 1080 bastion`. A user name and password work with SOCKS 5. A pasted cURL command keeps its `--socks5`, `--socks5-hostname`, `--socks4` and `--socks4a`.
+
+### PAC files
+
+A PAC file is a script with a function `FindProxyForURL(url, host)`. It runs in an engine of its own: it cannot read files, start programs or send requests, and it sees only the scheme, host and port of an address, never the path or the query. The usual functions are there (`isInNet`, `dnsDomainIs`, `shExpMatch`, `weekdayRange` …), but not the IPv6 ones (`FindProxyForURLEx`).
+
+When the file names several ways (`PROXY a:8080; DIRECT`), the first one that can be reached is used. The file is read again every 10 minutes. A file that cannot be read, or that fails, is an error with the reason: the request is not sent another way.
+
+If the proxies need a user name and password, enter them under the PAC file. They are sent to the proxies the file names, so use them only with a file you trust.
+
+The [HTTP debugger](./http-debugger) has its own upstream proxy setting, which knows http proxies only.
 
 ## Host addresses and unix sockets
 

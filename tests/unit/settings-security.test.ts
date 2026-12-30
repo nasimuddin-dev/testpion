@@ -27,9 +27,9 @@ import { tempDir } from '../helpers.js';
 // confirmation that named keys only. SECURITY settings now show old -> new (masked) in the confirmation.
 describe('security settings', () => {
   it('the proxy, TLS, {{$env}} access and redaction keys are security settings; ordinary ones are not', () => {
-    for (const k of ['proxy.mode', 'proxy.url', 'proxy.bypass', 'proxy.username', 'tls.systemCa', 'tls.extraCa', 'envVariables', 'redactFields', 'scriptTrust', 'updateFeedUrl', 'telemetryEndpoint']) expect(isSecuritySetting(k), k).toBe(true);
+    for (const k of ['proxy.mode', 'proxy.pacUrl', 'proxy.url', 'proxy.bypass', 'proxy.username', 'tls.systemCa', 'tls.extraCa', 'envVariables', 'redactFields', 'scriptTrust', 'updateFeedUrl', 'telemetryEndpoint']) expect(isSecuritySetting(k), k).toBe(true);
     for (const k of ['theme', 'fontSize', 'defaultTimeoutMs', 'ai.dailyBudgetUsd', 'git.autoFetchMinutes', 'checkForUpdates']) expect(isSecuritySetting(k), k).toBe(false);
-    expect(securitySettingKeys().sort()).toEqual(['envVariables', 'proxy.bypass', 'proxy.mode', 'proxy.url', 'proxy.username', 'redactFields', 'tls.systemCa']);
+    expect(securitySettingKeys().sort()).toEqual(['envVariables', 'proxy.bypass', 'proxy.mode', 'proxy.pacUrl', 'proxy.url', 'proxy.username', 'redactFields', 'tls.systemCa']);
     // every key of the specs is classified one way or the other by the pattern: none throws
     for (const k of Object.keys(SETTING_SPECS)) expect(typeof isSecuritySetting(k)).toBe('boolean');
   });

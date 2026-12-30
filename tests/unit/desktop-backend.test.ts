@@ -115,7 +115,7 @@ describe('desktop backend', () => {
   it('settings.save refuses malformed certificates and proxy URLs', async () => {
     const current = (await call('settings.get')) as Record<string, unknown>;
     await expect(Promise.resolve().then(() => call('settings.save', { ...current, tls: { extraCa: '-----BEGIN CERTIFICATE-----\nnope\n-----END CERTIFICATE-----' } }))).rejects.toThrow(/Extra CA certificates/);
-    await expect(Promise.resolve().then(() => call('settings.save', { ...current, proxy: { mode: 'custom', url: 'proxy:8080 x' } }))).rejects.toThrow(/not a URL/);
+    await expect(Promise.resolve().then(() => call('settings.save', { ...current, proxy: { mode: 'custom', url: 'proxy:8080 x' } }))).rejects.toThrow(/proxy URL must be/);
   });
 
   it('settings.save keeps the desktop preferences (rail, density, keybindings) in the shape the window reads', async () => {

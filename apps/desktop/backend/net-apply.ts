@@ -3,7 +3,7 @@ import type { Backend } from './backend.js';
 
 export function applyNetSettings(be: Backend): void {
   const p = be.settings.proxy ?? { mode: 'env' as const };
-  const password = p.mode === 'custom' && p.username ? be.secrets.get('proxy.password') : undefined;
+  const password = (p.mode === 'custom' || p.mode === 'pac') && p.username ? be.secrets.get('proxy.password') : undefined;
   if (password) be.logger.redactor.addSecret(password);
   try {
     be.net.setProxy({ ...p, password });

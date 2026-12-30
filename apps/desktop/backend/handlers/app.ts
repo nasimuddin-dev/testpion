@@ -9,6 +9,8 @@ import {
   getProxySettings,
   parseHostMap,
   describeCertificates,
+  checkProxyUrl,
+  NetConfig,
   clearTokenCache,
   fetchOAuth2Token,
   type AuthConfig,
@@ -103,10 +105,9 @@ export function appHandlers(be: Backend): Handlers {
       if (s.proxy?.hosts) parseHostMap(s.proxy.hosts); // an entry that cannot be read is said, not saved
       if (s.proxy?.mode === 'custom' && s.proxy.url) {
         try {
-          const u = new URL(s.proxy.url);
-          if (!/^https?:$/.test(u.protocol) || !u.hostname) throw new Error();
-        } catch {
-          throw new ApsError('ValidationError', `The proxy URL "${s.proxy.url}" is not a URL (e.g. http://proxy.example.com:8080)`, { suggestions: [] });
+          checkProxyUrl(s.proxy.url);
+        } catch (e) {
+          throw new ApsError('ValidationError', (e as Error).message, { suggestions: ['For example http://proxy.example.com:8080 or socks5h://localhost:1080.'] });
         }
       }
       // on a shared server `{{$env.NAME}}` would read the server's own environment (its cloud keys): the window cannot allow any
@@ -126,11 +127,28 @@ export function appHandlers(be: Backend): Handlers {
     },
     /** What a PEM bundle holds (subject, issuer, expiry), to check extra CA certificates before saving them. */
     'settings.describeCertificates': ({ pem }: { pem: string }) => describeCertificates(pem),
+    /** Which proxy an address goes through with these settings (not saved yet, perhaps): `proxy` without credentials, or nothing for a direct connection. */
+    'settings.proxyFor': async ({ url, proxy }: { url: string; proxy?: AppSettings['proxy'] }) => {
+      const typed = String(url).trim();
+      const target = /^[a-z][a-z0-9+.-]*:\/\//i.test(typed) ? typed : `https://${typed}`;
+      if (!URL.canParse(target)) throw new ApsError('ValidationError', `"${typed}" is not an address`, { suggestions: ['For example https://api.example.com'] });
+      const net = new NetConfig();
+      try {
+        net.setTrust(be.settings.tls ?? {});
+        net.setProxy(proxy ?? be.settings.proxy ?? { mode: 'env' });
+        const to = await net.route(target.replace(/^ws(s?):/i, 'http$1:'));
+        return { url: target, ...(to ? { proxy: to.replace(/\/\/[^/@]*@/, '//') } : {}) };
+      } catch (e) {
+        throw e instanceof ApsError ? e : new ApsError('ValidationError', (e as Error).message);
+      } finally {
+        net.dispose();
+      }
+    },
     'settings.proxyInfo': () => {
       // proxy URLs from the environment can carry credentials: never send those to the UI
       const clean = (v?: string) => v?.replace(/\/\/[^/@]*@/, '//•••@');
       const e = process.env;
-      return { ...getProxySettings(), passwordSet: !!be.secrets.get('proxy.password'), env: { HTTP_PROXY: clean(e.HTTP_PROXY ?? e.http_proxy), HTTPS_PROXY: clean(e.HTTPS_PROXY ?? e.https_proxy), NO_PROXY: e.NO_PROXY ?? e.no_proxy } };
+      return { ...getProxySettings(), passwordSet: !!be.secrets.get('proxy.password'), env: { HTTP_PROXY: clean(e.HTTP_PROXY ?? e.http_proxy), HTTPS_PROXY: clean(e.HTTPS_PROXY ?? e.https_proxy), ALL_PROXY: clean(e.ALL_PROXY ?? e.all_proxy), NO_PROXY: e.NO_PROXY ?? e.no_proxy } };
     },
     'logs.recent': () => be.logBuffer,
     'console.recent': () => be.consoleBuffer,

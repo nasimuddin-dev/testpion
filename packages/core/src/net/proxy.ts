@@ -7,15 +7,19 @@ import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';
 import * as tls from 'node:tls';
 import { connect as tlsConnect, type ConnectionOptions } from 'node:tls';
 import { X509Certificate } from 'node:crypto';
+import { connect as netConnect, type LookupFunction } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { assertLiteralAllowed, policyLookup, refusedAddress } from './policy.js';
+import { isSocksUrl, parseSocks, connectSocks, socksConnector } from './socks.js';
+import { PacProxy } from './pac.js';
 import { mappedHost, mappedLookup, parseHostMap, type HostMapEntry } from './host-map.js';
 
 /**
  * Outbound proxy for everything the engine sends over HTTP (requests, tp.sendRequest, OAuth token
  * calls, AI providers, MCP over HTTP, remote datasets, WebSocket and Socket.IO handshakes):
  * - `env` (default): the standard HTTP_PROXY / HTTPS_PROXY / NO_PROXY variables, as curl and most CLIs do;
- * - `custom`: one proxy URL (optionally with a user name and password) and a bypass list;
+ * - `custom`: one proxy URL (http, https or SOCKS; optionally with a user name and password) and a bypass list;
+ * - `pac`: a proxy auto-configuration file, which names the proxy of each address (net/pac.ts);
  * - `off`: connect directly, even when the variables are set.
  * A request's own proxy setting wins over this. gRPC is not covered (grpc-js reads the same
  * environment variables itself).
@@ -26,12 +30,14 @@ import { mappedHost, mappedLookup, parseHostMap, type HostMapEntry } from './hos
  * allow-list), which a server enforces for every user.
  */
 export interface ProxySettings {
-  mode: 'env' | 'custom' | 'off';
-  /** custom: http://host:port (https:// proxies work too). */
+  mode: 'env' | 'custom' | 'pac' | 'off';
+  /** custom: http://host:port, https:// or a SOCKS proxy (net/socks.ts: socks5h://, socks5://, socks4a://, socks4://). */
   url?: string;
+  /** pac: the address (http, https) or the path of the PAC file. */
+  pacUrl?: string;
   /** custom: hosts that go direct, comma separated, like NO_PROXY: `localhost, .internal.example, 10.0.0.1`. */
   bypass?: string;
-  /** custom: proxy user name; the password is passed separately (it lives in the secret store). */
+  /** custom, pac: proxy user name; the password is passed separately (it lives in the secret store). */
   username?: string;
   password?: string;
   /**
@@ -80,6 +86,56 @@ export async function ensureProxyApplied(): Promise<void> {
   await loadUndici();
 }
 
+/** Tell a request's handler that it was not sent. */
+function failRequest(handler: Dispatcher.DispatchHandler, e: Error): void {
+  const h = handler as { onResponseError?(c: null, e: Error): void; onError?(e: Error): void };
+  if (h.onResponseError) h.onResponseError(null, e);
+  else h.onError?.(e);
+}
+
+/** A dispatcher that asks which proxy each origin goes through, and keeps one pool per proxy (`undefined`: direct). */
+function routed(route: (origin: string) => string | undefined | Promise<string | undefined>, make: (proxy: string | undefined) => Dispatcher): Dispatcher {
+  const pools = new Map<string | undefined, Dispatcher>(); // bounded: one per proxy the settings name
+  let closed = false;
+  const send = (proxy: string | undefined, opts: Dispatcher.DispatchOptions, handler: Dispatcher.DispatchHandler): boolean => {
+    if (closed) throw new Error('The connections were closed');
+    let d = pools.get(proxy);
+    if (!d) pools.set(proxy, (d = make(proxy)));
+    return d.dispatch(opts, handler);
+  };
+  const end = async (f: (d: Dispatcher) => Promise<void>) => {
+    closed = true;
+    await Promise.all([...pools.values()].map(f));
+  };
+  return Object.assign(new EventEmitter(), {
+    dispatch(opts: Dispatcher.DispatchOptions, handler: Dispatcher.DispatchHandler): boolean {
+      const to = route(String(opts.origin));
+      if (!(to instanceof Promise)) return send(to, opts, handler);
+      to.then((proxy) => send(proxy, opts, handler)).catch((e: Error) => failRequest(handler, e));
+      return true;
+    },
+    close: () => end((d) => d.close()),
+    destroy: (err?: Error) => end((d) => d.destroy(err ?? null)),
+  }) as unknown as Dispatcher;
+}
+
+/** A proxy as people type it: `proxy.example.com:8080` is an http proxy, as curl reads it. */
+export const proxyUrl = (typed: string): string => (/^[a-z][a-z0-9+.-]*:\/\//i.test(typed.trim()) ? typed.trim() : `http://${typed.trim()}`);
+
+/** Check a proxy address before it is saved or used; answers it as a URL. */
+export function checkProxyUrl(typed: string): URL {
+  const url = proxyUrl(typed);
+  const u = URL.canParse(url) ? new URL(url) : undefined;
+  if (!u?.hostname || !(/^https?:$/.test(u.protocol) || isSocksUrl(url))) throw new Error(`The proxy URL must be http://, https:// or a SOCKS address (socks5h://, socks5://, socks4a://, socks4://) with a host: ${typed}`);
+  return u;
+}
+
+/** Whether the environment needs more than undici's own reading of it: a SOCKS proxy, or ALL_PROXY. */
+const envRoutes = (env: NodeJS.ProcessEnv): boolean => {
+  const pick = (n: string) => env[n.toLowerCase()] ?? env[n];
+  return !!pick('ALL_PROXY') || ['HTTP_PROXY', 'HTTPS_PROXY'].some((n) => isSocksUrl(pick(n)));
+};
+
 /**
  * A dispatcher made once undici has loaded: right away when it has, else one that passes every request on to it as
  * soon as it is there (a request asks for its dispatcher before it is sent; this costs it a microtask, once).
@@ -93,7 +149,7 @@ function whenLoaded(make: (u: Undici) => Dispatcher): Dispatcher {
       if (real) return real.dispatch(opts, handler);
       void ready.then(
         (d) => d.dispatch(opts, handler),
-        (e: Error) => (handler as { onError?(e: Error): void }).onError?.(e),
+        (e: Error) => failRequest(handler, e),
       );
       return true;
     },
@@ -134,12 +190,18 @@ export class NetConfig {
   private hostMap: HostMapEntry[] = [];
   private base: Dispatcher | undefined;
   private wsBase: Dispatcher | undefined;
+  private pac: PacProxy | undefined;
+
+  /** How direct connections find an address: the host map of the settings, then DNS under the network policy. */
+  lookup(): LookupFunction {
+    return mappedLookup(this.hostMap, policyLookup, refusedAddress) as unknown as LookupFunction;
+  }
 
   /** Proxy options for undici's EnvHttpProxyAgent (undefined keys fall back to the environment). */
   private proxyOptions(): { httpProxy?: string; httpsProxy?: string; noProxy?: string } {
     const s = this.settings;
     if (s.mode !== 'custom' || !s.url?.trim()) return {};
-    const uri = withAuth(s.url.trim(), s.username, s.password);
+    const uri = withAuth(proxyUrl(s.url), s.username, s.password);
     // with a custom proxy, NO_PROXY from the environment must not apply: the bypass list replaces it
     return { httpProxy: uri, httpsProxy: uri, noProxy: s.bypass?.trim() || '' };
   }
@@ -151,14 +213,21 @@ export class NetConfig {
   makeDispatcher(connect: Record<string, unknown> = {}, requestProxy?: string, pool: Record<string, unknown> = {}): Dispatcher {
     const ca = this.trustedCa();
     // a request's own CA (client certificate settings) wins over the trusted set
-    const c = { lookup: mappedLookup(this.hostMap, policyLookup, refusedAddress), ...(ca ? { ca } : {}), ...connect };
+    const c = { lookup: this.lookup(), ...(ca ? { ca } : {}), ...connect };
     const mode = this.settings.mode;
     const options = this.proxyOptions();
-    return whenLoaded(({ Agent, EnvHttpProxyAgent, ProxyAgent }) => {
+    return whenLoaded(({ Agent, EnvHttpProxyAgent, ProxyAgent, buildConnector }) => {
+      const through = (proxy: string | undefined): Dispatcher => {
+        if (!proxy) return new Agent({ connect: c as never, ...pool });
+        const socks = isSocksUrl(proxy) ? parseSocks(proxy) : undefined;
+        if (socks) return new Agent({ ...pool, connect: socksConnector(buildConnector, socks, c, pool.allowH2 as boolean | undefined) as never });
+        return new ProxyAgent({ uri: proxy, connect: c, requestTls: c as never, ...pool });
+      };
       // a unix socket is on this machine: no proxy is between
       if (typeof (c as { socketPath?: unknown }).socketPath === 'string') return new Agent({ connect: c as never, ...pool });
-      if (requestProxy) return new ProxyAgent({ uri: requestProxy, connect: c, requestTls: c as never, ...pool });
+      if (requestProxy?.trim()) return through(checkProxyUrl(requestProxy).href);
       if (mode === 'off') return new Agent({ connect: c as never, ...pool });
+      if (this.byOrigin()) return routed((origin) => this.route(origin), through);
       return new EnvHttpProxyAgent({ ...options, connect: c as never, requestTls: c as never, ...pool } as never);
     });
   }
@@ -182,8 +251,7 @@ export class NetConfig {
   setProxy(p: ProxySettings): void {
     if (p.mode === 'custom' && p.url) {
       // throws on a malformed URL before anything changes
-      const u = new URL(p.url);
-      if (!/^https?:$/.test(u.protocol) || !u.hostname) throw new Error(`The proxy URL must be http:// or https:// with a host: ${p.url}`);
+      const u = checkProxyUrl(p.url);
       // where private networks are blocked a proxy is a connection like any other: not to an address of this computer or its network
       assertLiteralAllowed(u);
     }
@@ -191,6 +259,8 @@ export class NetConfig {
     const hostMap = parseHostMap(p.hosts);
     this.settings = { ...p };
     this.hostMap = hostMap;
+    // (no file named yet: the environment variables, as with a custom proxy that has no URL)
+    this.pac = p.mode === 'pac' && p.pacUrl?.trim() ? new PacProxy(p.pacUrl.trim(), (url, signal) => this.fetchDirect(url, signal)) : undefined;
     this.rebuild();
   }
 
@@ -217,16 +287,42 @@ export class NetConfig {
     return { ...this.trust, systemCertificates: this.trust.systemCa ? systemCertificates().length : 0 };
   }
 
-  /** Which proxy a URL would use under these settings. */
+  /** Whether each address has to be asked for its proxy: undici's agent knows http proxies and the two variables only. */
+  private byOrigin(): boolean {
+    const s = this.settings;
+    return !!this.pac || (s.mode === 'custom' && s.url?.trim() ? isSocksUrl(s.url) : s.mode !== 'off' && envRoutes(process.env));
+  }
+
+  /** The proxy URL (with its credentials) an address goes through, or undefined for a direct connection; a promise with a PAC file. */
+  route(url: string): string | undefined | Promise<string | undefined> {
+    if (!this.pac) return this.proxyUriFor(url);
+    const { username, password } = this.settings;
+    return this.pac.find(url).then((proxy) => proxy && withAuth(proxy, username, password));
+  }
+
+  /** Read a PAC file: never through a proxy (it is what names them). */
+  private async fetchDirect(url: string, signal: AbortSignal): Promise<Response> {
+    const { fetch: undiciFetch, Agent } = await loadUndici();
+    const ca = this.trustedCa();
+    const agent = new Agent({ connect: { lookup: this.lookup(), ...(ca ? { ca } : {}) } as never, connections: 1, keepAliveTimeout: 1000 });
+    try {
+      return (await undiciFetch(url, { dispatcher: agent, signal, redirect: 'manual' })) as unknown as Response;
+    } finally {
+      // graceful: the answer is still read to its end
+      void agent.close().catch(() => undefined);
+    }
+  }
+
+  /** Which proxy a URL would use under these settings (not with a PAC file, which answers later: `route`). */
   proxyFor(url: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
     const s = this.settings;
-    if (s.mode === 'off') return undefined;
+    if (s.mode === 'off' || this.pac) return undefined;
     const u = new URL(url);
     const custom = s.mode === 'custom' && s.url?.trim();
-    const proxy = custom ? s.url!.trim() : u.protocol === 'https:' ? env.HTTPS_PROXY ?? env.https_proxy ?? env.HTTP_PROXY ?? env.http_proxy : env.HTTP_PROXY ?? env.http_proxy;
+    const proxy = custom ? s.url! : (u.protocol === 'https:' ? env.HTTPS_PROXY ?? env.https_proxy ?? env.HTTP_PROXY ?? env.http_proxy : env.HTTP_PROXY ?? env.http_proxy) ?? env.ALL_PROXY ?? env.all_proxy;
     if (!proxy) return undefined;
     const noProxy = (custom ? s.bypass : env.NO_PROXY ?? env.no_proxy) ?? '';
-    return bypassed(u, noProxy) ? undefined : proxy;
+    return bypassed(u, noProxy) ? undefined : proxyUrl(proxy);
   }
 
   /** The proxy URL for a target, with the custom proxy's credentials (for clients that aren't undici). */
@@ -364,41 +460,57 @@ export function bypassed(u: URL, noProxy: string): boolean {
 }
 
 /**
- * A Node `http.Agent` that tunnels through the proxy with CONNECT, for clients built on Node's http
+ * A Node `http.Agent` that tunnels through the proxy (CONNECT, or SOCKS), for clients built on Node's http
  * module (Socket.IO's engine.io); undefined when the target goes direct. ws:// and http:// targets get
  * a plain tunnel, wss:// and https:// a TLS connection inside it.
  */
 export function proxyAgentFor(url: string): HttpAgent | undefined {
   const target = new URL(url.replace(/^ws(s?):/i, 'http$1:'));
   const net = currentNet(); // the call's configuration, also when the tunnel opens later
-  const uri = net.proxyUriFor(target.toString());
-  if (!uri) return undefined;
-  const p = new URL(uri);
-  const auth = p.username ? `Basic ${Buffer.from(`${decodeURIComponent(p.username)}:${decodeURIComponent(p.password)}`).toString('base64')}` : undefined;
+  const route = net.route(target.toString());
+  if (!route) return undefined;
   const secure = target.protocol === 'https:';
-  const createConnection = (opts: ConnectionOptions & { host?: string; port?: number | string }, cb: (err: Error | null, socket?: Duplex) => void) => {
-    const hostPort = `${opts.host}:${opts.port}`;
-    const req = (p.protocol === 'https:' ? httpsRequest : httpRequest)({
-      host: p.hostname,
-      port: p.port || (p.protocol === 'https:' ? 443 : 80),
-      method: 'CONNECT',
-      path: hostPort,
-      headers: { host: hostPort, ...(auth ? { 'proxy-authorization': auth } : {}) },
-    });
-    req.once('connect', (res: IncomingMessage, socket: Duplex) => {
-      if (res.statusCode !== 200) {
-        socket.destroy();
-        return cb(new Error(`The proxy refused the connection to ${hostPort} (HTTP ${res.statusCode})`));
-      }
-      const ca = net.trustedCa();
-      cb(null, secure ? tlsConnect({ ...opts, ...(ca && !opts.ca ? { ca } : {}), socket: socket as never, servername: opts.servername ?? opts.host }) : socket);
-    });
-    req.once('error', (e) => cb(e));
-    req.end();
+  type Opts = ConnectionOptions & { host?: string; port?: number | string };
+  type Done = (err: Error | null, socket?: Duplex) => void;
+  const finish = (opts: Opts, socket: Duplex): Duplex => {
+    const ca = net.trustedCa();
+    return secure ? tlsConnect({ ...opts, ...(ca && !opts.ca ? { ca } : {}), socket: socket as never, servername: opts.servername ?? opts.host }) : socket;
+  };
+  const createConnection = (opts: Opts, cb: Done) => {
+    void Promise.resolve(route)
+      .then(async (uri) => {
+        if (uri && !isSocksUrl(uri)) return httpTunnel(uri, opts, (err, socket) => (err || !socket ? cb(err) : cb(null, finish(opts, socket))));
+        const [host, port] = [String(opts.host), Number(opts.port)];
+        const lookup = net.lookup();
+        const socket = uri ? await connectSocks(parseSocks(uri)!, host, port, { lookup }) : netConnect({ host, port, lookup });
+        cb(null, finish(opts, socket));
+      })
+      .catch((e: Error) => cb(e));
     return undefined;
   };
   const Base = secure ? HttpsAgent : HttpAgent;
   const agent = new Base({ keepAlive: false } as AgentOptions);
   (agent as unknown as { createConnection: typeof createConnection }).createConnection = createConnection;
   return agent;
+}
+
+/** A CONNECT tunnel through an http(s) proxy. */
+function httpTunnel(uri: string, opts: { host?: string; port?: number | string }, cb: (err: Error | null, socket?: Duplex) => void): void {
+  const p = new URL(uri);
+  const auth = p.username ? `Basic ${Buffer.from(`${decodeURIComponent(p.username)}:${decodeURIComponent(p.password)}`).toString('base64')}` : undefined;
+  const hostPort = `${opts.host}:${opts.port}`;
+  const req = (p.protocol === 'https:' ? httpsRequest : httpRequest)({
+    host: p.hostname.replace(/^\[|\]$/g, ''),
+    port: p.port || (p.protocol === 'https:' ? 443 : 80),
+    method: 'CONNECT',
+    path: hostPort,
+    headers: { host: hostPort, ...(auth ? { 'proxy-authorization': auth } : {}) },
+  });
+  req.once('connect', (res: IncomingMessage, socket: Duplex) => {
+    if (res.statusCode === 200) return cb(null, socket);
+    socket.destroy();
+    cb(new Error(`The proxy refused the connection to ${hostPort} (HTTP ${res.statusCode})`));
+  });
+  req.once('error', (e) => cb(e));
+  req.end();
 }

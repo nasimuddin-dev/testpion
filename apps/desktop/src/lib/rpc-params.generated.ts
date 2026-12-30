@@ -607,6 +607,7 @@ export interface RpcParamTypes {
   'settings.export': RpcCommonParams;
   'settings.get': RpcCommonParams;
   'settings.import': RpcCommonParams & { doc: Record<string, unknown>; dryRun?: boolean; confirmSecurity?: boolean };
+  'settings.proxyFor': RpcCommonParams & { url: string; proxy?: Record<string, unknown> };
   'settings.proxyInfo': RpcCommonParams;
   'settings.reset': RpcCommonParams & { keys?: string[] };
   'settings.save': RpcCommonParams;
@@ -710,4 +711,4 @@ export interface RpcParamTypes {
   'wsock.send': RpcCommonParams & { id: string; data: string };
 }
 
-export const RPC_METHOD_COUNT = 693;
+export const RPC_METHOD_COUNT = 694;

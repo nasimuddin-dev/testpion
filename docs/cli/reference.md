@@ -241,6 +241,8 @@ The app's settings (the ones in Settings in the window, per computer) for script
 | `TESTPION_VAULT_PASSPHRASE` | The passphrase of the vault (`testpion secrets vault`) where no OS keyring is available: CI, containers |
 | `TESTPION_TEAM_KEY` | The team key: opens the workspace's `team-secrets.json` ([team secrets](../security/secrets.md#team-secrets-share-values-in-git-encrypted)) |
 | `TESTPION_AI_PROVIDER`, `TESTPION_AI_MODEL` (`_SMALL`, `_LARGE`), `TESTPION_AI_LOCAL_ONLY` | The AI model the CLI and CI use |
+| `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` | Outbound proxy, as curl reads them; http, https and SOCKS addresses |
+| `TESTPION_PAC` | A PAC file (address or path) that names the proxy of each address, instead of these variables |
 | `TESTPION_NO_PROXY`, `TESTPION_USE_SYSTEM_CA`, `TESTPION_CA_FILE` | Outbound proxy off, the OS certificate store, extra CA certificates |
 | `TESTPION_RESOLVE` | Host addresses for everything the CLI sends, like `curl --resolve`: `api.example.com=10.0.0.5, *.shop.example=staging.internal`. The commands that send also take `--resolve name=address` (repeatable). The URL, `Host` header and TLS name stay; direct connections only. |
 | `TESTPION_BLOCK_PRIVATE_NETWORKS`, `TESTPION_ALLOW_HOSTS`, `TESTPION_ALLOW_PROCESSES` | The network policy for shared use ([privacy](/security/privacy)) |
@@ -423,6 +425,7 @@ What a workspace holds, for scripts and AI agents (`--json`), the same as the `l
 testpion collections                     # each collection: requests, gRPC calls, connections, owners (CODEOWNERS)
 testpion collections --owner @org/payments   # only the collections that team owns (or --owner payments)
 testpion doctor -w my-workspace          # Node.js, SQLite, secrets, proxy, certificates, workspace files (exit 1 on errors)
+testpion doctor --proxy-for https://api.example.com   # which proxy that address goes through, or that it goes direct
 testpion doctor --fix --dry-run          # what a repair of the workspace files would do; without --dry-run it repairs (git undo takes it back)
 testpion runs prune --dry-run --json    # delete runs beyond the retention (newest 500, none older than 90 days; --keep, --days)
 testpion diagnostics --json              # for a bug report: versions, settings without secrets, the last 500 log records, workspace size (masked)

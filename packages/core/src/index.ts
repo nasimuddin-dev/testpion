@@ -336,6 +336,8 @@ export * from './storage/env-edit.js';
 export * from './net/policy.js';
 export * from './net/local-guard.js';
 export * from './net/proxy.js';
+export { evaluatePac, parsePacAnswer } from './net/pac.js';
+export { connectSocks, isSocksUrl, parseSocks, type SocksProxy } from './net/socks.js';
 export * from './net/host-map.js';
 export * from './net/process.js';
 export * from './net/source-address.js';

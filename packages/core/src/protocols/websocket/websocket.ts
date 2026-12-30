@@ -3,7 +3,7 @@ import { request as httpsRequest } from 'node:https';
 import { lookup } from 'node:dns/promises';
 import { connect } from 'node:net';
 import { assertUrlAllowed } from '../../net/policy.js';
-import { ensureProxyApplied, websocketDispatcher } from '../../net/proxy.js';
+import { currentNet, ensureProxyApplied, websocketDispatcher, type NetConfig } from '../../net/proxy.js';
 import type { WebSocket as UndiciWebSocket } from 'undici';
 import { ApsError } from '../../errors.js';
 import { shortId } from '../../util/ids.js';
@@ -70,6 +70,7 @@ export class WebSocketSession {
   }
 
   private open(timeoutMs: number): Promise<void> {
+    const net = currentNet(); // this call's, also when the connection fails later
     const headers: Record<string, string> = {};
     for (const h of this.opts.headers ?? []) if (h.enabled !== false && h.key) headers[h.key] = h.value;
     // the handshake is an HTTP request: ws:// and wss:// use the cookies of http:// and https://
@@ -146,7 +147,7 @@ export class WebSocketSession {
           return;
         }
         // undici reports failed handshakes without a message: find out what went wrong
-        void diagnoseWebSocketFailure(this.url, msg || (e.error?.cause ? String(e.error.cause) : '')).then((err) => {
+        void diagnoseWebSocketFailure(this.url, net, msg || (e.error?.cause ? String(e.error.cause) : '')).then((err) => {
           this.emit('system', `Error: ${err.message}`);
           reject(err);
         });
@@ -179,7 +180,7 @@ export class WebSocketSession {
  * Why a WebSocket handshake failed, in words: the server's name doesn't resolve, nothing listens on
  * the port, TLS fails, or the server answered with HTTP instead of switching to WebSocket.
  */
-async function diagnoseWebSocketFailure(url: string, hint = ''): Promise<ApsError> {
+async function diagnoseWebSocketFailure(url: string, net: NetConfig, hint = ''): Promise<ApsError> {
   let u: URL;
   try {
     u = new URL(url);
@@ -188,6 +189,16 @@ async function diagnoseWebSocketFailure(url: string, hint = ''): Promise<ApsErro
   }
   const host = u.hostname.replace(/^\[|\]$/g, '');
   const port = Number(u.port || (u.protocol === 'wss:' ? 443 : 80));
+  // behind a proxy nothing is asked directly: it would go around the proxy, and answer for another way than the one that failed
+  try {
+    const proxy = await net.route(url.replace(/^ws(s?):/i, 'http$1:'));
+    if (proxy)
+      return new ApsError('NetworkError', `The WebSocket connection to ${u.host} through the proxy ${new URL(proxy).host} failed${hint ? `: ${hint}` : ''}`, {
+        suggestions: ['Check the proxy in Settings ▸ Proxy, and that it allows this address.', 'Check the URL, subprotocols and handshake headers.'],
+      });
+  } catch (e) {
+    if (e instanceof ApsError) return e;
+  }
   try {
     await lookup(host);
   } catch {

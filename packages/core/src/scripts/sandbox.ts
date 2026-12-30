@@ -620,8 +620,15 @@ export function evaluateExpressionInThread(expr: string, input: ExpressionInput,
   return withEngine(() => evaluateExpressionNow(expr, input, opts));
 }
 
-async function evaluateExpressionNow(expr: string, input: ExpressionInput, opts: { timeoutMs?: number; memoryMb?: number } = {}): Promise<{ value?: unknown; error?: string }> {
-  if (!expr?.trim()) return { error: 'The expression is empty' };
+/**
+ * Run a whole program (a PAC file with the functions it may call) the same way: a fresh context, no host functions, its own
+ * time and memory. Answers its last value when that is text, or the error.
+ */
+export function evaluateSourceInThread(source: string, file: string, opts: { timeoutMs?: number; memoryMb?: number } = {}): Promise<{ value?: string; error?: string }> {
+  return withEngine(() => evaluateSourceNow(source, file, opts));
+}
+
+async function evaluateSourceNow(source: string, file: string, opts: { timeoutMs?: number; memoryMb?: number }, what = 'It'): Promise<{ value?: string; error?: string }> {
   const mod = await getModule();
   const rt = getRuntime(mod);
   const timeoutMs = opts.timeoutMs ?? 250;
@@ -630,23 +637,16 @@ async function evaluateExpressionNow(expr: string, input: ExpressionInput, opts:
   rt.setInterruptHandler(() => Date.now() > deadline);
   const vm = rt.newContext();
   try {
-    const source = `"use strict";
-const __d = JSON.parse(${JSON.stringify(JSON.stringify(input ?? {}))});
-const status = __d.status, headers = __d.headers || {}, body = __d.body, $ = __d.body, text = __d.text, vars = __d.vars || {};
-JSON.stringify({ v: (function () { return (
-${expr}
-); })() });`;
-    const r = vm.evalCode(source, 'expression.js');
+    const r = vm.evalCode(source, file);
     if (r.error) {
       const err = vm.dump(r.error);
       r.error.dispose();
       const msg = typeof err === 'object' && err ? `${(err as { name?: string }).name ?? 'Error'}: ${(err as { message?: string }).message ?? JSON.stringify(err)}` : String(err);
-      return { error: /interrupted/i.test(msg) ? `The expression took longer than ${timeoutMs} ms` : msg };
+      return { error: /interrupted/i.test(msg) ? `${what} took longer than ${timeoutMs} ms` : msg };
     }
-    const json = vm.typeof(r.value) === 'string' ? vm.getString(r.value) : undefined;
+    const value = vm.typeof(r.value) === 'string' ? vm.getString(r.value) : undefined;
     r.value.dispose();
-    const parsed = json === undefined ? {} : (JSON.parse(json) as { v?: unknown });
-    return { value: parsed.v };
+    return { value };
   } catch (e) {
     return { error: (e as Error).message };
   } finally {
@@ -664,6 +664,19 @@ ${expr}
       runtime = undefined;
     }
   }
+}
+
+async function evaluateExpressionNow(expr: string, input: ExpressionInput, opts: { timeoutMs?: number; memoryMb?: number } = {}): Promise<{ value?: unknown; error?: string }> {
+  if (!expr?.trim()) return { error: 'The expression is empty' };
+  const source = `"use strict";
+const __d = JSON.parse(${JSON.stringify(JSON.stringify(input ?? {}))});
+const status = __d.status, headers = __d.headers || {}, body = __d.body, $ = __d.body, text = __d.text, vars = __d.vars || {};
+JSON.stringify({ v: (function () { return (
+${expr}
+); })() });`;
+  const r = await evaluateSourceNow(source, 'expression.js', opts, 'The expression');
+  if (r.error !== undefined) return { error: r.error };
+  return { value: r.value === undefined ? undefined : (JSON.parse(r.value) as { v?: unknown }).v };
 }
 
 /**

@@ -199,3 +199,15 @@ Next to review: `import/insomnia-export.ts`, `import/opencollection-export.ts`, 
 **Regression:** unit and AI 7,356 passed (`cli-fast-path` failed beside other work, passes alone 3 of 3), integration 462, 10 of 10 affected UI plans (`datasets` too, with Windows unlocked). `import-perf` uses `expectWithin` for the re-import (owner, 2026-12-30).
 
 **Next:** gap 7 (SOCKS and PAC): undici 8.12 has `Socks5ProxyAgent`; a PAC file is a script from the network and needs the sandbox. Then 17 and 16.
+
+## 2026-12-30, owner's session (SOCKS proxies and PAC files)
+
+**Built:** gap 7. `net/socks.ts` (SOCKS 4, 4a, 5, 5h; own client, undici's prints an "experimental" warning and has no SOCKS 4), `net/pac.ts` (the file runs in the script engine; names it asks for are looked up outside and handed in), `NetConfig.route()` names the proxy of an address. Left out: `FindProxyForURLEx` and the other IPv6 functions, WPAD (finding the file by itself is not safe), the operating system's own PAC setting, the Debugger's upstream proxy (http only), Kafka, MQTT and gRPC.
+
+**Fixed on the way:** load test threads got the masked proxy password; a WebSocket that failed behind a proxy was tried again around the proxy.
+
+**Regression:** unit and AI 7,376 passed, 3 failed: two pinned texts, corrected and passing; `cli-fast-path`, which sits at its limit of 6x bare node (start time unchanged: 311 ms against 306 ms) and passes alone 2 of 3. Integration 462, UI plans 9 of 9.
+
+**CI:** the Windows run of 8ae5acf7 failed on `script-convert-v2` "a long script converts quickly" by 10 ms (2,010 of 2,000 ms; 0.2 s here). Its budget is fixed and does not follow the machine: the owner decides whether it may use `expectWithin`.
+
+**Next:** gap 17 (a monitor from several entries of the history; History has no selection of several rows yet; `flow-from-exchanges.ts` makes the test), then 16.

@@ -59,7 +59,7 @@ Ordered by value for the effort. None needs the cloud.
 | 4 | **OpenAPI 3.2** (built 2026-12-30) | Insomnia, Bruno in part | 3.0 and 3.1 | M | High |
 | 5 | **Hide secrets on screen** | Insomnia, Kreya | **Built 2026-12-28** | S | High |
 | 6 | **Record a browser flow into a test** | k6 Studio, Katalon | Browser steps are written by hand; HTTP traffic can be recorded | L | High |
-| 7 | **SOCKS proxies and PAC files** | Proxyman, curl; companies need PAC | HTTP proxies only; `--socks5` of a pasted cURL is not used | M | Medium |
+| 7 | **SOCKS proxies and PAC files** (built 2026-12-30) | Proxyman, curl; companies need PAC | HTTP proxies only; `--socks5` of a pasted cURL is not used | M | Medium |
 | 8 | **One list of the programs whose HTTPS cannot be read** | HTTP Debugger | **Built 2026-12-28** | S | Medium |
 | 9 | **Automatic headers: shown, and left out per request** | Bruno, Postman | **Built 2026-12-29** | S | Medium |
 | 10 | **Ask for a value when sending** | Bruno, Kreya, Insomnia | **Built 2026-12-29** | S–M | Medium |

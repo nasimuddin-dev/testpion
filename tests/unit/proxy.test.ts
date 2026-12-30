@@ -3,7 +3,7 @@ import { createServer, request as httpRequest, type Server } from 'node:http';
 import { connect as netConnect, type AddressInfo } from 'node:net';
 import { WebSocketServer } from 'ws';
 import { Server as SocketIoServer } from 'socket.io';
-import { SocketIoSession, WebSocketSession, bypassed, executeHttp, proxyFor, setProxySettings } from '../../packages/core/src/index.js';
+import { SocketIoSession, WebSocketSession, bypassed, executeHttp, proxyFor, runLoad, setProxySettings } from '../../packages/core/src/index.js';
 
 describe('proxy rules', () => {
   afterAll(() => setProxySettings({ mode: 'env' }));
@@ -106,6 +106,14 @@ describe('requests through a proxy', () => {
     const r = await executeHttp({ method: 'GET', url: `${targetUrl}/own`, settings: { proxy: proxyUrl } });
     expect(r.response.status).toBe(200);
     expect(seen.length).toBe(before + 1);
+  });
+
+  it('the worker threads of a load test sign in at the proxy too', async () => {
+    setProxySettings({ mode: 'custom', url: proxyUrl, username: 'ada', password: 'pw' });
+    const before = seen.length;
+    const snap = await runLoad({ target: { kind: 'http', request: { method: 'GET', url: `${targetUrl}/load` } }, virtualUsers: 2, durationSec: 20, iterationsPerUser: 2 }, {}, { workers: 2 });
+    expect(snap.requests).toBe(4);
+    expect(new Set(seen.slice(before).map((s) => s.auth))).toEqual(new Set([`Basic ${Buffer.from('ada:pw').toString('base64')}`]));
   });
 
   it('WebSocket and Socket.IO connect through the proxy', async () => {

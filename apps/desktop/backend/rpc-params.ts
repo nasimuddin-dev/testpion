@@ -428,6 +428,7 @@ export const RPC_PARAMS: Record<string, ParamSpec> = {
   'secrets.teamShare': { environment: 's?', keys: 'sa?' },
   'secrets.teamUnshare': { environment: 's?', keys: 'sa?', leftOver: 'b?' },
   'settings.describeCertificates': { pem: 's' },
+  'settings.proxyFor': { url: 's', proxy: 'o?' },
   'sio.connect': { url: 's', path: 's?', headers: 'a?', auth: 's?' },
   'stats.requests': { collectionId: 's' },
   'terminal.ack': { id: 's', parsed: 'n', epoch: 'n?' },

@@ -1,6 +1,6 @@
 import { assertHostPath, assertUrlAllowed, getNetworkPolicy } from '../../net/policy.js';
 import { ENGINE_VERSION } from '../../version.js';
-import { currentNet, ensureProxyApplied } from '../../net/proxy.js';
+import { currentNet, ensureProxyApplied, proxyUrl } from '../../net/proxy.js';
 import { currentSourceAddress } from '../../net/source-address.js';
 import { createWriteStream, openAsBlob, readFileSync, mkdirSync, rmSync, type WriteStream } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
@@ -563,7 +563,7 @@ async function executeHttpAttemptOn(spec: HttpRequestSpec, opts: HttpExecOptions
   // a request's own proxy is a connection like any other: not to an address of this computer or its network where those are blocked
   if (s.proxy?.trim()) {
     try {
-      await assertUrlAllowed(s.proxy.trim());
+      await assertUrlAllowed(proxyUrl(s.proxy));
     } catch (e) {
       if (e instanceof ApsError) throw e; // (a proxy that is not a URL is reported when the connection is made)
     }

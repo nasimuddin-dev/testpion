@@ -819,8 +819,8 @@ export interface AppSettings {
   confirmUnresolvedSend?: boolean;
   /** Show a desktop notification when a run (tests, collection, evaluation) finishes while the app isn't in front. Default on. */
   notifyRunFinished?: boolean;
-  /** Outbound proxy: environment variables (default), a custom proxy, or none. The password is in the secret store. */
-  proxy?: { mode: 'env' | 'custom' | 'off'; url?: string; bypass?: string; username?: string; hosts?: string };
+  /** Outbound proxy: environment variables (default), a custom proxy, a PAC file, or none. The password is in the secret store. */
+  proxy?: { mode: 'env' | 'custom' | 'pac' | 'off'; url?: string; pacUrl?: string; bypass?: string; username?: string; hosts?: string };
   /** Certificate authorities HTTPS trusts besides the built-in list: the OS store and/or extra PEM certificates. */
   tls?: { systemCa?: boolean; extraCa?: string };
   /**

@@ -17,7 +17,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ApsError } from '../errors.js';
 import { getNetworkPolicy } from '../net/policy.js';
-import { getProxySettings, getTlsTrust } from '../net/proxy.js';
+import { currentNet, getTlsTrust } from '../net/proxy.js';
 import { LatencyRecorder, round } from '../util/stats.js';
 import { sleep } from '../util/concurrency.js';
 import { composeSnapshot, feedRowCount, LIVE_RECORDER, peakUsers, planTarget, prepareLoadTest, runLoadTest, type LoadRaw, type LoadSnapshot, type LoadTally, type LoadTestConfig, type LoadTestDeps } from './load.js';
@@ -114,7 +114,7 @@ export function threadGenerator(file: string): LoadGenerator {
   return {
     open: (on) =>
       new Promise<void>((resolve, reject) => {
-        const net = { policy: getNetworkPolicy(), proxy: getProxySettings(), trust: (({ systemCa, extraCa }) => ({ systemCa, extraCa }))(getTlsTrust()) };
+        const net = { policy: getNetworkPolicy(), proxy: currentNet().settings, trust: (({ systemCa, extraCa }) => ({ systemCa, extraCa }))(getTlsTrust()) };
         w = new Worker(file, { workerData: { net } });
         w.on('error', (e) => (reject(e), on.lost(e)));
         // a generator that ends without its last counts (it crashed, or ran out of memory)

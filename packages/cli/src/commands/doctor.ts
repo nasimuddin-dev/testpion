@@ -1,7 +1,7 @@
 /** `testpion doctor`: is this machine (and the workspace) ready to run TestPion? */
 import { accessSync, constants, existsSync } from 'node:fs';
 import { Command } from 'commander';
-import { gitIdentity, isInGitRepository, missingSecrets, WorkspaceManager, workspaceStorage, ENGINE_VERSION, collectDiagnostics, diagnosticsSummary, repairIntegrity, type IntegrityRepair } from '@testpion/core';
+import { currentNet, gitIdentity, isInGitRepository, missingSecrets, WorkspaceManager, workspaceStorage, ENGINE_VERSION, collectDiagnostics, diagnosticsSummary, repairIntegrity, type IntegrityRepair } from '@testpion/core';
 import { cliSecrets, EXIT, green, red, yellow, dim, bold, printJson, findWorkspaceUp, withWorkspace, WORKSPACE_OPTION } from '../shared.js';
 
 interface Check {
@@ -17,8 +17,9 @@ export function registerDoctorCommand(program: Command): void {
     .option(...WORKSPACE_OPTION)
     .option('--fix', 'repair the workspace files where there is one right answer (ids used twice, folders that are gone, a file that no longer reads and has an earlier save); testpion git undo takes it back')
     .option('--dry-run', 'with --fix: change nothing, say what would be repaired')
+    .option('--proxy-for <url>', 'also say which proxy this address goes through (environment variables, TESTPION_PAC)')
     .option('--json', 'print the checks as JSON')
-    .action(async (o: { workspace?: string; fix?: boolean; dryRun?: boolean; json?: boolean }) => {
+    .action(async (o: { workspace?: string; fix?: boolean; dryRun?: boolean; proxyFor?: string; json?: boolean }) => {
       const checks: Check[] = [];
       let integrity: IntegrityRepair | undefined;
       const add = (name: string, status: Check['status'], detail: string) => checks.push({ name, status, detail });
@@ -61,9 +62,17 @@ export function registerDoctorCommand(program: Command): void {
           : 'none in the environment (the CLI reads secrets from TESTPION_SECRET_* variables or {{$env.NAME}})',
       );
 
-      const proxyEnv = ['HTTPS_PROXY', 'HTTP_PROXY', 'https_proxy', 'http_proxy'].find((k) => process.env[k]);
+      const proxyEnv = ['HTTPS_PROXY', 'HTTP_PROXY', 'https_proxy', 'http_proxy', 'ALL_PROXY', 'all_proxy'].find((k) => process.env[k]);
       const proxyMode = settings.proxy?.mode ?? 'env';
-      add('Proxy', 'ok', proxyMode === 'off' ? 'off' : proxyMode === 'custom' ? `custom: ${settings.proxy?.url ?? '(no URL)'}` : proxyEnv ? `from ${proxyEnv}` : 'none (direct connections)');
+      add('Proxy', 'ok', process.env.TESTPION_NO_PROXY ? 'off (TESTPION_NO_PROXY)' : process.env.TESTPION_PAC ? `PAC file: ${process.env.TESTPION_PAC}` : proxyMode === 'off' ? 'off' : proxyMode === 'pac' ? `PAC file: ${settings.proxy?.pacUrl ?? '(no address)'}` : proxyMode === 'custom' ? `custom: ${settings.proxy?.url ?? '(no URL)'}` : proxyEnv ? `from ${proxyEnv}` : 'none (direct connections)');
+      if (o.proxyFor) {
+        try {
+          const to = await currentNet().route(o.proxyFor);
+          add('Proxy for', 'ok', `${o.proxyFor}: ${to ? to.replace(/\/\/[^/@]*@/, '//') : 'direct'}`);
+        } catch (e) {
+          add('Proxy for', 'error', URL.canParse(o.proxyFor) ? (e as Error).message : `"${o.proxyFor}" is not an address (for example https://api.example.com)`);
+        }
+      }
       if (process.env.NODE_EXTRA_CA_CERTS)
         add(
           'Certificates',

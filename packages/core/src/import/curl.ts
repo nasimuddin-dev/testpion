@@ -95,7 +95,7 @@ const IGNORED_WITH_VALUE = new Set([
   '--trace', '--trace-ascii', '--trace-config', '--stderr', '--netrc-file', '--keepalive-time', '--keepalive-cnt', '--tls-max', '--proto', '--proto-default', '--proto-redir',
   '--request-target', '--noproxy', '--local-port', '--expect100-timeout', '--happy-eyeballs-timeout-ms', '--variable', '--output-dir', '--create-file-mode', '--pinnedpubkey',
   '--crlfile', '--engine', '--egd-file', '--random-file', '--rate', '--login-options', '--service-name', '--proxy-cacert', '--proxy-cert', '--proxy-key', '--proxy-pass',
-  '--preproxy', '--socks4', '--socks4a', '--socks5', '--socks5-hostname', '--delegation', '--krb', '--hostpubmd5', '--hostpubsha256', '--pubkey', '--mail-from', '--mail-rcpt',
+  '--preproxy', '--delegation', '--krb', '--hostpubmd5', '--hostpubsha256', '--pubkey', '--mail-from', '--mail-rcpt',
   '--mail-auth', '--ftp-account', '--ftp-method', '--ftp-alternative-to-user', '--alt-svc', '--hsts', '--doh-url', '--ech', '--ipfs-gateway', '--sasl-authzid', '--haproxy-clientip',
 ]);
 
@@ -302,6 +302,12 @@ export function parseCurlArgs(args: string[]): HttpRequestSpec {
       case '-x':
       case '--proxy':
         settings.proxy = val();
+        break;
+      case '--socks5':
+      case '--socks5-hostname':
+      case '--socks4':
+      case '--socks4a':
+        settings.proxy = `${{ '--socks5': 'socks5', '--socks5-hostname': 'socks5h', '--socks4': 'socks4', '--socks4a': 'socks4a' }[flag]}://${val().replace(/^[a-z0-9]+:\/\//i, '')}`;
         break;
       case '-m':
       case '--max-time':

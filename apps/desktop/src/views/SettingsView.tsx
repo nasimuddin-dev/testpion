@@ -366,13 +366,27 @@ export function SettingsView() {
 
 interface ProxyInfo {
   passwordSet: boolean;
-  env: { HTTP_PROXY?: string; HTTPS_PROXY?: string; NO_PROXY?: string };
+  env: { HTTP_PROXY?: string; HTTPS_PROXY?: string; ALL_PROXY?: string; NO_PROXY?: string };
 }
 
-/** Outbound proxy: the environment variables (default), a custom proxy, or none. The password goes to the secret store. */
+/** Outbound proxy: the environment variables (default), a custom proxy, a PAC file, or none. The password goes to the secret store. */
 function ProxySettings({ value, onChange }: { value: NonNullable<AppSettings['proxy']>; onChange(v: NonNullable<AppSettings['proxy']>): void }) {
   const [info, setInfo] = useState<ProxyInfo>();
   const [password, setPassword] = useState('');
+  const [address, setAddress] = useState('');
+  const [answer, setAnswer] = useState<{ text: string; failed?: boolean }>();
+  const [checking, setChecking] = useState(false);
+  const check = async () => {
+    setChecking(true);
+    try {
+      const r = await call<{ url: string; proxy?: string }>('settings.proxyFor', { url: address, proxy: value });
+      setAnswer({ text: r.proxy ? `${r.url} goes through ${r.proxy}` : `${r.url} is reached directly` });
+    } catch (e) {
+      setAnswer({ text: (e as Error).message, failed: true });
+    } finally {
+      setChecking(false);
+    }
+  };
   const load = () => void call<ProxyInfo>('settings.proxyInfo').then(setInfo);
   useEffect(load, []);
   const savePassword = async (pw: string) => {
@@ -382,7 +396,7 @@ function ProxySettings({ value, onChange }: { value: NonNullable<AppSettings['pr
     useApp.getState().toast(pw ? 'Proxy password saved in the secret store' : 'Proxy password removed', 'success');
   };
   const env = info?.env ?? {};
-  const envSet = !!(env.HTTP_PROXY || env.HTTPS_PROXY);
+  const envProxy = env.HTTPS_PROXY ?? env.HTTP_PROXY ?? env.ALL_PROXY;
   const option = (mode: typeof value.mode, title: string, text: string) => (
     <label className="flex items-start gap-2 cursor-pointer">
       <input type="radio" name="proxy-mode" className="mt-1" checked={value.mode === mode} onChange={() => onChange({ ...value, mode })} />
@@ -395,23 +409,30 @@ function ProxySettings({ value, onChange }: { value: NonNullable<AppSettings['pr
   return (
     <>
       <div className="flex flex-col gap-3">
-        {option('env', 'Use the environment variables', envSet ? `HTTP_PROXY / HTTPS_PROXY are set on this computer: ${env.HTTPS_PROXY ?? env.HTTP_PROXY}${env.NO_PROXY ? `, except ${env.NO_PROXY}` : ''}.` : 'HTTP_PROXY, HTTPS_PROXY and NO_PROXY, like curl. None are set on this computer, so requests go direct.')}
+        {option('env', 'Use the environment variables', envProxy ? `They are set on this computer: ${envProxy}${env.NO_PROXY ? `, except ${env.NO_PROXY}` : ''}.` : 'HTTP_PROXY, HTTPS_PROXY, ALL_PROXY and NO_PROXY, like curl. None are set on this computer, so requests go direct.')}
         {option('custom', 'Use this proxy', 'For requests, OAuth token calls, AI providers, MCP over HTTP, WebSocket and datasets.')}
+        {option('pac', 'Use a PAC file', 'A proxy auto-configuration file from your company names the proxy of each address.')}
         {option('off', "Don't use a proxy", 'Connect directly, even when the environment variables are set.')}
       </div>
-      <Field label="Host addresses" hint="Send requests for a name to another address, like curl --resolve or a hosts file only TestPion reads: name=address, comma separated. The URL, the Host header and the TLS name stay. Direct connections only: a proxy resolves names itself.">
-        <Input className="mono" data-testid="host-addresses" placeholder="api.example.com=10.0.0.5, *.shop.example=staging.internal" value={value.hosts ?? ''} onChange={(e) => onChange({ ...value, hosts: e.target.value || undefined })} />
-      </Field>
-      {value.mode === 'custom' && (
+      {(value.mode === 'custom' || value.mode === 'pac') && (
         <div className="flex flex-col gap-3 pl-6">
-          <Field label="Proxy URL">
-            <Input className="mono" placeholder="http://proxy.example.com:8080" value={value.url ?? ''} onChange={(e) => onChange({ ...value, url: e.target.value })} />
-          </Field>
-          <Field label="Bypass the proxy for" hint="Comma separated, like NO_PROXY: host names (subdomains included), .domain suffixes, host:port, IP addresses, or * for everything.">
-            <Input className="mono" placeholder="localhost, 127.0.0.1, .internal.example.com" value={value.bypass ?? ''} onChange={(e) => onChange({ ...value, bypass: e.target.value })} />
-          </Field>
+          {value.mode === 'pac' && (
+            <Field label="PAC file" hint="Its address (http or https) or its path on this computer. The file is a script: it runs apart from TestPion, without files or network, and sees only the scheme, host and port of an address.">
+              <Input className="mono" data-testid="pac-url" placeholder="http://proxy.example.com/proxy.pac" value={value.pacUrl ?? ''} onChange={(e) => onChange({ ...value, pacUrl: e.target.value || undefined })} />
+            </Field>
+          )}
+          {value.mode === 'custom' && (
+            <>
+              <Field label="Proxy URL" hint="http://, https://, or a SOCKS proxy: socks5h:// and socks4a:// let the proxy resolve names, socks5:// and socks4:// resolve them on this computer.">
+                <Input className="mono" placeholder="http://proxy.example.com:8080" value={value.url ?? ''} onChange={(e) => onChange({ ...value, url: e.target.value })} />
+              </Field>
+              <Field label="Bypass the proxy for" hint="Comma separated, like NO_PROXY: host names (subdomains included), .domain suffixes, host:port, IP addresses, or * for everything.">
+                <Input className="mono" placeholder="localhost, 127.0.0.1, .internal.example.com" value={value.bypass ?? ''} onChange={(e) => onChange({ ...value, bypass: e.target.value })} />
+              </Field>
+            </>
+          )}
           <div className="grid grid-cols-2 gap-3">
-            <Field label="User name (optional)">
+            <Field label="User name (optional)" hint={value.mode === 'pac' ? 'Sent, with the password, to the proxies the file names.' : undefined}>
               <Input value={value.username ?? ''} autoComplete="off" onChange={(e) => onChange({ ...value, username: e.target.value || undefined })} />
             </Field>
             <Field label="Password" hint={info?.passwordSet ? 'A password is saved in the secret store.' : 'Saved in the OS secret store, never in settings.'}>
@@ -430,7 +451,23 @@ function ProxySettings({ value, onChange }: { value: NonNullable<AppSettings['pr
           </div>
         </div>
       )}
-      <p className="text-xs text-muted">A request's own proxy (request Settings) wins over this. WebSocket and Socket.IO connections use it too; gRPC reads the environment variables itself. The CLI always uses the environment variables (set TESTPION_NO_PROXY=1 to turn that off).</p>
+      <Field label="Host addresses" hint="Send requests for a name to another address, like curl --resolve or a hosts file only TestPion reads: name=address, comma separated. The URL, the Host header and the TLS name stay. Direct connections only: a proxy resolves names itself.">
+        <Input className="mono" data-testid="host-addresses" placeholder="api.example.com=10.0.0.5, *.shop.example=staging.internal" value={value.hosts ?? ''} onChange={(e) => onChange({ ...value, hosts: e.target.value || undefined })} />
+      </Field>
+      <Field label="Which proxy does an address use?" hint="Asked with the settings above, also before they are saved. Nothing is sent to the address.">
+        <div className="flex gap-2">
+          <Input className="mono flex-1" data-testid="proxy-check-url" placeholder="https://api.example.com" value={address} onChange={(e) => setAddress(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && address.trim() && void check()} />
+          <Button loading={checking} disabled={!address.trim()} reason="Enter an address first" onClick={() => void check()}>
+            Check
+          </Button>
+        </div>
+      </Field>
+      {answer && (
+        <p role="status" data-testid="proxy-check-answer" className={`text-sm break-words ${answer.failed ? 'text-bad' : 'text-muted'}`}>
+          {answer.text}
+        </p>
+      )}
+      <p className="text-xs text-muted">A request's own proxy (request Settings) wins over this. WebSocket and Socket.IO connections use it too; gRPC reads the environment variables itself. The CLI uses the environment variables, or the PAC file in TESTPION_PAC (TESTPION_NO_PROXY=1 turns both off).</p>
     </>
   );
 }
