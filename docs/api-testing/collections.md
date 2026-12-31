@@ -146,11 +146,14 @@ A `.http` or `.rest` file becomes a collection named after the file, one request
 - `@name = value` lines become collection variables, and `{{name}}` works as everywhere in TestPion.
 - `### Title` or `# @name login` names a request; query lines that continue the URL on the next lines are joined.
 - `Authorization: Basic user password` becomes basic auth and `Authorization: Bearer …` bearer auth; other headers stay as they are.
+- GraphQL requests become GraphQL requests with their variables: `GRAPHQL <url>` of the JetBrains client, and `X-REQUEST-TYPE: GraphQL` of the REST Client.
+- `WEBSOCKET <url>` becomes a WebSocket connection, and the messages between `===` lines its saved messages. `GRPC <host>/<service>/<method>` becomes a gRPC call (`grpcs://` turns on TLS): choose its `.proto` file, or read the methods from the server.
+- A `multipart/form-data` body becomes form fields, with `< ./photo.png` as a file. Check the path after importing.
 - Form bodies become form fields, JSON and XML bodies stay as written, and `< ./file.json` is a body from a file (check the path after importing).
 - REST Client chaining works: a named request that another one reads (`{{login.response.body.$.access_token}}`, `{{login.response.headers.X-Token}}`) keeps its response for it, so the token flows to the next request when the collection runs.
 - JetBrains response handlers (`> {% … %}`) become the request's test script and pre-request scripts (`< {% … %}`) its pre-request script. They run as written: `client.test`, `client.assert`, `client.global.set`, `response.body`, `response.status` and `request.variables.set` map to `tp.*`. A handler kept in a separate `.js` file isn't imported, and the import says so.
 
-**Export ▸ .http file** writes a collection back as one file for those tools: folders become the request titles, collection variables `@name = value` lines, and bearer, basic and header API key auth (inherited from a folder or the collection too) an `Authorization` or key header. Scripts and non-HTTP requests are left out, and a message lists them.
+**Export ▸ .http file** writes a collection back as one file for those tools: folders become the request titles, collection variables `@name = value` lines, and bearer, basic and header API key auth (inherited from a folder or the collection too) an `Authorization` or key header. GraphQL requests, multipart bodies, WebSocket connections and gRPC calls are written too. The two tools differ there, and the message after the export says what to know: GraphQL is written as the REST Client reads it (write `GRAPHQL` in place of `POST` for JetBrains), and only JetBrains runs WebSocket and gRPC. Scripts and Socket.IO, MQTT and Kafka connections are left out, and a message lists them.
 
 ### AsyncAPI
 

@@ -18,6 +18,26 @@ const n = (s: unknown) => normalizeHoppscotch(s);
 const hkv = (list: unknown): KeyValue[] =>
   (Array.isArray(list) ? list : []).filter((x: Any) => x?.key).map((x: Any) => ({ key: n(x.key), value: n(x.value ?? ''), enabled: x.active !== false, ...(x.description ? { description: String(x.description) } : {}) }));
 
+/** A text of Hoppscotch's bulk editor: as it is, or in quotes with JSON escapes when it holds `:`, `#` or a line break. */
+const bulkText = (s: string): string => {
+  const t = s.trim();
+  if (!/^".*"$/.test(t)) return t;
+  try {
+    return String(JSON.parse(t));
+  } catch {
+    return t;
+  }
+};
+
+/** A form body, which Hoppscotch keeps as text: `name: value` a line, `#` before one that is off. */
+function formFields(text: string): KeyValue[] {
+  return text.split(/\r?\n/).flatMap((line) => {
+    const m = /^\s*(#?)\s*("(?:\\.|[^"\\])*"|[^:]*)(?::(.*))?$/.exec(line);
+    const key = m ? n(bulkText(m[2]!)) : '';
+    return key ? [{ key, value: n(bulkText(m![3] ?? '')), enabled: !m![1] }] : [];
+  });
+}
+
 /** True for an environment export: a list of `{ name, variables: [] }`. */
 export function isHoppscotchEnvironments(d: unknown): boolean {
   const list = Array.isArray(d) ? d : d && typeof d === 'object' ? [d] : [];
@@ -32,11 +52,13 @@ function environments(d: unknown, findings: Findings): { envs: Environment[]; se
   const secrets: Record<string, Record<string, string>> = {};
   for (const e of list) {
     const name = String(e.name ?? 'Hoppscotch environment');
-    const id = slugify(name) || 'env';
+    // (two that are spelled alike keep their own secret values)
+    let id = slugify(name) || 'env';
+    for (let i = 2; envs.some((x) => x.id === id); i++) id = `${slugify(name) || 'env'}-${i}`;
     const needed: string[] = [];
     const variables = (e.variables as Any[]).filter((v) => v?.key).map((v) => {
-      // v2 has initialValue / currentValue, v1 value
-      const value = String(v.currentValue ?? v.value ?? v.initialValue ?? '');
+      // v2 has initialValue / currentValue (empty: the initial one holds), v1 value
+      const value = String(v.currentValue || v.value || v.initialValue || '');
       if (v.secret) {
         if (value) (secrets[id] ??= {})[String(v.key)] = n(value);
         else needed.push(String(v.key));
@@ -111,10 +133,12 @@ export function parseHoppscotch(text: string): ImportDocument {
     }
     const ct = r.body?.contentType ?? '';
     const body =
-      typeof r.body?.body === 'string'
+      typeof r.body?.body === 'string' && /x-www-form-urlencoded/i.test(ct)
+        ? { type: 'form-urlencoded' as const, fields: formFields(r.body.body) }
+        : typeof r.body?.body === 'string'
         ? bodyFromMime(ct, n(r.body.body), undefined)
         : Array.isArray(r.body?.body)
-          ? bodyFromMime(ct, undefined, r.body.body.map((f: Any) => ({ name: f.key, value: n(f.value), disabled: f.active === false, type: f.isFile ? 'file' : 'text' })))
+          ? bodyFromMime(ct, undefined, r.body.body.map((f: Any) => ({ name: f.key, value: f.isFile ? '' : n(f.value), disabled: f.active === false, type: f.isFile ? 'file' : 'text' })))
           : undefined;
     return {
       kind: 'http',
@@ -130,7 +154,7 @@ export function parseHoppscotch(text: string): ImportDocument {
     const a = mapForeignAuth('hoppscotch', c.auth, where);
     findings.notes(a.notes);
     const headers = hkv(c.headers);
-    const variables: KeyValue[] = (Array.isArray(c.variables) ? c.variables : []).filter((v: Any) => v?.key).map((v: Any) => ({ key: String(v.key), value: n(v.value ?? v.initialValue ?? ''), enabled: true }));
+    const variables: KeyValue[] = (Array.isArray(c.variables) ? c.variables : []).filter((v: Any) => v?.key).map((v: Any) => ({ key: String(v.key), value: n(v.currentValue || v.value || v.initialValue || ''), enabled: true }));
     const secretVars = (Array.isArray(c.variables) ? c.variables : []).filter((v: Any) => v?.key && v.secret);
     if (secretVars.length) findings.add({ code: 'VALUE_NEEDED', severity: 'changed', where: [where], message: `Values needed: ${secretVars.map((v: Any) => v.key).join(', ')} (secret variables of "${where}": Hoppscotch keeps their values in the app, not in the export)` });
     const pre = String(c.preRequestScript ?? '').trim();

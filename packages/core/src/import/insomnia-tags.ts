@@ -23,13 +23,15 @@ export interface InsomniaImported {
 const DYNAMIC = new Set(DYNAMIC_VARIABLES.map((v) => v.name));
 const TAG = /\{%\s*([\w.-]+)\s*([\s\S]*?)\s*%\}/g;
 
-/** `'a', 'b::x', 60` → ['a', 'b::x', '60']; `b64::<base64>::46b` arguments are decoded (Insomnia encodes some). */
+/** `'a', 'b::x', 60` → ['a', 'b::x', '60']; `b64::<base64>::46b` arguments are decoded (Insomnia encodes some); a variable written without quotes (`_.token`) is `{{token}}`. */
 export function tagArgs(raw: string): string[] {
   const out: string[] = [];
   for (const m of raw.matchAll(/'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"|([^,\s]+)/g)) {
     const v = (m[1] ?? m[2] ?? m[3] ?? '').replace(/\\(['"\\])/g, '$1');
     const b64 = /^b64::([A-Za-z0-9+/=_-]*)::46b$/.exec(v);
-    out.push(b64 ? decodeB64(b64[1]!) : v);
+    const variable = m[3] === undefined ? null : /^_(?:\.([\w.-]+)|\[\s*(['"])([^'"\]]+)\2\s*\])$/.exec(m[3]);
+    if (variable) out.push(`{{${variable[1] ?? variable[3]}}}`);
+    else out.push(b64 ? decodeB64(b64[1]!) : v);
   }
   return out;
 }

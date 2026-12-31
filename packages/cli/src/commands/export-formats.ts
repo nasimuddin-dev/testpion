@@ -7,13 +7,16 @@ import { yellow, findWorkspaceUp, withWorkspace } from '../shared.js';
 export async function exportTextFormat(format: string, c: Collection, o: { workspace?: string; out?: string; consumer?: string; provider?: string }): Promise<boolean> {
   let text: string;
   let notes: string[];
-  if (format === 'http') ({ text, notes } = collectionToHttpFile(c));
+  // the gRPC calls and connections live beside the collection in its workspace
+  const savedItems = async () => {
+    const ws = o.workspace ?? findWorkspaceUp(process.cwd());
+    return ws ? await withWorkspace(ws, (store) => collectionSavedItems(store, c.id)) : undefined;
+  };
+  if (format === 'http') ({ text, notes } = collectionToHttpFile(c, await savedItems()));
   else if (format === 'pact') ({ text, notes } = collectionToPact(c, o));
   else if (isTestCodeFormat(format)) ({ text, notes } = collectionToTestCode(c, format));
   else if (format === 'asyncapi') {
-    // the connections live beside the collection in its workspace
-    const ws = o.workspace ?? findWorkspaceUp(process.cwd());
-    const items: Parameters<typeof collectionToAsyncApi>[1] = ws ? await withWorkspace(ws, (store) => collectionSavedItems(store, c.id)?.websocket ?? []) : [];
+    const items: Parameters<typeof collectionToAsyncApi>[1] = (await savedItems())?.websocket ?? [];
     ({ text, notes } = collectionToAsyncApi(c, items));
   } else return false;
   for (const n of notes) console.error(yellow(isTestCodeFormat(format) ? `note: ${n}` : `not exported: ${n}`));

@@ -6,7 +6,7 @@ import { mapForeignAuth } from './foreign-auth.js';
 import { normalizeTemplate } from './templates.js';
 import { parseDotenv } from './dotenv.js';
 import { Findings, newDocument, type ImportDocument } from './model.js';
-import { collectionOf, kv, type Any } from './import-helpers.js';
+import { collectionOf, kv, savedMessagesOf, type Any } from './import-helpers.js';
 import { finishDocument } from './pipeline.js';
 import type { ImportScriptsMode, ImportScriptsSummary } from './import-scripts.js';
 import { takeParsed } from './parsed.js';
@@ -58,8 +58,8 @@ function realtimeItem(it: Any, folder: string | undefined): { kind: 'grpc' | 'we
     const first = r.body?.grpc?.[0]?.content;
     return { kind: 'grpc', item: { id: shortId('lib-'), name: String(it.name || 'gRPC call'), folder, data: { target: url.replace(/^grpcs?:\/\//, ''), method: String(r.method ?? '').replace(/^\//, ''), message: normalizeTemplate(typeof first === 'string' ? first : '{}'), metadata: meta, tls: /^grpcs:/i.test(url), protoFiles: [] } } };
   }
-  const first = r.body?.ws?.[0]?.content;
-  return { kind: 'websocket', item: { id: shortId('lib-'), name: String(it.name || 'WebSocket'), folder, data: { url: normalizeTemplate(String(r.url ?? '')), mode: 'websocket', message: normalizeTemplate(typeof first === 'string' ? first : ''), headers: meta, protocols: '' } } };
+  const messages = (Array.isArray(r.body?.ws) ? r.body.ws : []).map((m: Any) => ({ name: m?.name, message: normalizeTemplate(typeof m?.content === 'string' ? m.content : '') }));
+  return { kind: 'websocket', item: { id: shortId('lib-'), name: String(it.name || 'WebSocket'), folder, data: { url: normalizeTemplate(String(r.url ?? '')), mode: 'websocket', message: messages[0]?.message ?? '', headers: meta, protocols: '', ...savedMessagesOf(messages) } } };
 }
 
 /** The first line of every imported Bruno script: it also loads the shim that runs Bruno's req / res / test (scripts/bruno.ts). */
@@ -167,6 +167,8 @@ export function parseBruno(text: string): ImportDocument {
         if (it.type === 'grpc-request' || it.type === 'ws-request') {
           const r2 = realtimeItem(it, path.join(' / ') || undefined);
           saved[r2.kind].push(r2.item);
+          const more = r2.kind === 'grpc' ? (r.body?.grpc?.length ?? 0) - 1 : 0;
+          if (more > 0) findings.add({ code: 'NOT_IMPORTED', severity: 'not-imported', where: [name], field: 'body', message: `"${name}": a gRPC call holds one message, so ${more} more ${more === 1 ? 'was' : 'were'} not imported` });
           if (r2.kind === 'grpc') findings.add({ code: 'NOT_IMPORTED', severity: 'changed', where: [name], message: `"${name}": the Bruno gRPC request came over as a gRPC call without its .proto file${r.protoPath ? ` (${r.protoPath})` : ''}: choose the proto file again` });
           return [];
         }
@@ -190,11 +192,14 @@ export function parseBruno(text: string): ImportDocument {
         if (it.type === 'graphql-request') {
           const gPre = brunoScript(brunoVars(r.vars).pre, r.script?.req);
           const gPost = brunoScript(brunoVars(r.vars).post, r.script?.res, brunoAssertionScript(r.assertions ?? []), r.tests);
-          let variables: Any | undefined;
+          // variables that are JSON only once {{x}} is filled in stay the text they are
+          const given = r.body?.graphql?.variables;
+          const written = typeof given === 'string' ? normalizeTemplate(given).trim() : given;
+          let variables: Any | string | undefined = written || undefined;
           try {
-            variables = r.body?.graphql?.variables ? JSON.parse(r.body.graphql.variables) : undefined;
+            if (typeof written === 'string' && written) variables = JSON.parse(written);
           } catch {
-            variables = undefined;
+            /* the text */
           }
           return [{ kind: 'graphql', id: shortId('gql-'), name, request: { endpoint: url, query: normalizeTemplate(r.body?.graphql?.query ?? ''), variables, headers, auth }, ...(gPre ? { preRequestScript: gPre } : {}), ...(gPost ? { testScript: gPost } : {}) }];
         }

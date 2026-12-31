@@ -89,6 +89,8 @@ A fault comes before anything else: the request is not matched, not forwarded, a
 
 **Rate limits.** Most APIs allow a number of requests in a time, and a client that ignores it fails in production first. With `--rate-limit 5/10s` the mock lets five requests through, counted from the first one, and answers the others `429` with `{"error": "rate_limited"}` and a `Retry-After` header: a client that waits that long is let through again. Every answer says how much is left, in the new spelling (`RateLimit`, `RateLimit-Policy`) and in the older one (`X-RateLimit-Limit`, `-Remaining`, `-Reset`, the last one as a time in seconds since 1970). The limit is for all clients of the mock together. A request with a fault of its own (`x-mock-fault: none`, for example) is not counted, and a request with the header `x-mock-state-reset: true` starts the count again.
 
+**Does your client wait?** When a refused request comes again before the time in `Retry-After` is over, the mock says so: *did not wait* in the request list of the Mock tab and in a simulation, *came again before Retry-After was over* in the terminal, and the header `x-mock-early-retry: true` in the answer. The same request means the same method, address and body. Equal requests that are sent side by side are not counted as a retry. To fail a CI job for it, run your tests with `testpion mock up shop --fail-on-early-retry -- npm test`.
+
 **One request, one fault.** Chance is no good in a test that must see the failure every time. A request can ask for its own fault with the header `x-mock-fault`, with or without faults on the server:
 
 | Header | The mock |
@@ -133,6 +135,7 @@ services:
 testpion mock up                      # list the simulations of the workspace
 testpion mock up shop                 # start one, until Ctrl+C
 testpion mock up shop -- npm test     # start it for your own command only
+testpion mock up shop --fail-on-early-retry -- npm test   # and fail when a client ignores Retry-After
 testpion test tests/checkout.yaml --simulation shop      # start it for this run only
 testpion run-collection "Checkout" --simulation shop
 ```

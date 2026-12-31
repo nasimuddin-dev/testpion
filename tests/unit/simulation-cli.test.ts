@@ -149,3 +149,41 @@ describe('mcp-server', () => {
     }
   }, 60_000);
 });
+
+describe('mock up --fail-on-early-retry', () => {
+  // sends one more request than the limit allows, then the refused one again: at once, or after the wait it was told
+  const client = `const get = () => fetch(process.env.PAYMENTS_URL + '/payments/1'); (async () => { await get(); const no = await get(); if (process.argv[2] === 'wait') await new Promise((ok) => setTimeout(ok, Number(no.headers.get('retry-after')) * 1000)); console.log((await get()).status); })();`;
+  beforeAll(() => {
+    writeFileSync(join(ws, 'retry.cjs'), client);
+    writeFileSync(join(ws, 'mocks', 'limited.simulation.yaml'), 'services: [{ name: payments, collection: Payments, faults: { rateLimit: 1/2s } }]\n');
+  });
+  const up = (name: string, flags: string[], ...command: string[]) => run('mock', 'up', name, ...flags, ...(command.length ? ['--', process.execPath, ...command] : []));
+
+  it('fails a command whose client did not wait, and only then', async () => {
+    const [hasty, patient, told, noLimit, noCommand] = await Promise.all([
+      up('limited', ['--fail-on-early-retry'], 'retry.cjs'),
+      up('limited', ['--fail-on-early-retry'], 'retry.cjs', 'wait'),
+      up('limited', [], 'retry.cjs'),
+      up('shop', ['--fail-on-early-retry'], 'retry.cjs'),
+      up('limited', ['--fail-on-early-retry']),
+    ]);
+    expect([hasty.status, hasty.out.trim(), hasty.err]).toEqual([1, '429', expect.stringContaining('payments: 1 request came again before Retry-After was over')]);
+    expect([patient.status, patient.out.trim()], patient.err).toEqual([0, '200']);
+    expect(patient.err).not.toContain('came again');
+    expect([told.status, told.err]).toEqual([0, expect.stringContaining('came again before Retry-After was over')]);
+    expect([noLimit.status, noLimit.err]).toEqual([2, expect.stringContaining('has a rate limit')]);
+    expect([noCommand.status, noCommand.err]).toEqual([2, expect.stringContaining('needs a command')]);
+  }, 60_000);
+});
+
+it('an .http file brings its WebSocket and gRPC requests into the workspace, and the export writes them again', async () => {
+  const file = join(ws, 'calls.http');
+  writeFileSync(file, '### Orders\nGRAPHQL https://x.test/graphql\n\n{ orders { id } }\n\n### Chat\nWEBSOCKET ws://localhost:1/chat\n\nhello\n===\nbye\n\n### Greet\nGRPC localhost:1/a.B/C\n\n{"n":1}\n');
+  const made = await run('import', file, '-w', ws, '--apply');
+  expect(made.status, made.err).toBe(0);
+  const out = await run('export', 'calls', '-f', 'http', '-w', ws);
+  expect(out.status, out.err).toBe(0);
+  expect(out.out).toContain('X-REQUEST-TYPE: GraphQL\n\n{ orders { id } }');
+  expect(out.out).toMatch(/### Chat\nWEBSOCKET ws:\/\/localhost:1\/chat\n\nhello\n===\nbye\n/);
+  expect(out.out).toMatch(/### Greet\nGRPC localhost:1\/a\.B\/C\n\n\{"n":1\}\n/);
+}, 60_000);

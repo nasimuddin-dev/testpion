@@ -56,7 +56,8 @@ const steps = [
     `${H}
      const a = node('e2e-drag:e2e-d3'); const b = node('e2e-drag2:e2e-dc'); if (!a || !b) return 'NO ROWS ' + !!a + '/' + !!b;
      const r = await __t.real.dnd(a, b); if (r !== 'ok') return 'DND: ' + r;
-     await __t.waitFor(async () => ((await shape('e2e-drag2')) === 'C[Three]' ? true : null), 5000);
+     // (saved in the new collection first, then taken out of the old one: wait for both)
+     await __t.waitFor(async () => ((await shape('e2e-drag2')) === 'C[Three]' && !/Three/.test(await shape('e2e-drag')) ? true : null), 5000);
      return (await shape('e2e-drag')) + ' | ' + (await shape('e2e-drag2'));`,
   ),
   step(
@@ -68,7 +69,7 @@ const steps = [
      await unfold('e2e-drag2:e2e-dc');
      const a = await __t.waitFor(() => node('e2e-drag2:e2e-d3'), 4000); const b = node('e2e-drag:e2e-db'); if (!a || !b) return 'NO ROWS ' + !!a + '/' + !!b;
      const r = await __t.real.dnd(a, b); if (r !== 'ok') return 'DND: ' + r;
-     await __t.waitFor(async () => ((await shape('e2e-drag2')) === 'C[]' ? true : null), 5000);
+     await __t.waitFor(async () => ((await shape('e2e-drag2')) === 'C[]' && /Three/.test(await shape('e2e-drag')) ? true : null), 5000);
      return 'closed: ' + closed + ' | ' + (await shape('e2e-drag')) + ' | ' + (await shape('e2e-drag2'));`,
   ),
   step(

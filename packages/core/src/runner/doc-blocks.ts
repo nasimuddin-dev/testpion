@@ -105,7 +105,7 @@ export function docTests(blocks: DocBlock[], file: string | undefined, normalize
   const steps: Array<{ raw: Record<string, unknown>; gives: string[]; after: string[]; block: DocBlock; ref?: string }> = [];
   const page = importHttpFile(http.map((b, i) => `### tp-block-${i}\n${b.code}`).join('\n'));
   const variables = Object.fromEntries(page.collection.variables.map((v) => [v.key, v.value]));
-  const requests = page.collection.items.filter((x) => x.kind === 'http');
+  const requests = page.collection.items.filter((x) => x.kind !== 'folder');
   let r = 0;
   for (const b of blocks) {
     if (b.lang === 'yaml') {
@@ -119,7 +119,9 @@ export function docTests(blocks: DocBlock[], file: string | undefined, normalize
     const ref = marks.find((m) => m.key === 'name')?.value.split(/\s/)[0];
     const item = requests[r];
     // a block without a request (only @variables, or not one at all) gives none
-    if (!item || item.kind !== 'http' || (item.name !== `tp-block-${i}` && item.name !== ref)) {
+    if (!item || (item.name !== `tp-block-${i}` && item.name !== ref)) {
+      if (/^(WEBSOCKET|GRPC)\s/m.test(b.code))
+        throw new ApsError('ConfigurationError', `An http block runs HTTP and GraphQL requests ${at(b)}`, { suggestions: ['Write a gRPC or WebSocket step in a ```yaml test block, or mark this one: ```http no-run'] });
       if (b.code.split('\n').some((l) => l.trim() && !/^\s*(#|\/\/|@)/.test(l)))
         throw new ApsError('ConfigurationError', `This http block has no request line (GET https://…) ${at(b)}`, { suggestions: ['Mark a block that is not to be run: ```http no-run'] });
       continue;
@@ -133,11 +135,15 @@ export function docTests(blocks: DocBlock[], file: string | undefined, normalize
     }
     const checks = marks.filter((x) => x.key === 'expect').map((x) => expectOf(x.value, at(b)));
     if (!checks.some((c) => c.type === 'status')) checks.unshift({ type: 'status', expected: 'success' } as CheckConfig);
+    const graphql = item.kind === 'graphql';
+    // (GraphQL answers a refused operation with 200 too)
+    if (graphql && !checks.some((c) => c.type.startsWith('graphql'))) checks.push({ type: 'graphql-no-errors' } as CheckConfig);
+    const [method, url] = graphql ? ['GraphQL', item.request.endpoint] : [item.request.method, item.request.url];
     steps.push({
       raw: {
-        type: 'http',
-        name: ref ?? `${item.request.method} ${item.request.url.replace(/^\{\{[^}]+\}\}|^https?:\/\/[^/]+/, '') || item.request.url}`,
-        request: item.request,
+        type: item.kind,
+        name: ref ?? `${method} ${url.replace(/^\{\{[^}]+\}\}|^https?:\/\/[^/]+/, '') || url}`,
+        ...(graphql ? { ...item.request } : { request: item.request }),
         checks,
         ...(Object.keys(extract).length ? { extract } : {}),
         ...(item.preRequestScript ? { preRequestScript: item.preRequestScript } : {}),

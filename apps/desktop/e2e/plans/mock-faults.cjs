@@ -1,6 +1,6 @@
 // A mock server with faults: started with an error rate of 100% every request is answered with the error status and the
 // Mock tab says the faults are on and lists the requests as faults; a request that asks for none (x-mock-fault: none) is
-// answered by its example; a rate limit typed in the Mock tab lets two requests through and answers the third 429; without server faults a request can still ask for its own (error=429, drop).
+// answered by its example; a rate limit typed in the Mock tab lets two requests through and answers the third 429, and the tab says when it comes again without waiting; without server faults a request can still ask for its own (error=429, drop).
 // Part of the end-to-end UI regression suite (see e2e/run-e2e.mjs and .claude/skills/ui-regression).
 const { withExpect, step } = require('../lib.cjs');
 
@@ -49,8 +49,12 @@ const steps = [
      window.__mockUrl = (await window.aps.invoke('mock.status', { collectionId: 'e2e-faults' })).url;
      const answers = [await window.__send(), await window.__send(), await window.__send(), await window.__send('none')];
      const said = row.getAttribute('data-mock-faults');
+     // the same request again, without waiting: the tab says that the client did not wait
+     await window.__send();
+     const early = await __t.waitFor(() => document.querySelector('[data-mock-early]'), 4000);
+     const line = /did not wait/.test(document.body.innerText);
      await window.aps.invoke('mock.stop', { collectionId: 'e2e-faults' });
-     return 'faults: ' + said + ' | answers: ' + answers.join(' ');`,
+     return 'faults: ' + said + ' | answers: ' + answers.join(' ') + ' | did not wait: ' + (early ? early.getAttribute('data-mock-early') : 'none') + ' ' + line;`,
   ),
   step(
     'a-request-asks-for-its-own',
@@ -67,6 +71,6 @@ module.exports = withExpect(steps, {
   'a-mock-that-always-fails': /^refused: true \| running: true \| faults: 100% answered 429$/,
   'every-request-fails-unless-it-asks-for-none': /^by chance: 429 429 \| none: 200$/,
   'the-mock-tab-says-so': /^faults: 100% answered 429 \| fields: 5 \| failed on purpose: 1 \| listed as a fault: true$/,
-  'a-rate-limit-typed-in-the-tab': /^faults: at most 2 requests an hour \| answers: 200 200 429 200$/,
+  'a-rate-limit-typed-in-the-tab': /^faults: at most 2 requests an hour \| answers: 200 200 429 200 \| did not wait: 1 true$/,
   'a-request-asks-for-its-own': /^faults: none \| plain: 200 \| error=429: 429 \| drop: no answer$/,
 });

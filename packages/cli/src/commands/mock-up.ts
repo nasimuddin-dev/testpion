@@ -1,7 +1,7 @@
 /** Simulations: several mocks started together (`mock up`), and for the length of a run (`--simulation` of test, run, run-collection and send). */
 import type { Command } from 'commander';
 import { ApsError, findSimulation, listSimulations, startSimulation, type RunningService, type RunningSimulation, type SimulationFile } from '@testpion/core';
-import { EXIT, green, red, yellow, dim, bold, cyan, CliError, onStopSignals, printJson, withWorkspace, WORKSPACE_OPTION } from '../shared.js';
+import { EARLY_RETRY, EXIT, green, red, yellow, dim, bold, cyan, CliError, onStopSignals, printJson, withWorkspace, WORKSPACE_OPTION } from '../shared.js';
 import { cli, emitEvent } from '../output.js';
 import { runChildCommand } from '../child-command.js';
 
@@ -68,7 +68,7 @@ export function addressEnvironment(variables: Record<string, string>): { env: Re
 }
 
 /** `mock up <name> -- <command>`: the command runs while the simulation is up. Its output is its own, so what is said here goes to stderr. */
-async function runWith(sim: RunningSimulation, command: string[], quiet: boolean): Promise<number> {
+async function runWith(sim: RunningSimulation, command: string[], quiet: boolean, failOnEarlyRetry: boolean): Promise<number> {
   const { env, left } = addressEnvironment(sim.variables);
   if (!quiet) {
     console.error(bold(`Simulation: ${sim.name}`));
@@ -83,7 +83,9 @@ async function runWith(sim: RunningSimulation, command: string[], quiet: boolean
     const counted = sim.services().filter((s) => s.requests !== undefined);
     if (counted.length) console.error(dim(`Simulation: ${counted.map((s) => `${s.name} answered ${s.requests}`).join(', ')}`));
   }
-  return code;
+  const early = sim.services().filter((s) => s.earlyRetries);
+  for (const s of early) if (!quiet || failOnEarlyRetry) console.error((failOnEarlyRetry ? red : yellow)(`${s.name}: ${s.earlyRetries} request${s.earlyRetries === 1 ? '' : 's'} ${EARLY_RETRY}`));
+  return early.length && failOnEarlyRetry && code === 0 ? EXIT.TEST_FAILURE : code;
 }
 
 const listed = ({ file, name, description, services, problem }: SimulationFile) => ({ file, name, ...(description ? { description } : {}), services, ...(problem ? { problem } : {}) });
@@ -96,8 +98,9 @@ export function registerMockUpCommand(program: Command): void {
     .argument('[command...]', 'a command to run while the services are up, e.g. -- npm test ({{paymentsUrl}} in it becomes the address)')
     .option(...WORKSPACE_OPTION)
     .option('-q, --quiet', 'do not log requests')
+    .option('--fail-on-early-retry', 'with a command: end with exit code 1 when a request that a rate limit refused came again before the wait of Retry-After was over')
     .option('--json', 'machine-readable output: the services and their variables first, then one line per request to a collection')
-    .action(async (name: string | undefined, command: string[], o: { workspace?: string; quiet?: boolean; json?: boolean }) => {
+    .action(async (name: string | undefined, command: string[], o: { workspace?: string; quiet?: boolean; json?: boolean; failOnEarlyRetry?: boolean }) => {
       await withWorkspace(o.workspace, async (store, ephemeral) => {
         if (ephemeral) throw new CliError('No workspace found: run inside a workspace folder or pass -w <name|path>', EXIT.CONFIG_ERROR);
         if (!name) {
@@ -114,13 +117,17 @@ export function registerMockUpCommand(program: Command): void {
         if (command.length && o.json) throw new CliError('--json and a command cannot be used together: the output is the command\'s own', EXIT.CONFIG_ERROR);
         let sim: RunningSimulation;
         try {
-          sim = await startSimulation(store, findSimulation(store, name), {
+          const found = findSimulation(store, name);
+          if (o.failOnEarlyRetry && !command.length) throw new CliError('--fail-on-early-retry needs a command after --: testpion mock up <name> --fail-on-early-retry -- npm test', EXIT.CONFIG_ERROR);
+          // (a check that can never fail would look like one that passed)
+          if (o.failOnEarlyRetry && !found.services.some((s) => s.kind === 'collection' && s.faults?.rateLimit)) throw new CliError(`--fail-on-early-retry: no collection of "${found.name}" has a rate limit (faults: { rateLimit: 5/10s })`, EXIT.CONFIG_ERROR);
+          sim = await startSimulation(store, found, {
             onRequest: (s, e) => {
               if (command.length) return;
-              if (o.json) return emitEvent('request', { service: s.name, method: e.method, path: e.path, status: e.status, ...(e.example ? { example: e.example } : {}), ...(e.forwarded ? { forwarded: true } : {}), ms: e.ms });
+              if (o.json) return emitEvent('request', { service: s.name, method: e.method, path: e.path, status: e.status, ...(e.example ? { example: e.example } : {}), ...(e.forwarded ? { forwarded: true } : {}), ...(e.early ? { early: true } : {}), ms: e.ms });
               if (o.quiet) return;
               const status = e.example === 'fault' ? yellow(e.status ? String(e.status) : 'dropped') : e.status < 400 ? green(String(e.status)) : e.example ? yellow(String(e.status)) : red(String(e.status));
-              console.log(`${dim(new Date().toLocaleTimeString())} ${s.name}  ${e.method} ${e.path} ${status} ${e.example ? dim(e.example) : e.forwarded ? cyan('forwarded') : red('no matching example')}`);
+              console.log(`${dim(new Date().toLocaleTimeString())} ${s.name}  ${e.method} ${e.path} ${status} ${e.early ? red(EARLY_RETRY) : e.example ? dim(e.example) : e.forwarded ? cyan('forwarded') : red('no matching example')}`);
             },
           });
         } catch (e) {
@@ -128,7 +135,7 @@ export function registerMockUpCommand(program: Command): void {
         }
         if (command.length) {
           try {
-            process.exitCode = await runWith(sim, command, !!o.quiet);
+            process.exitCode = await runWith(sim, command, !!o.quiet, !!o.failOnEarlyRetry);
           } finally {
             await sim.close();
           }

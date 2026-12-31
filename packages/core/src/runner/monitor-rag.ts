@@ -66,13 +66,15 @@ export function rotateEvaluation(d: SavedEvaluation, n: number | undefined, day:
 }
 
 /** The run to compare with: the last earlier run of this monitor, the best of the recent ones, or a run named by id. */
-async function baselineRun(store: WorkspaceStore, monitor: Monitor, current: string): Promise<string | undefined> {
+export async function baselineRun(store: WorkspaceStore, monitor: Pick<Monitor, 'name' | 'baseline'>, current: string): Promise<string | undefined> {
   const b = monitor.baseline;
   if (!b) return undefined;
   const name = `${MONITOR_RUN_PREFIX}${monitor.name}`;
   if (b !== 'previous' && b !== 'best') return b;
-  if (b === 'previous') return store.meta.listRuns({ limit: 100 }).items.find((r) => r.name === name && r.id !== current)?.id;
-  const t = await ragTrend(store, { runIds: store.meta.listRuns({ limit: 100 }).items.filter((r) => r.name === name && r.id !== current).slice(0, 30).map((r) => r.id) });
+  // (asked for by name: the last run of a nightly monitor is not among the latest runs of a busy workspace)
+  const earlier = store.meta.listRuns({ query: name, limit: 100 }).items.filter((r) => r.name === name && r.id !== current);
+  if (b === 'previous') return earlier[0]?.id;
+  const t = await ragTrend(store, { runIds: earlier.slice(0, 30).map((r) => r.id) });
   const score = (p: (typeof t.points)[number]) => {
     const ms = Object.values(p.metrics).flatMap((m) => (m.mean === undefined ? [] : [m.mean]));
     return ms.length ? ms.reduce((s, x) => s + x, 0) / ms.length : -1;

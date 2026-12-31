@@ -11,6 +11,7 @@ import { collectionToPact } from '../../contracts/pact-export.js';
 import { collectionToOpenApiText } from '../../openapi/from-collection.js';
 import { liftTests } from '../../scripts/convert/lift-tests.js';
 import type { Collection } from '../../model/types.js';
+import { collectionSavedItems } from '../../runner/collection-realtime.js';
 import type { WorkspaceStore } from '../../storage/workspace.js';
 import { str, type Tool } from '../tool.js';
 
@@ -59,7 +60,7 @@ export function exportConvertTools({ store }: { store: WorkspaceStore }): Tool[]
               return { format: 'bruno', files: collectionToBru(c, envs, notes), notes };
             }
           case 'http':
-            return { format: 'http', ...collectionToHttpFile(c) };
+            return { format: 'http', ...collectionToHttpFile(c, collectionSavedItems(store, c.id)) };
           case 'openapi':
             return { format: 'openapi', text: collectionToOpenApiText(c), notes: [] };
           case 'pact':

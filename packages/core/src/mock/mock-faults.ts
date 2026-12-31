@@ -91,7 +91,12 @@ export interface RateLimitState {
   remaining: number;
   /** Seconds until the count starts again, rounded up: a client that waits so long is let through. */
   resetSeconds: number;
+  /** The same request was refused in this time already, and came again before the wait it was told was over. */
+  early?: true;
 }
+
+/** How many refused requests are remembered to tell a repeated one: more in one window are not told apart any more. */
+const MAX_REFUSED = 5000;
 
 /**
  * Counts the requests of a rate limit. The time starts with the first request, not with the clock, so a test sees the
@@ -100,27 +105,44 @@ export interface RateLimitState {
 export class MockRateLimiter {
   private used = 0;
   private startedAt: number | undefined;
+  /** The refused requests of this window, and when each was told to wait. */
+  private readonly refused = new Map<string, number>(); // bounded: MAX_REFUSED
+  /** How many requests came again before their wait was over. */
+  earlyRetries = 0;
 
   constructor(
     readonly limit: MockRateLimit,
-    private readonly now: () => number = () => performance.now(),
+    readonly now: () => number = () => performance.now(),
   ) {}
 
-  take(): RateLimitState {
+  /**
+   * Count a request. `key` says which one it is (method, address and body) and `arrivedAt` when it came in: two equal
+   * requests sent side by side are no retry, the second one came before the first was answered.
+   */
+  take(key?: string, arrivedAt = this.now()): RateLimitState {
     const t = this.now();
     const windowMs = this.limit.windowSeconds * 1000;
     if (this.startedAt === undefined || t - this.startedAt >= windowMs) {
       this.startedAt = t;
       this.used = 0;
+      this.refused.clear();
     }
     const over = this.used >= this.limit.requests;
     if (!over) this.used++;
-    return { over, remaining: this.limit.requests - this.used, resetSeconds: Math.max(1, Math.ceil((this.startedAt + windowMs - t) / 1000)) };
+    let early = false;
+    if (over && key !== undefined) {
+      const told = this.refused.get(key);
+      early = told !== undefined && arrivedAt > told;
+      if (early) this.earlyRetries++;
+      if (told === undefined && this.refused.size < MAX_REFUSED) this.refused.set(key, t);
+    }
+    return { over, remaining: this.limit.requests - this.used, resetSeconds: Math.max(1, Math.ceil((this.startedAt + windowMs - t) / 1000)), ...(early ? { early } : {}) };
   }
 
   /** Start again with nothing used. */
   reset(): void {
     this.startedAt = undefined;
+    this.earlyRetries = 0;
   }
 }
 

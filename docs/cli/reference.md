@@ -81,7 +81,7 @@ testpion tests-from-spec <spec> Write a first test suite from an API definition 
 testpion integration-suite <spec|collection> Write an integration suite: a flow per resource (create, read, update, list, delete), the login first
 testpion generate-data <name>  Generate rows of test data into datasets/ from a JSON schema or an API operation
 testpion export <c> -f k6      Write it as test code: k6, playwright or pytest
-testpion export <c> -f http    Write a collection as an .http file (REST Client, JetBrains HTTP Client)
+testpion export <c> -f http    Write a collection as an .http file (REST Client, JetBrains HTTP Client), GraphQL, gRPC and WebSocket included
 testpion export <c> -f asyncapi Write a collection's connections as an AsyncAPI 3.0 document
 testpion openapi-ops <spec>    List an OpenAPI document's operations by tag (--json: schemas and a request per operation)
 testpion secrets <environment> Check an environment's secret manager references (op://, vault://, aws-sm:// …)
@@ -683,6 +683,7 @@ testpion mock up shop -- node app.js --api "{{paymentsUrl}}"     # an address in
 |---|---|
 | `-w, --workspace <nameOrPath>` | The workspace (default: the nearest one). |
 | `-q, --quiet` | Do not log requests. |
+| `--fail-on-early-retry` | With a command: exit code 1 when a request that a [rate limit](/api-testing/mock-servers#faults) refused came again before the wait of `Retry-After` was over. The command's own exit code counts first. |
 
 With a command after `--`, the services stop when it ends, and the exit code is the command's. It gets the addresses as environment variables: `paymentsUrl` and `PAYMENTS_URL` (names that end in `Url`, `Uri`, `Host`, `Address` or `Endpoint`). `--json` cannot be used then: the output is the command's own.
 

@@ -37,15 +37,18 @@ features, review, regression, documents, push to main. No releases.
 | `debugger/shaping.ts`, `runner/monitor-prompt.ts` | 2026-12-30 | a rewrite cut paths over 16 KB; a hosts file read in quadratic time; a replacement damaged text that is not UTF-8; port 80 or 443 lost with a change of scheme; 80% to 70% counted as more than 10 points |
 | `import/insomnia-import.ts`, `opencollection-import.ts`, environments in `workspace-import.ts` | 2026-12-30 | environments of the second workspace and requests of a missing folder dropped silently; templates in gRPC and WebSocket messages; an unreadable YAML file skipped without a word or stopping everything; two environments of one name written to one file |
 | `scripts/convert/index.ts` | 2026-12-30 | a TODO comment put into a text of several lines; `tests[…]` converted although the script has a `tp` of its own |
+| `import/bruno-import.ts`, `hoppscotch-import.ts`, `insomnia-tags.ts` | 2026-12-31 | form fields of Hoppscotch lost, its empty current values, secrets of two environments mixed; GraphQL variables of Bruno lost, only the first WebSocket message taken; a variable without quotes in an Insomnia tag read as text |
+| `mock/ws-mock.ts`, `mock/asyncapi-mock.ts` | 2026-12-31 | a JSON reply broken by quotes in the message it repeats; nothing in `asyncapi-mock` |
+| `runner/monitor-rag.ts`, `debugger/ai-cache.ts` | 2026-12-31 | the previous run of a monitor was looked for among the last 100 runs of everything; nothing in `ai-cache` |
 
-Next to review: `import/hoppscotch*`, `import/bruno-import.ts`, `import/insomnia-tags.ts`, `mock/ws-mock.ts`, `mock/asyncapi-mock.ts`, `runner/monitor-rag.ts`, `debugger/ai-cache.ts`. (`scripts/convert` still parses each Bruno script at least twice.) (YAML aliases are not looked at in `spec-patch.ts` and `design.ts`.)
+Next to review: `import/yaak-import.ts`, `thunder-import.ts`, `httpie-import.ts`, `apidog-import.ts`, `postman-import.ts`, `storage/env-edit.ts`, `runner/monitors.ts`, `runner/monitor-quiet.ts`. (`scripts/convert` still parses each Bruno script at least twice.) (YAML aliases are not looked at in `spec-patch.ts` and `design.ts`.)
 
-**End-to-end plans**, in the order of the file names (`ls apps/desktop/e2e/plans`, without `_`): 1–46 (`a11y-names` … `datasets`) on 2026-12-27; 47–96 (`debugger-ai` … `git-identity`) and `git-item-ops` … `pact-contract` on 2026-12-28. `perf-console` … `test-file-intel` and `tests-tabs` … `workspace-note` on 2026-12-29: every plan was run once in three days. Second round: 1–46 (`a11y-names` … ) on 2026-12-29, in the evening; 47–98 (`core` … `friendlier`) on 2026-12-30; 99–159 (`git-auto-pull` … `perf-output-download`) on 2026-12-30, in the afternoon; 160–225 (`pinnable-panel` … `tree-mcp-server`) in the evening. Next: 226 onwards (`tree-multi-select` …), then round three from 1.
+**End-to-end plans**, in the order of the file names (`ls apps/desktop/e2e/plans`, without `_`): 1–46 (`a11y-names` … `datasets`) on 2026-12-27; 47–96 (`debugger-ai` … `git-identity`) and `git-item-ops` … `pact-contract` on 2026-12-28. `perf-console` … `test-file-intel` and `tests-tabs` … `workspace-note` on 2026-12-29: every plan was run once in three days. Second round: 1–46 (`a11y-names` … ) on 2026-12-29, in the evening; 47–98 (`core` … `friendlier`) on 2026-12-30; 99–159 (`git-auto-pull` … `perf-output-download`) on 2026-12-30, in the afternoon; 160–225 (`pinnable-panel` … `tree-mcp-server`) in the evening. 226–257 (`tree-multi-select` … `workspace-note`) on 2026-12-31: the second round is done. Next: round three from 1 (`a11y-names` …).
 
 **Candidates** (source, why):
 
 - Simulations, what is left: counting GraphQL and MCP requests, faults for GraphQL mocks, an example in the Examples workspace, a form beside the text, `--watch` that follows edited examples (the mocks keep the ones of the start).
-- Rate limits of mocks, what is left: a limit per client or per path, a sliding window, a quota that ends for good (Beeceptor counts requests: https://beeceptor.com/docs/rate-limits-for-apis/); a check that a client waited as `Retry-After` asked (Microsoft's Dev Proxy has one: https://learn.microsoft.com/en-us/microsoft-cloud/dev/dev-proxy/technical-reference/retryafterplugin).
+- Rate limits of mocks, what is left: a limit per client or per path, a sliding window, a quota that ends for good (Beeceptor counts requests: https://beeceptor.com/docs/rate-limits-for-apis/).
 - An OpenCollection environment that `extends` another one comes over without the inherited variables (it is reported).
 - JSON trees and tables show a long number rounded (they read the parsed value); the Pretty and Raw views are right.
 - A HAR written by the Debugger leaves `queryString`, `cookies` and `redirectURL` empty; some tools read them.
@@ -54,7 +57,9 @@ Next to review: `import/hoppscotch*`, `import/bruno-import.ts`, `import/insomnia
 - Hide secrets: a value broken over two lines of the terminal, a visualizer page and pictures are not covered; a list of what was covered would help before a recording.
 - The Debugger often does not find the name of a program that hangs up at once (its connection is gone before the process list is read): a faster owner lookup on Windows (`GetExtendedTcpTable` instead of `netstat`) would name them. Seen in the plan `debugger-unreadable`.
 - jq, what is left: `def`, taking values apart (`as [$a, $b]`), `label` and `break`, regular expressions in the app's filter field, suggestions while typing a jq path, `--jq` for the other commands that print JSON.
-- `.http` files: GraphQL requests (`X-REQUEST-TYPE: GraphQL`, JetBrains' `GRAPHQL` method) are imported as plain text.
+- `.http` files, what is left: `import` and `run` lines, `# @no-redirect`, `@timeout` and the like, response handlers in a `.js` file, `http-client.env.json` as environments (https://www.jetbrains.com/help/idea/exploring-http-syntax.html).
+- A repeated request after 429, what is left: gRPC mocks (they have no `Retry-After`), a check that the wait grows (exponential backoff), the same for `503` with `Retry-After`.
+- A gRPC call of Bruno or OpenCollection with several messages keeps the first one (it is reported).
 - A mail alert could list the first requests that failed; now it has the counts and the reason.
 - `{{?Label}}` in WebSocket, Socket.IO, MQTT and Kafka messages, in MCP tool arguments and at the start of a collection run in the window (now the default, or an error that says how).
 - `{{?` in the list that opens after `{{` in a field, so that people find it (`VarInput.tsx`; only in requests that ask: the same field is used for WebSocket and MCP addresses, which do not).
@@ -70,6 +75,22 @@ Next to review: `import/hoppscotch*`, `import/bruno-import.ts`, `import/insomnia
 - The verbose MCP tool list is at its limit (330 KB, 228 tools): the next tool or parameter has to shorten older descriptions first.
 - A secret typed straight into the `key` of a `jwt` check: the commit check for typed secrets should know the field.
 - Socket.IO, MQTT, gRPC-Web, HAR import, `.env` and MCP are wanted elsewhere too; TestPion has them.
+
+## 2026-12-31, 13:06 (the 13:00 run)
+
+**NOT PUSHED: two local commits on main** (67fb31b1 and this run's). The dependency audit is still red (`js-yaml` 4.3.2, `ws` 8.23.1; see the entry below): the update is a download, **the owner decides**. After a yes: `npm audit fix`, raise the floors in `package.json` and `packages/core/package.json`, build, unit, AI and integration tests, the audit, push.
+
+**Research:** no release of another client that is missing from the table (Bruno 4.1 has mock servers, Yaak 2026.9 imports several files at once; the dates found are not reliable). The form of GraphQL, WebSocket, gRPC and multipart requests in `.http` files was read in the help of JetBrains (link in the candidates) and the README of the REST Client; the text of Hoppscotch's form bodies in its source (`hoppscotch-data/src/rawKeyValue.ts`).
+
+**Built:**
+- `.http` files with GraphQL, WebSocket, gRPC and multipart, both ways: `import/http-file-kinds.ts`; calls and connections are `savedItems` of the import. Runnable documentation takes `GRAPHQL` blocks (`doc-blocks.ts`), with the check that there are no errors.
+- Clients that do not wait: `MockRateLimiter.take(key, arrivedAt)` tells a refused request that comes again; Mock tab, simulations, terminal, `x-mock-early-retry`, `earlyRetries` in the status (RPC, MCP `simulation`), `mock up --fail-on-early-retry -- <command>`. Idea: Microsoft's Dev Proxy (https://learn.microsoft.com/en-us/microsoft-cloud/dev/dev-proxy/technical-reference/retryafterplugin).
+
+**Fixed:** the faults in the table above (tests: `import-review-1231`, `http-file-kinds`).
+
+**Regression** on the final code: unit and AI 7,691 passed, 6 skipped; integration 465 passed, 1 skipped; typecheck and docs build clean; dependency audit **failed** (above). End to end: 37 plans (226–257 and five that touch the change), 35 passed at once. `wf-run-ci` failed at the clipboard, Windows was locked. `tree-real-drag` failed twice beside the unit tests and passed alone 3 of 3: the plan read the old collection between the two saves of a move (the app saves the new place first, on purpose). The plan waits for both now.
+
+**Not done:** `npm run screenshots` was not run. No e2e plan imports an `.http` file through the window; the command line test does (`simulation-cli`).
 
 ## 2026-12-30, 20:34 (the 20:00 run)
 

@@ -6,7 +6,7 @@ import { brunoAssertionScript } from '../scripts/bruno.js';
 import { mapForeignAuth } from './foreign-auth.js';
 import { normalizeTemplate } from './templates.js';
 import { Findings, newDocument, type ImportDocument } from './model.js';
-import { collectionOf, type Any } from './import-helpers.js';
+import { collectionOf, savedMessagesOf, type Any } from './import-helpers.js';
 import { brunoScript, brunoSettings, dotenvEnvironments, processEnvNames } from './bruno-import.js';
 
 /**
@@ -211,13 +211,16 @@ export function parseOpenCollection(textIn: string): ImportDocument {
         // a gRPC call / connection of the imported collection (a library item)
         const g = (it[kind] ?? {}) as Any;
         const meta = rows(g.metadata ?? g.headers);
-        const msg = g.message ?? g.messages?.[0];
-        const content = typeof msg === 'string' ? msg : typeof msg?.data === 'string' ? msg.data : typeof msg?.content === 'string' ? msg.content : '';
+        // a message is text, { data }, or one of several: { title, message: { type, data } }
+        const textOf = (m: Any | string | undefined): string => (typeof m === 'string' ? m : typeof m?.data === 'string' ? m.data : typeof m?.content === 'string' ? m.content : m?.message ? textOf(m.message) : '');
+        const list: Any[] = [g.message ?? g.messages ?? []].flat();
+        const content = textOf(list[0]);
         const url = normalizeTemplate(String(g.url ?? ''));
         if (kind === 'grpc') {
           (savedItems.grpc ??= []).push({ id: shortId('lib-'), name, data: { target: url.replace(/^grpcs?:\/\//, ''), method: String(g.method ?? '').replace(/^\//, ''), message: normalizeTemplate(content || '{}'), metadata: meta, tls: /^grpcs:/i.test(url), protoFiles: [] } });
+          if (list.length > 1) findings.add({ code: 'NOT_IMPORTED', severity: 'not-imported', where: [name], field: 'body', message: `"${name}": a gRPC call holds one message, so ${list.length - 1} more ${list.length === 2 ? 'was' : 'were'} not imported` });
           findings.add({ code: 'NOT_IMPORTED', severity: 'changed', where: [name], message: `"${name}": the gRPC request came over as a gRPC call without its .proto file: choose the proto file again` });
-        } else (savedItems.websocket ??= []).push({ id: shortId('lib-'), name, data: { url, mode: 'websocket', message: normalizeTemplate(content), headers: meta, protocols: '' } });
+        } else (savedItems.websocket ??= []).push({ id: shortId('lib-'), name, data: { url, mode: 'websocket', message: normalizeTemplate(content), headers: meta, protocols: '', ...savedMessagesOf(list.map((m) => ({ name: m?.name ?? m?.title, message: normalizeTemplate(textOf(m)) }))) } });
         return [];
       }
       if (kind !== 'http' && kind !== 'graphql') return [];

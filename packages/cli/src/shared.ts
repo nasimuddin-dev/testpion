@@ -75,6 +75,9 @@ export function groupOptions(group: Command, o: { workspace?: string; json?: boo
   return o.workspace ?? parent.workspace;
 }
 
+/** What the log of a mock says of a request that did not wait as `Retry-After` asked. */
+export const EARLY_RETRY = 'came again before Retry-After was over';
+
 export const EXIT = { SUCCESS: 0, TEST_FAILURE: 1, CONFIG_ERROR: 2, EXECUTION_ERROR: 3 } as const;
 
 const tty = process.stdout.isTTY && !process.env.NO_COLOR && !process.env.CI;

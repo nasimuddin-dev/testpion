@@ -42,10 +42,37 @@ export function flattenVars(data: unknown, prefix = ''): KeyValue[] {
 export const kv = (list: unknown, name = 'name', enabled = (x: Any) => !x.disabled): KeyValue[] =>
   (Array.isArray(list) ? list : []).filter((x: Any) => x && x[name]).map((x: Any) => ({ key: normalizeTemplate(x[name]), value: normalizeTemplate(x.value ?? ''), enabled: enabled(x) }));
 
+/** URL-decoded, or as it is when it cannot be (a stray `%`). */
+const formText = (s: string): string => {
+  try {
+    return decodeURIComponent(s.replace(/\+/g, ' '));
+  } catch {
+    return s;
+  }
+};
+
+/** The extra messages of a WebSocket request, for its connection: `savedMessages` when there is more than one. */
+export const savedMessagesOf = (messages: Array<{ name?: unknown; message: string }>): { savedMessages?: Array<{ name: string; message: string }> } => {
+  const list = messages.filter((m) => m.message.trim());
+  // (the app finds a saved message by its name: two of one name would be one)
+  const taken = new Set<string>();
+  const unique = (base: string) => {
+    let name = base;
+    for (let i = 2; taken.has(name); i++) name = `${base} (${i})`;
+    taken.add(name);
+    return name;
+  };
+  return list.length > 1 ? { savedMessages: list.map((m, i) => ({ name: unique(String(m.name || `Message ${i + 1}`)), message: m.message })) } : {};
+};
+
 /** A request body from a MIME type and its text / form parameters. */
 export function bodyFromMime(mime: string, text: string | undefined, params: Any[] | undefined): BodyConfig | undefined {
   const m = (mime ?? '').toLowerCase();
-  if (m.includes('x-www-form-urlencoded')) return { type: 'form-urlencoded', fields: kv(params) };
+  if (m.includes('x-www-form-urlencoded')) {
+    // a form written as text (`a=1&b=2`): the same fields
+    const written = params?.length ? [] : (text ?? '').trim().split('&').filter(Boolean).map((p) => p.split('='));
+    return { type: 'form-urlencoded', fields: written.length ? written.map(([k, ...v]) => ({ key: normalizeTemplate(formText(k!)), value: normalizeTemplate(formText(v.join('='))), enabled: true })) : kv(params) };
+  }
   if (m.includes('multipart/form-data'))
     return { type: 'multipart', fields: (params ?? []).filter((p) => p.name).map((p) => ({ key: p.name, value: p.type === 'file' ? p.fileName ?? '' : normalizeTemplate(p.value ?? ''), kind: p.type === 'file' ? 'file' : 'text', enabled: !p.disabled })) };
   if (text === undefined || text === '') return undefined;

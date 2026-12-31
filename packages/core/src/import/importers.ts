@@ -95,7 +95,7 @@ function parseImport(textIn: string, opts: { name?: string } = {}): ImportDocume
       const r = importHttpFile(text, { name: opts.name?.replace(/\.(http|rest)$/i, '') || undefined });
       const f = new Findings();
       f.notes(r.notes);
-      return newDocument(format, text, { tool: '.http file', collections: [r.collection], findings: f.list });
+      return newDocument(format, text, { tool: '.http file', collections: [r.collection], savedItems: r.savedItems, findings: f.list });
     }
     case 'asyncapi': {
       const r = importAsyncApi(text);

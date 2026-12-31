@@ -55,6 +55,7 @@ The comments above the request say what must hold and what later blocks may use:
 A block that uses a value of an earlier one waits for it, and is skipped when that one fails. Blocks that do not need each other are independent: one broken example does not hide the others.
 
 - **Text only:** mark a block `http no-run`. A block that shows an answer (`HTTP/1.1 200 OK` …) is text by itself.
+- **GraphQL:** a block that starts with `GRAPHQL {{base}}/graphql` holds the operation, and after an empty line its variables as JSON. An answer with `errors` fails the step.
 - **Other steps:** a `yaml test` block holds one step as in a [test file](/test-runner/overview): GraphQL, gRPC, a database, a wait …
 
 ## In the app

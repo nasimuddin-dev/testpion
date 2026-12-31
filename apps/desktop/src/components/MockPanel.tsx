@@ -24,6 +24,8 @@ interface MockHit {
   example?: string;
   requestId?: string;
   forwarded?: boolean;
+  /** Refused by the rate limit, and sent again before the wait of Retry-After was over. */
+  early?: boolean;
   time: string;
 }
 
@@ -94,6 +96,7 @@ export function MockPanel({ collectionId, onOpenRequest, onShowRequests }: { col
   // hits per route (by request and example served), and how requests were answered
   const hitsOf = (r: (typeof routes)[number]) => hits.filter((h) => h.requestId === r.requestId && h.example === r.example).length;
   const faulted = hits.filter((h) => h.example === 'fault').length;
+  const early = hits.filter((h) => h.early).length;
   const served = hits.filter((h) => h.example).length - faulted;
   const forwarded = hits.filter((h) => !h.example && h.forwarded).length;
   const unmatched = hits.length - served - forwarded - faulted;
@@ -240,6 +243,11 @@ export function MockPanel({ collectionId, onOpenRequest, onShowRequests }: { col
                     <span className="text-bad">●</span> {faulted} failed on purpose
                   </span>
                 )}
+                {early > 0 && (
+                  <span className="text-warn" title="The mock answered 429 with Retry-After, and the client sent the same request again before that time was over" data-mock-early={early}>
+                    {early} came again before Retry-After was over
+                  </span>
+                )}
                 {unmatched > 0 && (
                   <span>
                     <span className="text-warn">●</span> {unmatched} without a matching example
@@ -256,7 +264,7 @@ export function MockPanel({ collectionId, onOpenRequest, onShowRequests }: { col
                   <span className="mono text-xs w-14">{h.method}</span>
                   <span className="mono flex-1 truncate">{h.path}</span>
                   {h.status ? <Badge tone={statusTone(h.status)}>{h.status}</Badge> : <Badge tone="bad">dropped</Badge>}
-                  <span className="text-xs w-48 truncate">{h.example === 'fault' ? 'fault (on purpose)' : h.example ?? (h.forwarded ? 'forwarded to the API' : 'no matching example')}</span>
+                  <span className="text-xs w-48 truncate">{h.early ? <span className="text-warn" title="Sent again before the wait of Retry-After was over">did not wait</span> : h.example === 'fault' ? 'fault (on purpose)' : h.example ?? (h.forwarded ? 'forwarded to the API' : 'no matching example')}</span>
                 </div>
               ))}
             </div>

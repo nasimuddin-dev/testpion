@@ -74,7 +74,7 @@ import {
 import { cli, emitEvent, machine, noteError, noteWarning } from './output.js';
 import { triageAfterRun } from './run-triage.js';
 import { SIMULATION_OPTION } from './commands/mock-up.js';
-import { EXIT, green, red, yellow, dim, bold, cyan, CliError, printJson, collectVar, openWorkspace, cliContext, requireCollection, requireEnvironment, readImport, loadCollectionRef, cleanupFailedRun, readResults, numberOption, reporterNames, headerOption, onStopSignals } from './shared.js';
+import { EARLY_RETRY, EXIT, green, red, yellow, dim, bold, cyan, CliError, printJson, collectVar, openWorkspace, cliContext, requireCollection, requireEnvironment, readImport, loadCollectionRef, cleanupFailedRun, readResults, numberOption, reporterNames, headerOption, onStopSignals } from './shared.js';
 import { saveResponseBody, savedLine, sendFormat } from './output-save.js';
 
 export function printResult(r: TestResult, verbose: boolean): void {
@@ -764,7 +764,7 @@ export async function executeMock(ref: string, o: { workspace?: string; port?: s
       faults,
       onRequest: (e) => {
         if (o.quiet) return;
-        if (e.example === 'fault') return void console.log(`${dim(new Date().toLocaleTimeString())} ${e.method} ${e.path} ${yellow(e.status ? String(e.status) : 'dropped')} ${dim('fault')}`);
+        if (e.example === 'fault') return void console.log(`${dim(new Date().toLocaleTimeString())} ${e.method} ${e.path} ${yellow(e.status ? String(e.status) : 'dropped')} ${e.early ? red(EARLY_RETRY) : dim('fault')}`);
         const status = e.status < 400 ? green(String(e.status)) : e.example ? yellow(String(e.status)) : red(String(e.status));
         console.log(`${dim(new Date().toLocaleTimeString())} ${e.method} ${e.path} ${status} ${e.example ? dim(e.example) : e.forwarded ? cyan('forwarded') : red('no matching example')}`);
       },
@@ -788,6 +788,7 @@ export async function executeMock(ref: string, o: { workspace?: string; port?: s
     process.on('SIGINT', stop);
     process.on('SIGTERM', stop);
   });
+  if (mock.earlyRetries && !o.quiet) console.log(yellow(`${mock.earlyRetries} request${mock.earlyRetries === 1 ? '' : 's'} ${EARLY_RETRY}`));
   await mock.close();
   return EXIT.SUCCESS;
 }

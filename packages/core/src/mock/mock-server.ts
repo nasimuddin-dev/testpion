@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { MockState } from './mock-state.js';
 import { MockRateLimiter, asksOwnFault, mockFaultFor, rateLimitHeaders, rateLimitWords, type MockFaults } from './mock-faults.js';
@@ -200,6 +201,8 @@ export interface MockServerOptions {
     responseHeaders?: Record<string, string>;
     responseBody?: string;
     ms?: number;
+    /** Refused by the rate limit, and sent again before the wait of `Retry-After` was over. */
+    early?: true;
   }) => void;
   /** Forward requests that match no example to this API (partial mocking); without it they get a 404. */
   fallbackUrl?: string;
@@ -237,6 +240,8 @@ export interface MockServer {
   state?: { snapshot(): Record<string, Array<Record<string, unknown>>>; reset(): void };
   /** The faults it was started with. */
   faults?: MockFaults;
+  /** With a rate limit: how many refused requests came again before the wait of `Retry-After` was over. */
+  readonly earlyRetries?: number;
   close(): Promise<void>;
 }
 
@@ -343,6 +348,7 @@ export async function startMockServer(collection: Collection, opts: MockServerOp
       return res.end();
     }
     const t0 = Date.now();
+    const arrivedAt = limiter?.now();
     const query = Object.fromEntries(u.searchParams);
     const body = await readBody(req);
     const flatHeaders = flattenHeaders(req.headers);
@@ -353,14 +359,14 @@ export async function startMockServer(collection: Collection, opts: MockServerOp
       limiter?.reset();
     }
     // the rate limit stands before the API, like a gateway; its headers are on every answer (a request with a fault of its own is not counted)
-    const counted = limiter && !asksOwnFault(flatHeaders['x-mock-fault']) ? limiter.take() : undefined;
+    const counted = limiter && !asksOwnFault(flatHeaders['x-mock-fault']) ? limiter.take(createHash('sha1').update(`${req.method} ${req.url}\n${body ?? ''}`).digest('base64'), arrivedAt) : undefined;
     if (counted) Object.assign(cors, rateLimitHeaders(limiter!.limit, counted));
     if (counted?.over) {
       const sent = JSON.stringify({ error: 'rate_limited', message: `The mock server allows ${rateLimitWords(limiter!.limit)}: try again in ${counted.resetSeconds} s` });
-      const headers = { ...cors, 'content-type': 'application/json', 'x-mock-fault': 'rate-limit', 'content-length': String(Buffer.byteLength(sent)) };
+      const headers = { ...cors, 'content-type': 'application/json', 'x-mock-fault': 'rate-limit', ...(counted.early ? { 'x-mock-early-retry': 'true' } : {}), 'content-length': String(Buffer.byteLength(sent)) };
       res.writeHead(429, headers);
       res.end(req.method === 'HEAD' ? undefined : sent);
-      opts.onRequest?.({ ...seen, status: 429, example: 'fault', responseHeaders: headers, responseBody: sent, ms: Date.now() - t0 });
+      opts.onRequest?.({ ...seen, status: 429, example: 'fault', responseHeaders: headers, responseBody: sent, ms: Date.now() - t0, ...(counted.early ? { early: true } : {}) });
       return;
     }
     // a fault comes before anything is looked up or changed: the request never reached the API (the server's faults, or the request's own x-mock-fault)
@@ -461,6 +467,9 @@ export async function startMockServer(collection: Collection, opts: MockServerOp
     url: `http://${host.includes(':') ? `[${host}]` : host}:${port}`,
     port,
     faults: opts.faults,
+    get earlyRetries() {
+      return limiter?.earlyRetries;
+    },
     get routes() {
       return routes;
     },

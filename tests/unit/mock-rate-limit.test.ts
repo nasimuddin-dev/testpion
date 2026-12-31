@@ -59,6 +59,42 @@ describe('the count', () => {
   });
 });
 
+describe('a client that does not wait', () => {
+  it('is one that sends the refused request again in the same time; equal requests side by side are not', () => {
+    let t = 1000;
+    const l = new MockRateLimiter({ requests: 1, windowSeconds: 10 }, () => t);
+    l.take('a');
+    expect(l.take('a').early).toBeUndefined(); // refused for the first time
+    expect(l.take('a', t - 5).early).toBeUndefined(); // came in before the answer
+    t += 100;
+    expect(l.take('b').early).toBeUndefined(); // another request
+    expect(l.take('a').early).toBe(true);
+    expect(l.take().early).toBeUndefined();
+    expect(l.earlyRetries).toBe(1);
+    t += 9900;
+    expect(l.take('a')).toEqual({ over: false, remaining: 0, resetSeconds: 10 }); // it waited
+    expect(l.take('a').early).toBeUndefined(); // a new time, a new refusal
+    l.reset();
+    expect(l.earlyRetries).toBe(0);
+  });
+
+  it('is named by the mock: in the answer, in the log and in the count', async () => {
+    const log: Array<boolean | undefined> = [];
+    const m = await startMockServer(collectionOf(example('Pet', '/pets/1', '{}')), { faults: { rateLimit: { requests: 1, windowSeconds: 60 } }, onRequest: (e) => log.push(e.early) });
+    try {
+      const post = async (body: string) => (await fetch(`${m.url}/pets/1`, { method: 'POST', body })).headers.get('x-mock-early-retry');
+      expect([await post('1'), await post('1'), await post('2'), await post('1')]).toEqual([null, null, null, 'true']);
+      expect(log).toEqual([undefined, undefined, undefined, true]);
+      expect(m.earlyRetries).toBe(1);
+    } finally {
+      await m.close();
+    }
+    const plain = await startMockServer(collectionOf(example('Pet', '/pets/1', '{}')));
+    expect(plain.earlyRetries).toBeUndefined();
+    await plain.close();
+  });
+});
+
 describe('a mock server with a rate limit', () => {
   let mock: MockServer | undefined;
   afterEach(async () => {

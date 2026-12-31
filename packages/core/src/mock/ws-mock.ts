@@ -212,13 +212,21 @@ export function matchWsRule(rules: WsMockRule[], text: string): number {
   });
 }
 
-/** A reply with `{{message}}`, `{{json.path.to.field}}` and dynamic variables filled in; other `{{…}}` text stays. */
+/** Whether the end of `before` is inside a JSON string (an odd number of quotes that are not escaped). */
+const insideString = (before: string): boolean => (before.match(/\\.|"/gs) ?? []).filter((x) => x === '"').length % 2 === 1;
+
+/**
+ * A reply with `{{message}}`, `{{json.path.to.field}}` and dynamic variables filled in; other `{{…}}` text stays. Inside a text
+ * of a JSON reply (`{"said":"{{message}}"}`) quotes and line breaks of the message are escaped, so that the reply stays JSON.
+ */
 export function fillWsReply(template: string, message: string): string {
   if (!template.includes('{{')) return template;
   let json: unknown;
   let parsed = false;
-  return template.replace(/\{\{\s*(\$?[\w.$-]+(?:\([^)]*\))?)\s*\}\}/g, (m, name: string) => {
-    if (name === 'message') return message;
+  const isJson = /^\s*[{[]/.test(template) && !/^\s*\{\{/.test(template);
+  return template.replace(/\{\{\s*(\$?[\w.$-]+(?:\([^)]*\))?)\s*\}\}/g, (m, name: string, at: number) => {
+    const text = (s: string) => (isJson && /["\\\u0000-\u001f]/.test(s) && insideString(template.slice(0, at)) ? JSON.stringify(s).slice(1, -1) : s);
+    if (name === 'message') return text(message);
     if (name === 'json' || name.startsWith('json.')) {
       if (!parsed) ((json = parseJson(message)), (parsed = true));
       const v =
@@ -228,7 +236,7 @@ export function fillWsReply(template: string, message: string): string {
               .slice(5)
               .split('.')
               .reduce<unknown>((o, k) => (o && typeof o === 'object' ? (o as Record<string, unknown>)[k] : undefined), json);
-      return v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+      return v === undefined ? '' : text(typeof v === 'object' ? JSON.stringify(v) : String(v));
     }
     if (name.startsWith('$')) {
       const v = dynamicValue(name);
