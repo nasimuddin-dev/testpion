@@ -41,7 +41,24 @@ export interface ConvertOptions {
 }
 
 const OWN: Record<ScriptTool, string> = { postman: 'pm', insomnia: 'insomnia', bruno: 'bru', thunder: 'tc', hoppscotch: 'pw' };
-const lineOf = (code: string, pos: number) => code.slice(0, pos).split('\n').length;
+/** The line of a position: the starts of the lines are looked up once, not counted again for every finding of a long script. */
+function lineCounter(code: string): (pos: number) => number {
+  let starts: number[] | undefined;
+  return (pos) => {
+    if (!starts) for (starts = [0]; ; ) {
+      const at = code.indexOf('\n', starts.at(-1)!);
+      if (at < 0) break;
+      starts.push(at + 1);
+    }
+    let lo = 0;
+    for (let hi = starts.length; hi - lo > 1; ) {
+      const mid = (lo + hi) >> 1;
+      if (starts[mid]! <= pos) lo = mid;
+      else hi = mid;
+    }
+    return lo + 1;
+  };
+}
 
 /** The node of a chain that covers the root and its first `depth` links (`a.b` of `a.b.c.d` for depth 1). */
 function linkNode(outer: N, pathLength: number, depth: number): N {
@@ -85,6 +102,9 @@ function convertOnce(code: string, tool: ScriptTool, opts: ConvertOptions = {}):
     // a script that does not parse is still run by the sandbox as written: report where it breaks
     return { code, status: 'kept', changes: 0, reason: `the script does not parse (line ${e.line}, column ${e.column}: ${e.message})`, findings: [{ code: 'SCRIPT_PARSE_ERROR', api: '', line: e.line, message: `line ${e.line}, column ${e.column}: ${e.message}` }] };
   }
+  const lineOf = lineCounter(code);
+  /** Texts of several lines (`…`): a comment line put into one would become part of the text. */
+  const templates: Array<{ start: number; end: number }> = [];
   const edits: Edit[] = [];
   const findings: ScriptFinding[] = [];
   /** APIs without an equivalent, by the start of the line they are on (one TODO line per line of code). */
@@ -103,16 +123,18 @@ function convertOnce(code: string, tool: ScriptTool, opts: ConvertOptions = {}):
   };
 
   const missing = (pos: number, api: string, message: string) => {
-    const lineStart = code.lastIndexOf('\n', pos - 1) + 1;
+    let lineStart = code.lastIndexOf('\n', pos - 1) + 1;
+    for (let t; (t = templates.find((x) => x.start < lineStart && lineStart < x.end)); ) lineStart = code.lastIndexOf('\n', t.start - 1) + 1;
     const list = todos.get(lineStart) ?? [];
     if (!list.includes(api)) {
       list.push(api);
-      findings.push({ code: 'SCRIPT_API', api, line: lineOf(code, pos), message });
+      findings.push({ code: 'SCRIPT_API', api, line: lineOf(pos), message });
     }
     todos.set(lineStart, list);
   };
 
   walk(parsed.ast, ({ node, parent, key, isFree, ref }) => {
+    if (node.type === 'TemplateLiteral') templates.push({ start: node.start, end: node.end });
     // ---- the call-shaped rules of Bruno's req / res, Thunder Client's tc and Hoppscotch's pw / hopp
     if (RULE_TOOLS.has(tool)) {
       const r = ruleFor(tool as RuleTool, node, parent, key, (n) => code.slice(n.start, n.end), (name) => free(name, isFree));
@@ -124,7 +146,7 @@ function convertOnce(code: string, tool: ScriptTool, opts: ConvertOptions = {}):
         if (r.missing) missing(r.missing.at, r.missing.api, `${r.missing.api} has no TestPion equivalent yet (marked TODO(import) in the script)`);
         if (r.lift) {
           lifts = { ...lifts, ...r.lift };
-          findings.push({ code: 'SCRIPT_LIFT', api: Object.keys(r.lift)[0]!, line: lineOf(code, node.start), message: `${code.slice(node.start, node.end)} was moved to the request's settings` });
+          findings.push({ code: 'SCRIPT_LIFT', api: Object.keys(r.lift)[0]!, line: lineOf(node.start), message: `${code.slice(node.start, node.end)} was moved to the request's settings` });
         }
         if (r.processEnv) processEnv.add(r.processEnv);
         if (r.skipChildren) return false;
@@ -135,6 +157,7 @@ function convertOnce(code: string, tool: ScriptTool, opts: ConvertOptions = {}):
     if (tool === 'postman' && node.type === 'ExpressionStatement' && node.expression.type === 'AssignmentExpression' && node.expression.operator === '=') {
       const l = node.expression.left;
       if (l.type === 'MemberExpression' && l.computed && l.property.type === 'Literal' && typeof l.property.value === 'string' && l.object.type === 'Identifier' && l.object.name === 'tests' && free('tests', isFree)) {
+        if (!target(isFree)) return false;
         const right = node.expression.right as N;
         edits.push({ start: node.start, end: right.start, text: `tp.test(${code.slice(l.property.start, l.property.end)}, function () { tp.expect(` });
         edits.push({ start: right.end, end: node.end, text: ').to.be.ok; });' });
@@ -146,6 +169,7 @@ function convertOnce(code: string, tool: ScriptTool, opts: ConvertOptions = {}):
     if (tool === 'postman' && node.type === 'CallExpression' && node.arguments.length === 1 && node.arguments[0].type === 'Identifier' && node.arguments[0].name === 'responseBody') {
       const c = node.callee;
       if (c.type === 'MemberExpression' && !c.computed && c.object.type === 'Identifier' && c.object.name === 'JSON' && c.property.name === 'parse' && free('responseBody', isFree) && free('JSON', isFree)) {
+        if (!target(isFree)) return false;
         replace(node, 'tp.response.json()');
         return false;
       }
@@ -183,7 +207,7 @@ function convertOnce(code: string, tool: ScriptTool, opts: ConvertOptions = {}):
           // the base environment is merged into every imported environment: insomnia.baseEnvironment / collectionVariables read it
           if (ch.path[0] === 'baseEnvironment' || ch.path[0] === 'collectionVariables') {
             replace({ start: root.start, end: linkNode(node, ch.path.length, 1).end }, `${alias}.environment`);
-            findings.push({ code: 'SCRIPT_BASE_ENVIRONMENT', api: `insomnia.${ch.path[0]}`, line: lineOf(code, root.start), message: `insomnia.baseEnvironment / collectionVariables became ${alias}.environment (the base environment is merged into each imported environment)` });
+            findings.push({ code: 'SCRIPT_BASE_ENVIRONMENT', api: `insomnia.${ch.path[0]}`, line: lineOf(root.start), message: `insomnia.baseEnvironment / collectionVariables became ${alias}.environment (the base environment is merged into each imported environment)` });
           } else replace(root, alias);
           const gone = INSOMNIA_MISSING.find((m) => dotted === m || dotted.startsWith(`${m}.`));
           if (gone) missing(root.start, `insomnia.${gone}`, `insomnia.${gone} has no TestPion equivalent (marked TODO(import) in the script)`);

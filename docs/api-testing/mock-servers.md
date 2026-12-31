@@ -66,7 +66,7 @@ Every example is a route: the method and path of the example's request (or of th
 
 The response has the example's status, headers and body, plus `x-mock-example: <name>` and permissive CORS headers so a browser app on another port can call it. A request that matches no example gets `404` with a JSON list of the available routes.
 
-**Stateful: create, read, change, delete.** Turn on **Stateful** in the Mock tab (or `testpion mock "My API" --stateful`) and the mock remembers what a client does while it runs: `POST /pets {"name": "Fluffy"}` answers `201` with the record and its new id (`Location: /pets/3`), `GET /pets` then lists it, `GET /pets/3` returns it, `PUT` and `PATCH` change it, `DELETE /pets/3` removes it (`204`, then `404`). A resource is a path whose `GET` example answers with a JSON array (`GET /pets` → `[…]`: the array seeds the state) or whose item path has an example (`GET /pets/:id`); the id field is the one the examples use (`id`, `_id`, `uuid`). Everything else (`POST /login`, a path with no such example) is answered by the examples as before. The response carries `x-mock-state: /pets`. **Reset state** forgets what was created; stopping the mock does too, and so does a request that carries the header `x-mock-state-reset: true` (a test suite's first request starts clean). Nothing is written to disk.
+**Stateful: create, read, change, delete.** Turn on **Stateful** in the Mock tab (or `testpion mock "My API" --stateful`) and the mock remembers what a client does while it runs: `POST /pets {"name": "Fluffy"}` answers `201` with the record and its new id (`Location: /pets/3`), `GET /pets` then lists it, `GET /pets/3` returns it, `PUT` and `PATCH` change it, `DELETE /pets/3` removes it (`204`, then `404`). A resource is a path whose `GET` example answers with a JSON array (`GET /pets` → `[…]`: the array seeds the state) or whose item path has an example (`GET /pets/:id`; without a list example these items seed the state); the id field is the one the examples use (`id`, `_id`, `uuid`). Everything else (`POST /login`, a path with no such example) is answered by the examples as before. The response carries `x-mock-state: /pets`. **Reset state** forgets what was created; stopping the mock does too, and so does a request that carries the header `x-mock-state-reset: true` (a test suite's first request starts clean). Nothing is written to disk.
 
 **Partial mocking:** set **Forward the rest to** in the Mock tab (or `testpion mock "My API" --fallback https://api.example.com`) and requests that match no example are sent to the real API instead of getting a `404`. Mock just the endpoints that aren't built yet, or the error cases that are hard to trigger, and use the real API for everything else. Forwarded responses carry `x-mock-forwarded: true`.
 
@@ -83,8 +83,11 @@ testpion mock "My API" --fail 10 --fail-status 503 --drop 2 --jitter 300
 | Errors | **Errors (%)**, **Error status** | `--fail <percent>`, `--fail-status <code>` | That share of the requests is answered with the status (default `503`) and `{"error": "mock_fault"}`, with the header `x-mock-fault: error`. |
 | Dropped connections | **Dropped (%)** | `--drop <percent>` | The connection is closed without an answer: the client sees a network error, not a status. |
 | Jitter | **Jitter (ms)** | `--jitter <ms>` | Every answer is late by a random time up to this (on top of **Delay**). |
+| Rate limit | **Rate limit** | `--rate-limit <n/time>` | So many requests in a time (`5/10s`, `60/min`, `1000/h`; `60` alone is a minute). The rest get `429` until the time is over. |
 
 A fault comes before anything else: the request is not matched, not forwarded, and a stateful mock keeps nothing of it, as when a request never reached the API. The Mock tab's request list shows these requests as *fault (on purpose)*, apart from the ones answered by an example.
+
+**Rate limits.** Most APIs allow a number of requests in a time, and a client that ignores it fails in production first. With `--rate-limit 5/10s` the mock lets five requests through, counted from the first one, and answers the others `429` with `{"error": "rate_limited"}` and a `Retry-After` header: a client that waits that long is let through again. Every answer says how much is left, in the new spelling (`RateLimit`, `RateLimit-Policy`) and in the older one (`X-RateLimit-Limit`, `-Remaining`, `-Reset`, the last one as a time in seconds since 1970). The limit is for all clients of the mock together. A request with a fault of its own (`x-mock-fault: none`, for example) is not counted, and a request with the header `x-mock-state-reset: true` starts the count again.
 
 **One request, one fault.** Chance is no good in a test that must see the failure every time. A request can ask for its own fault with the header `x-mock-fault`, with or without faults on the server:
 
@@ -113,7 +116,7 @@ services:
     collection: Payments API          # its saved examples
     port: 4101                        # optional: any free port without it
     stateful: true
-    faults: { errorRate: 20, errorStatus: 503, jitterMs: 300 }
+    faults: { errorRate: 20, errorStatus: 503, jitterMs: 300, rateLimit: 60/min }
   - name: catalog
     graphql: specs/graphql/catalog.graphql
     delayMs: 150
@@ -129,6 +132,7 @@ services:
 ```bash
 testpion mock up                      # list the simulations of the workspace
 testpion mock up shop                 # start one, until Ctrl+C
+testpion mock up shop -- npm test     # start it for your own command only
 testpion test tests/checkout.yaml --simulation shop      # start it for this run only
 testpion run-collection "Checkout" --simulation shop
 ```
@@ -142,8 +146,10 @@ testpion run-collection "Checkout" --simulation shop
 | `variable` | all | The variable that holds the address. Default: the name with `Url` (`payments` gives `paymentsUrl`). |
 | `port` | mocks | A fixed port. |
 | `delayMs` | `collection`, `graphql`, `grpc` | Every answer is late by this time. |
-| `faults` | `collection`, `grpc` | [Faults](#faults): `errorRate`, `errorStatus`, `dropRate` and `jitterMs` (gRPC: `errorRate` and `jitterMs`). |
+| `faults` | `collection`, `grpc` | [Faults](#faults): `errorRate`, `errorStatus`, `dropRate`, `jitterMs` and `rateLimit` (gRPC: `errorRate`, `jitterMs` and `rateLimit`). |
 | `stateful`, `fallback` | `collection` | As in the Mock tab. |
+
+**With your own tests.** Write a command after `--` and it runs while the services are up: your unit tests, a browser test, the application itself. It gets each address as an environment variable, under the variable's name and in capitals: `paymentsUrl` is also `PAYMENTS_URL`. An application that reads `PAYMENTS_URL` therefore needs no change, and a service with `variable: OPENAI_BASE_URL` stands in for the real one. `{{paymentsUrl}}` in the command itself becomes the address too (write it in quotes). The services stop when the command ends, and `testpion` ends with its exit code, so a CI job fails when the tests do. Its output stays its own: what TestPion says goes to stderr, and nothing with `-q`. Because the file comes with the workspace, only names that end in `Url`, `Uri`, `Host`, `Address` or `Endpoint` become environment variables.
 
 An AI agent starts and stops one with the `simulation` tool of the [MCP server](/ai-testing/mcp-server).
 
@@ -175,7 +181,7 @@ testpion grpc 127.0.0.1:50051 vet.v1.PetService/GetPet --proto protos/vet/v1/pet
   }
   ```
 
-- **Faults.** `--fail 10 --fail-code UNAVAILABLE` fails that share of the calls, `--jitter 300` makes every answer late by a random time, `--delay 50` by a fixed one. One call asks for its own with the metadata `x-mock-fault: error=NOT_FOUND` (a status name or number), `delay=800` or `none`.
+- **Faults.** `--fail 10 --fail-code UNAVAILABLE` fails that share of the calls, `--jitter 300` makes every answer late by a random time, `--delay 50` by a fixed one, and `--rate-limit 5/10s` ends the calls above the limit with `RESOURCE_EXHAUSTED`. One call asks for its own with the metadata `x-mock-fault: error=NOT_FOUND` (a status name or number), `delay=800` or `none`.
 
 The mock listens on this computer only and speaks plaintext gRPC (no TLS). `--list` prints the methods without serving; `--json` prints the address first and then one line per call.
 

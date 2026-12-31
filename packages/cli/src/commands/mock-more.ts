@@ -60,6 +60,7 @@ export function registerMockMoreCommands(program: Command): void {
     .option('--fail <percent>', 'fail this share of the calls (0 to 100)')
     .option('--fail-code <status>', 'the status of those calls: a name or a number (default: UNAVAILABLE)')
     .option('--jitter <ms>', 'delay every answer by a random time up to this many ms')
+    .option('--rate-limit <n/time>', 'allow so many calls in a time, such as 60/min or 5/10s; the rest end with RESOURCE_EXHAUSTED')
     .option('--list', 'list the methods with an example answer instead of serving')
     .option('-q, --quiet', 'do not log calls')
     .option('--json', 'machine-readable output: the address first, then one line per call')
@@ -74,6 +75,7 @@ export function registerMockMoreCommands(program: Command): void {
         fail?: string;
         failCode?: string;
         jitter?: string;
+        rateLimit?: string;
         list?: boolean;
         quiet?: boolean;
         json?: boolean;
@@ -91,7 +93,7 @@ export function registerMockMoreCommands(program: Command): void {
         const delayMs = numberOption(o.delay, '--delay', 0, 60_000);
         const server = await (async () => {
           try {
-            const faults = parseMockFaults({ errorRate: o.fail, jitterMs: o.jitter });
+            const faults = parseMockFaults({ errorRate: o.fail, jitterMs: o.jitter, rateLimit: o.rateLimit });
             return {
               faults,
               mock: await startGrpcMockServer(files, {

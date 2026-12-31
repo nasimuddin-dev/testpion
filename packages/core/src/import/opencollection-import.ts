@@ -35,11 +35,21 @@ export function ocFilesToBundle(files: Array<{ path: string; text: string }>, na
   if (dotenv) root.extensions = { ...(root.extensions ?? {}), dotenv: dotenv.text };
   const byPath = new Map(norm.map((f) => [f.path, f] as const)); // (each folder looked through every file for its settings)
   const folders = new Map<string, Any>([['', root]]);
+  /** A file of the folder; one that is not YAML is left out and named (`unreadable`), the others still arrive. */
+  const unreadable: string[] = [];
+  const read = (f: { path: string; text: string }): Any | undefined => {
+    try {
+      return parseYaml(f.text) as Any;
+    } catch {
+      unreadable.push(f.path);
+      return undefined;
+    }
+  };
   const folderOf = (dir: string): Any => {
     if (folders.has(dir)) return folders.get(dir)!;
     const parent = folderOf(dir.includes('/') ? dir.slice(0, dir.lastIndexOf('/')) : '');
     const settings = byPath.get(`${dir}/folder.yml`) ?? byPath.get(`${dir}/folder.yaml`);
-    const parsed = settings ? (parseYaml(settings.text) as Any) ?? {} : {};
+    const parsed = (settings && read(settings)) || {};
     const folder: Any = { ...parsed, info: { name: dir.split('/').pop(), ...(parsed.info ?? {}), type: 'folder' }, items: [] };
     parent.items.push(folder);
     folders.set(dir, folder);
@@ -50,7 +60,7 @@ export function ocFilesToBundle(files: Array<{ path: string; text: string }>, na
     const file = f.path.split('/').pop()!;
     if (!dir && /^opencollection\.ya?ml$/.test(file)) continue;
     if (dir === 'environments' || dir.startsWith('environments/')) {
-      const e = parseYaml(f.text) as Any;
+      const e = read(f);
       if (e && typeof e === 'object') root.config.environments.push({ name: file.replace(/\.ya?ml$/, ''), ...e });
       continue;
     }
@@ -58,12 +68,7 @@ export function ocFilesToBundle(files: Array<{ path: string; text: string }>, na
       folderOf(dir);
       continue;
     }
-    let item: Any;
-    try {
-      item = parseYaml(f.text);
-    } catch {
-      continue;
-    }
+    const item: Any = read(f) ?? {};
     if (isRequestFile(item)) {
       item.info = { name: file.replace(/\.ya?ml$/, ''), ...item.info };
       folderOf(dir).items.push(item);
@@ -75,6 +80,7 @@ export function ocFilesToBundle(files: Array<{ path: string; text: string }>, na
     return fa === fb ? (a.info?.seq ?? 0) - (b.info?.seq ?? 0) || String(a.info?.name).localeCompare(String(b.info?.name)) : fa ? 1 : -1;
   };
   for (const folder of folders.values()) folder.items.sort(order);
+  if (unreadable.length) root.unreadable = unreadable;
   return root;
 }
 
@@ -171,7 +177,7 @@ function examplesOf(list: Any[] | undefined): SavedExample[] | undefined {
     .filter((e) => e?.response)
     .map((e): SavedExample => {
       const r = e.response;
-      const body = r.body ? (typeof r.body.data === 'string' ? r.body.data : JSON.stringify(r.body.data)) : '';
+      const body = r.body ? (typeof r.body.data === 'string' ? r.body.data : (JSON.stringify(r.body.data) ?? '')) : '';
       return {
         id: shortId('ex-'),
         name: String(e.name || `${r.status ?? 200}`),
@@ -195,12 +201,12 @@ export function parseOpenCollection(textIn: string): ImportDocument {
   const convert = (items: Any[]): CollectionNode[] =>
     [...(items ?? [])].flatMap((it: Any): CollectionNode[] => {
       if (Array.isArray(it.items) || it.info?.type === 'folder') {
-        const name = it.info?.name ?? 'Folder';
+        const name = String(it.info?.name ?? 'Folder');
         const description = text(it.docs) ?? text(it.info?.description);
         return [{ kind: 'folder', id: shortId('fld-'), name, items: convert(it.items ?? []), ...(description ? { description } : {}), ...defaultsOf(it.request, name, findings) } as CollectionFolder];
       }
       const kind = it.graphql ? 'graphql' : it.http ? 'http' : it.grpc ? 'grpc' : it.websocket ? 'websocket' : undefined;
-      const name = it.info?.name ?? it.http?.url ?? 'Request';
+      const name = String(it.info?.name ?? it.http?.url ?? 'Request');
       if (kind === 'grpc' || kind === 'websocket') {
         // a gRPC call / connection of the imported collection (a library item)
         const g = (it[kind] ?? {}) as Any;
@@ -235,11 +241,13 @@ export function parseOpenCollection(textIn: string): ImportDocument {
       const settings = ocSettings(it.settings);
       if (it.examples?.length && kind === 'graphql') findings.add({ code: 'NOT_IMPORTED', severity: 'not-imported', where: [name], field: 'examples', message: `"${name}": examples of a GraphQL request were not imported` });
       if (kind === 'graphql') {
-        let variables: Any | undefined;
+        // variables that are JSON only once {{x}} is filled in stay the text they are
+        const given = typeof h.body?.variables === 'string' ? normalizeTemplate(h.body.variables) : h.body?.variables;
+        let variables: Any | string | undefined = given || undefined;
         try {
-          variables = h.body?.variables ? JSON.parse(h.body.variables) : undefined;
+          if (typeof given === 'string' && given.trim()) variables = JSON.parse(given);
         } catch {
-          variables = undefined;
+          /* the text */
         }
         return [{ kind: 'graphql', id: shortId('gql-'), name, request: { endpoint: url, query: normalizeTemplate(h.body?.query ?? ''), variables, headers, auth }, ...(pre ? { preRequestScript: pre } : {}), ...(post ? { testScript: post } : {}) }];
       }
@@ -284,12 +292,13 @@ export function parseOpenCollection(textIn: string): ImportDocument {
   const environments: Environment[] = (d.config?.environments ?? []).map((e: Any): Environment => {
     const variables = (e.variables ?? []).filter((v: Any) => v?.name).map((v: Any) => ({ key: v.name, value: v.secret ? '' : normalizeTemplate(valueOf(v)), enabled: !v.disabled, ...(v.secret ? { secret: true } : {}) }));
     if (e.extends) findings.add({ code: 'NOT_IMPORTED', severity: 'not-imported', where: [e.name], message: `"${e.name}": the environment extends "${e.extends}"; the inherited variables were not copied` });
-    return { id: slugify(e.name ?? 'env') || 'env', name: e.name ?? 'Environment', variables, ...(e.color ? { color: e.color } : {}) };
+    return { id: slugify(String(e.name ?? 'env')) || 'env', name: String(e.name ?? 'Environment'), variables, ...(e.color ? { color: e.color } : {}) };
   });
   for (const e of environments) {
     const secrets = e.variables.filter((v) => v.secret).map((v) => v.key);
     if (secrets.length) findings.add({ code: 'VALUE_NEEDED', severity: 'changed', where: [e.name], message: `Values needed: ${secrets.join(', ')} in the "${e.name}" environment (OpenCollection keeps secret values in the app, not in the files)` });
   }
+  if (Array.isArray(d.unreadable) && d.unreadable.length) findings.add({ code: 'NOT_IMPORTED', severity: 'not-imported', where: d.unreadable.map(String).slice(0, 5), message: `${d.unreadable.length} file${d.unreadable.length > 1 ? 's are' : ' is'} not valid YAML and ${d.unreadable.length > 1 ? 'were' : 'was'} not imported: ${d.unreadable.slice(0, 5).join(', ')}${d.unreadable.length > 5 ? ' …' : ''}` });
   if (d.config?.proxy || d.config?.clientCertificates?.length) findings.add({ code: 'NOT_IMPORTED', severity: 'not-imported', where: [], message: 'The collection\'s proxy and client certificate settings were not imported (set them in Settings)' });
   const secretValues = dotenvEnvironments(typeof d.extensions?.dotenv === 'string' ? d.extensions.dotenv : undefined, processEnvNames(textIn), environments, findings);
   doc.collections.push(collection);

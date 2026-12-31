@@ -3,7 +3,7 @@ import type * as protobuf from 'protobufjs';
 import { ApsError } from '../errors.js';
 import { grpcJs, protobufLib, protoLoaderLib } from '../protocols/grpc/grpc-libs.js';
 import { describeRoot, parseProtos, type ProtoFile } from '../protocols/grpc/grpc.js';
-import { mockFaultFor, type MockFaults } from './mock-faults.js';
+import { MockRateLimiter, mockFaultFor, rateLimitWords, type MockFaults } from './mock-faults.js';
 
 /**
  * gRPC mock: a server on localhost that implements every method of the given .proto files with fake, correctly typed
@@ -24,7 +24,7 @@ export interface GrpcMockOptions {
   responses?: Record<string, unknown>;
   /** Extra delay before every answer, in ms. */
   delayMs?: number;
-  /** A share of the calls fails (`errorRate`, with `errorCode`), every answer late by a random time (`jitterMs`). */
+  /** A share of the calls fails (`errorRate`, with `errorCode`), every answer late by a random time (`jitterMs`); the calls above `rateLimit` end with RESOURCE_EXHAUSTED. */
   faults?: MockFaults;
   /** The status of a call that fails by chance: a name or a number (default UNAVAILABLE). */
   errorCode?: string | number;
@@ -133,7 +133,7 @@ function statusOf(v: unknown): number | undefined {
 }
 
 /** What one call does: the fault its own `x-mock-fault` metadata asks for, else one by chance under the server's faults. */
-function callFault(o: GrpcMockOptions, defaultCode: number, asked: string | undefined): { code?: number; delayMs: number } {
+function callFault(o: GrpcMockOptions, defaultCode: number, asked: string | undefined, limiter: MockRateLimiter | undefined): { code?: number; details?: string; delayMs: number } {
   const [name, value] = (asked ?? '')
     .trim()
     .split('=')
@@ -142,6 +142,8 @@ function callFault(o: GrpcMockOptions, defaultCode: number, asked: string | unde
   if (word === 'error') return { code: statusOf(value) || defaultCode, delayMs: 0 };
   if (word === 'delay') return { delayMs: Math.min(Math.max(Number(value) || 0, 0), 60_000) };
   if (word === 'none') return { delayMs: 0 };
+  const counted = limiter?.take();
+  if (counted?.over) return { code: grpcJs().status.RESOURCE_EXHAUSTED, details: `The gRPC mock allows ${rateLimitWords(limiter!.limit)}: try again in ${counted.resetSeconds} s`, delayMs: 0 };
   // by chance: the share that fails (a dropped connection is an UNAVAILABLE call to a gRPC client, so both shares count)
   const r = mockFaultFor(o.faults, undefined);
   return { ...(r.fault ? { code: defaultCode } : {}), delayMs: r.delayMs };
@@ -168,6 +170,7 @@ export async function startGrpcMockServer(files: ProtoFile[], opts: GrpcMockOpti
         ],
       });
   }
+  const limiter = opts.faults?.rateLimit ? new MockRateLimiter(opts.faults.rateLimit) : undefined;
   const names: Record<number, string> = Object.fromEntries(
     Object.entries(grpcJs().status)
       .filter(([, v]) => typeof v === 'number')
@@ -212,10 +215,10 @@ export async function startGrpcMockServer(files: ProtoFile[], opts: GrpcMockOpti
       /** How a call starts: its delay (the server's, a fault's), the failure it ends with whatever is sent (a fault, or the error `responses` fixes), and its line for `onCall`. */
       const begin = (call: { metadata: grpc.Metadata }) => {
         const t0 = Date.now();
-        const bad = callFault(opts, defaultCode, String(call.metadata.get('x-mock-fault')[0] ?? ''));
+        const bad = callFault(opts, defaultCode, String(call.metadata.get('x-mock-fault')[0] ?? ''), limiter);
         const wait = (opts.delayMs ?? 0) + bad.delayMs;
         const failure = bad.code
-          ? { code: bad.code, details: `The gRPC mock answered ${names[bad.code]} on purpose (a fault)`, fault: true }
+          ? { code: bad.code, details: bad.details ?? `The gRPC mock answered ${names[bad.code]} on purpose (a fault)`, fault: true }
           : fixedError
             ? { code: statusOf(fixedError.code) || grpcJs().status.UNKNOWN, details: String(fixedError.message ?? `${m.method} fails in this mock`), fault: false }
             : undefined;

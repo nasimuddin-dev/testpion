@@ -4,6 +4,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { WorkspaceManager, type Collection } from '../../packages/core/src/index.js';
+import { windowsCommand } from '../../packages/cli/src/child-command.js';
+import { addressEnvironment } from '../../packages/cli/src/commands/mock-up.js';
 import { JSON_MEANS_JSONL } from '../../packages/cli/src/contract.js';
 import { cliPath, runCli, tempDir } from '../helpers.js';
 
@@ -68,6 +70,59 @@ describe('simulations on the command line', () => {
       expect(await (await fetch(`${data.variables.paymentsUrl}/payments/1`)).json()).toEqual({ paid: true });
     });
   }, 60_000);
+});
+
+describe('mock up <name> -- <command>', () => {
+  // prints what it was given, asks the service, and ends with a code of its own
+  const script = `const [, , a, b] = process.argv; fetch(process.env.PAYMENTS_URL + '/payments/1').then((r) => r.json()).then((j) => { console.log(JSON.stringify({ a, b, paid: j.paid, same: process.env.paymentsUrl === process.env.PAYMENTS_URL, ship: process.env.SHIP_URL })); process.exitCode = 7; });`;
+  beforeAll(() => {
+    writeFileSync(join(ws, 'client.cjs'), script);
+    writeFileSync(join(ws, 'tool.cmd'), `@"${process.execPath}" "%~dp0client.cjs" %*\r\n`);
+  });
+
+  it('runs it with the addresses, leaves stdout to it, stops the services and ends with its exit code', async () => {
+    const r = await run('mock', 'up', 'shop', '--', process.execPath, 'client.cjs', '--json', 'at {{paymentsUrl}} {{other}}');
+    expect(r.status, r.err).toBe(7);
+    const said = JSON.parse(r.out) as Record<string, unknown>;
+    expect(said).toMatchObject({ a: '--json', paid: true, same: true, ship: 'https://ship.example.com' });
+    const url = /^at (http:\/\/127\.0\.0\.1:\d+) \{\{other\}\}$/.exec(String(said.b))?.[1];
+    expect(url).toBeTruthy();
+    expect(r.err).toMatch(/Simulation: The shop[\s\S]*PAYMENTS_URL, SHIP_URL[\s\S]*payments answered 1/);
+    await expect(fetch(`${url}/payments/1`)).rejects.toThrow();
+  }, 60_000);
+
+  it('a program that is not there, and --json beside a command, are configuration errors', async () => {
+    const [none, json, quiet] = await Promise.all([run('mock', 'up', 'shop', '--', 'no-such-program-here'), run('mock', 'up', 'shop', '--json', '--', 'node', '-v'), run('mock', 'up', 'shop', '-q', '--', process.execPath, '-v')]);
+    expect([none.status, none.err]).toEqual([2, expect.stringContaining('The program "no-such-program-here" was not found')]);
+    expect([json.status, json.err + json.out]).toEqual([2, expect.stringContaining('--json and a command')]);
+    expect([quiet.status, quiet.out.trim(), quiet.err.trim()]).toEqual([0, process.version, '']);
+  }, 60_000);
+
+  it.runIf(process.platform === 'win32')('a batch file (npm, npx) gets its arguments as they were typed', async () => {
+    for (const [a, b] of [
+      ['a b', '100%PATH%'],
+      ['x & echo no', 'q "in" q'],
+      ['^caret|pipe', 'end\\'],
+    ]) {
+      const r = await run('mock', 'up', 'shop', '-q', '--', '.\\tool', a!, b!);
+      expect([r.status, r.err], r.out).toEqual([7, '']);
+      expect(JSON.parse(r.out)).toMatchObject({ a, b, paid: true });
+    }
+  }, 60_000);
+
+  it('only a name that says it is an address becomes an environment variable', () => {
+    expect(addressEnvironment({ paymentsUrl: 'http://a', 'ship.host': 'b:1', OPENAI_BASE_URL: 'http://c', NODE_OPTIONS: '--require=./x.js', HTTPS_PROXY: 'http://d', PATH: 'e', curl: 'f' })).toEqual({
+      env: { paymentsUrl: 'http://a', PAYMENTS_URL: 'http://a', SHIP_HOST: 'b:1', OPENAI_BASE_URL: 'http://c' },
+      left: ['NODE_OPTIONS', 'HTTPS_PROXY', 'PATH', 'curl'],
+    });
+  });
+
+  it.runIf(process.platform === 'win32')('Windows: a program directly, a batch file through cmd.exe, nothing for what is not there', () => {
+    expect(windowsCommand('node', ['-v'])).toEqual({ file: expect.stringMatching(/node\.exe$/i), args: ['-v'] });
+    expect(windowsCommand('npm', ['test'])).toMatchObject({ file: expect.stringMatching(/cmd\.exe$/i), verbatim: true });
+    expect(windowsCommand('no-such-program-here', [])).toBeUndefined();
+    expect(() => windowsCommand('npm', ['a\nb'])).toThrow(/line break/);
+  });
 });
 
 describe('mcp-server', () => {

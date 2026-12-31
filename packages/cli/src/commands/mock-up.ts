@@ -2,7 +2,8 @@
 import type { Command } from 'commander';
 import { ApsError, findSimulation, listSimulations, startSimulation, type RunningService, type RunningSimulation, type SimulationFile } from '@testpion/core';
 import { EXIT, green, red, yellow, dim, bold, cyan, CliError, onStopSignals, printJson, withWorkspace, WORKSPACE_OPTION } from '../shared.js';
-import { emitEvent } from '../output.js';
+import { cli, emitEvent } from '../output.js';
+import { runChildCommand } from '../child-command.js';
 
 /** The option every command that runs something against the services takes. */
 export const SIMULATION_OPTION: [string, string] = ['--simulation <name>', 'start the mocks of this simulation (mocks/<name>.simulation.yaml) first, give the run their addresses as variables, and stop them afterwards'];
@@ -46,17 +47,57 @@ export async function withSimulation<O extends { simulation?: string; workspace?
   });
 }
 
+/**
+ * The addresses as environment variables of a command: `paymentsUrl` as it is and as `PAYMENTS_URL`. Only names that say
+ * they are an address: the file comes with the workspace, and a variable called `NODE_OPTIONS` or `HTTPS_PROXY` would
+ * change what the command does. The others are `left`: `{{name}}` in the command still gives them.
+ */
+export function addressEnvironment(variables: Record<string, string>): { env: Record<string, string>; left: string[] } {
+  const env: Record<string, string> = {};
+  const left: string[] = [];
+  for (const [name, url] of Object.entries(variables)) {
+    const upper = name.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[^A-Za-z0-9]+/g, '_').toUpperCase();
+    if (!/(^|_)(URL|URI|ADDRESS|ADDR|HOST|ENDPOINT)$/.test(upper)) {
+      left.push(name);
+      continue;
+    }
+    if (/^\w+$/.test(name)) env[name] = url;
+    env[upper] = url;
+  }
+  return { env, left };
+}
+
+/** `mock up <name> -- <command>`: the command runs while the simulation is up. Its output is its own, so what is said here goes to stderr. */
+async function runWith(sim: RunningSimulation, command: string[], quiet: boolean): Promise<number> {
+  const { env, left } = addressEnvironment(sim.variables);
+  if (!quiet) {
+    console.error(bold(`Simulation: ${sim.name}`));
+    for (const s of sim.services()) console.error(`  ${describe(s)}`);
+    console.error(dim(`Environment variables: ${Object.keys(env).filter((k) => k === k.toUpperCase()).join(', ') || 'none'}`));
+    if (left.length) console.error(yellow(`Not an environment variable, because the name does not end in Url, Host, Address or Endpoint: ${left.join(', ')}. Write {{${left[0]}}} in the command for its address.`));
+  }
+  const words = command.map((w) => w.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (all, name: string) => (Object.hasOwn(sim.variables, name) ? sim.variables[name]! : all)));
+  cli.canJson = false; // (the exit code is the command's: no hint about TestPion's own errors after it)
+  const code = await runChildCommand('mock up', words, env);
+  if (!quiet) {
+    const counted = sim.services().filter((s) => s.requests !== undefined);
+    if (counted.length) console.error(dim(`Simulation: ${counted.map((s) => `${s.name} answered ${s.requests}`).join(', ')}`));
+  }
+  return code;
+}
+
 const listed = ({ file, name, description, services, problem }: SimulationFile) => ({ file, name, ...(description ? { description } : {}), services, ...(problem ? { problem } : {}) });
 
 export function registerMockUpCommand(program: Command): void {
   program
     .command('mock-up')
-    .description('start the mocks of a simulation together, on localhost until Ctrl+C: the services listed in mocks/<name>.simulation.yaml (collections, GraphQL, gRPC, WebSocket, MCP, and services that stay real), each with the variable that holds its address\nwithout a name: list the simulations of the workspace')
+    .description('start the mocks of a simulation together, on localhost until Ctrl+C: the services listed in mocks/<name>.simulation.yaml (collections, GraphQL, gRPC, WebSocket, MCP, and services that stay real), each with the variable that holds its address\nwithout a name: list the simulations of the workspace\nwith a command after --: run it while they are up, with their addresses as environment variables (paymentsUrl and PAYMENTS_URL), then stop them and end with its exit code')
     .argument('[name]', 'simulation: its name or its file')
+    .argument('[command...]', 'a command to run while the services are up, e.g. -- npm test ({{paymentsUrl}} in it becomes the address)')
     .option(...WORKSPACE_OPTION)
     .option('-q, --quiet', 'do not log requests')
     .option('--json', 'machine-readable output: the services and their variables first, then one line per request to a collection')
-    .action(async (name: string | undefined, o: { workspace?: string; quiet?: boolean; json?: boolean }) => {
+    .action(async (name: string | undefined, command: string[], o: { workspace?: string; quiet?: boolean; json?: boolean }) => {
       await withWorkspace(o.workspace, async (store, ephemeral) => {
         if (ephemeral) throw new CliError('No workspace found: run inside a workspace folder or pass -w <name|path>', EXIT.CONFIG_ERROR);
         if (!name) {
@@ -70,10 +111,12 @@ export function registerMockUpCommand(program: Command): void {
           }
           return;
         }
+        if (command.length && o.json) throw new CliError('--json and a command cannot be used together: the output is the command\'s own', EXIT.CONFIG_ERROR);
         let sim: RunningSimulation;
         try {
           sim = await startSimulation(store, findSimulation(store, name), {
             onRequest: (s, e) => {
+              if (command.length) return;
               if (o.json) return emitEvent('request', { service: s.name, method: e.method, path: e.path, status: e.status, ...(e.example ? { example: e.example } : {}), ...(e.forwarded ? { forwarded: true } : {}), ms: e.ms });
               if (o.quiet) return;
               const status = e.example === 'fault' ? yellow(e.status ? String(e.status) : 'dropped') : e.status < 400 ? green(String(e.status)) : e.example ? yellow(String(e.status)) : red(String(e.status));
@@ -82,6 +125,14 @@ export function registerMockUpCommand(program: Command): void {
           });
         } catch (e) {
           throw configError(e);
+        }
+        if (command.length) {
+          try {
+            process.exitCode = await runWith(sim, command, !!o.quiet);
+          } finally {
+            await sim.close();
+          }
+          return;
         }
         if (o.json) emitEvent('listening', { simulation: sim.name, services: sim.services(), variables: sim.variables });
         else {

@@ -87,7 +87,7 @@ export async function runMonitorPromptEvaluation(o: {
     const now = passRate(summary);
     const before = previousRate(store, name, runId);
     const allowed = monitor.maxDrop ?? 0.1;
-    if (now !== undefined && before && before.rate - now > allowed) {
+    if (now !== undefined && before && before.rate - now > allowed + 1e-9) /* 0.8 - 0.7 is a little more than 0.1 */ {
       gateReasons.push(`pass rate ${Math.round(now * 100)}% fell ${Math.round((before.rate - now) * 100)} points against ${before.runId} (${Math.round(before.rate * 100)}%)`);
     }
   }

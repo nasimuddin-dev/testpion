@@ -45,6 +45,7 @@ export function MockPanel({ collectionId, onOpenRequest, onShowRequests }: { col
   const [failStatus, setFailStatus] = usePersisted(`aps.mockFailStatus.${collectionId}`, '', { text: true });
   const [dropRate, setDropRate] = usePersisted(`aps.mockDrop.${collectionId}`, '', { text: true });
   const [jitter, setJitter] = usePersisted(`aps.mockJitter.${collectionId}`, '', { text: true });
+  const [rateLimit, setRateLimit] = usePersisted(`aps.mockRateLimit.${collectionId}`, '', { text: true });
   const [busy, setBusy] = useState(false);
   const [hits, setHits] = useState<MockHit[]>([]);
 
@@ -59,7 +60,7 @@ export function MockPanel({ collectionId, onOpenRequest, onShowRequests }: { col
     try {
       const p = port.trim() ? Number(port) : undefined;
       if (p !== undefined && !(p > 0 && p < 65536)) throw new Error('Port must be between 1 and 65535, or empty for any free port');
-      const r = await call<MockInfo>('mock.start', { collectionId, port: p, delayMs: delay ? Number(delay) : undefined, fallbackUrl: fallback.trim() || undefined, stateful, faults: failRate || dropRate || jitter ? { errorRate: failRate, errorStatus: failStatus, dropRate, jitterMs: jitter } : undefined });
+      const r = await call<MockInfo>('mock.start', { collectionId, port: p, delayMs: delay ? Number(delay) : undefined, fallbackUrl: fallback.trim() || undefined, stateful, faults: failRate || dropRate || jitter || rateLimit.trim() ? { errorRate: failRate, errorStatus: failStatus, dropRate, jitterMs: jitter, rateLimit: rateLimit.trim() } : undefined });
       setInfo(r);
       toast(`Mock server running on ${r.url}`, 'success');
     } catch (e) {
@@ -175,6 +176,9 @@ export function MockPanel({ collectionId, onOpenRequest, onShowRequests }: { col
         </Field>
         <Field label="Jitter (ms)" hint="Every answer is late by a random time up to this" className="w-48">
           <Input value={jitter} onChange={(e) => setJitter(e.target.value.replace(/\D/g, ''))} placeholder="0" className="w-28 mono" disabled={info.running} aria-label="Jitter in ms" data-mock-jitter />
+        </Field>
+        <Field label="Rate limit" hint="Requests in a time, such as 5/10s; the rest get 429" className="w-48">
+          <Input value={rateLimit} onChange={(e) => setRateLimit(e.target.value)} placeholder="60/min" className="w-28 mono" disabled={info.running} aria-label="Rate limit" data-mock-rate-limit />
         </Field>
         </div>
         <p className="text-xs text-muted">

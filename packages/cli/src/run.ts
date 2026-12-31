@@ -748,14 +748,14 @@ export async function executeSend(
 }
 
 /** `testpion mock`: serve saved examples until interrupted. */
-export async function executeMock(ref: string, o: { workspace?: string; port?: string; delay?: string; fallback?: string; stateful?: boolean; quiet?: boolean; fail?: string; failStatus?: string; drop?: string; jitter?: string }): Promise<number> {
+export async function executeMock(ref: string, o: { workspace?: string; port?: string; delay?: string; fallback?: string; stateful?: boolean; quiet?: boolean; fail?: string; failStatus?: string; drop?: string; jitter?: string; rateLimit?: string }): Promise<number> {
   const collection = await loadCollectionRef(ref, o.workspace);
   const port = o.port ? Number(o.port) : 0;
   if (!(port >= 0 && port < 65536)) throw new CliError('--port must be between 0 and 65535', EXIT.CONFIG_ERROR);
   let mock: MockServer;
   let faults: MockFaults | undefined;
   try {
-    faults = parseMockFaults({ errorRate: o.fail, errorStatus: o.failStatus, dropRate: o.drop, jitterMs: o.jitter });
+    faults = parseMockFaults({ errorRate: o.fail, errorStatus: o.failStatus, dropRate: o.drop, jitterMs: o.jitter, rateLimit: o.rateLimit });
     mock = await startMockServer(collection, {
       port,
       delayMs: o.delay ? Number(o.delay) : undefined,

@@ -37,7 +37,7 @@ const scriptsOf = (x: Any) => ({
 
 /** A folder (v4 request_group, v5 item with children): auth, headers, variables, scripts. */
 function insomniaFolder(f: Any, items: CollectionNode[], ctx: Ctx): CollectionFolder {
-  const name = f.name ?? 'Folder';
+  const name = String(f.name ?? 'Folder');
   const variables = flattenVars(f.environment);
   const a = mapForeignAuth('insomnia', f.authentication, name);
   ctx.findings.notes(a.notes);
@@ -75,7 +75,7 @@ function insomniaSettings(r: Any): HttpSettings | undefined {
 
 function insomniaRequest(r: Any, ctx: Ctx): SavedHttpRequest | SavedGraphQLRequest {
   const url = normalizeTemplate(r.url);
-  const name = r.name || url;
+  const name = String(r.name || url);
   const headers = kv(r.headers);
   const a = mapForeignAuth('insomnia', r.authentication, name);
   ctx.findings.notes(a.notes);
@@ -88,7 +88,7 @@ function insomniaRequest(r: Any, ctx: Ctx): SavedHttpRequest | SavedGraphQLReque
   if (mime === 'application/graphql') {
     let g: Any = {};
     try {
-      g = JSON.parse(r.body?.text ?? '{}');
+      g = JSON.parse(r.body?.text || '{}') ?? {};
     } catch {
       // variables that are JSON only once {{x}} is filled in: they stay the text they are
       const m = /^\{\s*"query"\s*:\s*("(?:[^"\\]|\\.)*")\s*,\s*"variables"\s*:\s*([\s\S]*?)\s*(?:,\s*"operationName"\s*:\s*("(?:[^"\\]|\\.)*")\s*)?\}$/.exec((r.body?.text ?? '').trim());
@@ -133,7 +133,7 @@ function insomniaEnvironments(name: string, base: Any | undefined, subs: Any[]):
     return [...baseVars.filter((v) => !keys.has(v.key)), ...extra];
   };
   if (!subs.length) return baseVars.length ? [{ id: slugify(name) || 'imported', name, variables: baseVars }] : [];
-  return subs.map((s) => ({ id: slugify(s.name ?? 'env') || 'env', name: s.name ?? 'Environment', variables: merge(flattenVars(s.data ?? {})), ...(s.color ? { color: s.color } : {}) }));
+  return subs.map((s) => ({ id: slugify(String(s.name ?? 'env')) || 'env', name: String(s.name ?? 'Environment'), variables: merge(flattenVars(s.data ?? {})), ...(s.color ? { color: s.color } : {}) }));
 }
 
 const libKv = (list: Any[] | undefined) => (list ?? []).filter((x: Any) => x?.name).map((x: Any) => ({ key: String(x.name), value: normalizeTemplate(String(x.value ?? '')), enabled: !x.disabled }));
@@ -144,10 +144,10 @@ const grpcItem = (r: Any, folder: string | undefined, proto: { name: string; tex
     id: shortId('lib-'),
     name: String(r.name || 'gRPC call'),
     folder,
-    data: { target: url.replace(/^grpcs?:\/\//, ''), method: String(r.protoMethodName ?? '').replace(/^\//, ''), message: String(r.body?.text ?? '{}'), metadata: libKv(r.metadata), tls: /^grpcs:/i.test(url), protoFiles: proto ? [proto] : [] },
+    data: { target: url.replace(/^grpcs?:\/\//, ''), method: String(r.protoMethodName ?? '').replace(/^\//, ''), message: normalizeTemplate(r.body?.text ?? '{}'), metadata: libKv(r.metadata), tls: /^grpcs:/i.test(url), protoFiles: proto ? [proto] : [] },
   };
 };
-const wsItem = (r: Any, folder: string | undefined, message: unknown): LibraryItem => ({ id: shortId('lib-'), name: String(r.name || 'WebSocket'), folder, data: { url: normalizeTemplate(String(r.url ?? '')), mode: 'websocket', message: String(message ?? ''), headers: libKv(r.headers), protocols: '' } });
+const wsItem = (r: Any, folder: string | undefined, message: unknown): LibraryItem => ({ id: shortId('lib-'), name: String(r.name || 'WebSocket'), folder, data: { url: normalizeTemplate(String(r.url ?? '')), mode: 'websocket', message: normalizeTemplate(message), headers: libKv(r.headers), protocols: '' } });
 
 /**
  * Insomnia 4 exports also hold gRPC requests (with their .proto files) and WebSocket requests: they become
@@ -222,7 +222,7 @@ function unitTests(tests: Array<{ suite: string; name: string; code: string; req
       .map((l) => `    ${l}`)
       .join('\n');
     const code = [
-      `// Insomnia unit test "${label}": insomnia.send() answers the response of this request`,
+      `// Insomnia unit test ${JSON.stringify(label)}: insomnia.send() answers the response of this request`,
       `tp.test(${JSON.stringify(label)}, async function () {`,
       `  const expect = tp.expect;`,
       `  const insomnia = { send: async () => ({ status: tp.response.code, statusMessage: tp.response.status, data: tp.response.text(), headers: tp.response.headers.toObject() }) };`,
@@ -269,7 +269,7 @@ export function parseInsomnia(text: string): ImportDocument {
         }
         return [insomniaRequest(it, ctx)];
       });
-    const name = d.name ?? 'Insomnia import';
+    const name = String(d.name ?? 'Insomnia import');
     const env = d.environments ?? {};
     collection = collectionOf(name, convert(d.collection ?? [], []), { description: d.meta?.description });
     environments = insomniaEnvironments(name, env, env.subEnvironments ?? []);
@@ -286,12 +286,14 @@ export function parseInsomnia(text: string): ImportDocument {
       else children.set(r.parentId, [r]);
     }
     const order = (list: Any[]) => [...list].sort((a, b) => (a.metaSortKey ?? 0) - (b.metaSortKey ?? 0));
-    const build = (parentId: string): CollectionNode[] =>
-      order(children.get(parentId) ?? []).flatMap((r): CollectionNode[] => {
-        if (r._type === 'request_group') return [insomniaFolder(r, build(r._id), ctx)];
-        if (r._type === 'request') return [insomniaRequest(r, ctx)];
-        return [];
+    const placed = new Set<Any>();
+    const nodesOf = (list: Any[]): CollectionNode[] =>
+      list.flatMap((r): CollectionNode[] => {
+        if (placed.has(r) || (r._type !== 'request_group' && r._type !== 'request')) return [];
+        placed.add(r); // (folders that hold each other, in a damaged export: each is walked once)
+        return [r._type === 'request_group' ? insomniaFolder(r, build(r._id), ctx) : insomniaRequest(r, ctx)];
       });
+    const build = (parentId: string): CollectionNode[] => nodesOf(order(children.get(parentId) ?? []));
     // design documents (OpenAPI the user wrote in Insomnia) are kept in specs/
     for (const s of res.filter((r) => r._type === 'api_spec' && String(r.contents ?? '').trim())) ctx.specs.push({ name: String(s.fileName ?? s.name ?? 'Design document'), text: String(s.contents) });
     for (const kind of ['mock_route'] as const) {
@@ -304,10 +306,29 @@ export function parseInsomnia(text: string): ImportDocument {
     const workspaces = res.filter((r) => r._type === 'workspace');
     const name = workspaces.length === 1 ? workspaces[0].name : 'Insomnia import';
     const items = workspaces.length === 1 ? build(workspaces[0]._id) : workspaces.length ? workspaces.map((w) => ({ kind: 'folder', id: shortId('fld-'), name: w.name, items: build(w._id) }) as CollectionFolder) : build(res.find((r) => r._type === 'request' || r._type === 'request_group')?.parentId);
+    // what stands in a folder or workspace the file does not have: at the top, never left out
+    const known = new Set(res.map((r) => r._id));
+    const strays = nodesOf(order(res.filter((r) => !known.has(r.parentId))));
+    if (strays.length) {
+      items.push(...strays);
+      if (workspaces.length) findings.add({ code: 'NOTE', severity: 'info', where: strays.map((n) => n.name).slice(0, 5), message: `${strays.length} item${strays.length > 1 ? 's' : ''} of the export ${strays.length > 1 ? 'stand' : 'stands'} in a folder that is not in the file: imported at the top of the collection` });
+    }
+    // folders that only hold each other hang nowhere: what is in them is named, not dropped without a word
+    const lost = res.filter((r) => r._type === 'request' && !placed.has(r));
+    if (lost.length) findings.add({ code: 'NOT_IMPORTED', severity: 'not-imported', where: [], message: `${lost.length} request${lost.length > 1 ? 's were' : ' was'} not imported, because the folders of the damaged export hold each other: ${lost.slice(0, 5).map((r) => r.name || r.url).join(', ')}${lost.length > 5 ? ' …' : ''}` });
     const base = res.find((r) => r._type === 'environment' && workspaces.some((w) => w._id === r.parentId)) ?? res.find((r) => r._type === 'environment' && !res.some((p) => p._id === r.parentId && p._type === 'environment'));
     const subs = base ? res.filter((r) => r._type === 'environment' && r.parentId === base._id) : [];
     collection = collectionOf(name, items, { description: workspaces[0]?.description || undefined });
     environments = insomniaEnvironments(name, base, subs);
+    // an export of everything: each further workspace has its own base environment
+    for (const w of workspaces) {
+      for (const own of res.filter((r) => r._type === 'environment' && r.parentId === w._id && r !== base)) {
+        for (const e of insomniaEnvironments(String(w.name ?? 'Insomnia'), own, res.filter((r) => r._type === 'environment' && r.parentId === own._id))) {
+          const same = environments.some((x) => x.id === e.id || x.name === e.name);
+          environments.push(same ? { ...e, name: `${w.name}: ${e.name}`, id: slugify(`${w.name} ${e.name}`) || e.id } : e);
+        }
+      }
+    }
     const saved = insomniaSavedItems(res);
     if (saved) {
       ctx.saved.grpc.push(...(saved.grpc ?? []));

@@ -270,8 +270,9 @@ ${cyan(r.url)}`);
     .option('--fail-status <code>', 'the status of those answers (default: 503)')
     .option('--drop <percent>', 'close the connection without an answer for this share of the requests')
     .option('--jitter <ms>', 'delay every response by a random time up to this many ms')
+    .option('--rate-limit <n/time>', 'allow so many requests in a time, such as 60/min or 5/10s; answer the rest 429 with Retry-After and RateLimit headers')
     .option('-q, --quiet', 'do not log requests')
-    .action(async (ref: string, o: { workspace?: string; port?: string; delay?: string; fallback?: string; stateful?: boolean; quiet?: boolean; fail?: string; failStatus?: string; drop?: string; jitter?: string }) => {
+    .action(async (ref: string, o: { workspace?: string; port?: string; delay?: string; fallback?: string; stateful?: boolean; quiet?: boolean; fail?: string; failStatus?: string; drop?: string; jitter?: string; rateLimit?: string }) => {
       process.exitCode = await executeMock(ref, o);
     });
   program

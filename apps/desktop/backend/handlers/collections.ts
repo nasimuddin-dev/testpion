@@ -95,7 +95,7 @@ export function collectionsHandlers(be: Backend): Handlers {
       return r;
     },
 
-    'mock.start': async ({ collectionId, port, delayMs, fallbackUrl, stateful, faults }: { collectionId: string; port?: number; delayMs?: number; fallbackUrl?: string; stateful?: boolean; /** { errorRate, errorStatus, dropRate, jitterMs }: a bad day on purpose. */ faults?: Record<string, unknown> }) => {
+    'mock.start': async ({ collectionId, port, delayMs, fallbackUrl, stateful, faults }: { collectionId: string; port?: number; delayMs?: number; fallbackUrl?: string; stateful?: boolean; /** { errorRate, errorStatus, dropRate, jitterMs, rateLimit }: a bad day on purpose. */ faults?: Record<string, unknown> }) => {
       const bad = parseMockFaults(faults);
       await be.mocks.get(collectionId)?.close();
       be.mocks.delete(collectionId);

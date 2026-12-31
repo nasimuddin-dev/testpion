@@ -36,10 +36,12 @@ function rewriteRe(from: string, regex: boolean | undefined): RegExp {
 export function rewritePath(pathAndQuery: string, rewrite: NonNullable<RedirectSpec['rewrite']>): string {
   if (!rewrite.from) return pathAndQuery;
   try {
+    // a very long query: its start is looked at, the rest stays as it is
     const text = pathAndQuery.slice(0, MAX_PATH_TESTED);
+    const rest = pathAndQuery.slice(MAX_PATH_TESTED);
     // a plain text `from` replaces the first occurrence as written, the others use the groups
-    if (!rewrite.regex && !rewrite.from.includes('*') && !rewrite.from.includes('?')) return text.includes(rewrite.from) ? text.replace(rewrite.from, () => rewrite.to) : pathAndQuery;
-    return safeReplace(rewriteRe(rewrite.from, rewrite.regex), text, rewrite.to);
+    if (!rewrite.regex && !rewrite.from.includes('*') && !rewrite.from.includes('?')) return text.replace(rewrite.from, () => rewrite.to) + rest;
+    return safeReplace(rewriteRe(rewrite.from, rewrite.regex), text, rewrite.to) + rest;
   } catch {
     return pathAndQuery;
   }
@@ -51,11 +53,12 @@ export function rewritePath(pathAndQuery: string, rewrite: NonNullable<RedirectS
  */
 export function redirectTarget(from: URL, r: RedirectSpec): URL {
   const to = new URL(from.href);
+  // the scheme first: a URL drops the port that is its scheme's own, so `api.test:80` would lose it before https is set
+  if (r.scheme) to.protocol = `${r.scheme}:`;
   if (r.host) {
     to.host = r.host.trim();
     if (r.scheme && `${r.scheme}:` !== from.protocol && !/:\d+$/.test(r.host.trim())) to.port = '';
   }
-  if (r.scheme) to.protocol = `${r.scheme}:`;
   if (r.rewrite) {
     const was = to.pathname + to.search;
     const now = rewritePath(was, r.rewrite);
@@ -75,12 +78,17 @@ export function redirectTarget(from: URL, r: RedirectSpec): URL {
 /** One line of an OS hosts file: an address and the names it answers to (comments and blank lines are none). */
 export function parseHostsFile(text: string): Array<{ address: string; host: string }> {
   const out: Array<{ address: string; host: string }> = [];
+  const seen = new Set<string>(); // (a block list has a hundred thousand names)
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.replace(/#.*/, '').trim();
     if (!line) continue;
     const [address, ...names] = line.split(/\s+/);
     if (!address || !isIP(address)) continue;
-    for (const host of names) if (host && !/^(localhost|ip6-.*|broadcasthost)$/i.test(host) && !out.some((o) => o.host === host)) out.push({ address, host });
+    for (const host of names) {
+      if (!host || seen.has(host) || /^(localhost|ip6-.*|broadcasthost)$/i.test(host)) continue;
+      seen.add(host);
+      out.push({ address, host });
+    }
   }
   return out;
 }
@@ -208,15 +216,20 @@ const replaceable = (ct: string | undefined) => !ct || /json|text|xml|javascript
 
 /**
  * A body with the replacements applied, unencoded (the caller drops the content-encoding header), or undefined when it was not
- * changed: not text, an encoding that cannot be read, or the pattern found nothing.
+ * changed: not text, an encoding that cannot be read, or the pattern found nothing. A text that is not UTF-8 (an old page in
+ * ISO 8859-1) is read byte by byte, so the characters around the replacement stay what they are.
  */
 export function rewriteBody(body: Buffer, contentType: string | undefined, contentEncoding: string | undefined, list: TextReplace[]): Buffer | undefined {
   if (!list.length || !body.length || !replaceable(contentType)) return undefined;
   const plain = decodeBody(body, contentEncoding);
   if (!plain) return undefined;
-  const text = plain.toString('utf8');
+  const read = plain.toString('utf8');
+  const encoded = !read.includes('\uFFFD') || Buffer.from(read, 'utf8').equals(plain) ? 'utf8' : 'latin1';
+  const text = encoded === 'utf8' ? read : plain.toString('latin1');
   const out = replaceText(text, list);
-  return out === text ? undefined : Buffer.from(out, 'utf8');
+  // (a replacement with characters that text cannot hold is not made)
+  if (out === text || (encoded === 'latin1' && /[^\0-\xff]/.test(out))) return undefined;
+  return Buffer.from(out, encoded);
 }
 
 /* ---- faults */

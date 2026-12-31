@@ -301,13 +301,17 @@ export function importIntoWorkspace(
       (out.notes ??= []).push(`Environment "${ex.name}": ${add.length} variable${add.length === 1 ? '' : 's'} added (${add.map((v) => v.key).slice(0, 5).join(', ')}${add.length > 5 ? ' …' : ''}); its values are kept`);
     }
   }
+  // (the ones of this import count too: two of one name in a file would be written to one file)
+  const given: Array<{ id: string; name: string }> = [];
   const envs = (r.environments ?? (r.environment ? [r.environment] : [])).filter((e) => !updatedEnvs.has(e.id)).map((e) => {
-    const taken = store.listEnvironments();
+    const taken: Array<{ id: string; name: string }> = [...existingEnvs, ...given];
     const clash = taken.some((x) => x.id === e.id || x.name.toLowerCase() === e.name.toLowerCase());
-    if (!clash) return e;
+    if (!clash) return (given.push(e), e);
     let name = `${e.name} (imported)`;
     for (let i = 2; taken.some((x) => x.name.toLowerCase() === name.toLowerCase()); i++) name = `${e.name} (imported ${i})`;
-    return { ...e, id: `${slugify(name)}-${shortId().slice(-4)}`, name, originalId: e.id };
+    const own = { ...e, id: `${slugify(name)}-${shortId().slice(-4)}`, name, originalId: e.id };
+    given.push(own);
+    return own;
   });
   for (const raw of envs) {
     const { originalId, ...e } = raw as Environment & { originalId?: string };

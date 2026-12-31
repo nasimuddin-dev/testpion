@@ -26,7 +26,7 @@ import { startWsMockServer } from './ws-mock.js';
  *   - name: payments
  *     collection: Payments API
  *     stateful: true
- *     faults: { errorRate: 20, errorStatus: 503, jitterMs: 300 }
+ *     faults: { errorRate: 20, errorStatus: 503, jitterMs: 300, rateLimit: 60/min }
  *   - name: catalog
  *     graphql: specs/catalog.graphql
  *     delayMs: 150
@@ -108,7 +108,7 @@ const OPTIONS: Record<SimulationKind, readonly string[]> = {
   mcp: [],
   real: [],
 };
-const FAULTS: Partial<Record<SimulationKind, readonly string[]>> = { collection: ['errorRate', 'errorStatus', 'dropRate', 'jitterMs'], grpc: ['errorRate', 'jitterMs'] };
+const FAULTS: Partial<Record<SimulationKind, readonly string[]>> = { collection: ['errorRate', 'errorStatus', 'dropRate', 'jitterMs', 'rateLimit'], grpc: ['errorRate', 'jitterMs', 'rateLimit'] };
 
 const invalid = (message: string, suggestions?: string[]) => new ApsError('ValidationError', message, suggestions ? { suggestions } : undefined);
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);

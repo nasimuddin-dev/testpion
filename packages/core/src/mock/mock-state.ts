@@ -1,7 +1,8 @@
 /**
  * A stateful mock: what a POST creates, a GET returns, a PUT or PATCH changes and a DELETE removes, for the time the mock
  * server runs. A resource is a path whose GET example answers with a JSON array (`GET /pets` → `[…]`) or whose item path
- * has an example (`GET /pets/:id`); the array seeds the state the first time the resource is touched. Anything else (a
+ * has an example (`GET /pets/:id`); the array seeds the state the first time the resource is touched, and without one the
+ * item examples do. Anything else (a
  * `POST /login`, a path with no such example) is answered by the examples as before. Nothing is written to disk.
  */
 import type { MockRoute } from './mock-server.js';
@@ -60,12 +61,18 @@ interface Resource {
   textIds: Set<string>;
 }
 
+/** What the examples say about a resource: its id field, and the records it starts with, each with its id. */
+interface Known {
+  seed?: Array<[string, Record_]>;
+  field: string;
+}
+
 const isNumeric = (key: string) => Number.isFinite(Number(key));
 
 export class MockState {
   private readonly resources = new Map<string, Resource>();
-  /** Resources the examples describe: a list example (its body seeds the state) or an item example. */
-  private known = new Map<string, { seed?: Record_[]; field: string }>();
+  /** Resources the examples describe: a list example (its body seeds the state) or item examples (they seed it when there is no list). */
+  private known = new Map<string, Known>();
   /** What every resource holds together, in bytes of JSON. */
   private bytes = 0;
   private readonly maxRecords: number;
@@ -79,12 +86,21 @@ export class MockState {
 
   /** Read the examples again (the collection changed): resources already in use keep their records. */
   learn(routes: MockRoute[]): void {
-    const known = new Map<string, { seed?: Record_[]; field: string }>();
+    const known = new Map<string, Known>();
+    const items = new Map<string, Map<string, Record_>>();
     for (const r of routes) {
       if (r.method !== 'GET') continue;
       const { resource, id } = resourceOf(r.path);
       if (id !== undefined) {
-        if (!known.has(resource)) known.set(resource, { field: idField(parseObject(r.example.body)) });
+        const item = parseObject(r.example.body);
+        if (!known.has(resource)) known.set(resource, { field: idField(item) });
+        if (!item || r.example.status < 200 || r.example.status >= 300) continue;
+        // `/payments/7` answers for 7, `/payments/:id` for the id its example has; an id made anew for each answer is none
+        const key = id.startsWith(':') ? idOf(item) : id;
+        if (key === undefined || key.includes('{{')) continue;
+        const of = items.get(resource) ?? new Map<string, Record_>();
+        if (!of.has(key)) of.set(key, item);
+        items.set(resource, of);
         continue;
       }
       let seed: unknown;
@@ -94,13 +110,15 @@ export class MockState {
         continue;
       }
       if (!Array.isArray(seed) || !seed.every((x) => x && typeof x === 'object' && !Array.isArray(x))) continue;
-      const items = seed as Record_[];
-      const field = idField(items[0]);
+      const list = seed as Record_[];
+      const field = idField(list[0]);
       const had = known.get(resource);
       // a 2xx list example seeds; an item example alone names the resource
-      if (!had?.seed && r.example.status >= 200 && r.example.status < 300) known.set(resource, { seed: items, field });
+      if (!had?.seed && r.example.status >= 200 && r.example.status < 300) known.set(resource, { seed: list.flatMap((x): Array<[string, Record_]> => (idOf(x) === undefined ? [] : [[idOf(x)!, x]])), field });
       else if (!had) known.set(resource, { field });
     }
+    // a list example says what there is; without one the items do, or `GET /payments/7` would not find the payment it is saved for
+    for (const [resource, of] of items) if (!known.get(resource)?.seed) known.set(resource, { field: known.get(resource)?.field ?? 'id', seed: [...of] });
     this.known = known;
   }
 
@@ -116,10 +134,7 @@ export class MockState {
       m = { records: new Map(), sizes: new Map(), bytes: 0, nextNumber: 1, textKeys: 0, textIds: new Set() };
       const k = this.known.get(resource);
       // the examples' own records are the collection's, not a client's: they seed whatever their size
-      for (const item of k?.seed ?? []) {
-        const id = idOf(item);
-        if (id !== undefined) this.put(m, id, { ...item }, k?.field ?? 'id');
-      }
+      for (const [id, record] of k?.seed ?? []) this.put(m, id, { ...record }, k?.field ?? 'id');
       this.resources.set(resource, m);
     }
     return m;

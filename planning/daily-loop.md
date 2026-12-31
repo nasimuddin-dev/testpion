@@ -34,15 +34,19 @@ features, review, regression, documents, push to main. No releases.
 | `import/insomnia-export.ts`, `opencollection-export.ts`, `http-file.ts` | 2026-12-30 | templates in GraphQL variables wrong or lost; environments of one name and files of one name overwritten; headers of the collection, cookies and path values left out of `.http`; commented headers sent, `Basic user:password` sent as written |
 | `mock/graphql-mock.ts`, `debugger/saz.ts` | 2026-12-30 | no check of the Host header, 500 for a wrong request; compressed and chunked bodies of Fiddler unreadable, one cookie of several |
 | `scripts/convert/ast.ts` (`applyEdits`), `samplers/mail.ts` (reading) | 2026-12-30 | both copied everything for each piece: quadratic (found by a test that failed on CI) |
+| `debugger/shaping.ts`, `runner/monitor-prompt.ts` | 2026-12-30 | a rewrite cut paths over 16 KB; a hosts file read in quadratic time; a replacement damaged text that is not UTF-8; port 80 or 443 lost with a change of scheme; 80% to 70% counted as more than 10 points |
+| `import/insomnia-import.ts`, `opencollection-import.ts`, environments in `workspace-import.ts` | 2026-12-30 | environments of the second workspace and requests of a missing folder dropped silently; templates in gRPC and WebSocket messages; an unreadable YAML file skipped without a word or stopping everything; two environments of one name written to one file |
+| `scripts/convert/index.ts` | 2026-12-30 | a TODO comment put into a text of several lines; `tests[…]` converted although the script has a `tp` of its own |
 
-Next to review: `scripts/convert/index.ts` (still slow to parse: twice for each script), `import/insomnia-import.ts`, `import/opencollection.ts`, `runner/monitor-prompt.ts`, `debugger/shaping.ts`. (YAML aliases are not looked at in `spec-patch.ts` and `design.ts`.)
+Next to review: `import/hoppscotch*`, `import/bruno-import.ts`, `import/insomnia-tags.ts`, `mock/ws-mock.ts`, `mock/asyncapi-mock.ts`, `runner/monitor-rag.ts`, `debugger/ai-cache.ts`. (`scripts/convert` still parses each Bruno script at least twice.) (YAML aliases are not looked at in `spec-patch.ts` and `design.ts`.)
 
-**End-to-end plans**, in the order of the file names (`ls apps/desktop/e2e/plans`, without `_`): 1–46 (`a11y-names` … `datasets`) on 2026-12-27; 47–96 (`debugger-ai` … `git-identity`) and `git-item-ops` … `pact-contract` on 2026-12-28. `perf-console` … `test-file-intel` and `tests-tabs` … `workspace-note` on 2026-12-29: every plan was run once in three days. Second round: 1–46 (`a11y-names` … ) on 2026-12-29, in the evening; 47–98 (`core` … `friendlier`) on 2026-12-30; 99–159 (`git-auto-pull` … `perf-output-download`) on 2026-12-30, in the afternoon. Next: 160 onwards (`pinnable-panel` …).
+**End-to-end plans**, in the order of the file names (`ls apps/desktop/e2e/plans`, without `_`): 1–46 (`a11y-names` … `datasets`) on 2026-12-27; 47–96 (`debugger-ai` … `git-identity`) and `git-item-ops` … `pact-contract` on 2026-12-28. `perf-console` … `test-file-intel` and `tests-tabs` … `workspace-note` on 2026-12-29: every plan was run once in three days. Second round: 1–46 (`a11y-names` … ) on 2026-12-29, in the evening; 47–98 (`core` … `friendlier`) on 2026-12-30; 99–159 (`git-auto-pull` … `perf-output-download`) on 2026-12-30, in the afternoon; 160–225 (`pinnable-panel` … `tree-mcp-server`) in the evening. Next: 226 onwards (`tree-multi-select` …), then round three from 1.
 
 **Candidates** (source, why):
 
-- Simulations, what is left: a limit of requests a minute per service (429 with `RateLimit` headers; Postman has it), counting GraphQL and MCP requests, `testpion mock up <name> -- <command>`, an example in the Examples workspace, a form beside the text, `--watch` that follows edited examples (the mocks keep the ones of the start).
-- A stateful mock whose only example is one item (`GET /payments/1`) answers 404 for that item until it is created: the example could seed it. Found by a test of the simulations.
+- Simulations, what is left: counting GraphQL and MCP requests, faults for GraphQL mocks, an example in the Examples workspace, a form beside the text, `--watch` that follows edited examples (the mocks keep the ones of the start).
+- Rate limits of mocks, what is left: a limit per client or per path, a sliding window, a quota that ends for good (Beeceptor counts requests: https://beeceptor.com/docs/rate-limits-for-apis/); a check that a client waited as `Retry-After` asked (Microsoft's Dev Proxy has one: https://learn.microsoft.com/en-us/microsoft-cloud/dev/dev-proxy/technical-reference/retryafterplugin).
+- An OpenCollection environment that `extends` another one comes over without the inherited variables (it is reported).
 - JSON trees and tables show a long number rounded (they read the parsed value); the Pretty and Raw views are right.
 - A HAR written by the Debugger leaves `queryString`, `cookies` and `redirectURL` empty; some tools read them.
 - AI answers from a cache, what is left: a match that leaves out changing parts of a question (a date, an id), stored answers that grow old, the cache for a test step or an evaluation without the proxy (record and replay: https://pypi.org/project/pytest-agentcontract, https://www.docker.com/blog/deterministic-ai-testing-with-session-recording-in-cagent/).
@@ -66,6 +70,24 @@ Next to review: `scripts/convert/index.ts` (still slow to parse: twice for each 
 - The verbose MCP tool list is at its limit (330 KB, 228 tools): the next tool or parameter has to shorten older descriptions first.
 - A secret typed straight into the `key` of a `jwt` check: the commit check for typed secrets should know the field.
 - Socket.IO, MQTT, gRPC-Web, HAR import, `.env` and MCP are wanted elsewhere too; TestPion has them.
+
+## 2026-12-30, 20:34 (the 20:00 run)
+
+**NOT PUSHED: one local commit on main.** The dependency audit fails since today, without a change of ours: `js-yaml` 4.3.2 (GHSA-2xrw-5p2q-h55j, fixed in 4.3.3) and `ws` 8.23.1 (GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr, GHSA-8862-65x6-997w, GHSA-25qv-j4h4-x525, a way to stop a WebSocket program by what it receives; the first two fixed in 8.23.2). Both updates are downloads, which the loop may not do: **the owner decides**, as on 2026-12-29 for `node-forge`. After a yes: `npm audit fix`, raise the floors in `package.json` and `packages/core/package.json`, build, unit, AI and integration tests, the audit again, push.
+
+**CI of 9da3bb26:** green on Windows and Ubuntu; macOS got no machine, so no test failed there.
+
+**Research:** no new release that is missing from the table. Mocks that answer 429 are common elsewhere (Postman's Simulator; https://beeceptor.com/docs/rate-limits-for-apis/; Microsoft's Dev Proxy, link in the candidates).
+
+**Built** (what was left of the simulations; in the market table only 3, 6, 18 and 19 are open):
+- Rate limit of a mock: `rateLimit` in `mock/mock-faults.ts` (`MockRateLimiter`), for collections and gRPC, in the Mock tab, `mock --rate-limit`, `mock grpc --rate-limit`, simulations, RPC and the description of the MCP tool `simulation`.
+- `testpion mock up <name> -- <command>`: `cli/src/child-command.ts` starts it (batch files on Windows through cmd.exe, arguments escaped), `addressEnvironment` in `mock-up.ts` says which variables it gets. The names are limited on purpose: the file comes with the workspace.
+
+**Fixed:** the faults in the table above, and a stateful mock whose only example is one item (tests: `import-review-1230c`, `mock-rate-limit`).
+
+**Regression** on the final code: unit and AI 7,669 passed, 6 skipped; integration 465 passed, 1 skipped; typecheck and docs build clean; dependency audit **failed** (above). In the first full run, beside the UI plans, five time tests failed (`sampler-browser`, `concurrency-perf`, `core-scale`, `ui-perf-hot-paths`, `watcher-scale`): they passed alone, and in the final run. End to end: 74 plans, 73 passed on the build before the last corrections; the other was the new step of `mock-faults`, which passes now. On the final build 7 plans that touch the change. `perf-debugger` failed twice with a worst frame of 50 ms at its limit of 50 and passed the third time; the only change to the window is one field in the Mock tab.
+
+**Not done:** `npm run screenshots` was not run: the docs have no picture of the new field.
 
 ## 2026-12-30, 15:56 (the run of 13:00, started late)
 

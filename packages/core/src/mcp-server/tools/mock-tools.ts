@@ -51,7 +51,7 @@ export function mockTools(d: { store: WorkspaceStore; onClose?(stop: () => Promi
       name: 'simulation',
       write: true,
       description:
-        'Start, on localhost, the mocks a file mocks/<name>.simulation.yaml lists. File: name, services: [{name, one of collection (its saved examples) | graphql | grpc | websocket | mcp (a file) | real (URL), variable, port, delayMs, stateful, fallback, faults {errorRate, errorStatus, dropRate, jitterMs}}]. Answers each address by variable. Runs until stop.',
+        'Start, on localhost, the mocks a file mocks/<name>.simulation.yaml lists. File: name, services: [{name, one of collection (its saved examples) | graphql | grpc | websocket | mcp (a file) | real (URL), variable, port, delayMs, stateful, fallback, faults {errorRate, errorStatus, dropRate, jitterMs, rateLimit: 60/min}}]. Answers addresses by variable.',
       inputSchema: {
         type: 'object',
         properties: { action: { type: 'string', enum: ['list', 'start', 'status', 'stop'] }, name: str('With start: its name or file'), environment: str('With start: put the addresses in this environment (made when missing), to run with') },

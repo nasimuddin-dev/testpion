@@ -1,6 +1,6 @@
 // A mock server with faults: started with an error rate of 100% every request is answered with the error status and the
 // Mock tab says the faults are on and lists the requests as faults; a request that asks for none (x-mock-fault: none) is
-// answered by its example; without server faults a request can still ask for its own (error=429, drop).
+// answered by its example; a rate limit typed in the Mock tab lets two requests through and answers the third 429; without server faults a request can still ask for its own (error=429, drop).
 // Part of the end-to-end UI regression suite (see e2e/run-e2e.mjs and .claude/skills/ui-regression).
 const { withExpect, step } = require('../lib.cjs');
 
@@ -30,12 +30,27 @@ const steps = [
      const crumb = [...document.querySelectorAll('nav[aria-label="Where this request is saved"] button')].find((x) => x.offsetParent); if (!crumb) return 'NO CRUMB'; crumb.click(); await __t.sleep(1500);
      const shown = await __t.tab('Mock'); await __t.sleep(800);
      const row = await __t.waitFor(() => document.querySelector('[data-mock-faults]'), 6000); if (!row) return 'NO FAULTS ROW (tab: ' + shown + ')';
-     const fields = ['fail-rate', 'fail-status', 'drop-rate', 'jitter'].filter((f) => document.querySelector('[data-mock-' + f + ']')).length;
+     const fields = ['fail-rate', 'fail-status', 'drop-rate', 'jitter', 'rate-limit'].filter((f) => document.querySelector('[data-mock-' + f + ']')).length;
      await window.__send(); await __t.sleep(500);
      const faulted = await __t.waitFor(() => document.querySelector('[data-mock-faulted]'), 4000);
      const said = /fault \\(on purpose\\)/.test(document.body.innerText);
      await window.aps.invoke('mock.stop', { collectionId: 'e2e-faults' });
      return 'faults: ' + row.getAttribute('data-mock-faults') + ' | fields: ' + fields + ' | failed on purpose: ' + (faulted ? faulted.getAttribute('data-mock-faulted') : 'none') + ' | listed as a fault: ' + said;`,
+  ),
+  step(
+    'a-rate-limit-typed-in-the-tab',
+    `// (the panel does not hear of a mock that another caller stopped)
+     const named = (text) => [...document.querySelectorAll('main button')].find((x) => x.offsetParent && x.textContent.trim() === text);
+     const stop = named('Stop'); if (stop) { await __t.real.click(stop); await __t.sleep(500); }
+     const field = await __t.waitFor(() => { const f = document.querySelector('[data-mock-rate-limit]'); return f && !f.disabled ? f : null; }, 6000); if (!field) return 'NO FIELD';
+     await __t.real.click(field); await __t.real.type('2/1h'); await __t.sleep(300);
+     const go = named('Start mock server'); if (!go) return 'NO START'; await __t.real.click(go);
+     const row = await __t.waitFor(() => { const r = document.querySelector('[data-mock-faults]'); return r && r.getAttribute('data-mock-faults') ? r : null; }, 6000); if (!row) return 'NOT STARTED';
+     window.__mockUrl = (await window.aps.invoke('mock.status', { collectionId: 'e2e-faults' })).url;
+     const answers = [await window.__send(), await window.__send(), await window.__send(), await window.__send('none')];
+     const said = row.getAttribute('data-mock-faults');
+     await window.aps.invoke('mock.stop', { collectionId: 'e2e-faults' });
+     return 'faults: ' + said + ' | answers: ' + answers.join(' ');`,
   ),
   step(
     'a-request-asks-for-its-own',
@@ -51,6 +66,7 @@ const steps = [
 module.exports = withExpect(steps, {
   'a-mock-that-always-fails': /^refused: true \| running: true \| faults: 100% answered 429$/,
   'every-request-fails-unless-it-asks-for-none': /^by chance: 429 429 \| none: 200$/,
-  'the-mock-tab-says-so': /^faults: 100% answered 429 \| fields: 4 \| failed on purpose: 1 \| listed as a fault: true$/,
+  'the-mock-tab-says-so': /^faults: 100% answered 429 \| fields: 5 \| failed on purpose: 1 \| listed as a fault: true$/,
+  'a-rate-limit-typed-in-the-tab': /^faults: at most 2 requests an hour \| answers: 200 200 429 200$/,
   'a-request-asks-for-its-own': /^faults: none \| plain: 200 \| error=429: 429 \| drop: no answer$/,
 });

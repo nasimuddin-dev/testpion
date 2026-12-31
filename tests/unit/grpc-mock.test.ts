@@ -162,6 +162,16 @@ describe('faults', () => {
     expect(seen).toEqual(['RESOURCE_EXHAUSTED fault', 'RESOURCE_EXHAUSTED fault', 'OK']);
   });
 
+  it('a rate limit: the calls above it end with RESOURCE_EXHAUSTED, one with a fault of its own is not counted', async () => {
+    const seen: string[] = [];
+    mock = await startGrpcMockServer(FILES, { faults: { rateLimit: { requests: 1, windowSeconds: 60 } }, onCall: (e) => seen.push(`${e.codeName}${e.fault ? ' fault' : ''}`) });
+    expect((await call('PetService/GetPet', { id: '1' }, [{ key: 'x-mock-fault', value: 'none' }])).code).toBe(0);
+    expect((await call('PetService/GetPet', { id: '1' })).code).toBe(0);
+    const over = await call('PetService/GetPet', { id: '1' });
+    expect([over.codeName, over.details]).toEqual(['RESOURCE_EXHAUSTED', expect.stringMatching(/^The gRPC mock allows 1 request a minute: try again in \d+ s$/)]);
+    expect(seen).toEqual(['OK', 'OK', 'RESOURCE_EXHAUSTED fault']);
+  });
+
   it('without faults: error=NOT_FOUND, error=14, and a late answer', async () => {
     mock = await startGrpcMockServer(FILES);
     expect((await call('PetService/GetPet', { id: '1' }, [{ key: 'x-mock-fault', value: 'error=NOT_FOUND' }])).codeName).toBe('NOT_FOUND');

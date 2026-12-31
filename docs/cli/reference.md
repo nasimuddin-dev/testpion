@@ -59,7 +59,7 @@ testpion mock-graphql --schema <file>   Fake data for any query against a GraphQ
 testpion mock <collection>    Serve a collection's saved examples on localhost
 testpion mock grpc --proto <files...>   Fake, typed data for every method of .proto files (a gRPC server on localhost)
 testpion mock ws <file>       A WebSocket conversation from a mock definition (*.ws-mock.yaml), or --echo
-testpion mock up [name]       The mocks of a simulation together (mocks/<name>.simulation.yaml); without a name: list them
+testpion mock up [name]       The mocks of a simulation together (mocks/<name>.simulation.yaml); without a name: list them; -- <command>: only while it runs
 testpion graphql-subscribe <endpoint> -q <doc>   Run a GraphQL subscription and print the events
 testpion graphql-op <Type.field> --endpoint <url> Build a ready-to-run operation for a root field (or --schema <file>)
 testpion lint <collection>    Security review of a collection's requests (--fail-on high for CI)
@@ -625,6 +625,7 @@ testpion mock service.wsdl                     # a SOAP service: every operation
 | `--fail-status <code>` | The status of those answers (default `503`). |
 | `--drop <percent>` | Close the connection without an answer for this share of the requests. |
 | `--jitter <ms>` | Delay every response by a random time up to this. |
+| `--rate-limit <n/time>` | Allow so many requests in a time (`5/10s`, `60/min`); answer the rest `429` with `Retry-After` and `RateLimit` headers. |
 | `-q, --quiet` | Don't log requests. |
 
 ## `mock grpc`
@@ -645,6 +646,7 @@ testpion mock grpc --proto protos/pets.proto --responses mocks/pets.responses.js
 | `--list-length <n>` | Items in every repeated field and messages in every server stream (default 2). |
 | `--delay <ms>`, `--jitter <ms>` | A fixed and a random delay before every answer. |
 | `--fail <percent>`, `--fail-code <status>` | Fail that share of the calls with the status (default `UNAVAILABLE`). |
+| `--rate-limit <n/time>` | Allow so many calls in a time (`5/10s`, `60/min`); the rest end with `RESOURCE_EXHAUSTED`. |
 | `--list` | Print the methods instead of serving. |
 | `-q, --quiet`, `--json` | No call log; or machine-readable lines (the address first). |
 
@@ -667,12 +669,14 @@ testpion mock ws --echo
 
 ## `mock up`
 
-Starts the services of a [simulation](/api-testing/mock-servers#simulations) together on `127.0.0.1` until you press Ctrl+C.
+Starts the services of a [simulation](/api-testing/mock-servers#simulations) together on `127.0.0.1` until you press Ctrl+C, or while a command of yours runs.
 
 ```bash
 testpion mock up                 # the simulations of the workspace, and what is wrong with one that cannot be read
 testpion mock up shop            # by name or file
 testpion mock up shop --json     # first line: every service with its address and variable; then one line per request to a collection
+testpion mock up shop -- npm test                                # run a command while they are up
+testpion mock up shop -- node app.js --api "{{paymentsUrl}}"     # an address in the command itself
 ```
 
 | Option | Meaning |
@@ -680,7 +684,9 @@ testpion mock up shop --json     # first line: every service with its address an
 | `-w, --workspace <nameOrPath>` | The workspace (default: the nearest one). |
 | `-q, --quiet` | Do not log requests. |
 
-Exit code 2 when the definition is wrong or a service cannot start; none is left running then.
+With a command after `--`, the services stop when it ends, and the exit code is the command's. It gets the addresses as environment variables: `paymentsUrl` and `PAYMENTS_URL` (names that end in `Url`, `Uri`, `Host`, `Address` or `Endpoint`). `--json` cannot be used then: the output is the command's own.
+
+Exit code 2 when the definition is wrong, a service cannot start (none is left running then) or the program is not found.
 
 ## `mock-mcp`
 
