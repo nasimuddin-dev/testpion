@@ -1,4 +1,5 @@
 import { ApsError } from '../errors.js';
+import { sha1Hex } from '../util/hash.js';
 
 /**
  * Faults of a mock server: what a real dependency does on a bad day, so the client's retries, timeouts and error
@@ -24,7 +25,12 @@ export interface MockFaults {
 
 export interface MockRateLimit {
   requests: number;
-  windowSeconds: number;
+  /** How long the count lasts. Without it the limit is a quota: once used up, nothing more is let through. */
+  windowSeconds?: number;
+  /** Said with a quota. */
+  total?: true;
+  /** Who has a count of its own: `client` (the credentials a request sends), `path`, or `header <name>`. Without it all requests share one. */
+  per?: string;
 }
 
 export type MockFault = { kind: 'error'; status: number } | { kind: 'drop' };
@@ -38,24 +44,42 @@ const percent = (v: unknown, what: string): number => {
 const UNIT_SECONDS: Record<string, number> = { s: 1, m: 60, h: 3600 };
 const MAX_WINDOW_SECONDS = 86_400;
 
-/** `5/10s`, `60/min`, `60` (a minute), or an object as this answers it. 0: no limit. */
+/** `client`, `path` or `header <name>` as it is kept; undefined: something else. */
+function perOf(v: string): string | undefined {
+  const m = /^(?:(client|path)|header[\s:]\s*([!#$%&'*+.^_`|~0-9A-Za-z-]{1,100}))$/i.exec(v.trim());
+  return m ? (m[1]?.toLowerCase() ?? `header ${m[2]!.toLowerCase()}`) : undefined;
+}
+
+/** `5/10s`, `60/min`, `60` (a minute), `100 total` (a quota), each with `per client`, `per path` or `per header <name>` behind it, or an object as this answers it. 0: no limit. */
 function rateLimit(v: unknown): MockRateLimit | undefined {
-  const wrong = () => new ApsError('ValidationError', `The rate limit is a number of requests and a time (up to 24 h), such as 60/min or 5/10s, not "${(typeof v === 'object' ? JSON.stringify(v) : String(v)).slice(0, 40)}"`);
+  const wrong = () => new ApsError('ValidationError', `The rate limit is a number of requests and a time (up to 24 h), such as 60/min or 5/10s, or a quota (100 total), for all or for each: per client, per path, per header x-tenant; not "${(typeof v === 'object' ? JSON.stringify(v) : String(v)).slice(0, 40)}"`);
   let requests: number;
-  let windowSeconds: number;
+  let windowSeconds: number | undefined;
+  let per: string | undefined;
   if (v && typeof v === 'object') {
     const o = v as Record<string, unknown>;
-    if (Object.keys(o).some((k) => k !== 'requests' && k !== 'windowSeconds')) throw wrong();
+    if (Object.keys(o).some((k) => !['requests', 'windowSeconds', 'total', 'per'].includes(k))) throw wrong();
     requests = Number(o.requests);
-    windowSeconds = o.windowSeconds === undefined ? 60 : Number(o.windowSeconds);
+    if (o.total !== undefined && (o.total !== true || o.windowSeconds !== undefined)) throw wrong();
+    windowSeconds = o.total ? undefined : o.windowSeconds === undefined ? 60 : Number(o.windowSeconds);
+    if (o.per !== undefined && !(per = perOf(String(o.per)))) throw wrong();
   } else {
-    const m = /^(\d{1,9})(?:\s*(?:\/|per\s)\s*(\d{1,6})?\s*(s|secs?|seconds?|m|mins?|minutes?|h|hours?))?$/i.exec(String(v).trim());
+    let text = String(v).trim();
+    const each = /^(.*?\S)\s+per\s+(client|path|header[\s:].*)$/i.exec(text);
+    if (each) {
+      if (!(per = perOf(each[2]!))) throw wrong();
+      text = each[1]!;
+    }
+    const quota = /^(\d{1,9})\s+(?:in\s+)?total$/i.exec(text);
+    const m = quota ?? /^(\d{1,9})(?:\s*(?:\/|per\s)\s*(\d{1,6})?\s*(s|secs?|seconds?|m|mins?|minutes?|h|hours?))?$/i.exec(text);
     if (!m) throw wrong();
     requests = Number(m[1]);
-    windowSeconds = Number(m[2] ?? 1) * UNIT_SECONDS[m[3]?.[0]!.toLowerCase() ?? 'm']!;
+    windowSeconds = quota ? undefined : Number(m[2] ?? 1) * UNIT_SECONDS[m[3]?.[0]!.toLowerCase() ?? 'm']!;
   }
-  if (!Number.isInteger(requests) || requests < 0 || !Number.isInteger(windowSeconds) || windowSeconds < 1 || windowSeconds > MAX_WINDOW_SECONDS) throw wrong();
-  return requests ? { requests, windowSeconds } : undefined;
+  if (!Number.isInteger(requests) || requests < 0) throw wrong();
+  if (windowSeconds !== undefined && (!Number.isInteger(windowSeconds) || windowSeconds < 1 || windowSeconds > MAX_WINDOW_SECONDS)) throw wrong();
+  // (a quota says `total`: an object with neither that nor a time is a limit for a minute)
+  return requests ? { requests, ...(windowSeconds !== undefined ? { windowSeconds } : { total: true as const }), ...(per ? { per } : {}) } : undefined;
 }
 
 /** Checked faults from what a person or an agent gave (numbers or text, percent signs allowed). Undefined: none. */
@@ -89,24 +113,43 @@ export interface RateLimitState {
   /** This request is above the limit. */
   over: boolean;
   remaining: number;
-  /** Seconds until the count starts again, rounded up: a client that waits so long is let through. */
-  resetSeconds: number;
+  /** Seconds until the count starts again, rounded up: a client that waits so long is let through. A quota has none. */
+  resetSeconds?: number;
   /** The same request was refused in this time already, and came again before the wait it was told was over. */
   early?: true;
 }
 
 /** How many refused requests are remembered to tell a repeated one: more in one window are not told apart any more. */
 const MAX_REFUSED = 5000;
+/** How many clients (or paths) have a count of their own at once: with more, the one that started first starts again. */
+const MAX_COUNTS = 5000;
+
+/** The headers that say who a client is, the first one a request has. */
+const CREDENTIALS = ['authorization', 'x-api-key', 'api-key', 'apikey', 'x-auth-token', 'cookie'];
+
+/** Whose count a request is on: a short name for its client, its path or its header (never the credentials themselves). */
+export function rateLimitBucket(limit: MockRateLimit, r: { path: string; header(name: string): string | undefined }): string {
+  if (!limit.per) return '';
+  if (limit.per === 'path') return sha1Hex(r.path);
+  if (limit.per !== 'client') return sha1Hex(r.header(limit.per.slice('header '.length)) ?? '');
+  const name = CREDENTIALS.find((h) => r.header(h));
+  return name ? sha1Hex(`${name}:${r.header(name)}`) : '';
+}
+
+interface RateCount {
+  used: number;
+  startedAt: number;
+  /** The refused requests of this time, and when each was told to wait. */
+  refused: Map<string, number>;
+}
 
 /**
  * Counts the requests of a rate limit. The time starts with the first request, not with the clock, so a test sees the
  * same thing every time. `now` is a clock in ms that only goes forward (a test passes its own).
  */
 export class MockRateLimiter {
-  private used = 0;
-  private startedAt: number | undefined;
-  /** The refused requests of this window, and when each was told to wait. */
-  private readonly refused = new Map<string, number>(); // bounded: MAX_REFUSED
+  private readonly counts = new Map<string, RateCount>(); // bounded: MAX_COUNTS, the oldest first
+  private refusedKept = 0;
   /** How many requests came again before their wait was over. */
   earlyRetries = 0;
 
@@ -117,50 +160,70 @@ export class MockRateLimiter {
 
   /**
    * Count a request. `key` says which one it is (method, address and body) and `arrivedAt` when it came in: two equal
-   * requests sent side by side are no retry, the second one came before the first was answered.
+   * requests sent side by side are no retry, the second one came before the first was answered. `bucket` says whose
+   * count it is on (`rateLimitBucket`).
    */
-  take(key?: string, arrivedAt = this.now()): RateLimitState {
+  take(key?: string, arrivedAt = this.now(), bucket = ''): RateLimitState {
     const t = this.now();
-    const windowMs = this.limit.windowSeconds * 1000;
-    if (this.startedAt === undefined || t - this.startedAt >= windowMs) {
-      this.startedAt = t;
-      this.used = 0;
-      this.refused.clear();
+    const windowMs = this.limit.windowSeconds === undefined ? undefined : this.limit.windowSeconds * 1000;
+    let c = this.counts.get(bucket);
+    if (!c || (windowMs !== undefined && t - c.startedAt >= windowMs)) {
+      if (c) this.drop(bucket, c);
+      else if (this.counts.size >= MAX_COUNTS) {
+        const [first, oldest] = this.counts.entries().next().value!;
+        this.drop(first, oldest);
+      }
+      // (put in last: the first of the map is always the one that started first)
+      this.counts.set(bucket, (c = { used: 0, startedAt: t, refused: new Map() }));
     }
-    const over = this.used >= this.limit.requests;
-    if (!over) this.used++;
+    const over = c.used >= this.limit.requests;
+    if (!over) c.used++;
     let early = false;
-    if (over && key !== undefined) {
-      const told = this.refused.get(key);
+    // (a quota names no time to wait, so nothing can come before it is over)
+    if (over && key !== undefined && windowMs !== undefined) {
+      const told = c.refused.get(key);
       early = told !== undefined && arrivedAt > told;
       if (early) this.earlyRetries++;
-      if (told === undefined && this.refused.size < MAX_REFUSED) this.refused.set(key, t);
+      if (told === undefined && this.refusedKept < MAX_REFUSED) {
+        c.refused.set(key, t);
+        this.refusedKept++;
+      }
     }
-    return { over, remaining: this.limit.requests - this.used, resetSeconds: Math.max(1, Math.ceil((this.startedAt + windowMs - t) / 1000)), ...(early ? { early } : {}) };
+    return { over, remaining: this.limit.requests - c.used, ...(windowMs !== undefined ? { resetSeconds: Math.max(1, Math.ceil((c.startedAt + windowMs - t) / 1000)) } : {}), ...(early ? { early } : {}) };
+  }
+
+  private drop(bucket: string, c: RateCount): void {
+    this.refusedKept -= c.refused.size;
+    this.counts.delete(bucket);
   }
 
   /** Start again with nothing used. */
   reset(): void {
-    this.startedAt = undefined;
+    this.counts.clear();
+    this.refusedKept = 0;
     this.earlyRetries = 0;
   }
 }
 
 /** The headers of a rate limit, in the spelling of the IETF draft and in the older one (`X-RateLimit-Reset` as the time in seconds, like GitHub). */
 export function rateLimitHeaders(limit: MockRateLimit, s: RateLimitState, now = Date.now()): Record<string, string> {
+  const reset = s.resetSeconds;
   return {
-    'ratelimit-policy': `"default";q=${limit.requests};w=${limit.windowSeconds}`,
-    ratelimit: `"default";r=${s.remaining};t=${s.resetSeconds}`,
+    'ratelimit-policy': `"default";q=${limit.requests}${limit.windowSeconds === undefined ? '' : `;w=${limit.windowSeconds}`}`,
+    ratelimit: `"default";r=${s.remaining}${reset === undefined ? '' : `;t=${reset}`}`,
     'x-ratelimit-limit': String(limit.requests),
     'x-ratelimit-remaining': String(s.remaining),
-    'x-ratelimit-reset': String(Math.ceil(now / 1000) + s.resetSeconds),
-    ...(s.over ? { 'retry-after': String(s.resetSeconds) } : {}),
+    ...(reset === undefined ? {} : { 'x-ratelimit-reset': String(Math.ceil(now / 1000) + reset), ...(s.over ? { 'retry-after': String(reset) } : {}) }),
   };
 }
 
 const windowText = (s: number) => (s === 60 ? 'a minute' : s === 3600 ? 'an hour' : s % 3600 === 0 ? `in ${s / 3600} h` : s % 60 === 0 ? `in ${s / 60} min` : s === 1 ? 'a second' : `in ${s} s`);
-/** `5 requests in 10 s` */
-export const rateLimitWords = (l: MockRateLimit): string => `${l.requests} request${l.requests === 1 ? '' : 's'} ${windowText(l.windowSeconds)}`;
+/** `5 requests in 10 s`, `100 requests in total for each client` */
+export const rateLimitWords = (l: MockRateLimit): string =>
+  `${l.requests} request${l.requests === 1 ? '' : 's'} ${l.windowSeconds === undefined ? 'in total' : windowText(l.windowSeconds)}${l.per ? ` for each ${l.per.startsWith('header ') ? `value of ${l.per.slice('header '.length)}` : l.per}` : ''}`;
+
+/** What a refused request is told: `The mock server allows 5 requests in 10 s: try again in 7 s`. */
+export const rateLimitRefusal = (what: string, l: MockRateLimit, s: RateLimitState): string => `The ${what} allows ${rateLimitWords(l)}: ${s.resetSeconds === undefined ? 'the quota is used up' : `try again in ${s.resetSeconds} s`}`;
 
 /**
  * What happens to one request: the fault its own `x-mock-fault` header asks for, else one by chance under the server's

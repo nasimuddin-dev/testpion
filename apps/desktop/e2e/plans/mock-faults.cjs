@@ -57,6 +57,16 @@ const steps = [
      return 'faults: ' + said + ' | answers: ' + answers.join(' ') + ' | did not wait: ' + (early ? early.getAttribute('data-mock-early') : 'none') + ' ' + line;`,
   ),
   step(
+    'each-client-has-its-own-limit',
+    `const info = await window.aps.invoke('mock.start', { collectionId: 'e2e-faults', faults: { rateLimit: '1/1h per client' } });
+     const send = async (key) => { const r = await window.aps.invoke('http.send', { request: { method: 'GET', url: info.url + '/pets', headers: [{ key: 'X-Api-Key', value: key, enabled: true }] } }); return String((r.response ?? r).status); };
+     const answers = [await send('ada'), await send('ada'), await send('bob')];
+     await window.aps.invoke('mock.stop', { collectionId: 'e2e-faults' });
+     const quota = await window.aps.invoke('mock.start', { collectionId: 'e2e-faults', faults: { rateLimit: '100 total' } });
+     await window.aps.invoke('mock.stop', { collectionId: 'e2e-faults' });
+     return info.faults + ' | answers: ' + answers.join(' ') + ' | ' + quota.faults;`,
+  ),
+  step(
     'a-request-asks-for-its-own',
     `const info = await window.aps.invoke('mock.start', { collectionId: 'e2e-faults' });
      window.__mockUrl = info.url;
@@ -72,5 +82,6 @@ module.exports = withExpect(steps, {
   'every-request-fails-unless-it-asks-for-none': /^by chance: 429 429 \| none: 200$/,
   'the-mock-tab-says-so': /^faults: 100% answered 429 \| fields: 5 \| failed on purpose: 1 \| listed as a fault: true$/,
   'a-rate-limit-typed-in-the-tab': /^faults: at most 2 requests an hour \| answers: 200 200 429 200 \| did not wait: 1 true$/,
+  'each-client-has-its-own-limit': /^at most 1 request an hour for each client \| answers: 200 429 200 \| at most 100 requests in total$/,
   'a-request-asks-for-its-own': /^faults: none \| plain: 200 \| error=429: 429 \| drop: no answer$/,
 });

@@ -15,6 +15,7 @@ export interface LoadReportSnapshot {
   scenarioOrder?: 'together' | 'sequence';
   server?: { from: string; series: Array<{ name: string; unit: string; points: Array<{ t: number; v: number }> }>; error?: string };
   errorCauses?: Array<{ step?: string; cause: string; count: number }>;
+  rateLimited?: string;
   apdex?: { t: number; score: number; satisfied: number; tolerating: number; frustrated: number };
   distribution?: Array<{ upTo: number; count: number }>;
   iteration?: { count: number; failed: number; latency: LoadReportLatency };
@@ -169,7 +170,7 @@ export function loadReportHtml(r: LoadReportInput): string {
     ...(s.iteration ? [tile('Runs of the flow', num(s.iteration.count), `${num(s.iteration.failed)} failed, p95 ${ms(s.iteration.latency.p95)}`)] : []),
   ];
   const stopped = s.stopped ? `<p class="sub">Ended early: ${esc(s.stopped.rule ?? s.stopped.reason)}</p>` : '';
-  sections.push({ html: `${REPORT_CSS}${verdict ? `<div class="verdict ${verdict === 'passed' ? 'ok' : 'bad'}">${verdict === 'passed' ? '✓ Passed' : '✗ Failed'}</div>` : ''}${stopped}<div class="tiles">${tiles.join('')}</div>` });
+  sections.push({ html: `${REPORT_CSS}${verdict ? `<div class="verdict ${verdict === 'passed' ? 'ok' : 'bad'}">${verdict === 'passed' ? '✓ Passed' : '✗ Failed'}</div>` : ''}${stopped}<div class="tiles">${tiles.join('')}</div>${s.rateLimited ? `<p class="sub">${esc(s.rateLimited)}</p>` : ''}` });
   if (r.thresholds?.length)
     sections.push({ title: 'Pass if', html: `<table><thead><tr><th>Rule</th><th class="n">Measured</th><th>Result</th></tr></thead><tbody>${r.thresholds.map((t) => `<tr><td>${esc(t.expr)}</td><td class="n">${t.actual === undefined ? 'not measured' : esc(`${num(t.actual)}${t.percent ? '%' : ''}`)}</td><td class="${t.passed ? 'ok' : 'bad'}">${t.passed ? '✓ held' : '✗ lost'}</td></tr>`).join('')}</tbody></table>` });
   if (s.series.length > 1) {

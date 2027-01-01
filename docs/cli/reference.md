@@ -634,7 +634,7 @@ testpion mock service.wsdl                     # a SOAP service: every operation
 | `--fail-status <code>` | The status of those answers (default `503`). |
 | `--drop <percent>` | Close the connection without an answer for this share of the requests. |
 | `--jitter <ms>` | Delay every response by a random time up to this. |
-| `--rate-limit <n/time>` | Allow so many requests in a time (`5/10s`, `60/min`); answer the rest `429` with `Retry-After` and `RateLimit` headers. |
+| `--rate-limit <n/time>` | Allow so many requests in a time (`5/10s`, `60/min`) or in all (`"100 total"`), also for each client, path or header value (`"60/min per client"`); answer the rest `429` with `Retry-After` and `RateLimit` headers. |
 | `-q, --quiet` | Don't log requests. |
 
 ## `mock grpc`
@@ -655,7 +655,7 @@ testpion mock grpc --proto protos/pets.proto --responses mocks/pets.responses.js
 | `--list-length <n>` | Items in every repeated field and messages in every server stream (default 2). |
 | `--delay <ms>`, `--jitter <ms>` | A fixed and a random delay before every answer. |
 | `--fail <percent>`, `--fail-code <status>` | Fail that share of the calls with the status (default `UNAVAILABLE`). |
-| `--rate-limit <n/time>` | Allow so many calls in a time (`5/10s`, `60/min`); the rest end with `RESOURCE_EXHAUSTED`. |
+| `--rate-limit <n/time>` | Allow so many calls in a time (`5/10s`, `60/min`) or in all (`"100 total"`), also for each client, method or metadata value (`"60/min per client"`); the rest end with `RESOURCE_EXHAUSTED`. |
 | `--list` | Print the methods instead of serving. |
 | `-q, --quiet`, `--json` | No call log; or machine-readable lines (the address first). |
 

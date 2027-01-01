@@ -292,9 +292,23 @@ export function parseOpenCollection(textIn: string): ImportDocument {
     ...(root.testScript ? { testScript: root.testScript } : {}),
     ...(description ? { description } : {}),
   });
-  const environments: Environment[] = (d.config?.environments ?? []).map((e: Any): Environment => {
-    const variables = (e.variables ?? []).filter((v: Any) => v?.name).map((v: Any) => ({ key: v.name, value: v.secret ? '' : normalizeTemplate(valueOf(v)), enabled: !v.disabled, ...(v.secret ? { secret: true } : {}) }));
-    if (e.extends) findings.add({ code: 'NOT_IMPORTED', severity: 'not-imported', where: [e.name], message: `"${e.name}": the environment extends "${e.extends}"; the inherited variables were not copied` });
+  const written: Any[] = d.config?.environments ?? [];
+  /** The variables of an environment: those of the one it extends first, its own in their place. */
+  const variablesOf = (e: Any, seen: Any[] = []): Any[] => {
+    const own = (e.variables ?? []).filter((v: Any) => v?.name);
+    if (!e.extends) return own;
+    const base = written.find((x) => x?.name === e.extends);
+    if (!base || base === e || seen.includes(base)) {
+      findings.add({ code: 'NOT_IMPORTED', severity: 'not-imported', where: [String(e.name)], message: `"${e.name}": the environment extends "${e.extends}", which ${base ? 'extends it in turn' : 'is not in the collection'}; its variables were not added` });
+      return own;
+    }
+    const mine = new Map(own.map((v: Any) => [v.name, v]));
+    const inherited = variablesOf(base, [...seen, e]);
+    const names = new Set(inherited.map((v: Any) => v.name));
+    return [...inherited.map((v: Any) => mine.get(v.name) ?? v), ...own.filter((v: Any) => !names.has(v.name))];
+  };
+  const environments: Environment[] = written.map((e: Any): Environment => {
+    const variables = variablesOf(e).map((v: Any) => ({ key: v.name, value: v.secret ? '' : normalizeTemplate(valueOf(v)), enabled: !v.disabled, ...(v.secret ? { secret: true } : {}) }));
     return { id: slugify(String(e.name ?? 'env')) || 'env', name: String(e.name ?? 'Environment'), variables, ...(e.color ? { color: e.color } : {}) };
   });
   for (const e of environments) {

@@ -335,6 +335,7 @@ export function printLoad(s: LoadSnapshot): void {
   console.log(`  latency       p50 ${s.latency.p50}ms · p90 ${s.latency.p90}ms · p95 ${s.latency.p95}ms · p99 ${s.latency.p99}ms · max ${s.latency.max}ms`);
   if (s.apdex) console.log(`  APDEX         ${s.apdex.score.toFixed(2)} (${apdexRating(s.apdex.score)}) · ${s.apdex.satisfied} within ${s.apdex.t}ms · ${s.apdex.tolerating} within ${s.apdex.t * 4}ms · ${s.apdex.frustrated} slower or failed`);
   console.log(`  status codes  ${Object.entries(s.statusCodes).map(([k, v]) => `${k}:${v}`).join(' ')}`);
+  if (s.rateLimited) console.log(yellow(`  rate limit    ${s.rateLimited}`));
   console.log(`  transferred   ${formatBytes(s.bytes)}`);
   if (s.http) {
     console.log(`  server time   p50 ${s.http.ttfb.p50}ms · p95 ${s.http.ttfb.p95}ms (time to first byte)`);

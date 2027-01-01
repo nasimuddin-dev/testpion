@@ -76,6 +76,17 @@ export function rateLimitText(l: RateLimit): string {
 /** The share that is left (0–1); undefined when the headers do not say. */
 const share = (l: RateLimit): number | undefined => (l.remaining === undefined ? undefined : l.remaining === 0 ? 0 : l.limit ? l.remaining / l.limit : undefined);
 
+/**
+ * What to know about a load test whose requests were refused by a rate limit (429, or RESOURCE_EXHAUSTED of gRPC):
+ * such a test measures the limiter and not the server. Undefined when none was refused.
+ */
+export function loadLimitNote(s: { requests: number; statusCodes: Record<string, number> }): string | undefined {
+  const [code, n] = s.statusCodes['429'] ? ['429', s.statusCodes['429']] : ['RESOURCE_EXHAUSTED', s.statusCodes.RESOURCE_EXHAUSTED ?? 0];
+  if (!n || !s.requests) return undefined;
+  const share = (n / s.requests) * 100;
+  return `${share < 1 ? 'Less than 1' : share > 99 && n < s.requests ? 'More than 99' : Math.round(share)}% of the requests were refused by a rate limit (${code}). Those answers are quick and do little work, so the times and the throughput say more about the limiter than about the server. Send fewer requests a second, or lift the limit for the test.`;
+}
+
 /** What a response says about its rate limits, the one with the least left first; undefined when it says nothing. */
 export function rateLimitOf(headers: Iterable<[string, string]>, now = Date.now()): RateLimitInfo | undefined {
   const standard = new Map<string, RateLimit>();

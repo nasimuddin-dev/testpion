@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { MockState } from './mock-state.js';
-import { MockRateLimiter, asksOwnFault, mockFaultFor, rateLimitHeaders, rateLimitWords, type MockFaults } from './mock-faults.js';
+import { MockRateLimiter, asksOwnFault, mockFaultFor, rateLimitBucket, rateLimitHeaders, rateLimitRefusal, type MockFaults } from './mock-faults.js';
 import type { AddressInfo } from 'node:net';
 import type { Collection, CollectionNode, SavedExample, SavedHttpRequest } from '../model/types.js';
 import { ApsError } from '../errors.js';
@@ -359,10 +359,10 @@ export async function startMockServer(collection: Collection, opts: MockServerOp
       limiter?.reset();
     }
     // the rate limit stands before the API, like a gateway; its headers are on every answer (a request with a fault of its own is not counted)
-    const counted = limiter && !asksOwnFault(flatHeaders['x-mock-fault']) ? limiter.take(createHash('sha1').update(`${req.method} ${req.url}\n${body ?? ''}`).digest('base64'), arrivedAt) : undefined;
+    const counted = limiter && !asksOwnFault(flatHeaders['x-mock-fault']) ? limiter.take(createHash('sha1').update(`${req.method} ${req.url}\n${body ?? ''}`).digest('base64'), arrivedAt, rateLimitBucket(limiter.limit, { path: u.pathname, header: (name) => flatHeaders[name] })) : undefined;
     if (counted) Object.assign(cors, rateLimitHeaders(limiter!.limit, counted));
     if (counted?.over) {
-      const sent = JSON.stringify({ error: 'rate_limited', message: `The mock server allows ${rateLimitWords(limiter!.limit)}: try again in ${counted.resetSeconds} s` });
+      const sent = JSON.stringify({ error: 'rate_limited', message: rateLimitRefusal('mock server', limiter!.limit, counted) });
       const headers = { ...cors, 'content-type': 'application/json', 'x-mock-fault': 'rate-limit', ...(counted.early ? { 'x-mock-early-retry': 'true' } : {}), 'content-length': String(Buffer.byteLength(sent)) };
       res.writeHead(429, headers);
       res.end(req.method === 'HEAD' ? undefined : sent);

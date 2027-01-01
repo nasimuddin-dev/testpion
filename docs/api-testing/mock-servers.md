@@ -83,11 +83,21 @@ testpion mock "My API" --fail 10 --fail-status 503 --drop 2 --jitter 300
 | Errors | **Errors (%)**, **Error status** | `--fail <percent>`, `--fail-status <code>` | That share of the requests is answered with the status (default `503`) and `{"error": "mock_fault"}`, with the header `x-mock-fault: error`. |
 | Dropped connections | **Dropped (%)** | `--drop <percent>` | The connection is closed without an answer: the client sees a network error, not a status. |
 | Jitter | **Jitter (ms)** | `--jitter <ms>` | Every answer is late by a random time up to this (on top of **Delay**). |
-| Rate limit | **Rate limit** | `--rate-limit <n/time>` | So many requests in a time (`5/10s`, `60/min`, `1000/h`; `60` alone is a minute). The rest get `429` until the time is over. |
+| Rate limit | **Rate limit** | `--rate-limit <n/time>` | So many requests in a time (`5/10s`, `60/min`, `1000/h`; `60` alone is a minute) or in all (`100 total`), for everybody together or for each client, path or header value (`60/min per client`). The rest get `429`. |
 
 A fault comes before anything else: the request is not matched, not forwarded, and a stateful mock keeps nothing of it, as when a request never reached the API. The Mock tab's request list shows these requests as *fault (on purpose)*, apart from the ones answered by an example.
 
-**Rate limits.** Most APIs allow a number of requests in a time, and a client that ignores it fails in production first. With `--rate-limit 5/10s` the mock lets five requests through, counted from the first one, and answers the others `429` with `{"error": "rate_limited"}` and a `Retry-After` header: a client that waits that long is let through again. Every answer says how much is left, in the new spelling (`RateLimit`, `RateLimit-Policy`) and in the older one (`X-RateLimit-Limit`, `-Remaining`, `-Reset`, the last one as a time in seconds since 1970). The limit is for all clients of the mock together. A request with a fault of its own (`x-mock-fault: none`, for example) is not counted, and a request with the header `x-mock-state-reset: true` starts the count again.
+**Rate limits.** Most APIs allow a number of requests in a time, and a client that ignores it fails in production first. With `--rate-limit 5/10s` the mock lets five requests through, counted from the first one, and answers the others `429` with `{"error": "rate_limited"}` and a `Retry-After` header: a client that waits that long is let through again. Every answer says how much is left, in the new spelling (`RateLimit`, `RateLimit-Policy`) and in the older one (`X-RateLimit-Limit`, `-Remaining`, `-Reset`, the last one as a time in seconds since 1970). The limit is for all clients of the mock together, unless you say for whom it counts:
+
+| Limit | Counts |
+|---|---|
+| `60/min` | every request together |
+| `60/min per client` | each client by itself: the one that sends the same authorization, API key or cookie. Requests without any of them count together |
+| `60/min per path` | each address by itself, without its query |
+| `60/min per header X-Tenant` | each value of that header by itself |
+| `100 total` | a quota: no time gives the requests back, so the answer has no `Retry-After`. Also `100 total per client` |
+
+Use `per client` to check that one busy customer does not stop the others, and `total` to see what your program does when its quota for the month is used up. A request with a fault of its own (`x-mock-fault: none`, for example) is not counted, and a request with the header `x-mock-state-reset: true` starts the count again.
 
 **Does your client wait?** When a refused request comes again before the time in `Retry-After` is over, the mock says so: *did not wait* in the request list of the Mock tab and in a simulation, *came again before Retry-After was over* in the terminal, and the header `x-mock-early-retry: true` in the answer. The same request means the same method, address and body. Equal requests that are sent side by side are not counted as a retry. To fail a CI job for it, run your tests with `testpion mock up shop --fail-on-early-retry -- npm test`.
 
@@ -184,7 +194,7 @@ testpion grpc 127.0.0.1:50051 vet.v1.PetService/GetPet --proto protos/vet/v1/pet
   }
   ```
 
-- **Faults.** `--fail 10 --fail-code UNAVAILABLE` fails that share of the calls, `--jitter 300` makes every answer late by a random time, `--delay 50` by a fixed one, and `--rate-limit 5/10s` ends the calls above the limit with `RESOURCE_EXHAUSTED`. One call asks for its own with the metadata `x-mock-fault: error=NOT_FOUND` (a status name or number), `delay=800` or `none`.
+- **Faults.** `--fail 10 --fail-code UNAVAILABLE` fails that share of the calls, `--jitter 300` makes every answer late by a random time, `--delay 50` by a fixed one, and `--rate-limit 5/10s` ends the calls above the limit with `RESOURCE_EXHAUSTED` (also `per client`, `per path`, which is the method, `per header x-tenant`, which is the metadata, and `100 total`). One call asks for its own with the metadata `x-mock-fault: error=NOT_FOUND` (a status name or number), `delay=800` or `none`.
 
 The mock listens on this computer only and speaks plaintext gRPC (no TLS). `--list` prints the methods without serving; `--json` prints the address first and then one line per call.
 

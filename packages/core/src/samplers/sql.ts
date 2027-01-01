@@ -414,6 +414,6 @@ export const sqlSampler: Sampler<SqlTest> = {
   production: (test) => ({ action: `SQL ${test.write ? 'statement' : 'query'} "${test.name}"`, changesData: !!test.write }),
   targets(test, resolve) {
     const url = (test.connectionEnv ? process.env[test.connectionEnv] : undefined) ?? (test.connection ? resolve(test.connection) : undefined);
-    return url && dbKindOf(url) ? [asHttp(url).replace(/\/\/[^@/]*@/, '//').replace(/[?#].*$/, '')] : [];
+    return url && dbKindOf(url) ? [asHttp(url).replace(/[?#].*$/, '').replace(/\/\/[^/]*@/, '//')] : [];
   },
 };

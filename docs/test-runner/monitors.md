@@ -79,6 +79,8 @@ Under **Alert by mail** enter who gets it (**To**, commas between addresses) and
 
 In the terminal: `testpion monitor add … --mail-to team@example.com --mail-server "smtps://…"`, and `testpion monitor test-alert "API health"` sends a sample to the webhook and by mail.
 
+**What failed.** Both alerts name the first five requests (or steps) that failed, each with its reason (*Get order: expected status 200, got 503*), and how many more there are; the webhook's JSON has them as `failures: [{ name, why }]`. Secret values are masked. A reason can quote what your API answered, so send alerts only where that may be read.
+
 ### Keep the webhook URL out of the file
 
 A webhook URL is a credential: write it as a `{{variable}}` (for example `{{alertWebhook}}`) and keep the value in a secret variable of the monitor's environment. Alerts are sent by whichever host runs the monitor: the app while it's open, `testpion monitor start`, or `testpion monitor run --due` from cron.

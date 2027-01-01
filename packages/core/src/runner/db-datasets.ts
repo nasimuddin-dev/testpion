@@ -46,12 +46,14 @@ const SECRET_PARAM = /pass|pwd|secret|token|sslkey/i;
 export function redactDbUrl(url: string): string {
   try {
     const u = new URL(url);
+    // (a password with / in it, not encoded: what is read as the path holds its end)
+    if (u.pathname.includes('@')) throw new Error('not read');
     if (u.password) u.password = '***';
     // (the key stays, the value goes; a query without such a key is left as written)
     for (const key of new Set(u.searchParams.keys())) if (SECRET_PARAM.test(key)) u.searchParams.set(key, '***');
     return u.toString();
   } catch {
-    return url.replace(/(\/\/[^:/@]+:)[^@]+@/, '$1***@').replace(/([?&][^=&#]*(?:pass|pwd|secret|token|sslkey)[^=&#]*=)[^&#]*/gi, '$1***');
+    return url.replace(/(\/\/[^:/@]*:).*@/, '$1***@').replace(/([?&][^=&#]*(?:pass|pwd|secret|token|sslkey)[^=&#]*=)[^&#]*/gi, '$1***');
   }
 }
 

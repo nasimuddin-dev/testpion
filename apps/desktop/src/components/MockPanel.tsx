@@ -180,8 +180,8 @@ export function MockPanel({ collectionId, onOpenRequest, onShowRequests }: { col
         <Field label="Jitter (ms)" hint="Every answer is late by a random time up to this" className="w-48">
           <Input value={jitter} onChange={(e) => setJitter(e.target.value.replace(/\D/g, ''))} placeholder="0" className="w-28 mono" disabled={info.running} aria-label="Jitter in ms" data-mock-jitter />
         </Field>
-        <Field label="Rate limit" hint="Requests in a time, such as 5/10s; the rest get 429" className="w-48">
-          <Input value={rateLimit} onChange={(e) => setRateLimit(e.target.value)} placeholder="60/min" className="w-28 mono" disabled={info.running} aria-label="Rate limit" data-mock-rate-limit />
+        <Field label="Rate limit" hint="5/10s, 100 total, or 5/10s per client (per path, per header x-tenant); the rest get 429" className="w-64">
+          <Input value={rateLimit} onChange={(e) => setRateLimit(e.target.value)} placeholder="60/min per client" className="w-44 mono" disabled={info.running} aria-label="Rate limit" data-mock-rate-limit />
         </Field>
         </div>
         <p className="text-xs text-muted">

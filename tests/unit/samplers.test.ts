@@ -214,6 +214,12 @@ describe('tcp steps', () => {
     address: "127.0.0.1:{{port}}"
     send: "BYE\\n"
     assertions: [{ type: equals, path: $.text, expected: bye }]
+  - name: mark from a variable
+    type: tcp
+    address: "127.0.0.1:{{port}}"
+    send: "PING\\n"
+    read: { until: "{{mark}}" }
+    assertions: [{ type: equals, path: $.text, expected: PON }]
   - name: cut short
     type: tcp
     address: "127.0.0.1:{{port}}"
@@ -221,9 +227,9 @@ describe('tcp steps', () => {
     read: { until: "\\r\\n" }
 `,
       {},
-      { port: String(tcpPort) },
+      { port: String(tcpPort), mark: 'ON' },
     );
-    for (const name of ['ping', 'split', 'bytes', 'to the end']) expect([name, problem(r[name]!), r[name]!.status]).toEqual([name, '', 'passed']);
+    for (const name of ['ping', 'split', 'bytes', 'to the end', 'mark from a variable']) expect([name, problem(r[name]!), r[name]!.status]).toEqual([name, '', 'passed']);
     expect(r.ping!.metadata).toMatchObject({ ended: 'mark', bytesSent: 6, bytesReceived: 6 });
     expect(typeof (r.ping!.metadata as { connectMs?: number }).connectMs).toBe('number');
     expect(r['cut short']!.status).toBe('failed');

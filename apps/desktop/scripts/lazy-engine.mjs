@@ -31,6 +31,10 @@ export const LAZY_ENGINE = {
   jq: ['util/jq.js'],
   // mock servers that are started by hand (a collection's own mock stays: generated flows are checked against it)
   mocks: ['simulation', 'grpc-mock', 'graphql-mock', 'ws-mock', 'asyncapi-mock'].map((f) => `mock/${f}.js`),
+  // what one kind of step speaks: reading a mailbox, NATS streams, agents over A2A
+  wire: ['samplers/mail-imap.js', 'samplers/mail-pop3.js', 'samplers/nats-jetstream.js', 'protocols/a2a/client.js'],
+  // load tests from several machines
+  agents: ['load/agents.js'],
 };
 
 const HOST = "globalThis[Symbol.for('testpion.engine')]";

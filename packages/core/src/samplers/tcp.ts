@@ -99,7 +99,7 @@ export const tcpSampler: Sampler<TcpTest> = {
     await assertUrlAllowed(new URL(`http://${where.host.includes(':') ? `[${where.host}]` : where.host}:${where.port}`));
     const tlsWith = stepTls(test, (t) => scope.resolve(t), svc);
     const out = test.sendHex !== undefined ? Buffer.from(scope.resolve(test.sendHex).replace(/\s+/g, ''), 'hex') : test.sendBase64 !== undefined ? Buffer.from(scope.resolve(test.sendBase64), 'base64') : test.send !== undefined ? Buffer.from(unescape(scope.resolve(test.send)), 'utf8') : Buffer.alloc(0);
-    const mark = test.read?.untilHex ? Buffer.from(test.read.untilHex.replace(/\s+/g, ''), 'hex') : test.read?.until !== undefined ? Buffer.from(unescape(test.read.until), 'utf8') : undefined;
+    const mark = test.read?.untilHex ? Buffer.from(test.read.untilHex.replace(/\s+/g, ''), 'hex') : test.read?.until !== undefined ? Buffer.from(unescape(scope.resolve(test.read.until)), 'utf8') : undefined;
     const want = test.read?.bytes;
     const limit = Math.min(test.maxBytes ?? MAX_BYTES, MAX_BYTES);
     const timeoutMs = test.timeoutMs ?? svc.defaultTimeoutMs;

@@ -43,38 +43,36 @@ features, review, regression, documents, push to main. No releases.
 | `import/yaak-import.ts`, `thunder-import.ts`, `httpie-import.ts`, `apidog-import.ts` | 2026-12-31 | several Yaak workspaces shared the headers, auth and environments of the first, folder variables became an environment, items of a missing folder dropped; Thunder tests on a list or a dashed name broke the script, *is JSON* always failed; a query in the address only was lost (HTTPie); `{{x}}` in a path damaged (Apidog) |
 | `import/postman-import.ts`, `runner/monitor-quiet.ts` (reading), `storage/env-edit.ts` | 2026-12-31 | nothing in the first two; a secret was written before a shared environment refused the change |
 | `runner/monitors.ts`, secrets in `workspace-import.ts` | 2026-12-31 | a failure seen with Run now held back the alert of the schedule; a prompt evaluation's environment and webhook were not checked; an import that updates an environment added secrets without their values |
+| `import/har-import.ts`, `soapui-import.ts`, `mock-tools-import.ts`, `wsdl.ts`, `reimport.ts`, `foreign-auth*.ts`, `runner/monitor-alerts.ts` | 2027-01-01 | see *Fixed* in the changelog of that day's commit; nothing in `foreign-auth` |
+| `.env`, CSV and the other data readers (`runner/*datasets*`), `load/jtl`, thresholds, AI cost limits | 2027-01-01 | a quote inside a CSV cell lost the rows after it; tabs, `\|` and `--` in tables; `C:\new` in a `.env`; repairs did not count in the cost limit |
+| `load/` (all), `samplers/` (all), `runner/flow-history.ts`, `flow-data-run.ts` | 2027-01-01 | a database password with `@` shown in a name; the address of an A2A agent in a trace; `read.until` of a tcp step without its variables |
 
-Next to review: `runner/monitor-alerts.ts`, `import/soapui-import.ts`, `mock-tools-import.ts`, `wsdl.ts`, `har-import.ts`, `reimport.ts`, `foreign-auth*.ts`. (`scripts/convert` still parses each Bruno script at least twice.) (YAML aliases are not looked at in `spec-patch.ts` and `design.ts`.)
+Next to review: `debugger/browser-host*`, the views of the app that no plan opens. (`scripts/convert` still parses each Bruno script at least twice.) (YAML aliases are not looked at in `spec-patch.ts` and `design.ts`.)
 
 **End-to-end plans**, in the order of the file names (`ls apps/desktop/e2e/plans`, without `_`): 1–46 (`a11y-names` … `datasets`) on 2026-12-27; 47–96 (`debugger-ai` … `git-identity`) and `git-item-ops` … `pact-contract` on 2026-12-28. `perf-console` … `test-file-intel` and `tests-tabs` … `workspace-note` on 2026-12-29: every plan was run once in three days. Second round: 1–46 (`a11y-names` … ) on 2026-12-29, in the evening; 47–98 (`core` … `friendlier`) on 2026-12-30; 99–159 (`git-auto-pull` … `perf-output-download`) on 2026-12-30, in the afternoon; 160–225 (`pinnable-panel` … `tree-mcp-server`) in the evening. 226–257 (`tree-multi-select` … `workspace-note`) on 2026-12-31: the second round is done. Round three: 1–45 (`a11y-names` … `comments`) on 2026-12-31, in the evening. Next: from 46 (`connection-controls` …).
 
 **Candidates** (source, why):
 
 - Simulations, what is left: counting GraphQL and MCP requests, faults for GraphQL mocks, an example in the Examples workspace, a form beside the text, `--watch` that follows edited examples (the mocks keep the ones of the start).
-- Rate limits of mocks, what is left: a limit per client or per path, a sliding window, a quota that ends for good (Beeceptor counts requests: https://beeceptor.com/docs/rate-limits-for-apis/).
-- An OpenCollection environment that `extends` another one comes over without the inherited variables (it is reported).
+- Rate limits of mocks, what is left: a sliding window.
 - JSON trees and tables show a long number rounded (they read the parsed value); the Pretty and Raw views are right.
-- A HAR written by the Debugger leaves `queryString`, `cookies` and `redirectURL` empty; some tools read them.
 - AI answers from a cache, what is left: a match that leaves out changing parts of a question (a date, an id), stored answers that grow old, the cache for a test step or an evaluation without the proxy (record and replay: https://pypi.org/project/pytest-agentcontract, https://www.docker.com/blog/deterministic-ai-testing-with-session-recording-in-cagent/).
-- Votes in other clients' issue lists, looked up on 2026-12-29: Hoppscotch gRPC-Web 103; Insomnia temporary tabs 72, shared fragments 44, several items selected in the tree 28, comments in a JSON body 14; Bruno plugins 49, reset an OAuth token 29, a `.env` file per environment 24; Hoppscotch own redirect address for OAuth 26, saved WebSocket messages 18. First check which of these TestPion has.
+- Votes in other clients' issue lists, looked up on 2026-12-29: Hoppscotch gRPC-Web 103; Insomnia temporary tabs 72, shared fragments 44, several items selected in the tree 28; Bruno plugins 49, reset an OAuth token 29, a `.env` file per environment 24; Hoppscotch own redirect address for OAuth 26, saved WebSocket messages 18. TestPion has the OAuth token reset, the own redirect address, saved messages and comments (checked 2027-01-01).
 - Hide secrets: a value broken over two lines of the terminal, a visualizer page and pictures are not covered; a list of what was covered would help before a recording.
 - The Debugger often does not find the name of a program that hangs up at once (its connection is gone before the process list is read): a faster owner lookup on Windows (`GetExtendedTcpTable` instead of `netstat`) would name them. Seen in the plan `debugger-unreadable`.
-- jq, what is left: `def`, taking values apart (`as [$a, $b]`), `label` and `break`, regular expressions in the app's filter field, suggestions while typing a jq path, `--jq` for the other commands that print JSON.
+- jq, what is left: `def`, taking values apart (`as [$a, $b]`), `label` and `break`, regular expressions in the app's filter field, suggestions while typing a jq path.
 - `.http` files, what is left: `import` and `run` lines, `# @connection-timeout`, response handlers in a `.js` file, `Security` blocks of the environment files as OAuth 2, environments written as `http-client.env.json`, the `rest-client.environmentVariables` of VS Code's settings (https://www.jetbrains.com/help/idea/exploring-http-syntax.html).
 - A repeated request after 429, what is left: gRPC mocks (they have no `Retry-After`), a check that the wait grows (exponential backoff), the same for `503` with `Retry-After`.
 - A gRPC call of Bruno or OpenCollection with several messages keeps the first one (it is reported).
-- A mail alert could list the first requests that failed; now it has the counts and the reason.
 - `{{?Label}}` in WebSocket, Socket.IO, MQTT and Kafka messages, in MCP tool arguments and at the start of a collection run in the window (now the default, or an error that says how).
 - `{{?` in the list that opens after `{{` in a field, so that people find it (`VarInput.tsx`; only in requests that ask: the same field is used for WebSocket and MCP addresses, which do not).
-- An AI repair can cost more than the first call: `max_cost_usd` and the daily limits are checked before the first call only.
+- *Safe to send twice* (`repeat-safe`), what is left: several copies at the same moment (a race), GraphQL mutations.
 - Message signatures, what is left: checking the signature of an answer, header parameters (`;sf`, `;bs`), the key in a header (https://datatracker.ietf.org/doc/draft-hardt-httpbis-signature-key/), cURL's new experimental signature options (https://daniel.haxx.se/blog/2026/07/27/) in import and code snippets.
 - MCP: the next revision of the protocol is planned for 2027-03-30 (https://microsoft.github.io/mcp-azure-security-guide/whats-new/); nothing newer than 2026-07-28 was found.
-- GraphQL schema imported as a collection of requests: Insomnia, 25 votes. Check what `import/graphql-sdl.ts` leaves out first.
-- Rate limits in load runs: a warning when the server says few calls are left (the reader is `shared/rate-limit.ts` since 2026-12-28).
 - An Arazzo parameter that is a list is sent as JSON text; the usual form is one `name=value` per entry.
 - An Arazzo export does not say that a step waits for nothing, so steps that were independent come back one after another.
 - The check reference sent to AI models is at its token budget (1,700): `jwt` and `server-timing` are named there without fields or an example.
-- The main bundle of the desktop app is about 16 KB under its limit (8.2 MB), although the JMeter export loads at first use (`scripts/lazy-engine.mjs`); more groups can go the same way.
+- The main bundle of the desktop app is about 70 KB under its limit (8.2 MB); more groups can load at first use (`scripts/lazy-engine.mjs`).
 - The verbose MCP tool list is at its limit (330 KB, 228 tools): the next tool or parameter has to shorten older descriptions first.
 - A secret typed straight into the `key` of a `jwt` check: the commit check for typed secrets should know the field.
 - Socket.IO, MQTT, gRPC-Web, HAR import, `.env` and MCP are wanted elsewhere too; TestPion has them.

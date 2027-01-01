@@ -70,7 +70,7 @@ export const a2aSampler: Sampler<A2aTest & TestBase> = {
   },
   async run(test, scope, svc, span, signal) {
     const url = scope.resolve(test.url);
-    const s = span.child(`a2a ${url}`, 'internal', { attributes: { url: svc.redactor.redactUrl(url) } });
+    const s = span.child(`a2a ${svc.redactor.redactUrl(url)}`, 'internal', { attributes: { url: svc.redactor.redactUrl(url) } });
     try {
       let t0 = performance.now();
       const client = await A2aClient.open(url, {

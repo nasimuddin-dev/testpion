@@ -52,7 +52,7 @@ export async function startA2aAgent(o: AgentOptions): Promise<FakeAgent> {
     let raw = '';
     req.on('data', (c) => (raw += c));
     req.on('end', () => {
-      const path = req.url ?? '';
+      const path = (req.url ?? '').split('?')[0]!;
       const json = (v: unknown, status = 200) => (res.writeHead(status, { 'content-type': rpc ? 'application/json' : 'application/a2a+json' }), res.end(JSON.stringify(v)));
       if (path.endsWith('/.well-known/agent-card.json')) {
         const at = o.url ?? `http://127.0.0.1:${(server.address() as AddressInfo).port}/agent`;

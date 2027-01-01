@@ -456,6 +456,10 @@ service:
 
 When requests fail, the results say **why**, not only how many: a table of the errors grouped by cause, most frequent first. A cause is the status (`HTTP 503`), the network error (`NetworkError: connect ECONNREFUSED …`), a gRPC code, or in a flow the failing check of the step (`expected $.total to be 5, got 3`); for a collection or a flow each cause names the request or step it came from. The table is in the results, in the HTML, CSV and JSON exports (`errorCauses`) and in `testpion load` output. At most 100 causes are kept apart (the rest are counted together), so a message with an id in it cannot grow the list without end.
 
+### When a rate limit answers
+
+A test that runs into a rate limit measures the limiter and not your API: a refused request is answered at once. When requests were refused (`429`, or `RESOURCE_EXHAUSTED` of gRPC), the results say what share, in the Load view, the terminal and the report, and as `rateLimited` in the JSON. Send fewer requests a second, or lift the limit for the test.
+
 ## The sample log
 
 A load test counts requests; it does not keep them. The **sample log** is the part it keeps, so a failure can be read instead of guessed from its status: the first 100 failed requests, with the user, the time, the cause, and what was sent and what came back (headers and the start of each body, secrets masked like everywhere else). It is under the results (**Sample log**: choose a row), in `--json`, and in the report's numbers.

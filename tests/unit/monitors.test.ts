@@ -166,6 +166,9 @@ describe('monitors in a workspace', () => {
     healthy = false;
     const bad = await executeMonitor({ store, monitor, context, trigger: 'schedule' });
     expect(bad).toMatchObject({ status: 'failed', failed: 1, trigger: 'schedule' });
+    // (what the alert names: the request and why)
+    expect(bad.failures).toEqual([{ name: expect.any(String), why: expect.stringMatching(/\b(200|500|503)\b/) }]);
+    expect(ok.failures).toBeUndefined();
     expect(monitorResults(store, 'mon-health').map((r) => r.status)).toEqual(['failed', 'passed']);
     expect(store.meta.listRuns().items.map((r) => r.name)).toContain('Monitor · Health check');
     expect(readFileSync(join(store.runDir(ok.runId), 'report.html'), 'utf8')).toContain('Monitor · Health check');

@@ -1,4 +1,5 @@
 import type { HttpRequestSpec, LatencyStats, ModelRef, PriceEntry } from '../model/types.js';
+import { loadLimitNote } from '@testpion/shared';
 import { ApsError, normalizeError } from '../errors.js';
 import { isLocalHost } from '../net/local-host.js';
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
@@ -120,6 +121,8 @@ export interface LoadSnapshot {
   bytes: number;
   latency: LatencyStats;
   statusCodes: Record<string, number>;
+  /** Requests were refused by a rate limit: what that means for the numbers, in words. */
+  rateLimited?: string;
   errorKinds: Record<string, number>;
   /**
    * APDEX (0–1): satisfied requests (answered well within `t` ms) count 1, tolerated ones (within 4 × t) a half, the rest
@@ -364,6 +367,7 @@ export function composeSnapshot(
     bytes: t.bytes,
     latency: t.latency.stats(),
     statusCodes: { ...t.status },
+    ...((limited) => (limited ? { rateLimited: limited } : {}))(loadLimitNote({ requests: t.requests, statusCodes: t.status })),
     errorKinds: { ...t.errKinds },
     ...(t.causes && Object.keys(t.causes).length ? { errorCauses: loadErrorCauses(t.causes) } : {}),
     ...(t.requests ? { apdex: loadApdex(t, x.apdexMs) } : {}),

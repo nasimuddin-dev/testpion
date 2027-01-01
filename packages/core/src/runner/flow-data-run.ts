@@ -19,7 +19,7 @@ import { readFlowOutput, resolveOutput } from './flow-blocks.js';
 import { boundValue } from './debug-hooks.js';
 import { readDataset, type DatasetRecord, type DatasetSource } from './datasets.js';
 import { flowRunStatus, type FlowRunStatus } from '@testpion/shared';
-import { dbKindOf } from './db-datasets.js';
+import { dbKindOf, redactDbUrl } from './db-datasets.js';
 
 /** The most steps a flow file run at scale may have. */
 const MAX_FLOW_STEPS = 1000;
@@ -189,7 +189,7 @@ export function flowDataSource(spec: FlowDataSpec, o: { file?: string; roots?: s
 function dataLabel(src: DatasetSource): string {
   if (src.records) return `${src.records.length} inline rows`;
   const p = src.connectionEnv ? `env:${src.connectionEnv}` : (src.connection ?? src.path ?? src.url ?? '');
-  const shown = dbKindOf(p) ? p.replace(/(\/\/[^:/@]+:)[^@]+@/, '$1***@') : p.replace(/\\/g, '/').split('/').slice(-2).join('/');
+  const shown = dbKindOf(p) ? redactDbUrl(p) : p.replace(/\\/g, '/').split('/').slice(-2).join('/');
   return src.query ? `${shown} (${src.query.slice(0, 60)})` : shown;
 }
 

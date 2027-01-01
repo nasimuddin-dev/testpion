@@ -60,7 +60,7 @@ export function registerMockMoreCommands(program: Command): void {
     .option('--fail <percent>', 'fail this share of the calls (0 to 100)')
     .option('--fail-code <status>', 'the status of those calls: a name or a number (default: UNAVAILABLE)')
     .option('--jitter <ms>', 'delay every answer by a random time up to this many ms')
-    .option('--rate-limit <n/time>', 'allow so many calls in a time, such as 60/min or 5/10s; the rest end with RESOURCE_EXHAUSTED')
+    .option('--rate-limit <n/time>', 'allow so many calls in a time, such as 60/min, 5/10s or 100 total, for all or "per client", "per path"; the rest end with RESOURCE_EXHAUSTED')
     .option('--list', 'list the methods with an example answer instead of serving')
     .option('-q, --quiet', 'do not log calls')
     .option('--json', 'machine-readable output: the address first, then one line per call')

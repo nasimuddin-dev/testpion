@@ -5,7 +5,7 @@ import { ownershipOf } from '../git/owners.js';
 import { atomicWrite } from '../storage/fsutil.js';
 import { appendBoundedLine } from '../util/jsonl-append.js';
 import { dirname, join } from 'node:path';
-import type { LibraryItem, RunSummary } from '../model/types.js';
+import type { LibraryItem, RunSummary, TestResult } from '../model/types.js';
 import type { ExecServices } from './execute.js';
 import { ApsError } from '../errors.js';
 import { allowProductionFor, productionAllowed } from '../net/production-guard.js';
@@ -174,6 +174,8 @@ export interface MonitorResult {
   reason?: string;
   /** Why the run could not run (status "error"). */
   error?: string;
+  /** The first requests (steps, cases) that failed and why, for the alert: at most MAX_TOLD_FAILURES, secrets masked. */
+  failures?: Array<{ name: string; why: string }>;
   /** A RAG evaluation: the sample, the budget, the cost, the baseline and the metric means (what the alert quotes). */
   rag?: MonitorRagInfo;
   /** What started it. */
@@ -189,6 +191,18 @@ const MONITORS_LIBRARY = 'monitors';
 const MIN_EVERY_MINUTES = 1;
 const MAX_EVERY_MINUTES = 7 * 24 * 60;
 const KEEP_RESULTS = 500;
+/** An alert names this many failed requests; the run has them all. */
+const MAX_TOLD_FAILURES = 5;
+const cutLine = (s: string, max: number) => {
+  const line = s.replace(/\s+/g, ' ').trim();
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+};
+
+/** Why a result failed, in a line: its first failed check, else its error. */
+function whyFailed(r: TestResult): string {
+  const check = r.checks.find((c) => !c.passed);
+  return cutLine(check ? (check.message ?? check.name ?? check.type) : (r.error?.message ?? r.status), 200);
+}
 
 /** Parse "5m", "1h", "30", "1d" (minutes when there's no unit). */
 export function parseEvery(text: string | number): number {
@@ -653,7 +667,15 @@ export async function executeMonitor(o: ExecuteMonitorOptions): Promise<MonitorR
   return allowProductionFor(!!o.monitor.allowProduction || productionAllowed(), () => runMonitorOnce(o));
 }
 
-async function runMonitorOnce(o: ExecuteMonitorOptions): Promise<MonitorResult> {
+async function runMonitorOnce(asked: ExecuteMonitorOptions): Promise<MonitorResult> {
+  const failures: NonNullable<MonitorResult['failures']> = [];
+  const o: ExecuteMonitorOptions = {
+    ...asked,
+    onEvent: (e) => {
+      if (e.type === 'test-end' && failures.length < MAX_TOLD_FAILURES && (e.result.status === 'failed' || e.result.status === 'error')) failures.push({ name: cutLine(e.result.name, 120), why: whyFailed(e.result) });
+      asked.onEvent?.(e);
+    },
+  };
   const { store, monitor } = o;
   const firstRunId = shortId('run-');
   const startedAt = new Date().toISOString();
@@ -740,6 +762,8 @@ async function runMonitorOnce(o: ExecuteMonitorOptions): Promise<MonitorResult> 
     p95Ms: p95,
     ...(cert ? { certDaysLeft: cert.daysLeft } : {}),
     ...(reasons.length ? { reason: reasons.join('; ') } : {}),
+    // (an evaluation scored by metrics says what fell in its reason)
+    ...(failures.length && !rag ? { failures } : {}),
     ...(rag ? { rag } : {}),
   };
   recordResult(store, r);

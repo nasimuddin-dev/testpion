@@ -45,6 +45,16 @@ const steps = [
      return rows.length + ' rows | first: ' + first.replace(/^\\S+ /, '').replace(/ [\\d.]+ ?m?s$/, '') + ' | sent: ' + /Sent/.test(text) + ' | came back: ' + /pool exhausted/.test(text) + ' | secret shown: ' + /hunter2/.test(text) + ' | expanded: ' + rows[rows.length - 1].getAttribute('aria-expanded');`,
   ),
   step(
+    'a-test-that-hits-a-rate-limit-says-so',
+    `await window.aps.invoke('mock.stop', { collectionId: 'e2e-loadsamples' });
+     const info = await window.aps.invoke('mock.start', { collectionId: 'e2e-loadsamples', faults: { rateLimit: '1/1h' } });
+     const url = vis('main [aria-label="Target URL"]')[0];
+     type(url.matches('input') ? url : url.querySelector('input'), info.url + '/pay'); await __t.sleep(300);
+     if (!(await start())) return 'NO START';
+     const note = await __t.waitFor(() => vis('main [data-testid=load-rate-limited]')[0], 30000);
+     return note ? note.innerText.trim().slice(0, 62) : 'NO NOTE';`,
+  ),
+  step(
     'clean-up',
     `await window.aps.invoke('mock.stop', { collectionId: 'e2e-loadsamples' }).catch(() => undefined);
      await window.aps.invoke('col.delete', { id: 'e2e-loadsamples' }).catch(() => undefined);
@@ -55,5 +65,6 @@ const steps = [
 module.exports = withExpect(steps, {
   'a-failing-test-says-its-apdex-and-why-it-failed': /^Requests 3 \| APDEX 0\.00 unacceptable, satisfied within T \| HTTP 503 3$/,
   'the-sample-log-keeps-the-failures-and-a-row-opens-the-exchange': /^3 rows \| first: 1 GET http:\/\/\S+\/pay 503 \| sent: true \| came back: true \| secret shown: false \| expanded: true$/,
+  'a-test-that-hits-a-rate-limit-says-so': /^67% of the requests were refused by a rate limit \(429\)/,
   'clean-up': /^done$/,
 });

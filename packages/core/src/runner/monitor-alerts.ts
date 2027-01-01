@@ -50,6 +50,16 @@ function ragLines(r: MonitorResult): string {
   return lines.length ? `\n${lines.join('\n')}` : '';
 }
 
+/** A reason may quote what the API answered: in a chat it must not call people (`@everyone`, Slack's `<!channel>`). */
+const noMentions = (s: string) => s.replace(/@(?=everyone|here|channel)/gi, '@\u200b').replace(/<(?=[!@#])/g, '‹');
+
+/** The first failed requests and why, a line each, under the alert's text. */
+function failureLines(r: MonitorResult): string {
+  if (r.status === 'passed' || !r.failures?.length) return '';
+  const more = r.failed + r.errors - r.failures.length;
+  return `\n${r.failures.map((f) => `- ${f.name}: ${f.why}`).join('\n')}${more > 0 ? `\n- and ${more} more` : ''}`;
+}
+
 /** What happened in one line, without the coloured dot and without the owners. */
 function headline(monitor: Told, result: MonitorResult): string {
   if (result.status === 'passed') return `Monitor "${monitor.name}" passes again (${result.passed} of ${result.total} requests)`;
@@ -72,7 +82,7 @@ export async function notifyMonitorWebhook(url: string, monitor: Told, result: M
   const bad = result.status !== 'passed';
   // several teams: the owners of what the monitor runs (CODEOWNERS) come first, so a shared channel pages the right people
   const who = monitor.owners?.length ? `${monitor.owners.join(' ')} ` : '';
-  const text = `${who}${bad ? '🔴' : '🟢'} ${headline(monitor, result)}${bad && result.reason ? ` (${result.reason})` : ''}${ragLines(result)}`;
+  const text = `${who}${bad ? '🔴' : '🟢'} ${headline(monitor, result)}${bad && result.reason ? ` (${result.reason})` : ''}${noMentions(failureLines(result))}${ragLines(result)}`;
   try {
     if (!/^https?:\/\//i.test(url)) throw new Error('the webhook must be an http(s) URL');
     await assertUrlAllowed(url); // a server must not let a webhook reach its internal network (169.254.169.254 …)
@@ -81,7 +91,7 @@ export async function notifyMonitorWebhook(url: string, monitor: Told, result: M
       redirect: 'error', // a redirect would leave the address that was checked
       headers: { 'content-type': 'application/json' },
       // Slack and Teams show `text`, Discord shows `content`; the rest is for any other receiver
-      body: JSON.stringify({ text, content: text.length > DISCORD_MAX ? `${text.slice(0, DISCORD_MAX - 1)}…` : text, rag: result.rag, reason: result.reason, p95Ms: result.p95Ms, monitor: { id: monitor.id, name: monitor.name }, status: result.status, total: result.total, passed: result.passed, failed: result.failed, errors: result.errors, p50Ms: result.p50Ms, startedAt: result.startedAt, runId: result.runId, error: result.error }),
+      body: JSON.stringify({ text, content: text.length > DISCORD_MAX ? `${text.slice(0, DISCORD_MAX - 1)}…` : text, rag: result.rag, reason: result.reason, failures: result.failures, p95Ms: result.p95Ms, monitor: { id: monitor.id, name: monitor.name }, status: result.status, total: result.total, passed: result.passed, failed: result.failed, errors: result.errors, p50Ms: result.p50Ms, startedAt: result.startedAt, runId: result.runId, error: result.error }),
       signal: opts.signal ?? AbortSignal.timeout(15_000),
     });
     return { ok: res.ok, status: res.status };
@@ -146,7 +156,7 @@ export function alertMessage(monitor: Told, result: MonitorResult): { subject: s
     ['Owners', monitor.owners?.length ? monitor.owners.join(', ') : undefined],
   ];
   const lines = facts.filter(([, v]) => v).map(([k, v]) => `${k}: ${oneLine(v!)}`);
-  return { subject: subject.length > 200 ? `${subject.slice(0, 199)}…` : subject, text: `${headline(monitor, result)}\n\n${lines.join('\n')}${ragLines(result)}\n\nSent by TestPion.\n` };
+  return { subject: subject.length > 200 ? `${subject.slice(0, 199)}…` : subject, text: `${headline(monitor, result)}\n\n${lines.join('\n')}${result.status !== 'passed' && result.failures?.length ? `\n\nWhat failed:${failureLines(result)}` : ''}${ragLines(result)}\n\nSent by TestPion.\n` };
 }
 
 /** Send the alert by mail. Never throws; an error never holds the password, also when the server repeats it. */

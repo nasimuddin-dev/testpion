@@ -67,6 +67,7 @@ interface Snapshot {
   server?: ServerMetricsView;
   metricsOut?: MetricsOutView;
   errorCauses?: Array<{ step?: string; cause: string; count: number }>;
+  rateLimited?: string;
   apdex?: { t: number; score: number; satisfied: number; tolerating: number; frustrated: number };
   distribution?: Array<{ upTo: number; count: number }>;
   samples?: LoadSample[];
@@ -994,6 +995,11 @@ export function LoadView() {
                     {c.percent ? '%' : ''})
                   </Badge>
                 ))}
+              </Callout>
+            )}
+            {s.rateLimited && (
+              <Callout tone="warn" block className="rounded-md p-2 text-sm" data-testid="load-rate-limited">
+                {s.rateLimited}
               </Callout>
             )}
             <MetricGrid>

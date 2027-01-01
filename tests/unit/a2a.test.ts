@@ -121,6 +121,15 @@ const load = async (text: string) => {
 };
 
 describe('the a2a step', () => {
+  it('shows the address in the trace without the key in it', async () => {
+    const a = await agent({ version: '0.3' });
+    const { tests } = await load(`name: x\ntests:\n  - { id: ask, name: ask, type: a2a, url: "${a.url}?api_key=sk-very-secret-123", message: hi }\n`);
+    const names: string[] = [];
+    await runTests({ name: 'x', tests, services: fakeServices({}) as never, traceMode: 'all', onTrace: (t) => void names.push(...t.spans.map((s) => s.name)) });
+    expect(names.some((n) => n.startsWith('a2a http'))).toBe(true);
+    expect(names.join()).not.toContain('sk-very-secret-123');
+  });
+
   it('asks, goes on in the task, reads the card, and fails with the task', async () => {
     const a = await agent({ version: '0.3' });
     const { tests } = await load(
