@@ -21,7 +21,7 @@
  * limit across the file); at most `max` probes; the steps are the collection's own requests with credentials changed,
  * nothing else; the probes refuse a production environment (see security-run.ts for the executor, which refuses too).
  */
-import { templatedText, templateVariables, type ItemRef } from '@testpion/shared';
+import { templatedText, templateVariables, type ItemRef, withoutJsonComments } from '@testpion/shared';
 import { ApsError } from '../errors.js';
 import type { AuthConfig, CheckConfig } from '../model/types.js';
 import { stepFromSavedRequest } from '../runner/flow-steps-from-requests.js';
@@ -197,7 +197,7 @@ const jsonBodyOf = (n: Extract<Saved, { kind: 'http' }>): Record<string, unknown
   const b = n.request.body as { type?: string; content?: string } | undefined;
   if (!b || b.type !== 'json' || typeof b.content !== 'string') return undefined;
   try {
-    const v = JSON.parse(b.content);
+    const v = JSON.parse(withoutJsonComments(b.content));
     return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
   } catch {
     return undefined;

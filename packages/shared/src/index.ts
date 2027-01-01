@@ -17,6 +17,7 @@ export * from './collection-calls.js';
 export * from './format.js';
 export * from './url.js';
 export * from './csv.js';
+export * from './json-comments.js';
 export * from './template.js';
 export * from './ask-value.js';
 export * from './check-label.js';

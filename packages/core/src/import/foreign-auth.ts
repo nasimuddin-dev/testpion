@@ -83,6 +83,12 @@ export function grant(
   return 'authorization_code';
 }
 
+/** OAuth 1 with its signature method; one TestPion does not sign with (RSA-SHA1, HMAC-SHA512 …) is unsupported, not another one without a word. */
+function oauth1(tool: ForeignTool, where: string, method: string, auth: Extract<AuthConfig, { type: 'oauth1' }>): ForeignAuth {
+  if (method && !['HMAC-SHA1', 'HMAC-SHA256', 'PLAINTEXT'].includes(method)) return unsupported(tool, 'oauth1', where, ` (${method}: TestPion signs HMAC-SHA1, HMAC-SHA256 and PLAINTEXT)`);
+  return ok({ ...auth, ...(method ? { signatureMethod: method as 'HMAC-SHA1' | 'HMAC-SHA256' | 'PLAINTEXT' } : {}) });
+}
+
 /** NTLM, Hawk and EdgeGrid, which TestPion signs itself: the same mapping for every tool, from the tool's own field names. */
 export const ntlm = (f: { username?: unknown; password?: unknown; domain?: unknown; workstation?: unknown }): ForeignAuth =>
   ok({ type: 'ntlm', username: t(f.username), password: t(f.password), ...(f.domain ? { domain: t(f.domain) } : {}), ...(f.workstation ? { workstation: t(f.workstation) } : {}) });
@@ -116,13 +122,12 @@ function postman(a: Any, where: string): ForeignAuth {
       return ok({ type: 'digest', username: get('username'), password: get('password') });
     case 'oauth1': {
       const sm = get('signatureMethod');
-      return ok({
+      return oauth1('postman', where, sm, {
         type: 'oauth1',
         consumerKey: get('consumerKey'),
         consumerSecret: get('consumerSecret'),
         ...(opt('token') ? { token: opt('token') } : {}),
         ...(opt('tokenSecret') ? { tokenSecret: opt('tokenSecret') } : {}),
-        ...(sm === 'HMAC-SHA256' || sm === 'PLAINTEXT' || sm === 'HMAC-SHA1' ? { signatureMethod: sm } : {}),
         ...(opt('realm') ? { realm: opt('realm') } : {}),
         ...(get('addParamsToHeader') === 'false' ? { addTo: 'query' as const } : {}),
       });
@@ -202,13 +207,13 @@ function insomnia(a: Any, where: string): ForeignAuth {
     case 'apikey':
       return ok({ type: 'apiKey', key: t(a.key), value: t(a.value), in: a.addTo === 'queryParams' ? 'query' : 'header' });
     case 'oauth1':
-      return ok({
+      return oauth1('insomnia', where, String(a.signatureMethod ?? ''), {
         type: 'oauth1',
         consumerKey: t(a.consumerKey),
         consumerSecret: t(a.consumerSecret),
         token: t(a.tokenKey),
         tokenSecret: t(a.tokenSecret),
-        signatureMethod: a.signatureMethod === 'HMAC-SHA256' ? 'HMAC-SHA256' : a.signatureMethod === 'PLAINTEXT' ? 'PLAINTEXT' : 'HMAC-SHA1',
+        ...(a.realm ? { realm: t(a.realm) } : {}),
       });
     case 'oauth2': {
       const notes: string[] = [];
@@ -230,6 +235,10 @@ function insomnia(a: Any, where: string): ForeignAuth {
           username: a.username ? t(a.username) : undefined,
           password: a.password ? t(a.password) : undefined,
           usePkce: !!a.usePkce,
+          ...(a.audience ? { audience: t(a.audience) } : {}),
+          ...(a.redirectUrl ? { redirectUri: t(a.redirectUrl) } : {}),
+          // ("As Basic Auth Header"; a file that does not say keeps the default here)
+          ...(a.credentialsInBody === false ? { clientAuth: 'header' as const } : {}),
         },
         notes,
       );
@@ -387,7 +396,8 @@ function hoppscotch(a: Any, where: string): ForeignAuth {
           ...(g.authEndpoint && g.tokenEndpoint && grantType === 'authorization_code' ? { authUrl: t(g.authEndpoint) } : {}),
           clientId: t(g.clientID ?? a.clientID),
           clientSecret: t(g.clientSecret),
-          scope: g.scopes ?? a.scope,
+          scope: t(g.scopes ?? a.scope) || undefined,
+          ...(g.clientAuthentication === 'AS_BASIC_AUTH_HEADERS' ? { clientAuth: 'header' as const } : {}),
           ...(g.username ? { username: t(g.username) } : {}),
           ...(g.password ? { password: t(g.password) } : {}),
           ...(g.isPKCE ? { usePkce: true } : {}),

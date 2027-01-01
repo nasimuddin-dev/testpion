@@ -16,10 +16,24 @@
 - **Mocks with a rate limit.** Test how your program behaves when an API says *too many requests*: **Rate limit** in a collection's **Mock** tab takes a number and a time, such as `5/10s` or `60/min`. The requests above it get `429` with `Retry-After`, and every answer says how many are left in the usual `RateLimit` headers. In a terminal: `testpion mock "My API" --rate-limit 5/10s`; also for gRPC mocks and in simulations.
 - **`.http` files with GraphQL, gRPC, WebSocket and file uploads.** Importing a file of the JetBrains HTTP Client or VS Code's REST Client brings its GraphQL requests with their variables, its `WEBSOCKET` and `GRPC` requests and its multipart bodies as what they are. Before, GraphQL and multipart came over as plain text and the others not at all. Their environments come along: import the folder, and each environment of `http-client.env.json` is there, with the values of `http-client.private.env.json` as secrets. `# @no-redirect`, `# @timeout 5` and the like become the request's settings, `# @prompt` asks when you send, and built-in variables such as `{{$random.uuid}}` get their TestPion names. **Export ▸ .http file** writes them too. In a Markdown page that runs, a block can start with `GRAPHQL <url>`.
 - **See whether your program waits.** A mock with a rate limit tells a client how long to wait. When the same request comes again too early, the Mock tab, a simulation and the terminal say so, and `testpion mock up shop --fail-on-early-retry -- npm test` fails the job.
+- **Comments in a JSON body.** Write `// a note` or `/* … */` in the body of a request, or comment out a field for now. The comments are saved with the request and never sent, wherever it runs, and **Beautify** keeps them.
+- **`--jq` on every command that prints JSON.** `testpion env list --jq ".[].name"` prints just the names, ready for a script, without jq installed.
 - `testpion debugger capture` ends when a program writes `stop` to its standard input, so a script on Windows can stop it and still get the saved session.
 
 **Fixed**
 
+- **CSV files with a quote inside a cell** (`5" screen`) are read to the end. Before, the rows after it were missing without a word. A quote that is never closed is an error that names its line, and files that separate cells with semicolons (Excel in many countries) are read.
+- Datasets: a `.tsv` from an address is split at its tabs, `\|` in a Markdown table is part of the cell, a row that starts with `--` is kept, and a SQLite query with very large numbers works.
+- `.env` files: a Windows path such as `C:\new` survives an export and an import, a private key over several lines is read, and a comment after a value is no longer part of it.
+- A session saved from the Debugger as HAR lists the query parameters, the cookies and the address of a redirect, which other tools read.
+- HAR import: the fields of a form that a browser wrote encoded are not encoded twice.
+- WSDL import: types of the same name in different namespaces, attributes, and elements that hold a text with attributes come over; only one branch of a choice is filled in.
+- SoapUI import: a REST request that posts its query string does so. WireMock import: the stub with the highest priority answers, and a body of `null` or of bytes is handled. Mockoon import: a route that is switched off stays out.
+- Importing a collection again after a request moved to a new folder does not add it a second time.
+- Insomnia and Hoppscotch import: an OAuth 2.0 audience, redirect address and the way the client signs in are kept, and an OAuth 1.0 signature method that TestPion cannot make is named.
+- **A cost limit for AI counts repairs too.** When an answer of the model has to be repaired, the limit of the run and of the day is checked again before the next call.
+- A monitor alert to Discord with a long list of failures is shortened, so Discord accepts it.
+- A load rule with a broken number (`p95<1.2.3`) is refused. Before, it was accepted and never checked.
 - **History shows and compares answers again.** Since 0.55.0 the text of an ordinary answer was not kept: opening it from the History said that it is no longer on disk, and comparing two different answers found no change in the body. New answers are kept; those of before cannot be brought back.
 - **A History entry dropped on a flow** keeps its authorization, query parameters and form fields. Before, only the address as typed, the headers and a text body came along, and `Bearer {{token}}` lost the name of its variable.
 - **Load tests through a proxy with a password.** The worker threads of a load test sent the masked password (`••••`), so the proxy refused them. They send the real one now.

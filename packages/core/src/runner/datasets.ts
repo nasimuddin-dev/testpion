@@ -1,4 +1,4 @@
-import { csvRecords, parseCsvLine } from '@testpion/shared';
+import { CsvReader, csvDelimiter, markdownCells } from '@testpion/shared';
 import { assertHostPath, assertUrlAllowed } from '../net/policy.js';
 import { appendFileSync, closeSync, createReadStream, existsSync, mkdirSync, openSync, readSync, readdirSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -84,7 +84,7 @@ async function* rawRecords(src: DatasetSource): AsyncGenerator<DatasetRecord> {
   const fmt = formatOf(src);
   if (src.url) {
     await assertUrlAllowed(src.url);
-    yield* parseText(await fetchDatasetText(src.url), fmt, src.recordsPath);
+    yield* parseText(await fetchDatasetText(src.url), fmt, src.recordsPath, /\.tsv$/i.test(new URL(src.url).pathname) ? '\t' : undefined);
     return;
   }
   if (!src.path) throw new ApsError('ConfigurationError', 'Dataset needs `path`, `url` or `records`');
@@ -110,26 +110,12 @@ async function* rawRecords(src: DatasetSource): AsyncGenerator<DatasetRecord> {
   }
   if (fmt === 'csv') {
     const rl = fileLines(src.path);
-    const delim = src.path.endsWith('.tsv') ? '\t' : ',';
-    let header: string[] | undefined;
-    let pending = '';
-    let openQuotes = 0;
+    let rows: CsvRows | undefined;
     for await (const l of rl) {
-      pending = pending ? `${pending}\n${l}` : l;
-      // a record continues while quotes are unbalanced (counted line by line, not over the record again)
-      openQuotes = (openQuotes + (l.match(/"/g)?.length ?? 0)) % 2;
-      if (openQuotes === 1) continue;
-      const cells = parseCsvLine(pending, delim);
-      pending = '';
-      if (!header) {
-        header = cells.map((c) => c.trim());
-        continue;
-      }
-      if (cells.length === 1 && cells[0] === '') continue;
-      const rec: DatasetRecord = {};
-      header.forEach((h, idx) => (rec[h] = coerce(cells[idx] ?? '')));
-      yield rec;
+      const rec = (rows ??= new CsvRows(/\.tsv$/i.test(src.path) ? '\t' : csvDelimiter(l))).line(l);
+      if (rec) yield rec;
     }
+    rows?.end();
     return;
   }
   const text = await readFile(src.path, 'utf8');
@@ -172,7 +158,7 @@ const SQLITE_EXT = /^\.(db|db3|sqlite|sqlite3)$/;
 /** Whether a data file is a SQLite database (it needs a query). */
 export const isSqliteDataset = (path: string) => SQLITE_EXT.test(extname(path).toLowerCase());
 
-type SqliteStatement = { all(...a: unknown[]): unknown[]; iterate?(...a: unknown[]): IterableIterator<unknown>; columns?(): Array<{ name: string }> };
+type SqliteStatement = { setReadBigInts?(on: boolean): void; all(...a: unknown[]): unknown[]; iterate?(...a: unknown[]): IterableIterator<unknown>; columns?(): Array<{ name: string }> };
 type SqliteModule = { DatabaseSync: new (path: string, opts?: { readOnly?: boolean; open?: boolean }) => { prepare(sql: string): SqliteStatement; close(): void } };
 
 function sqliteModule(): SqliteModule {
@@ -214,12 +200,13 @@ function* sqliteRecords(path: string, query: string | undefined, params?: Datase
     } catch (e) {
       throw new ApsError('ValidationError', `The dataset query failed: ${(e as Error).message}`, { suggestions: ["Check the table and column names; SELECT name FROM sqlite_master WHERE type = 'table' lists the tables."] });
     }
+    stmt.setReadBigInts?.(true); // (an integer over 2^53 is an error otherwise)
     const args = params === undefined ? [] : Array.isArray(params) ? params : [params];
     const rows = stmt.iterate ? stmt.iterate(...args) : stmt.all(...args)[Symbol.iterator]();
     for (const row of rows as Iterable<Record<string, unknown>>) {
-      // BLOBs become base64 text; numbers, strings and NULL stay as they are
+      // BLOBs become base64 text, integers no number can hold exactly text; numbers, strings and NULL stay as they are
       const rec: DatasetRecord = {};
-      for (const [k, v] of Object.entries(row)) rec[k] = v instanceof Uint8Array ? Buffer.from(v).toString('base64') : typeof v === 'bigint' ? Number(v) : v;
+      for (const [k, v] of Object.entries(row)) rec[k] = v instanceof Uint8Array ? Buffer.from(v).toString('base64') : typeof v === 'bigint' ? (Number.isSafeInteger(Number(v)) ? Number(v) : String(v)) : v;
       yield rec;
     }
   } finally {
@@ -227,7 +214,32 @@ function* sqliteRecords(path: string, query: string | undefined, params?: Datase
   }
 }
 
-function* parseText(text: string, fmt: string, recordsPath?: string): Generator<DatasetRecord> {
+/** The records of a CSV text, line by line: the first record names the columns. */
+class CsvRows {
+  private header?: string[];
+  private readonly reader: CsvReader;
+  constructor(delim: string) {
+    this.reader = new CsvReader(delim);
+  }
+  line(text: string): DatasetRecord | undefined {
+    const cells = this.reader.line(text);
+    if (!cells || (cells.length === 1 && !cells[0]!.trim())) return undefined;
+    if (!this.header) {
+      this.header = cells.map((c) => c.trim());
+      return undefined;
+    }
+    const rec: DatasetRecord = {};
+    this.header.forEach((h, i) => (rec[h] = coerce(cells[i] ?? '')));
+    return rec;
+  }
+  /** A quote that is never closed holds every row after it: an error, not a dataset that ends early. */
+  end(): void {
+    const at = this.reader.openedAt;
+    if (at) throw new ApsError('ValidationError', `The quote that opens a cell on line ${at} of the CSV is never closed`, { suggestions: ['Close it, or write a quote that belongs to the text twice ("").'] });
+  }
+}
+
+function* parseText(text: string, fmt: string, recordsPath?: string, delim?: string): Generator<DatasetRecord> {
   if (fmt === 'jsonl') {
     for (const l of text.split(/\r?\n/)) if (l.trim()) yield toRecord(JSON.parse(l));
     return;
@@ -237,16 +249,15 @@ function* parseText(text: string, fmt: string, recordsPath?: string): Generator<
     return;
   }
   if (fmt === 'csv') {
-    // quoted fields may span lines: a record ends where the quotes balance
-    const [header, ...rows] = csvRecords(text, ',');
-    for (const cells of rows) {
-      const rec: DatasetRecord = {};
-      header!.forEach((h, i) => (rec[h.trim()] = coerce(cells[i] ?? '')));
-      yield rec;
+    const rows = new CsvRows(delim ?? csvDelimiter(text));
+    for (const l of text.split(/\r?\n/)) {
+      const rec = rows.line(l);
+      if (rec) yield rec;
     }
+    rows.end();
     return;
   }
-  const data = JSON.parse(text);
+  const data = JSON.parse(text.replace(/^\uFEFF/, ''));
   const arr = recordsPath ? queryAll(data, recordsPath).flat() : Array.isArray(data) ? data : Array.isArray(data?.records) ? data.records : Array.isArray(data?.data) ? data.data : [data];
   for (const r of arr) yield toRecord(r);
 }
@@ -280,11 +291,10 @@ function* parseMarkdownTable(md: string): Generator<DatasetRecord> {
     .map((l) => l.trim())
     .filter((l) => l.startsWith('|'));
   if (rows.length < 2) return;
-  const cells = (l: string) => l.replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
-  const header = cells(rows[0]!);
-  for (const r of rows.slice(1)) {
-    if (/^\|?\s*:?-{2,}/.test(r)) continue;
-    const c = cells(r);
+  const header = markdownCells(rows[0]!);
+  // (the line under the header is no row)
+  for (const r of rows.slice(markdownCells(rows[1]!).every((x) => /^:?-+:?$/.test(x)) ? 2 : 1)) {
+    const c = markdownCells(r);
     const rec: DatasetRecord = {};
     header.forEach((h, i) => (rec[h] = coerce(c[i] ?? '')));
     yield rec;

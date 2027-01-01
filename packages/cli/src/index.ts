@@ -309,7 +309,7 @@ export async function main(args = process.argv): Promise<number> {
   }
   if (crashed) return EXIT.EXECUTION_ERROR; // a crash already answered (envelope, exit 3)
   answered = true;
-  finishOutput(code, error);
+  code = finishOutput(code, error) ?? code;
   // a script that reads the text: the --json form answers with a structured error
   if (code > 1 && !machine() && cli.canJson && !process.stdout.isTTY) console.error(dim(`For a machine-readable error, run it again with --json (status, errors: [{ code, message, hint, retryable }]).`));
   return code;

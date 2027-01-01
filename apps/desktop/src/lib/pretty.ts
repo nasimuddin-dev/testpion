@@ -3,7 +3,7 @@
  * The one formatter behind every Pretty view (a response, a trace's payload, a Debugger exchange). Texts past
  * MAX_PRETTY are shown as they are.
  */
-import { jsonNumbersAtRisk, prettyJsonText } from '@testpion/shared';
+import { jsonNumbersAtRisk, layoutJsonWithComments, prettyJsonText } from '@testpion/shared';
 
 export const MAX_PRETTY = 2_000_000;
 
@@ -82,8 +82,10 @@ export function prettyJsonBody(value: unknown, text: string): string {
   return JSON.stringify(value, null, 2);
 }
 
-/** JSON with {{variables}} in it, laid out: one that stands outside a text makes it no JSON, so it is taken out first and put back. Throws when the rest is not JSON. */
+/** JSON with {{variables}} (and comments, which stay) in it, laid out: one that stands outside a text makes it no JSON, so it is taken out first and put back. Throws when the rest is not JSON. */
 export function prettyJsonTemplate(text: string): string {
+  const commented = layoutJsonWithComments(text);
+  if (commented !== undefined) return commented;
   const vars: string[] = [];
   const safe = text.replace(/"(?:\\.|[^"\\])*"|\{\{[^{}]+\}\}/g, (m) => (m.startsWith('"') ? m : `"__VAR${vars.push(m) - 1}__"`));
   return prettyJsonText(safe).replace(/"__VAR(\d+)__"/g, (m, i) => vars[Number(i)] ?? m);

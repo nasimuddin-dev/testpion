@@ -1,3 +1,4 @@
+import { withoutJsonComments } from '@testpion/shared';
 import { operationPlace } from './operations.js';
 import { stringifyYaml } from '../util/lazy-yaml.js';
 import type { AuthConfig, BodyConfig, Collection, SavedExample } from '../model/types.js';
@@ -96,7 +97,7 @@ function securityFor(auth: AuthConfig | undefined, schemes: Json): Json[] | unde
 function requestBody(b: BodyConfig | undefined): Json | undefined {
   if (!b || b.type === 'none') return undefined;
   if (b.type === 'json') {
-    const j = parseJson(b.content);
+    const j = parseJson(withoutJsonComments(b.content));
     return { content: { 'application/json': j.ok ? { schema: schemaOf(j.value), ...(hasVar(b.content) ? {} : { example: j.value }) } : { schema: {} } } };
   }
   if (b.type === 'xml' || b.type === 'text' || b.type === 'html') {

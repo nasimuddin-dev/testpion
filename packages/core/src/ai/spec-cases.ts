@@ -3,6 +3,7 @@
  * how its request and expected status are built from the document's valid example, how a case (or a step of a test file) is
  * validated against the document, the checks that come from the document, and the cases that close the gaps without a model.
  */
+import { withoutJsonComments } from '@testpion/shared';
 import type { HttpRequestSpec, KeyValue } from '../model/types.js';
 import { type FuzzCase } from '../openapi/fuzz.js';
 import { findOperation, schemaProblems, type OpenApiDoc } from '../openapi/contract.js';
@@ -77,7 +78,7 @@ export function jsonBody(r: HttpRequestSpec): unknown {
   const b = r.body as { type?: string; content?: string } | undefined;
   if (!b || typeof b.content !== 'string') return undefined;
   try {
-    return JSON.parse(b.content);
+    return JSON.parse(withoutJsonComments(b.content));
   } catch {
     return undefined;
   }
@@ -171,7 +172,7 @@ export function viewOfStep(step: Json): CaseView | undefined {
   let body: unknown = r.body;
   if (body && typeof body === 'object' && 'content' in (body as object) && typeof (body as { content?: unknown }).content === 'string') {
     try {
-      body = JSON.parse((body as { content: string }).content);
+      body = JSON.parse(withoutJsonComments((body as { content: string }).content));
     } catch {
       body = (body as { content: string }).content;
     }

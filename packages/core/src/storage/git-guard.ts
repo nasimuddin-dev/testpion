@@ -1,3 +1,4 @@
+import { withoutJsonComments } from '@testpion/shared';
 import { securityLint } from '../eval/security.js';
 import type { Collection, CollectionNode, Environment, KeyValue } from '../model/types.js';
 import type { WorkspaceStore } from './workspace.js';
@@ -112,7 +113,7 @@ function typedValue(c: Collection, f: SecretFinding): string | undefined {
         if (typeof v === 'string' && key === f.field && !hasVariable(v)) found = v;
         else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, Array.isArray(v) ? key : k);
       };
-      walk(JSON.parse(node.request.body.content));
+      walk(JSON.parse(withoutJsonComments(node.request.body.content)));
       return found;
     } catch {
       return undefined;
@@ -152,7 +153,7 @@ function replaceInCollection(c: Collection, f: SecretFinding, ref: string): Coll
             if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, k)]));
             return v;
           };
-          const json = walk(JSON.parse(r.body.content));
+          const json = walk(JSON.parse(withoutJsonComments(r.body.content)));
           r.body = { ...r.body, content: JSON.stringify(json, null, 2) };
         } catch {
           /* not JSON any more: left as is */

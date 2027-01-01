@@ -111,12 +111,30 @@ export function importWsdl(text: string): { collection: Collection } {
 
   // XML Schema: elements, complex and simple types by name (with their schema, for the namespace)
   const schemas = [...all('types').flatMap((t) => kids(t, 'schema')), ...(bundle ? kids(bundle, 'schema') : [])];
-  const elements = new Map<string, { node: X; schema: X }>();
-  const complexTypes = new Map<string, { node: X; schema: X }>();
+  interface Def {
+    node: X;
+    schema: X;
+  }
+  /** Definitions by local name; two namespaces may each have one of a name, so a reference is looked up with its prefix. */
+  class Defs {
+    private readonly byName = new Map<string, Def[]>();
+    add(node: X, schema: X): void {
+      const name = String(node['@name']);
+      (this.byName.get(name) ?? this.byName.set(name, []).get(name)!).push({ node, schema });
+    }
+    get(ref: unknown): Def | undefined {
+      const list = this.byName.get(local(ref));
+      if (!list || list.length === 1) return list?.[0];
+      const ns = nsOf(String(ref));
+      return list.find((d) => d.schema['@targetNamespace'] === ns) ?? list[0];
+    }
+  }
+  const elements = new Defs();
+  const complexTypes = new Defs();
   const simpleTypes = new Map<string, X>();
   for (const s of schemas) {
-    for (const e of kids(s, 'element')) elements.set(String(e['@name']), { node: e, schema: s });
-    for (const c of kids(s, 'complexType')) complexTypes.set(String(c['@name']), { node: c, schema: s });
+    for (const e of kids(s, 'element')) elements.add(e, s);
+    for (const c of kids(s, 'complexType')) complexTypes.add(c, s);
     for (const t of kids(s, 'simpleType')) simpleTypes.set(String(t['@name']), t);
   }
   const nsPrefix = new Map<string, string>();
@@ -125,13 +143,18 @@ export function importWsdl(text: string): { collection: Collection } {
     return nsPrefix.get(ns)!;
   };
 
+  const escaped = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  /** A sample value of a simple type: its first choice, else one of what it is made from. */
+  const ofSimple = (simple: X): string => {
+    const r = kids(simple, 'restriction')[0];
+    const first = kids(r, 'enumeration')[0];
+    return first ? escaped(String(first['@value'])) : placeholder(String(r?.['@base'] ?? 'string'));
+  };
   const placeholder = (type: string): string => {
     const t = local(type);
     const simple = simpleTypes.get(t);
     if (simple) {
-      const r = kids(simple, 'restriction')[0];
-      const first = kids(r, 'enumeration')[0];
-      return first ? String(first['@value']) : placeholder(String(r?.['@base'] ?? 'string'));
+      return ofSimple(simple);
     }
     if (/^(int|integer|long|short|byte|decimal|double|float|unsignedInt|unsignedLong|unsignedShort|unsignedByte|positiveInteger|nonNegativeInteger|negativeInteger|nonPositiveInteger)$/.test(t)) return '0';
     if (t === 'boolean') return 'false';
@@ -141,23 +164,50 @@ export function importWsdl(text: string): { collection: Collection } {
     return '?';
   };
 
+  /** What a complex type without child elements holds as text (simpleContent), if it does. */
+  const textOf = (ct: X, depth = 0): string | undefined => {
+    const sc = kids(ct, 'simpleContent')[0];
+    const from = kids(sc, 'extension')[0] ?? kids(sc, 'restriction')[0];
+    if (!from) return undefined;
+    const base = complexTypes.get(from['@base']);
+    return (base && depth < 8 ? textOf(base.node, depth + 1) : undefined) ?? placeholder(String(from['@base'] ?? 'string'));
+  };
+  /** The attributes a complex type cannot do without, with sample values. */
+  const attributesOf = (ct: X, depth = 0): string => {
+    const content = kids(ct, 'complexContent')[0] ?? kids(ct, 'simpleContent')[0];
+    const from = kids(content, 'extension')[0] ?? kids(content, 'restriction')[0];
+    const base = from && depth < 8 ? complexTypes.get(from['@base']) : undefined;
+    const own = kids(from ?? ct, 'attribute')
+      .filter((a) => a['@use'] === 'required' && a['@name'])
+      .map((a) => {
+        const inline = kids(a, 'simpleType')[0];
+        return ` ${a['@name']}="${a['@fixed'] !== undefined ? escaped(String(a['@fixed'])) : inline ? ofSimple(inline) : placeholder(String(a['@type'] ?? 'string'))}"`;
+      });
+    const before = base ? attributesOf(base.node, depth + 1) : '';
+    return before + own.filter((a) => !before.includes(a.slice(0, a.indexOf('=') + 1))).join('');
+  };
+
   /** Child elements of a complex type, as XML lines. */
   const complexBody = (ct: X, schema: X, indent: string, depth: number, seen: Set<string>): string[] => {
     const out: string[] = [];
-    const ext = kids(kids(ct, 'complexContent')[0], 'extension')[0] ?? kids(kids(ct, 'complexContent')[0], 'restriction')[0];
+    // (a restriction lists what is left of its base; an extension adds to it)
+    const restricted = kids(kids(ct, 'complexContent')[0], 'restriction')[0];
+    if (restricted) return complexBody(restricted, schema, indent, depth, seen);
+    const ext = kids(kids(ct, 'complexContent')[0], 'extension')[0];
     if (ext) {
-      const base = complexTypes.get(local(ext['@base']));
+      const base = complexTypes.get(ext['@base']);
       if (base && !seen.has(local(ext['@base']))) out.push(...complexBody(base.node, base.schema, indent, depth, new Set([...seen, local(ext['@base'])])));
       out.push(...complexBody(ext, schema, indent, depth, seen));
       return out;
     }
-    const simpleContent = kids(ct, 'simpleContent')[0];
-    if (simpleContent) return out;
+    if (kids(ct, 'simpleContent')[0]) return out;
     for (const group of [...kids(ct, 'sequence'), ...kids(ct, 'all'), ...kids(ct, 'choice')]) {
       const isChoice = kids(ct, 'choice').includes(group);
       const items = kids(group, 'element');
       for (const e of isChoice ? items.slice(0, 1) : items) out.push(...elementXml(e, schema, indent, depth, seen, false));
-      for (const inner of [...kids(group, 'sequence'), ...kids(group, 'choice')]) out.push(...complexBody({ sequence: [inner] }, schema, indent, depth, seen));
+      const groups = [...kids(group, 'sequence').map((g) => ({ sequence: [g] })), ...kids(group, 'choice').map((g) => ({ choice: [g] }))];
+      // (of a choice one: an element when it has any, else its first group)
+      for (const inner of isChoice ? (items.length ? [] : groups.slice(0, 1)) : groups) out.push(...complexBody(inner, schema, indent, depth, seen));
     }
     return out;
   };
@@ -165,7 +215,7 @@ export function importWsdl(text: string): { collection: Collection } {
   /** An element (from a schema) as XML lines with sample content. */
   const elementXml = (e: X, schema: X, indent: string, depth: number, seen: Set<string>, topLevel: boolean): string[] => {
     if (e['@ref']) {
-      const r = elements.get(local(e['@ref']));
+      const r = elements.get(e['@ref']);
       return r ? elementXml(r.node, r.schema, indent, depth, seen, true) : [];
     }
     const name = String(e['@name'] ?? 'element');
@@ -173,16 +223,19 @@ export function importWsdl(text: string): { collection: Collection } {
     const tag = qualified ? `${prefixFor(String(schema['@targetNamespace'] ?? targetNs))}:${name}` : name;
     const inline = kids(e, 'complexType')[0];
     const typeName = e['@type'] ? local(e['@type']) : undefined;
-    const ct = inline ? { node: inline, schema } : typeName ? complexTypes.get(typeName) : undefined;
+    const ct = inline ? { node: inline, schema } : typeName ? complexTypes.get(e['@type']) : undefined;
     if (!ct) {
       const simpleInline = kids(e, 'simpleType')[0];
-      const value = simpleInline ? placeholder(String(kids(simpleInline, 'restriction')[0]?.['@base'] ?? 'string')) : placeholder(String(e['@type'] ?? 'string'));
+      const value = simpleInline ? ofSimple(simpleInline) : placeholder(String(e['@type'] ?? 'string'));
       return [`${indent}<${tag}>${value}</${tag}>`];
     }
     const key = typeName ?? `${name}#inline`;
-    if (depth > 8 || seen.has(key)) return [`${indent}<${tag}/>`];
+    const open = `${tag}${attributesOf(ct.node)}`;
+    const held = textOf(ct.node);
+    if (held !== undefined) return [`${indent}<${open}>${held}</${tag}>`];
+    if (depth > 8 || seen.has(key)) return [`${indent}<${open}/>`];
     const body = complexBody(ct.node, ct.schema, `${indent}  `, depth + 1, new Set([...seen, key]));
-    return body.length ? [`${indent}<${tag}>`, ...body, `${indent}</${tag}>`] : [`${indent}<${tag}/>`];
+    return body.length ? [`${indent}<${open}>`, ...body, `${indent}</${tag}>`] : [`${indent}<${open}/>`];
   };
 
   /** A POST with the SOAP envelope (namespaces used by the body declared on it) and the version's headers. */
@@ -268,7 +321,7 @@ export function importWsdl(text: string): { collection: Collection } {
           const input = kids(op, 'input')[0];
           const bodyOf = (side: X | undefined) => {
             const elName = String(side?.['@element'] ?? '#none');
-            const el = elName.startsWith('#') ? undefined : elements.get(local(elName));
+            const el = elName.startsWith('#') ? undefined : elements.get(elName);
             return el ? elementXml(el.node, el.schema, '    ', 0, new Set(), true) : [];
           };
           nsPrefix.clear();
@@ -315,9 +368,9 @@ export function importWsdl(text: string): { collection: Collection } {
           return [
             `    <${p}:${wrapper}>`,
             ...parts.flatMap((part) => {
-              const el = part['@element'] ? elements.get(local(part['@element'])) : undefined;
+              const el = part['@element'] ? elements.get(part['@element']) : undefined;
               if (el) return elementXml(el.node, el.schema, '      ', 0, new Set(), true);
-              const ct = complexTypes.get(local(part['@type']));
+              const ct = part['@type'] ? complexTypes.get(part['@type']) : undefined;
               if (ct) {
                 const inner = complexBody(ct.node, ct.schema, '        ', 1, new Set([local(part['@type'])]));
                 return inner.length ? [`      <${part['@name']}>`, ...inner, `      </${part['@name']}>`] : [`      <${part['@name']}/>`];
@@ -328,7 +381,7 @@ export function importWsdl(text: string): { collection: Collection } {
           ];
         }
         return parts.flatMap((part) => {
-          const el = part['@element'] ? elements.get(local(part['@element'])) : undefined;
+          const el = part['@element'] ? elements.get(part['@element']) : undefined;
           return el ? elementXml(el.node, el.schema, '    ', 0, new Set(), true) : [];
         });
         };

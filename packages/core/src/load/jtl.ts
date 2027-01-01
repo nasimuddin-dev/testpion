@@ -160,11 +160,13 @@ export async function readJtl(path: string, o: { apdexMs?: number } = {}): Promi
   let format: 'csv' | 'xml' | undefined;
   let cols: Record<string, number> | undefined;
   let sep = ',';
-  let pending = '';
+  /** The lines of a record whose quoted cell is still open, and their length. */
+  let open: string[] | undefined;
+  let size = 0;
   let xmlDepth = 0;
   const rl = createInterface({ input: createReadStream(path, 'utf8'), crlfDelay: Infinity });
   for await (const raw of rl) {
-    const line = pending ? `${pending}\n${raw}` : raw;
+    const line = raw;
     if (!format) {
       if (!line.trim()) continue;
       const text = line.replace(/^﻿/, '');
@@ -200,13 +202,20 @@ export async function readJtl(path: string, o: { apdexMs?: number } = {}): Promi
       }
       continue;
     }
-    const cells = jtlCsvCells(line, sep);
+    // (a line without a quote cannot end the cell that is open: the record is not read again for it)
+    const cells = open && !raw.includes('"') ? undefined : jtlCsvCells(open ? [...open, raw].join('\n') : raw, sep);
     if (!cells) {
       // a quoted cell goes on in the next line (a failure message with a line break); never without end
-      pending = line.length < 1_000_000 ? line : '';
+      size += raw.length + 1;
+      if (size < 1_000_000) (open ??= []).push(raw);
+      else {
+        open = undefined;
+        size = 0;
+      }
       continue;
     }
-    pending = '';
+    open = undefined;
+    size = 0;
     if (cells.length < 2) continue;
     const c = cols!;
     const at = (name: string) => (c[name] === undefined ? '' : (cells[c[name]] ?? ''));

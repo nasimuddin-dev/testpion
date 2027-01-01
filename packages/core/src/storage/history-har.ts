@@ -1,3 +1,4 @@
+import { withoutJsonComments } from '@testpion/shared';
 import type { HistoryEntry, HttpRequestSpec, GraphQLRequestSpec } from '../model/types.js';
 import type { WorkspaceStore } from './workspace.js';
 import type { Redactor } from '../util/redact.js';
@@ -27,7 +28,7 @@ export function historyToHar(store: WorkspaceStore, entries: HistoryEntry[], red
         const r = (h.request ?? {}) as Partial<HttpRequestSpec>;
         headers = (r.headers ?? []).filter((x) => x.key && x.enabled !== false).map((x) => ({ name: x.key, value: x.value }));
         const b = r.body;
-        if (b && 'content' in b) body = { mimeType: b.type === 'json' ? 'application/json' : b.type === 'xml' ? 'application/xml' : b.type === 'html' ? 'text/html' : 'text/plain', text: b.content };
+        if (b && 'content' in b) body = { mimeType: b.type === 'json' ? 'application/json' : b.type === 'xml' ? 'application/xml' : b.type === 'html' ? 'text/html' : 'text/plain', text: b.type === 'json' ? withoutJsonComments(b.content) : b.content };
         else if (b && b.type === 'form-urlencoded') body = { mimeType: 'application/x-www-form-urlencoded', text: new URLSearchParams(b.fields.filter((f) => f.enabled !== false).map((f): [string, string] => [f.key, f.value])).toString() };
       }
       const res = historyResponse(store, h);

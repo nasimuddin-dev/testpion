@@ -6,7 +6,7 @@ import { ApsError } from '../errors.js';
 import type { WorkspaceStore } from '../storage/workspace.js';
 import { listSpecs } from '../openapi/spec-files.js';
 import { ARAZZO_KEPT_KEYS, arazzoVarName, ARAZZO_SOURCE_MARK, ARAZZO_WORKFLOW_MARK, jsonPathToPointer, readSourceFile, type ArazzoSource, type ArazzoJson } from './arazzo.js';
-import { isRecord } from '@testpion/shared';
+import { isRecord, withoutJsonComments } from '@testpion/shared';
 
 /**
  * A flow file → an Arazzo 1.0 document (the reverse of arazzo.ts). Each HTTP step becomes a step whose operation is
@@ -321,7 +321,7 @@ export function exportArazzo(text: string, opts: ArazzoExportOptions = {}): Araz
           if (body.type === 'json') {
             let payload: unknown = body.content;
             try {
-              payload = typeof body.content === 'string' ? JSON.parse(body.content) : body.content;
+              payload = typeof body.content === 'string' ? JSON.parse(withoutJsonComments(body.content)) : body.content;
             } catch {
               /* a JSON body with {{variables}} outside strings stays text */
             }

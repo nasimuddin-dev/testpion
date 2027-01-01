@@ -7,9 +7,10 @@
  * `data` is what the command printed as JSON before the envelope (so migrating a script is `jq .data`). With `--jsonl`
  * (the commands that stream: runs, servers, data runs) every event is a line `{ schema_version, command, type, data }`
  * as it happens, and the last line is the envelope with `type: 'result'`. The envelope is written when the command
- * ends, so its status follows the exit code: 0 ok, 1 failed (a test or check failed), 2 / 3 error.
+ * ends, so its status follows the exit code: 0 ok, 1 failed (a test or check failed), 2 / 3 error. With `--jq <filter>`
+ * only what the filter finds in `data` is printed, a text without quotes, one value per line; errors go to stderr.
  */
-import { errorEnvelope } from '@testpion/core';
+import { errorEnvelope, jqValues } from '@testpion/core';
 
 export const SCHEMA_VERSION = 1;
 
@@ -48,6 +49,10 @@ export const cli = {
   command: '',
   json: false,
   jsonl: false,
+  /** --jq: print what this filter finds in the data instead of the envelope. */
+  jq: undefined as string | undefined,
+  /** The data's JSON text of a command that streams it, kept for --jq. */
+  chunks: [] as string[],
   nonInteractive: false,
   startedAt: Date.now(),
   outputs: [] as unknown[],
@@ -62,10 +67,11 @@ export const cli = {
   error: undefined as unknown,
 };
 
-export function beginCommand(command: string, opts: { json?: unknown; jsonl?: unknown; nonInteractive?: unknown }, canJson: boolean): void {
+export function beginCommand(command: string, opts: { json?: unknown; jsonl?: unknown; jq?: unknown; nonInteractive?: unknown }, canJson: boolean): void {
   cli.command = command;
   cli.jsonl = opts.jsonl === true;
-  cli.json = !cli.jsonl && opts.json === true;
+  cli.jq = typeof opts.jq === 'string' ? opts.jq : undefined;
+  cli.json = !cli.jsonl && (opts.json === true || cli.jq !== undefined);
   cli.nonInteractive = opts.nonInteractive === true || process.env.TESTPION_NON_INTERACTIVE === '1' || !!process.env.CI;
   cli.canJson = canJson;
   cli.startedAt = Date.now();
@@ -123,6 +129,7 @@ export function noteWarning(message: string): void {
  */
 export function streamData(): (chunk: string) => void {
   cli.streamed = true;
+  if (cli.jq !== undefined) return (chunk) => void cli.chunks.push(chunk);
   write(`{"schema_version":${SCHEMA_VERSION},"command":${JSON.stringify(cli.command)},"data":`);
   return write;
 }
@@ -140,9 +147,28 @@ const envelopeError = (e: unknown, exitCode?: number): EnvelopeError => errorEnv
 
 const statusOf = (exitCode: number): Envelope['status'] => (exitCode === 0 ? 'ok' : exitCode === 1 ? 'failed' : 'error');
 
-/** Write the envelope (or the jsonl result line) once the command has ended with `exitCode`, and `error` if it threw. */
-export function finishOutput(exitCode: number, error?: unknown): void {
-  if (!machine()) return;
+/** One value a jq filter found, as jq -r prints it: a text without quotes, anything else as JSON. */
+export const jqLine = (v: unknown): string => (typeof v === 'string' ? v : JSON.stringify(v, null, 2));
+
+/** --jq: what the filter finds in the data, one value per line. Returns the exit code when the filter does not fit the data. */
+function finishJq(filter: string, data: unknown, error: unknown): number | undefined {
+  // (an error that was thrown is on stderr already)
+  if (error === undefined && cli.error !== undefined) console.error(envelopeError(cli.error).message);
+  if (data === null) return undefined;
+  try {
+    for (const v of jqValues(JSON.parse(JSON.stringify(data)), filter)) write(`${jqLine(v)}\n`);
+    return undefined;
+  } catch (e) {
+    console.error(`--jq: ${(e as Error).message}`);
+    return 3; // EXIT.EXECUTION_ERROR (shared.ts imports this file)
+  }
+}
+
+/** Write the envelope (or the jsonl result line) once the command has ended with `exitCode`, and `error` if it threw. Returns another exit code when --jq failed. */
+export function finishOutput(exitCode: number, error?: unknown): number | undefined {
+  if (!machine()) return undefined;
+  const outputs = cli.outputs.length === 0 ? null : cli.outputs.length === 1 ? cli.outputs[0] : cli.outputs;
+  if (cli.jq !== undefined) return finishJq(cli.jq, cli.chunks.length ? JSON.parse(cli.chunks.join('')) : outputs, error);
   // an error exit code always comes with an error: the one thrown, else the one the command noted, else what the code says
   const err = error ?? cli.error;
   const errors =
@@ -157,11 +183,11 @@ export function finishOutput(exitCode: number, error?: unknown): void {
     // the data was streamed: close the document with the rest of the envelope
     const tail = JSON.stringify(rest);
     write(`,${tail.slice(1)}\n`);
-    return;
+    return undefined;
   }
-  const data = cli.outputs.length === 0 ? null : cli.outputs.length === 1 ? cli.outputs[0] : cli.outputs;
   const { status, ...more } = rest;
-  const env: Envelope = { schema_version: SCHEMA_VERSION, command: cli.command, status, data, ...more };
+  const env: Envelope = { schema_version: SCHEMA_VERSION, command: cli.command, status, data: outputs, ...more };
   if (cli.jsonl) write(`${JSON.stringify({ ...env, type: 'result' })}\n`);
   else write(`${JSON.stringify(env, null, 2)}\n`);
+  return undefined;
 }

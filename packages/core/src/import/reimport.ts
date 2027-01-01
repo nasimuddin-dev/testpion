@@ -295,14 +295,21 @@ export function applyReimport(store: WorkspaceStore, doc: ImportDocument, c: Col
         if (n.kind === 'folder' && now.kind === 'folder') merge(n.items, now.items);
       } else if (action === 'new') {
         // a new item (a new folder with everything in it) goes to the end of the folder it belongs to
-        const copy = JSON.parse(JSON.stringify(n)) as CollectionNode;
-        into.push(copy);
-        added++;
-        const walk = (a: CollectionNode, b: CollectionNode) => {
-          placed.set(a.id, b.id);
-          if (a.kind === 'folder' && b.kind === 'folder') a.items.forEach((x, i) => walk(x, b.items[i]!));
+        // (but what the collection has already and the source moved into it: that stays where it is here, and is no second copy)
+        const copyOf = (a: CollectionNode): CollectionNode => {
+          placed.set(a.id, a.id);
+          if (a.kind !== 'folder') return JSON.parse(JSON.stringify(a)) as CollectionNode;
+          const { items, ...rest } = a;
+          const kept = items.flatMap((x) => {
+            const was = idBySrc.get(keys.get(x.id)!.key);
+            if (!was || !locateNext(was)) return [copyOf(x)];
+            merge([x], []);
+            return [];
+          });
+          return { ...(JSON.parse(JSON.stringify(rest)) as Omit<CollectionFolder, 'items'>), items: kept };
         };
-        walk(n, copy);
+        into.push(copyOf(n));
+        added++;
       } else skipped++;
     }
   };

@@ -375,7 +375,8 @@ export async function runAiTask(deps: AiRunDeps, req: AiTaskRequest, o: { prepar
   // a dry run's messages go to the window: the pictures are in `preview.images` (thumbnails), not twice in the messages
   if (req.dryRun) return { ...base, text: '', truncated: false, problems: [], repairs: 0, calls: 0, usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 }, priceKnown: false, ms: 0, preview: { ...preview, messages: preview.messages.map(({ images: _i, ...m }) => m) }, dryRun: true };
   checkAiCaps(deps.store, aiSettingsForSurface(deps.settings.ai, deps.surface), { tokens: preview.estimate.inputTokens + maxOutputTokens, costUsd: preview.estimate.maxCostUsd });
-  checkCallCost(preview, req.maxCostUsd ?? costCap.getStore() ?? processCostCap);
+  const cap = req.maxCostUsd ?? costCap.getStore() ?? processCostCap;
+  checkCallCost(preview, cap);
 
   const started = Date.now();
   const at = new Date().toISOString();
@@ -385,6 +386,20 @@ export async function runAiTask(deps: AiRunDeps, req: AiTaskRequest, o: { prepar
   let error: string | undefined;
   let proposal: Proposal | undefined;
   let modelUsed = model;
+  /** A repair or a continuation is a call too: with what was used so far it stays under the same limits, or is not made. */
+  const refuse = (next: ChatMessage[]): string | undefined => {
+    const inputTokens = estimateTokens(next.map((m) => m.content).join('\n'));
+    const most = { inputTokens: usage.inputTokens + inputTokens, outputTokens: usage.outputTokens + maxOutputTokens, totalTokens: usage.totalTokens + inputTokens + maxOutputTokens };
+    const costUsd = estimateCost(deps.settings.pricing ?? [], provider.config, model, most).cost;
+    const limits = aiSettingsForSurface(deps.settings.ai, deps.surface);
+    try {
+      checkAiCaps(deps.store, limits && { ...limits, maxTokensPerCall: undefined }, { tokens: most.totalTokens, costUsd });
+      checkAiCaps(undefined, limits, { tokens: inputTokens + maxOutputTokens });
+    } catch {
+      return 'another call would go over a limit of Settings ▸ AI Assistant ▸ Limits';
+    }
+    return cap !== undefined && !preview.local && costUsd !== undefined && costUsd > cap ? `another call could bring the cost to $${costUsd.toFixed(4)}, over the cap of $${cap}` : undefined;
+  };
   const input: AiTaskInput = { question: req.question, context: req.context, item: req.item, path: req.path, target: req.target, model: `${provider.config.name}/${model}`, local, label, preferStable };
   const verifyCtx = {
     response: req.response,
@@ -444,6 +459,7 @@ export async function runAiTask(deps: AiRunDeps, req: AiTaskRequest, o: { prepar
       maxTokens: maxOutputTokens,
       temperature: def.temperature ?? 0.2,
       signal: deps.signal,
+      refuse,
       onCall: (r: { usage: TokenUsage; model: string }) => (
         (usage = { inputTokens: usage.inputTokens + r.usage.inputTokens, outputTokens: usage.outputTokens + r.usage.outputTokens, totalTokens: usage.totalTokens + r.usage.totalTokens }),
         calls++,
@@ -464,7 +480,7 @@ export async function runAiTask(deps: AiRunDeps, req: AiTaskRequest, o: { prepar
       text = r.text;
       value = r.value;
       code = r.value !== undefined ? JSON.stringify(r.value, null, 2) : undefined;
-      problems = r.problems;
+      problems = r.stopped && r.problems.length ? [...r.problems, `Not repaired: ${r.stopped}`] : r.problems;
       repairs = r.repairs;
       finishReason = r.finishReason;
       items = r.ok && last ? last.items : value !== undefined ? (await itemsOf({ text, code: code ?? '', value })).items : [];
@@ -496,12 +512,17 @@ export async function runAiTask(deps: AiRunDeps, req: AiTaskRequest, o: { prepar
         if (!best || (v.items.length > 0 && (!best.items.length || v.problems.length < best.problems.length)))
           best = { text: r.text, code: c, items: v.items, problems: v.problems, finishReason: r.finishReason, notes: n.notes, proposeNotes };
         if (!v.problems.length || attempt >= maxRepairs) break;
-        repairs++;
         convo = [
           ...convo,
           { role: 'assistant', content: r.text },
           { role: 'user', content: `TestPion checked that answer and found problems:\n${v.problems.map((p) => `- ${p}`).join('\n')}\nGive the whole corrected version again, in one code block.` },
         ];
+        const stopped = refuse(convo);
+        if (stopped) {
+          best.problems = [...best.problems, `Not repaired: ${stopped}`];
+          break;
+        }
+        repairs++;
       }
       if (best) {
         text = best.text;

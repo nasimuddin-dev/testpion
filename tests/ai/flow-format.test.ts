@@ -109,6 +109,22 @@ describe('design-flow writes the right check shapes (mock provider unless AI_EVA
     }
   });
 
+  it('a repair is a call too: when it would pass the daily limit it is not made, and the answer says so', async () => {
+    if (LIVE) return;
+    const h = harness({ rules: [{ match: '.', responses: [`\`\`\`yaml\n${WRONG_SHAPE}\`\`\``, `\`\`\`yaml\n${FLOW_EXAMPLE}\`\`\``] }] });
+    try {
+      const ask = { task: 'design-flow', question: 'create a pet then read it back' };
+      const { estimate } = (await runAiTask(h.deps, { ...ask, dryRun: true })).preview;
+      const settings = { ...h.deps.settings, ai: { ...h.deps.settings.ai, dailyTokens: estimate.inputTokens + estimate.maxOutputTokens + 10 } };
+      const r = await runAiTask({ ...h.deps, settings }, ask);
+      expect(r).toMatchObject({ calls: 1, repairs: 0 });
+      expect(r.problems.at(-1)).toMatch(/^Not repaired: another call would go over a limit/);
+      expect(h.rec.requests).toHaveLength(1);
+    } finally {
+      h.cleanup();
+    }
+  });
+
   it('design-flow: assertions shape (create then read with status and json-path checks; live: at most one repair)', async () => {
     const h = harness({
       rules: [{ match: '.', response: `\`\`\`yaml\n${FLOW_EXAMPLE.replace('{ type: equals, path: $.name, expected: Rex }', '{ type: json-path, path: $.name, expected: Rex }')}\`\`\`` }],

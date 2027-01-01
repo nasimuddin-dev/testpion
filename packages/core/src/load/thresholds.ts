@@ -23,7 +23,7 @@ export interface ThresholdResult extends LoadThreshold {
 const METRICS = ['p50', 'p90', 'p95', 'p99', 'avg', 'mean', 'min', 'max', 'errors', 'error_rate', 'rps', 'requests', 'ttft_p95', 'tokens_per_sec', 'apdex'];
 
 export function parseThreshold(expr: string): LoadThreshold {
-  const m = /^\s*([a-z_0-9]+)\s*(?:\[([^\]]+)\])?\s*(<=|>=|<|>)\s*([\d.]+)\s*(%|ms|s)?\s*$/i.exec(expr);
+  const m = /^\s*([a-z_0-9]+)\s*(?:\[([^\]]+)\])?\s*(<=|>=|<|>)\s*(\d+(?:\.\d+)?|\.\d+)\s*(%|ms|s)?\s*$/i.exec(expr);
   if (!m || !METRICS.includes(m[1]!.toLowerCase()))
     throw new ApsError('ValidationError', `Not a load threshold: "${expr}"`, { suggestions: [`Write metric<value, e.g. p95<500, errors<1%, rps>=50, p99[Get pet]<800. Metrics: ${METRICS.join(', ')}.`] });
   const unit = m[5]?.toLowerCase();

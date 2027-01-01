@@ -60,7 +60,10 @@ export function importHar(text: string): { collection: Collection; notes: string
     const mime = String(r.postData?.mimeType ?? '');
     const formParams: any[] = Array.isArray(r.postData?.params) ? r.postData.params.filter((p: any) => p && p.name !== undefined) : [];
     let body: BodyConfig | undefined;
-    if (formParams.length && /urlencoded/i.test(mime)) body = { type: 'form-urlencoded', fields: formParams.map((p: any) => ({ key: String(p.name), value: String(p.value ?? '') })) };
+    // (the text is what was sent; Chrome writes the values of `params` still encoded, others decoded)
+    if (/urlencoded/i.test(mime) && typeof r.postData?.text === 'string' && r.postData.text.includes('='))
+      body = { type: 'form-urlencoded', fields: [...new URLSearchParams(r.postData.text.trim())].map(([key, value]) => ({ key, value })) };
+    else if (formParams.length && /urlencoded/i.test(mime)) body = { type: 'form-urlencoded', fields: formParams.map((p: any) => ({ key: String(p.name), value: String(p.value ?? '') })) };
     // a multipart form: its fields (a file by its name: the HAR does not hold what was uploaded)
     else if (formParams.length && /multipart\/form-data/i.test(mime))
       body = { type: 'multipart', fields: formParams.map((p: any) => (p.fileName ? { key: String(p.name), value: String(p.fileName), kind: 'file' as const, ...(p.contentType ? { contentType: String(p.contentType) } : {}) } : { key: String(p.name), value: String(p.value ?? ''), kind: 'text' as const })) };

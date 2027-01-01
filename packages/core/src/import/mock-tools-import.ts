@@ -108,7 +108,9 @@ export function parseWireMock(source: string): ImportDocument {
   const bodies: Record<string, string> = d.__files && typeof d.__files === 'object' ? d.__files : {};
   const items: CollectionNode[] = [];
   let proxy: string | undefined;
-  for (const m of Array.isArray(d.mappings) ? list(d.mappings) : [d]) {
+  // a lower number goes first (5 when none is given); of equals the mock server takes the first
+  const priority = (m: Any) => Number(m.priority) || 5;
+  for (const m of Array.isArray(d.mappings) ? list(d.mappings).sort((x, y) => priority(x) - priority(y)) : [d]) {
     const q: Any = m.request ?? {};
     const a: Any = m.response ?? {};
     const raw = String(q.url ?? q.urlPath ?? q.urlPathTemplate ?? q.urlPattern ?? q.urlPathPattern ?? '/');
@@ -168,12 +170,13 @@ export function parseWireMock(source: string): ImportDocument {
       (m.id ?? m.uuid) ? String(m.id ?? m.uuid) : undefined,
     );
     if (made) items.push(node);
-    let answer = a.jsonBody !== undefined ? text(a.jsonBody) : a.body !== undefined ? text(a.body) : a.base64Body ? Buffer.from(String(a.base64Body), 'base64').toString('utf8') : '';
+    let answer = a.jsonBody !== undefined ? (a.jsonBody === null ? 'null' : text(a.jsonBody)) : a.body !== undefined ? text(a.body) : a.base64Body ? Buffer.from(String(a.base64Body), 'base64').toString('utf8') : '';
     if (a.bodyFileName !== undefined) {
       const file = String(a.bodyFileName).replace(/^\/+/, '');
       if (Object.hasOwn(bodies, file)) answer = bodies[file]!;
       else lost.add('its body is in a file of __files that is not here: import the folder that holds mappings and __files', label);
     }
+    if (a.base64Body && answer.includes('\uFFFD')) lost.add('its answer is not text (a picture, an archive) and cannot be a saved example: its body is damaged', label);
     if (hasTemplate(answer)) lost.add('its answer is a template ({{request…}}), which stays as text', label);
     if (a.fixedDelayMilliseconds || a.delayDistribution || a.chunkedDribbleDelay) lost.add('a delay is not kept (the mock server has one of its own)', label);
     if (a.fault) lost.add(`the fault ${String(a.fault)} is not kept (the mock server has faults of its own)`, label);
@@ -231,6 +234,10 @@ export function parseMockoon(source: string): ImportDocument {
     const path = `/${[prefix, String(r.endpoint ?? '').replace(/^\/+/, '')].filter(Boolean).join('/')}`;
     const kind = String(r.type ?? 'http');
     const label = `${kind === 'crud' ? 'CRUD' : String(r.method || kind).toUpperCase()} ${path}`;
+    if (r.enabled === false) {
+      findings.add({ code: 'NOT_IMPORTED', severity: 'not-imported', where: [label], message: `"${label}": it is switched off in Mockoon and was not imported` });
+      return [];
+    }
     if (kind === 'ws') {
       findings.add({ code: 'NOT_IMPORTED', severity: 'not-imported', where: [label], message: `"${label}": a WebSocket route was not imported` });
       return [];

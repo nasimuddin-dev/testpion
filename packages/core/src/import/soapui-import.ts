@@ -144,7 +144,7 @@ export function parseSoapUi(source: string): ImportDocument {
     const value = textAt(child(i, 'endpoints'), 'endpoint').replace(/\/+$/, '');
     if (!value) continue;
     let variable = interfaces.length === 1 ? 'baseUrl' : `${clean(nameOf(i, 'service'))}Url`;
-    if (variables.has(variable)) variable = `${variable}_endpoint`;
+    for (let n = 1, name = variable; variables.has(variable); n++) variable = `${name}_endpoint${n === 1 ? '' : n}`;
     variables.set(variable, fill(value, nameOf(i, 'service')));
     endpoints.set(nameOf(i, ''), { value, variable });
   }
@@ -313,13 +313,16 @@ export function parseSoapUi(source: string): ImportDocument {
       else said(`the ${style.toLowerCase()} parameter ${key} was not imported`, name);
     }
     for (const [key, value] of values) if (key && !styles.has(key)) params.push({ key, value: fill(value, name, scope) });
-    const content = child(from, 'request')?.text ?? '';
+    // "Post QueryString": the query parameters are the body, as a form
+    const posted = from.attrs.postQueryString === 'true' && !['GET', 'HEAD'].includes(method);
+    const content = posted ? '' : (child(from, 'request')?.text ?? '');
     const media = from.attrs.mediaType || 'application/json';
     let body: BodyConfig | undefined;
     if (content.trim() && !['GET', 'HEAD'].includes(method)) {
       body = { type: /json/i.test(media) ? 'json' : /xml/i.test(media) ? 'xml' : 'text', content: fill(content, name, scope).replace(/\r\n?/g, '\n') };
       if (!/^application\/(json|xml)$/i.test(media)) headers.unshift({ key: 'Content-Type', value: media });
     }
+    if (posted && params.length) body = { type: 'form-urlencoded', fields: params.splice(0) };
     return make(
       name,
       {

@@ -1,3 +1,4 @@
+import { withoutJsonComments } from '@testpion/shared';
 import { pathOperation } from './operations.js';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -136,7 +137,7 @@ function bodyOf(req: HttpRequestSpec, unique: boolean): Record<string, unknown> 
   if (!b || b.type === 'none') return {};
   if (b.type === 'json') {
     try {
-      const v = JSON.parse(b.content) as unknown;
+      const v = JSON.parse(withoutJsonComments(b.content)) as unknown;
       if (unique && v && typeof v === 'object' && !Array.isArray(v)) {
         const o = v as Json;
         const key = Object.keys(o).find((k) => /^(name|title|label|subject|username|e-?mail)$/i.test(k) && typeof o[k] === 'string');

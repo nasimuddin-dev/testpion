@@ -8,45 +8,58 @@ import { slugify } from '../util/ids.js';
  * never into workspace files. Export writes an environment back as `.env` (secret values left out).
  */
 
-const LINE = /^\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*=\s*(.*)?$/;
+const LINE = /^\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*=(.*)$/;
 
 /** A `.env` file: every non-empty, non-comment line is KEY=value (at least one). */
 export function isDotenv(text: string): boolean {
-  const lines = text.split(/\r?\n/).filter((l) => l.trim() && !l.trim().startsWith('#'));
-  return lines.length > 0 && lines.every((l) => LINE.test(l));
+  const { entries, other } = readEntries(text);
+  return entries.length > 0 && !other;
 }
 
-function unquote(raw: string): string {
-  const v = raw.trim();
-  if (v.startsWith('"')) {
-    const end = v.lastIndexOf('"');
-    const inner = end > 0 ? v.slice(1, end) : v.slice(1);
-    return inner.replace(/\\n/g, '\n').replace(/\\r/g, '\r').replace(/\\t/g, '\t').replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+/** The text of a value that starts with a quote, up to the quote that closes it; undefined when none does. */
+function quotedText(raw: string): string | undefined {
+  if (raw[0] === '"') {
+    const inner = /^"((?:[^"\\]|\\[\s\S])*)"/.exec(raw)?.[1];
+    return inner?.replace(/\\([nrt"\\])/g, (_, c: string) => ({ n: '\n', r: '\r', t: '\t' })[c] ?? c);
   }
-  if (v.startsWith("'")) {
-    const end = v.lastIndexOf("'");
-    return end > 0 ? v.slice(1, end) : v.slice(1);
+  return /^'([^']*)'/.exec(raw)?.[1];
+}
+
+/** The most lines one quoted value may have (a certificate has about forty). */
+const MAX_VALUE_LINES = 500;
+
+/** Every KEY=value, and whether the text holds lines that are something else. */
+function readEntries(text: string): { entries: Array<[string, string]>; other: boolean } {
+  const entries: Array<[string, string]> = [];
+  let other = false;
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const m = LINE.exec(lines[i]!);
+    if (!m) {
+      other ||= !!lines[i]!.trim() && !lines[i]!.trim().startsWith('#');
+      continue;
+    }
+    const raw = m[2]!.trim();
+    let value: string | undefined;
+    if (raw[0] === '"' || raw[0] === "'") {
+      value = quotedText(raw);
+      // a quoted value may span lines (a private key); one that is never closed is taken as it stands on its line
+      if (value === undefined) {
+        const end = lines.findIndex((l, n) => n > i && n < i + MAX_VALUE_LINES && l.includes(raw[0]!) && quotedText([raw, ...lines.slice(i + 1, n + 1)].join('\n')) !== undefined);
+        if (end > 0) {
+          value = quotedText([raw, ...lines.slice(i + 1, end + 1)].join('\n'));
+          i = end;
+        } else value = raw.slice(1);
+      }
+    }
+    // unquoted: a " #" starts a comment
+    entries.push([m[1]!, value ?? m[2]!.replace(/\s#.*$/, '').trim()]);
   }
-  // unquoted: a " #" starts a comment
-  return v.replace(/\s+#.*$/, '');
+  return { entries, other };
 }
 
 /** KEY=value pairs, in order; a later duplicate wins. Supports `export`, quotes, escapes and comments. */
-export function parseDotenv(text: string): Array<{ key: string; value: string }> {
-  const out = new Map<string, string>();
-  const lines = text.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i++) {
-    const m = LINE.exec(lines[i]!);
-    if (!m) continue;
-    let raw = m[2] ?? '';
-    // a double-quoted value may span lines
-    if (raw.trim().startsWith('"') && !/"\s*(#.*)?$/.test(raw.trim().slice(1))) {
-      while (i + 1 < lines.length && !raw.includes('"', raw.indexOf('"') + 1)) raw += `\n${lines[++i]}`;
-    }
-    out.set(m[1]!, unquote(raw));
-  }
-  return [...out].map(([key, value]) => ({ key, value }));
-}
+export const parseDotenv = (text: string): Array<{ key: string; value: string }> => [...new Map(readEntries(text).entries)].map(([key, value]) => ({ key, value }));
 
 /**
  * An environment from a `.env` file. Secret-looking keys become secret variables: their values are
@@ -66,7 +79,7 @@ export function importDotenv(text: string, name = 'Imported .env', redactor = ne
 
 /** An environment as `.env` text. Secret values are never written: those keys are left empty with a note. */
 export function environmentToDotenv(env: Environment): string {
-  const quote = (v: string) => (/^[\w./:@+-]*$/.test(v) ? v : `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n')}"`);
+  const quote = (v: string) => (/^[\w./:@+-]*$/.test(v) ? v : `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\r/g, '\\r')}"`);
   const lines = [`# ${env.name} (exported from TestPion)`];
   for (const v of env.variables) {
     if (!v.key) continue;

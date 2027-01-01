@@ -156,7 +156,7 @@ export function parseRagImportText(text: string, name: string, from?: string): R
   const ext = name.split('.').pop()?.toLowerCase();
   if (from === 'promptfoo' || ext === 'yaml' || ext === 'yml') return parsePromptfooTests(text);
   if (ext === 'csv' || ext === 'tsv') {
-    const [head, ...rows] = csvRecords(text, ext === 'tsv' ? '\t' : ',');
+    const [head, ...rows] = csvRecords(text, ext === 'tsv' ? '\t' : undefined);
     return rows.map((r) => Object.fromEntries((head ?? []).map((h, i) => [h, r[i] ?? ''])));
   }
   const t = text.trim();

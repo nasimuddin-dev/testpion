@@ -1,7 +1,7 @@
 import { PM_ALIASES } from './lib/pm-aliases';
 import type * as Monaco from 'monaco-editor';
 import { call } from './api';
-import { isTemplateBlock, parseAsk } from '@testpion/shared';
+import { isTemplateBlock, parseAsk, withoutJsonComments } from '@testpion/shared';
 import { useApp } from './store';
 import { inspectVariables, type VarInfo } from './lib/vars-cache';
 
@@ -87,6 +87,9 @@ const SNIPPETS: Array<{ label: string; detail: string; body: string }> = [
 /* ------------------------------------------------------------------ JSON schemas per editor model */
 
 const schemas = new Map<string, unknown>();
+/** Codes of the JSON checks for a comment (521) and a comma at the end of a list (519). */
+const COMMENT_MARKERS = new Set(['521', '519']);
+
 let monacoRef: typeof Monaco | undefined;
 
 /** Give the JSON editor with this `path` (see CodeEditor) a JSON Schema: completion, hover and validation. */
@@ -309,6 +312,16 @@ function installTestFileIntel(monaco: typeof Monaco): void {
   };
   monaco.editor.getModels().forEach(watch);
   monaco.editor.onDidCreateModel(watch);
+  // a request body may hold comments (they are not sent): the JSON checks do not mark them there
+  monaco.editor.onDidChangeMarkers((uris) => {
+    for (const uri of uris) {
+      const model = /(^|\/)body\//.test(uri.path) ? monaco.editor.getModel(uri) : null;
+      if (!model) continue;
+      const markers = monaco.editor.getModelMarkers({ resource: uri, owner: 'json' });
+      const kept = markers.filter((m) => !COMMENT_MARKERS.has(String(typeof m.code === 'object' ? m.code.value : m.code)));
+      if (kept.length < markers.length && withoutJsonComments(model.getValue()) !== model.getValue()) monaco.editor.setModelMarkers(model, 'json', kept);
+    }
+  });
 }
 
 export function installEditorIntel(monaco: typeof Monaco): void {

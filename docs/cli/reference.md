@@ -41,6 +41,15 @@ A few more that came with teamwork and AI quality:
 
 Add `--json` to almost any command to get the answer as data for a script, and `--help` to see its options. A command that finds a problem exits with a non-zero number, which is how CI knows to fail. Add `-w <folder>` to say which workspace; without it, the nearest `workspace.json` is used.
 
+`--jq <filter>` prints only the part of that answer you need, without `jq` installed: a text without quotes, one value per line. It reads the `data` of `--json`, and the exit code stays the command's own:
+
+```bash
+testpion env list --jq ".[].name"
+testpion collections --jq ".[] | select(.requests > 10) | .name"
+```
+
+(`testpion send --jq` reads the body of the answer.)
+
 ::: v-pre
 
 ```text

@@ -1,4 +1,4 @@
-import { csvRecords } from './csv.js';
+import { csvDelimiter, csvRecords } from './csv.js';
 import { datasetFormatOf, type DatasetTextFormat } from './datasets.js';
 
 /**
@@ -24,16 +24,10 @@ export function datasetRecords(text: string, format: DatasetTextFormat, limit = 
       const d = JSON.parse(text);
       return (Array.isArray(d) ? d : [d]).slice(0, limit).map(asRow);
     }
-    if (fmt === 'csv') return rowsOfCells(csvRecords(text, delimiterOf(text)), limit);
+    if (fmt === 'csv') return rowsOfCells(csvRecords(text), limit);
     if (fmt === 'md') {
       const lines = text.split('\n').filter((l) => l.trim().startsWith('|'));
-      const cells = lines.map((l) =>
-        l
-          .trim()
-          .replace(/^\||\|$/g, '')
-          .split('|')
-          .map((c) => c.trim()),
-      );
+      const cells = lines.map(markdownCells);
       return rowsOfCells(
         cells.filter((r, i) => !(i === 1 && r.every((c) => /^:?-+:?$/.test(c)))),
         limit,
@@ -45,12 +39,15 @@ export function datasetRecords(text: string, format: DatasetTextFormat, limit = 
   return [];
 }
 
-const asRow = (v: unknown): CaseRow => (v && typeof v === 'object' && !Array.isArray(v) ? (v as CaseRow) : { input: v });
+/** The cells of a line of a Markdown table; `\\|` is a bar in a cell. */
+export const markdownCells = (line: string): string[] =>
+  line
+    .trim()
+    .replace(/^\||(?<!\\)\|$/g, '')
+    .split(/(?<!\\)\|/)
+    .map((c) => c.trim().replace(/\\\|/g, '|'));
 
-function delimiterOf(text: string): string {
-  const head = text.split('\n', 1)[0] ?? '';
-  return head.includes('\t') && !head.includes(',') ? '\t' : ',';
-}
+const asRow = (v: unknown): CaseRow => (v && typeof v === 'object' && !Array.isArray(v) ? (v as CaseRow) : { input: v });
 
 function rowsOfCells(cells: string[][], limit: number): CaseRow[] {
   const [h, ...rows] = cells;
@@ -112,7 +109,7 @@ export function parsePastedCases(text: string, o: { /** true: the first row is t
     const rows = datasetRecords(t, asJson);
     if (rows.length) return { format: asJson, rows, columns: caseColumns(rows), headerless: false };
   }
-  const delim = t.split('\n', 1)[0]!.includes('\t') ? '\t' : ',';
+  const delim = t.split('\n', 1)[0]!.includes('\t') ? '\t' : csvDelimiter(t);
   const cells = csvRecords(t, delim).filter((r) => r.some((c) => c.trim()));
   if (!cells.length) return undefined;
   const header = cells[0]!;

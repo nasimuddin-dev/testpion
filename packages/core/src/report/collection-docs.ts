@@ -1,6 +1,6 @@
 import type { AuthConfig, BodyConfig, Collection, CollectionNode, KeyValue, SavedExample } from '../model/types.js';
 import { Redactor } from '../util/redact.js';
-import { prettyJsonText } from '@testpion/shared';
+import { prettyJsonText, withoutJsonComments } from '@testpion/shared';
 
 export interface CollectionDocsOptions {
   /** Masks sensitive header, parameter and body values (defaults to the standard redactor). */
@@ -59,7 +59,7 @@ function bodyText(b: BodyConfig | undefined, r: Redactor): string[] {
     let text = b.content;
     if (b.type === 'json') {
       try {
-        text = JSON.stringify(r.redact(JSON.parse(b.content)), null, 2);
+        text = JSON.stringify(r.redact(JSON.parse(withoutJsonComments(b.content))), null, 2);
       } catch {
         /* templated JSON ({{vars}}): keep as written */
       }

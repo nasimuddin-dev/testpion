@@ -34,6 +34,8 @@ export interface MonitorAlertSent {
 
 type Told = Pick<Monitor, 'id' | 'name'> & { owners?: string[]; environment?: string };
 const MAIL_TIMEOUT_MS = 20_000;
+/** Discord refuses a message whose `content` is longer. */
+const DISCORD_MAX = 2000;
 const templated = (s: string) => /\{\{[^}]+\}\}/.test(s);
 const oneLine = (s: string) => s.replace(/[\r\n]+/g, ' ').trim();
 
@@ -79,7 +81,7 @@ export async function notifyMonitorWebhook(url: string, monitor: Told, result: M
       redirect: 'error', // a redirect would leave the address that was checked
       headers: { 'content-type': 'application/json' },
       // Slack and Teams show `text`, Discord shows `content`; the rest is for any other receiver
-      body: JSON.stringify({ text, content: text, rag: result.rag, reason: result.reason, p95Ms: result.p95Ms, monitor: { id: monitor.id, name: monitor.name }, status: result.status, total: result.total, passed: result.passed, failed: result.failed, errors: result.errors, p50Ms: result.p50Ms, startedAt: result.startedAt, runId: result.runId, error: result.error }),
+      body: JSON.stringify({ text, content: text.length > DISCORD_MAX ? `${text.slice(0, DISCORD_MAX - 1)}…` : text, rag: result.rag, reason: result.reason, p95Ms: result.p95Ms, monitor: { id: monitor.id, name: monitor.name }, status: result.status, total: result.total, passed: result.passed, failed: result.failed, errors: result.errors, p50Ms: result.p50Ms, startedAt: result.startedAt, runId: result.runId, error: result.error }),
       signal: opts.signal ?? AbortSignal.timeout(15_000),
     });
     return { ok: res.ok, status: res.status };

@@ -8,6 +8,20 @@ import type { DebuggerSseEvent, WebSocketFrame } from './frames.js';
  * The HTTP Debugger's sessions on disk are HAR 1.2 (every HTTP tool opens it) with TestPion's extras in `_testpion`
  * (the program, the tunnel kind, bookmarks). Values pass the redactor on the way out: a session file may be shared.
  */
+interface HarPair {
+  name: string;
+  value: string;
+}
+
+interface HarCookie extends HarPair {
+  path?: string;
+  domain?: string;
+  expires?: string;
+  httpOnly?: boolean;
+  secure?: boolean;
+  sameSite?: string;
+}
+
 interface HarLog {
   log: { version: string; creator: { name: string; version: string }; entries: HarEntry[] };
 }
@@ -20,8 +34,8 @@ interface HarEntry {
     url: string;
     httpVersion: string;
     headers: Array<{ name: string; value: string }>;
-    queryString: Array<{ name: string; value: string }>;
-    cookies: unknown[];
+    queryString: HarPair[];
+    cookies: HarPair[];
     headersSize: number;
     bodySize: number;
     postData?: { mimeType: string; text: string };
@@ -31,7 +45,7 @@ interface HarEntry {
     statusText: string;
     httpVersion: string;
     headers: Array<{ name: string; value: string }>;
-    cookies: unknown[];
+    cookies: HarCookie[];
     content: { size: number; mimeType: string; text?: string; encoding?: string };
     redirectURL: string;
     headersSize: number;
@@ -80,18 +94,59 @@ function harContent(e: DebuggerExchange, redactor: HarRedactor): HarEntry['respo
   return { size: e.responseBodyBytes, mimeType: e.contentType ?? '', text: e.responseBody ? redactor.redactString(e.responseBody) : '' };
 }
 
+/** The query of an address (redacted before), decoded. */
+function queryOf(url: string): HarPair[] {
+  const q = /\?([^#]*)/.exec(url)?.[1];
+  return q ? [...new URLSearchParams(q)].map(([name, value]) => ({ name, value })) : [];
+}
+
+/** The cookies a request sends, from its (redacted) Cookie header; a header masked as a whole has none to list. */
+function sentCookies(headers: HarPair[]): HarPair[] {
+  return headers
+    .filter((h) => h.name.toLowerCase() === 'cookie')
+    .flatMap((h) => h.value.split(/;\s*/))
+    .filter((c) => c.includes('='))
+    .map((c) => ({ name: c.slice(0, c.indexOf('=')).trim(), value: c.slice(c.indexOf('=') + 1) }));
+}
+
+/** The cookies an answer sets, with their attributes. A capture joins several Set-Cookie headers with a comma (one of an expiry date is followed by no `name=`). */
+function setCookies(headers: HarPair[]): HarCookie[] {
+  return headers
+    .filter((h) => h.name.toLowerCase() === 'set-cookie')
+    .flatMap((h) => h.value.split(/\n|, *(?=[^;,=\s]+=)/))
+    .filter((c) => c.split(';')[0]!.includes('='))
+    .map((c) => {
+      const [first, ...rest] = c.split(';').map((p) => p.trim());
+      const out: HarCookie = { name: first!.slice(0, first!.indexOf('=')), value: first!.slice(first!.indexOf('=') + 1) };
+      for (const a of rest) {
+        const at = a.indexOf('=');
+        const name = (at < 0 ? a : a.slice(0, at)).toLowerCase();
+        const value = at < 0 ? '' : a.slice(at + 1);
+        if (name === 'path' || name === 'domain') out[name] = value;
+        else if (name === 'samesite') out.sameSite = value;
+        else if (name === 'httponly') out.httpOnly = true;
+        else if (name === 'secure') out.secure = true;
+        else if (name === 'expires' && !Number.isNaN(Date.parse(value))) out.expires = new Date(value).toISOString();
+      }
+      return out;
+    });
+}
+
 export function harEntry(e: DebuggerExchange, redactor: HarRedactor): HarEntry {
   const headers = (h?: Record<string, string>) => Object.entries(redactor.redactHeaders(h ?? {})).map(([name, value]) => ({ name, value }));
+  const url = redactor.redactUrl(e.url);
+  const sent = headers(e.requestHeaders);
+  const received = headers(e.responseHeaders);
   return {
     startedDateTime: e.startedAt,
     time: e.durationMs ?? 0,
     request: {
       method: e.method,
-      url: redactor.redactUrl(e.url),
+      url,
       httpVersion: e.httpVersion === '2' ? 'HTTP/2' : 'HTTP/1.1',
-      headers: headers(e.requestHeaders),
-      queryString: [],
-      cookies: [],
+      headers: sent,
+      queryString: queryOf(url),
+      cookies: sentCookies(sent),
       headersSize: -1,
       bodySize: e.requestBodyBytes,
       ...(e.requestBody ? { postData: { mimeType: e.requestHeaders['content-type'] ?? '', text: redactor.redactString(e.requestBody) } } : {}),
@@ -100,10 +155,10 @@ export function harEntry(e: DebuggerExchange, redactor: HarRedactor): HarEntry {
       status: e.status ?? 0,
       statusText: e.statusText ?? '',
       httpVersion: e.httpVersion === '2' ? 'HTTP/2' : 'HTTP/1.1',
-      headers: headers(e.responseHeaders),
-      cookies: [],
+      headers: received,
+      cookies: setCookies(received),
       content: harContent(e, redactor),
-      redirectURL: '',
+      redirectURL: received.find((h) => h.name.toLowerCase() === 'location')?.value ?? '',
       headersSize: -1,
       bodySize: e.responseBodyBytes,
     },

@@ -17,7 +17,7 @@
  * - Datasets (datasets/): read field by field (a CSV column named `password`, a JSON / YAML property); a file that does
  *   not parse is scanned as text and the export says it went out as it is.
  */
-import { csvRecords, toCsv } from '@testpion/shared';
+import { csvDelimiter, csvRecords, toCsv } from '@testpion/shared';
 import type { AuthConfig, Collection, CollectionNode, Environment, KeyValue, McpServerConfig, ProviderConfig } from '../model/types.js';
 import { literalAuthSecrets } from '../eval/security.js';
 import { classifySecret, confidenceAtLeast, isNonSecretKey, isSecretKey, isSecretReference, replaceSecretValues } from '../security/secrets.js';
@@ -112,7 +112,7 @@ export class SecretStripper {
     };
     try {
       if (ext === 'csv' || ext === 'tsv') {
-        const delimiter = ext === 'tsv' ? '\t' : ',';
+        const delimiter = ext === 'tsv' ? '\t' : csvDelimiter(text);
         const records = csvRecords(text, delimiter);
         const header = records[0] ?? [];
         let changed = false;

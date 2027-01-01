@@ -8,7 +8,7 @@ import { basename, join } from 'node:path';
 import { subscribe } from 'node:diagnostics_channel';
 import { STATUS_CODES } from 'node:http';
 import { endAndClose } from '../../storage/fsutil.js';
-import { omittedHeaders } from '@testpion/shared';
+import { omittedHeaders, withoutJsonComments } from '@testpion/shared';
 import type { Dispatcher } from 'undici';
 import type { BodyConfig, HttpRequestSpec, HttpResponseData, KeyValue, TimelinePhase } from '../../model/types.js';
 import { ApsError, normalizeError } from '../../errors.js';
@@ -233,9 +233,11 @@ async function buildBody(body: BodyConfig | undefined, headers: Headers): Promis
     if (!headers.has('content-type')) headers.set('content-type', ct);
   };
   switch (body.type) {
-    case 'json':
+    case 'json': {
       setCT('application/json');
-      return { body: body.content, preview: body.content };
+      const json = withoutJsonComments(body.content);
+      return { body: json, preview: json };
+    }
     case 'xml':
       setCT('application/xml');
       return { body: body.content, preview: body.content };

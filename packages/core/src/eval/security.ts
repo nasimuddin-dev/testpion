@@ -1,3 +1,4 @@
+import { withoutJsonComments } from '@testpion/shared';
 import type { AuthConfig, CheckConfig, CheckResult, Collection, KeyValue } from '../model/types.js';
 import { registerCheck, type CheckContext } from './checks.js';
 import { collectionRequests } from '../runner/collection-run.js';
@@ -213,7 +214,7 @@ export function securityLint(collection: Collection, redactFields?: string[]): S
           if (typeof v === 'string' && key && red.isSensitiveKey(key) && v && !hasVar(v)) add({ severity: 'high', where, message: `The body field "${key}" holds a value typed in: use a secret variable`, requestId: ref.id, part: 'body', field: key });
           else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, Array.isArray(v) ? key : k);
         };
-        walk(JSON.parse(r.body.content));
+        walk(JSON.parse(withoutJsonComments(r.body.content)));
       } catch {
         /* not JSON (variables in it) */
       }

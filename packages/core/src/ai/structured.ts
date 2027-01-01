@@ -25,6 +25,8 @@ interface CallBase {
   onDelta?: (text: string) => void;
   /** Told of every call made (the usage ledger, traces). */
   onCall?: (r: ChatResponse) => void;
+  /** Asked before every call after the first (a repair, a continuation) with what it would send: why it may not be made (a cost limit), or nothing. */
+  refuse?: (messages: ChatMessage[]) => string | undefined;
 }
 
 interface StructuredOptions extends CallBase {
@@ -52,6 +54,8 @@ interface StructuredResult<T = unknown> {
   problems: string[];
   finishReason?: string;
   model: string;
+  /** Why the answer was not repaired further although it has problems (`refuse`). */
+  stopped?: string;
   mode: 'json_schema' | 'prompt';
 }
 
@@ -144,6 +148,7 @@ export async function chatText(o: CallBase & { maxContinuations?: number }): Pro
     model = r.model || model;
     if (!isTruncated(finish)) break;
     messages = [...o.messages, { role: 'assistant', content: text }, { role: 'user', content: CONTINUE }];
+    if (i < (o.maxContinuations ?? 1) && o.refuse?.(messages)) break;
   }
   return { text, calls, usage, finishReason: finish, truncated: isTruncated(finish), model };
 }
@@ -160,6 +165,7 @@ export async function chatStructured<T = unknown>(o: StructuredOptions): Promise
   let model = o.model;
   let best: { value?: unknown; text: string; problems: string[]; finish?: string; conforms: boolean } | undefined;
   let convo = base;
+  let stopped: string | undefined;
   const call = async (messages: ChatMessage[], structured: boolean): Promise<ChatResponse> => {
     try {
       const r = await o.provider.chat({
@@ -193,14 +199,17 @@ export async function chatStructured<T = unknown>(o: StructuredOptions): Promise
     let text = r.text;
     // a cut answer is continued (without the schema mode, which would start a new value), then fails clearly
     for (let c = 0; isTruncated(r.finishReason) && c < (o.maxContinuations ?? 1); c++) {
-      r = await call([...convo, { role: 'assistant', content: text }, { role: 'user', content: CONTINUE }], false);
+      const next: ChatMessage[] = [...convo, { role: 'assistant', content: text }, { role: 'user', content: CONTINUE }];
+      stopped = o.refuse?.(next);
+      if (stopped) break;
+      r = await call(next, false);
       text += r.text;
     }
     // a repair that is cut does not cost the answer before it, which is whole
     if (isTruncated(r.finishReason) && best?.value !== undefined) break;
     if (isTruncated(r.finishReason))
       throw new ApsError('ValidationError', `The answer was cut at the output limit (${o.maxTokens ?? 'the model default'} tokens) and is incomplete`, {
-        why: 'The model stopped because it reached the most tokens it may write, not because it was done; an incomplete answer is not used.',
+        why: `The model stopped because it reached the most tokens it may write, not because it was done; an incomplete answer is not used.${stopped ? ` It was not continued: ${stopped}.` : ''}`,
         details: { truncated: true, finishReason: r.finishReason, partial: text.slice(-500) },
         suggestions: [
           'Ask for less at once (a folder instead of the whole collection, fewer steps).',
@@ -224,12 +233,15 @@ export async function chatStructured<T = unknown>(o: StructuredOptions): Promise
     const better = !best || (value !== undefined && (best.value === undefined || (conforms !== best.conforms ? conforms : problems.length <= best.problems.length)));
     if (better) best = { value, text, problems, finish: r.finishReason, conforms };
     if (!problems.length) break;
-    if (attempt < maxRepairs)
+    if (attempt < maxRepairs) {
       convo = [
         ...convo,
         { role: 'assistant', content: text },
         { role: 'user', content: `That answer has problems:\n${problems.map((p) => `- ${p}`).join('\n')}\nReply again with the whole corrected JSON only, conforming to the schema.` },
       ];
+      stopped = o.refuse?.(convo);
+      if (stopped) break;
+    }
   }
   return {
     ok: !!best && !best.problems.length,
@@ -242,6 +254,7 @@ export async function chatStructured<T = unknown>(o: StructuredOptions): Promise
     problems: best?.problems ?? [],
     finishReason: best?.finish,
     model,
+    ...(stopped ? { stopped } : {}),
     mode,
   };
 }

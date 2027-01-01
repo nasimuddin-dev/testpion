@@ -3,6 +3,7 @@
  *
  * - `--json`: one envelope (output.ts); `--jsonl` on the commands that stream (runs, servers, data runs): a line per
  *   event, then the envelope.
+ * - `--jq <filter>`: only what the filter finds in the envelope's data (not on servers, whose output never ends).
  * - `--dry-run` on the commands that write files or change state: run against copies, nothing changed, the result
  *   lists what would be (dry-run.ts). Commands with a dry run of their own keep it; the commands that run git print
  *   their plan instead (plan.ts), because a copy cannot show what git would do.
@@ -12,7 +13,7 @@
  *   a hint instead.
  */
 import type { Command } from 'commander';
-import { setAiCostCap } from '@testpion/core';
+import { jqProblem, setAiCostCap } from '@testpion/core';
 import { beginCommand, cli } from './output.js';
 import { CliError, EXIT } from './shared.js';
 import { refuseWhenOpenElsewhere } from './workspace-guard.js';
@@ -161,6 +162,7 @@ export const leafCommands = (program: Command): Command[] => all(program).filter
 /** Add the shared options to every command, and start each command's output (and its dry run) before it runs. */
 export function applyCliContract(program: Command): void {
   const genericDryRun = new Set<string>();
+  const genericJq = new Set<string>();
   // a wrong argument anywhere is thrown to main (which answers the envelope with --json), not an exit from commander
   for (const c of all(program)) {
     c.exitOverride();
@@ -175,6 +177,7 @@ export function applyCliContract(program: Command): void {
       c.option('--dry-run', 'change nothing: run against copies and list the files that would be added, changed or deleted');
     // every command takes --json, so an agent never has to know which ones do (a command that prints JSON already keeps its own)
     if (!hasOption(c, '--json') && !hasOption(c, '--jsonl')) c.option('--json', NO_ENVELOPE.has(path) ? 'accepted and ignored: the output of this command is not ours' : 'print the result as one JSON envelope (for scripts and AI agents)');
+    if (!hasOption(c, '--jq') && !NO_ENVELOPE.has(path) && !JSON_MEANS_JSONL.has(path) && genericJq.add(path)) c.option('--jq <filter>', 'print only what a jq filter finds in the data of --json, texts without quotes: --jq ".[].name"');
     if (WRITE_COMMANDS.has(path) && !NO_LOCK_CHECK.has(path) && !hasOption(c, '--force') && !hasOption(c, '--yes')) c.option('--force', 'write even when another TestPion has this workspace open');
     if (AI_COMMANDS.has(path) && !hasOption(c, '--max-cost')) c.option('--max-cost <usd>', 'refuse before anything is sent when one AI call could cost more than this many US dollars (the price table; a local model is free)');
     if (PLAN_ONLY[path] && !hasOption(c, '--dry-run')) c.option('--dry-run', 'change nothing: print what it would do (git is not run)');
@@ -191,10 +194,19 @@ export function applyCliContract(program: Command): void {
         if (given && action.getOptionValueSource(name) !== 'cli') action.setOptionValueWithSource(name, p.getOptionValue(name), 'cli');
       }
     // with the parent's options: `flow report --json` may hand --json to `flow`
+    // --jq is --json with a filter: a command that looks at its own --json finds it set
+    const jq = genericJq.has(path) ? (action.opts() as { jq?: string }).jq : undefined;
+    if (jq !== undefined) {
+      const problem = jqProblem(jq);
+      if (problem) throw new CliError(`--jq: ${problem}`, EXIT.CONFIG_ERROR);
+      if ((action.opts() as { jsonl?: unknown }).jsonl === true) throw new CliError('--jq reads the result of --json; --jsonl prints events as they happen: give one of them', EXIT.CONFIG_ERROR);
+      const owner = hasOption(action, '--json') || !action.parent ? action : action.parent;
+      if (hasOption(owner, '--json')) owner.setOptionValueWithSource('json', true, 'cli');
+    }
     const o = action.optsWithGlobals() as { json?: unknown; jsonl?: unknown; dryRun?: unknown; nonInteractive?: unknown; workspace?: unknown };
     beginCommand(
       path,
-      { ...o, json: NO_ENVELOPE.has(path) ? false : o.json, jsonl: o.jsonl === true || (JSON_MEANS_JSONL.has(path) && o.json === true) },
+      { ...o, jq, json: NO_ENVELOPE.has(path) ? false : o.json, jsonl: o.jsonl === true || (JSON_MEANS_JSONL.has(path) && o.json === true) },
       [action, action.parent].some((c) => !!c && (hasOption(c, '--json') || hasOption(c, '--jsonl'))),
     );
     // another TestPion has this workspace open (workspace-guard.ts)
