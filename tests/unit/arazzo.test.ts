@@ -279,6 +279,33 @@ workflows:
   });
 });
 
+describe('Arazzo import: a parameter that is a list or an object', () => {
+  const sent = (declared: object, value: unknown, more: object = {}) => {
+    const name = (declared as { name: string }).name;
+    const doc = { openapi: '3.0.3', info: { title: 'P', version: '1' }, paths: { '/pets/{ids}': { parameters: [{ name, in: 'query', explode: false }], get: { operationId: 'list', parameters: [declared] } } } };
+    const a = { arazzo: '1.0.1', info: { title: 'A', version: '1' }, sourceDescriptions: [{ name: 'pets', url: 'pets.json', type: 'openapi' }], workflows: [{ workflowId: 'w', steps: [{ stepId: 's', operationId: 'list', parameters: [{ name, in: (declared as { in: string }).in, value }], ...more }] }] };
+    const r = importArazzo(JSON.stringify(a), { sources: { pets: doc } });
+    return (parse(r.flows[0]!.text) as { tests: Array<Record<string, unknown>> }).tests[0]!;
+  };
+  it('in a query: one entry each, or as the document says', () => {
+    const q = { name: 'tag', in: 'query' };
+    expect(sent(q, ['a', 'b']).params).toEqual([{ key: 'tag', value: 'a' }, { key: 'tag', value: 'b' }]);
+    expect(sent({ ...q, explode: false }, ['a', 'b']).params).toEqual({ tag: 'a,b' });
+    expect(sent({ ...q, style: 'pipeDelimited', explode: false }, ['a', 'b']).params).toEqual({ tag: 'a|b' });
+    expect(sent({ ...q, type: 'array' }, ['a', 'b']).params).toEqual({ tag: 'a,b' });
+    expect(sent({ ...q, type: 'array', collectionFormat: 'multi' }, ['a', 'b']).params).toHaveLength(2);
+    expect(sent({ ...q, style: 'deepObject' }, { a: 1, b: 2 }).params).toEqual({ 'tag[a]': '1', 'tag[b]': '2' });
+    expect(sent(q, { a: 1, b: 2 }).params).toEqual({ a: '1', b: '2' });
+    expect(sent({ ...q, content: { 'application/json': {} } }, ['a']).params).toEqual({ tag: '["a"]' });
+    expect(sent(q, 'x').params).toEqual({ tag: 'x' });
+  });
+  it('in a path and a header: commas; in a form: one field each', () => {
+    expect(sent({ name: 'ids', in: 'path' }, [1, 2]).url).toMatch(/\/pets\/1(,|%2C)2$/);
+    expect(sent({ name: 'X-Ids', in: 'header' }, [1, 2]).headers).toEqual({ 'X-Ids': '1,2' });
+    expect(sent({ name: 'X-Ids', in: 'header' }, 1, { requestBody: { contentType: 'application/x-www-form-urlencoded', payload: { t: ['a', 'b'], n: null } } }).body).toEqual({ type: 'form-urlencoded', fields: [{ key: 't', value: 'a' }, { key: 't', value: 'b' }, { key: 'n', value: '' }] });
+  });
+});
+
 describe('Arazzo export: which operation a request calls', () => {
   const doc = {
     openapi: '3.0.3',

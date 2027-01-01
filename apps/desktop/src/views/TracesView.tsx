@@ -1,5 +1,6 @@
 import { trafficKindLabel, trafficKindOptions } from '../lib/traffic-kinds';
 import { latestOnly } from '../lib/latest';
+import { pagedList, withPage } from '../lib/paged';
 import { Activity, RefreshCw, Send } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { call, on } from '../api';
@@ -103,13 +104,15 @@ export function TracesView() {
     name: t.name,
     on: { open: () => setSel(t.id), ...(t.runId ? { openRun: () => void openRef({ kind: 'run', runId: t.runId! }) } : {}), copyLink: () => void copyRefLink({ kind: 'trace', traceId: t.id }) },
   });
+  const pages = useRef(pagedList<TraceMeta>()).current;
   const load = useCallback(
     async (reset = true) => {
-      const r = await call<{ items: TraceMeta[]; total: number }>('traces.list', { query: query || undefined, kind: kind || undefined, failed: errorsOnly || undefined, limit: 200, offset: reset ? 0 : items.length });
-      setItems((x) => (reset ? r.items : [...x, ...r.items]));
+      const r = await pages.page(reset, (offset) => call<{ items: TraceMeta[]; total: number }>('traces.list', { query: query || undefined, kind: kind || undefined, failed: errorsOnly || undefined, limit: 200, offset }));
+      if (!r) return;
+      setItems((x) => (reset ? r.items : withPage(x, r.items)));
       setTotal(r.total);
     },
-    [query, kind, errorsOnly, items.length],
+    [query, kind, errorsOnly, pages],
   );
   useFilteredLoad(() => void load(true), query, [kind, errorsOnly], true);
   // the view stays mounted: coming back to it, or a run that finishes, brings the newest traces in

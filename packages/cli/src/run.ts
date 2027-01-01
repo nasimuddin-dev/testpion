@@ -28,7 +28,6 @@ import {
   cookiesFromJson,
   exportPostmanEnvironment,
   startMockServer,
-  parseMockFaults,
   describeMockFaults,
   type MockFaults,
   type MockServer,
@@ -74,7 +73,8 @@ import {
 import { cli, emitEvent, machine, noteError, noteWarning } from './output.js';
 import { triageAfterRun } from './run-triage.js';
 import { SIMULATION_OPTION } from './commands/mock-up.js';
-import { EARLY_RETRY, GAVE_UP, EXIT, green, red, yellow, dim, bold, cyan, CliError, printJson, collectVar, openWorkspace, cliContext, requireCollection, requireEnvironment, readImport, loadCollectionRef, cleanupFailedRun, readResults, numberOption, reporterNames, headerOption, onStopSignals } from './shared.js';
+import { EXIT, green, red, yellow, dim, bold, cyan, CliError, printJson, collectVar, openWorkspace, cliContext, requireCollection, requireEnvironment, readImport, loadCollectionRef, cleanupFailedRun, readResults, numberOption, reporterNames, headerOption, onStopSignals } from './shared.js';
+import { faultsOf, logMockRequest, logMockRetries, mockStartError, type FaultFlags } from './mock-faults.js';
 import { saveResponseBody, savedLine, sendFormat } from './output-save.js';
 
 export function printResult(r: TestResult, verbose: boolean): void {
@@ -748,29 +748,24 @@ export async function executeSend(
 }
 
 /** `testpion mock`: serve saved examples until interrupted. */
-export async function executeMock(ref: string, o: { workspace?: string; port?: string; delay?: string; fallback?: string; stateful?: boolean; quiet?: boolean; fail?: string; failStatus?: string; drop?: string; jitter?: string; rateLimit?: string; failFirst?: string }): Promise<number> {
+export async function executeMock(ref: string, o: FaultFlags & { workspace?: string; port?: string; delay?: string; fallback?: string; stateful?: boolean; quiet?: boolean }): Promise<number> {
   const collection = await loadCollectionRef(ref, o.workspace);
   const port = o.port ? Number(o.port) : 0;
   if (!(port >= 0 && port < 65536)) throw new CliError('--port must be between 0 and 65535', EXIT.CONFIG_ERROR);
   let mock: MockServer;
   let faults: MockFaults | undefined;
   try {
-    faults = parseMockFaults({ errorRate: o.fail, errorStatus: o.failStatus, dropRate: o.drop, jitterMs: o.jitter, rateLimit: o.rateLimit, failFirst: o.failFirst });
+    faults = faultsOf(o);
     mock = await startMockServer(collection, {
       port,
       delayMs: o.delay ? Number(o.delay) : undefined,
       fallbackUrl: o.fallback,
       stateful: o.stateful,
       faults,
-      onRequest: (e) => {
-        if (o.quiet) return;
-        if (e.example === 'fault') return void console.log(`${dim(new Date().toLocaleTimeString())} ${e.method} ${e.path} ${yellow(e.status ? String(e.status) : 'dropped')} ${e.early ? red(EARLY_RETRY) : dim('fault')}`);
-        const status = e.status < 400 ? green(String(e.status)) : e.example ? yellow(String(e.status)) : red(String(e.status));
-        console.log(`${dim(new Date().toLocaleTimeString())} ${e.method} ${e.path} ${status} ${e.example ? dim(e.example) : e.forwarded ? cyan('forwarded') : red('no matching example')}`);
-      },
+      onRequest: (e) => !o.quiet && logMockRequest(e),
     });
   } catch (e) {
-    throw e instanceof ApsError && (e.kind === 'ConfigurationError' || e.kind === 'ValidationError') ? new CliError(e.message, EXIT.CONFIG_ERROR) : e;
+    throw mockStartError(e);
   }
   if (!mock.routes.length) console.log(yellow(`"${collection.name}" has no saved examples yet: every request will get a 404.`));
   console.log(bold(`Mock server for ${collection.name}: ${mock.url}${mock.state ? ' (stateful)' : ''}`));
@@ -788,8 +783,7 @@ export async function executeMock(ref: string, o: { workspace?: string; port?: s
     process.on('SIGINT', stop);
     process.on('SIGTERM', stop);
   });
-  if (mock.earlyRetries && !o.quiet) console.log(yellow(`${mock.earlyRetries} request${mock.earlyRetries === 1 ? '' : 's'} ${EARLY_RETRY}`));
-  if (mock.gaveUp && !o.quiet) console.log(yellow(`${mock.gaveUp} request${mock.gaveUp === 1 ? '' : 's'} ${GAVE_UP}`));
+  if (!o.quiet) logMockRetries(mock);
   await mock.close();
   return EXIT.SUCCESS;
 }

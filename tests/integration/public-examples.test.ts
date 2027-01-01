@@ -8,10 +8,12 @@ import {
   WorkspaceStore,
   createEngineContext,
   listMonitors,
+  findSimulation,
   loadSuite,
   loadTestsFromFile,
   parseYaml,
   runTests,
+  startSimulation,
   streamTests,
   validateCustomMetric,
   validateMonitor,
@@ -31,6 +33,18 @@ describe('examples workspace (public APIs)', () => {
   cpSync(template, root, { recursive: true });
   const store = WorkspaceStore.open(root);
   afterAll(() => store.close());
+
+  it('has a simulation that starts offline, with a catalog that fails once', async () => {
+    const sim = await startSimulation(store, findSimulation(store, 'pet-shop'));
+    try {
+      const pets = async () => (await fetch(sim.variables.catalogUrl!, { method: 'POST', body: JSON.stringify({ query: '{ pets { name species } }' }) })).json();
+      expect(await pets()).toMatchObject({ errors: [{ extensions: { code: 'MOCK_FAULT' } }] });
+      expect(await pets()).toMatchObject({ data: { pets: [{ name: expect.any(String) }, {}] } });
+      expect(sim.services().map((s) => s.name)).toEqual(['catalog', 'payments', 'weather']);
+    } finally {
+      await sim.close();
+    }
+  });
 
   it('has valid collections, environment, providers, MCP servers, saved items and monitors', () => {
     const cols = store.listCollections();

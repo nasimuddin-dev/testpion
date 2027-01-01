@@ -238,16 +238,19 @@ export function GrpcView() {
       setProtoError(undefined);
       return;
     }
+    // (an answer about the files of before must not choose a method of theirs)
+    let over = false;
     const t = setTimeout(() => {
       call<MethodInfo[]>('grpc.describe', d.descriptorSet ? { descriptorSet: d.descriptorSet } : { protoFiles: d.protoFiles })
         .then((m) => {
+          if (over) return;
           setMethods(m);
           setProtoError(undefined);
           setD((cur) => (cur.method && m.some((x) => x.name === cur.method) ? cur : { ...cur, method: m[0]?.name ?? '' }));
         })
-        .catch((e) => setProtoError(asError(e).message));
+        .catch((e) => !over && setProtoError(asError(e).message));
     }, 300);
-    return () => clearTimeout(t);
+    return () => ((over = true), clearTimeout(t));
   }, [d.protoFiles, d.descriptorSet]);
 
   useEffect(

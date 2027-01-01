@@ -24,7 +24,10 @@ const steps = [
      const link = await __t.waitFor(() => [...document.querySelectorAll('[data-open-simulations]')].find((x) => x.offsetParent), 6000); if (!link) return 'NO LINK';
      await __t.real.click(link);
      if (!(await __t.waitFor(() => editor(), 10000))) return 'NO EDITOR';
-     const s = await summary(/service/);
+     // (the workspace has an example simulation, which is shown first)
+     const file = dlg().querySelector('[data-simulation-file]'); await __t.waitFor(() => file.value, 5000);
+     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(file, ''); file.dispatchEvent(new Event('change', { bubbles: true }));
+     const s = await summary(/Simpay/) ?? '';
      return 'services of both: ' + (/Simpay \\(Collection\\)/.test(s) && /Simcat \\(Collection\\)/.test(s)) + ' | says where it is saved: ' + /saves it in mocks/.test(s);`,
   ),
   step(

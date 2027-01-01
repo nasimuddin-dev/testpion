@@ -199,8 +199,8 @@ export function mockServeCommands(file: string, port = 3333): { stdio: string; h
   };
 }
 
-/** An MCP server (not yet connected) that answers from the definition. */
-export function createMcpMockServer(d: McpMockDefinition): Server {
+/** An MCP server (not yet connected) that answers from the definition. `onUse` is called for each tool call, resource read and prompt (not for the handshake and the lists). */
+export function createMcpMockServer(d: McpMockDefinition, onUse?: () => void): Server {
   const caps: Record<string, object> = { tools: {} };
   if (d.resources?.length) caps.resources = {};
   if (d.prompts?.length) caps.prompts = {};
@@ -208,10 +208,14 @@ export function createMcpMockServer(d: McpMockDefinition): Server {
   server.setRequestHandler('tools/list', async () => ({
     tools: (d.tools ?? []).map((t) => ({ name: t.name, title: t.title, description: t.description, inputSchema: { type: 'object', properties: {}, ...(t.inputSchema ?? {}) }, annotations: t.annotations, ...(t._meta ? { _meta: t._meta } : {}) })) as never,
   }));
-  server.setRequestHandler('tools/call', async (req) => (await mockToolResult(d, req.params.name, (req.params.arguments ?? {}) as Record<string, unknown>)) as never);
+  server.setRequestHandler('tools/call', async (req) => {
+    onUse?.();
+    return (await mockToolResult(d, req.params.name, (req.params.arguments ?? {}) as Record<string, unknown>)) as never;
+  });
   if (d.resources?.length) {
     server.setRequestHandler('resources/list', async () => ({ resources: d.resources!.map(({ uri, name, description, mimeType }) => ({ uri, name, description, mimeType })) }));
     server.setRequestHandler('resources/read', async (req) => {
+      onUse?.();
       const r = d.resources!.find((x) => x.uri === req.params.uri);
       if (!r) throw new (mcpServer().ProtocolError)(mcpServer().ProtocolErrorCode.InvalidParams, `Unknown resource ${req.params.uri}`);
       return { contents: [{ uri: r.uri, mimeType: r.mimeType ?? 'text/plain', text: r.text ?? '', ...(r._meta ? { _meta: r._meta } : {}) }] };
@@ -220,6 +224,7 @@ export function createMcpMockServer(d: McpMockDefinition): Server {
   if (d.prompts?.length) {
     server.setRequestHandler('prompts/list', async () => ({ prompts: d.prompts!.map(({ name, description, arguments: a }) => ({ name, description, arguments: a })) }));
     server.setRequestHandler('prompts/get', async (req) => {
+      onUse?.();
       const p = d.prompts!.find((x) => x.name === req.params.name);
       if (!p) throw new (mcpServer().ProtocolError)(mcpServer().ProtocolErrorCode.InvalidParams, `Unknown prompt ${req.params.name}`);
       const args = (req.params.arguments ?? {}) as Record<string, unknown>;
@@ -240,8 +245,8 @@ interface McpMockHttpServer {
 }
 
 /** Serve the mock over Streamable HTTP on localhost (stateless: every request gets a fresh server), to clients of any revision. */
-export function startMcpMockHttp(d: McpMockDefinition, opts: { port?: number } = {}): Promise<McpMockHttpServer> {
-  return serveMcpOverHttp(() => createMcpMockServer(d), opts);
+export function startMcpMockHttp(d: McpMockDefinition, opts: { port?: number; onUse?: () => void } = {}): Promise<McpMockHttpServer> {
+  return serveMcpOverHttp(() => createMcpMockServer(d, opts.onUse), { port: opts.port });
 }
 
 /**

@@ -64,7 +64,7 @@ testpion search --ask "…"    Ask in your own words about History, runs, test r
 testpion problems             What is failing in the workspace, as the app's Problems list (alias: attention; exit 1 on a high-severity item)
 testpion send <request|url>   Send one saved request (scripts, auth, checks) or a URL and print the response, like curl
 testpion run-collection <collection>   Run a collection like Postman's Collection Runner / Newman
-testpion mock-graphql --schema <file>   Fake data for any query against a GraphQL schema (see GraphQL mock server)
+testpion mock-graphql --schema <file>   Fake data for any query against a GraphQL schema (see GraphQL mock server); --fail, --fail-first, --rate-limit … as for mock
 testpion mock <collection>    Serve a collection's saved examples on localhost
 testpion mock grpc --proto <files...>   Fake, typed data for every method of .proto files (a gRPC server on localhost)
 testpion mock ws <file>       A WebSocket conversation from a mock definition (*.ws-mock.yaml), or --echo
@@ -634,6 +634,7 @@ testpion mock service.wsdl                     # a SOAP service: every operation
 | `--fail-status <code>` | The status of those answers (default `503`). |
 | `--drop <percent>` | Close the connection without an answer for this share of the requests. |
 | `--jitter <ms>` | Delay every response by a random time up to this. |
+| `--retry-after <seconds>` | The error answers say to come back after so many seconds (`Retry-After`); requests that come earlier are counted. |
 | `--fail-first <times>` | Answer each request with the error this many times before it works, to see whether the client tries again. |
 | `--rate-limit <n/time>` | Allow so many requests in a time (`5/10s`, `60/min`) or in all (`"100 total"`), also for each client, path or header value (`"60/min per client"`); answer the rest `429` with `Retry-After` and `RateLimit` headers. |
 | `-q, --quiet` | Don't log requests. |

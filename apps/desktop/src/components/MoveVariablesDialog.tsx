@@ -34,7 +34,9 @@ export function MoveVariablesDialog({ collection, initial, onClose, onDone }: { 
   const opts = useMemo(() => ({ collectionId: collection.id, keys: [...keys], environments: [...targets] }), [collection.id, keys, targets]);
   useEffect(() => {
     if (!keys.size || !targets.size) return setPreview(undefined);
-    void call<Preview>('vars.moveToEnvironments', { ...opts, dryRun: true }).then(setPreview, () => setPreview(undefined));
+    let live = true;
+    void call<Preview>('vars.moveToEnvironments', { ...opts, dryRun: true }).then((p) => live && setPreview(p), () => live && setPreview(undefined));
+    return () => void (live = false);
   }, [opts]);
   const vars = (collection.variables ?? []).filter((v) => !filter || v.key.toLowerCase().includes(filter.toLowerCase()));
   const toggle = (set: Set<string>, v: string, put: (s: Set<string>) => void) => {

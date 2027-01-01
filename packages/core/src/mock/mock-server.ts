@@ -1,7 +1,7 @@
-import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { MockState } from './mock-state.js';
-import { MockFailFirst, MockRateLimiter, asksOwnFault, mockFaultFor, rateLimitBucket, rateLimitHeaders, rateLimitRefusal, type MockFaults } from './mock-faults.js';
+import type { MockFaults } from './mock-faults.js';
+import { MockGate, asksMockReset } from './mock-gate.js';
 import type { AddressInfo } from 'node:net';
 import type { Collection, CollectionNode, SavedExample, SavedHttpRequest } from '../model/types.js';
 import { ApsError } from '../errors.js';
@@ -240,7 +240,7 @@ export interface MockServer {
   state?: { snapshot(): Record<string, Array<Record<string, unknown>>>; reset(): void };
   /** The faults it was started with. */
   faults?: MockFaults;
-  /** With a rate limit: how many refused requests came again before the wait of `Retry-After` was over. */
+  /** With a rate limit or `retryAfter`: how many refused requests came again before the wait of `Retry-After` was over. */
   readonly earlyRetries?: number;
   /** With `failFirst`: how many requests failed and have not come again until they worked. */
   readonly gaveUp?: number;
@@ -328,8 +328,7 @@ export async function startMockServer(collection: Collection, opts: MockServerOp
   if (!LOCAL_HOSTS.has(host)) throw new ApsError('ConfigurationError', `The mock server only listens on localhost, not ${host}`);
   let routes = collectMockRoutes(collection);
   // (a SOAP call is always a POST: it creates nothing)
-  const limiter = opts.faults?.rateLimit ? new MockRateLimiter(opts.faults.rateLimit) : undefined;
-  const failFirst = opts.faults?.failFirst ? new MockFailFirst(opts.faults.failFirst) : undefined;
+  const gate = new MockGate(opts.faults);
   const kept = (list: MockRoute[]) => list.filter((r) => !r.soap);
   const state = opts.stateful ? new MockState(kept(routes)) : undefined;
 
@@ -351,47 +350,27 @@ export async function startMockServer(collection: Collection, opts: MockServerOp
       return res.end();
     }
     const t0 = Date.now();
-    const arrivedAt = limiter?.now();
+    const arrivedAt = performance.now();
     const query = Object.fromEntries(u.searchParams);
     const body = await readBody(req);
     const flatHeaders = flattenHeaders(req.headers);
     const seen = { method: req.method ?? 'GET', path: u.pathname, query: u.search, headers: flatHeaders, ...(body ? { body } : {}) };
-    // a test suite starts clean: a request with `x-mock-state-reset: true` forgets what was created and changed first, and what was counted
-    if (/^(true|1|yes)$/i.test(flatHeaders['x-mock-state-reset'] ?? '')) {
-      state?.reset();
-      limiter?.reset();
-      failFirst?.reset();
-    }
-    const own = asksOwnFault(flatHeaders['x-mock-fault']);
-    // (which request it is: the same method, address and body)
-    const sameRequest = !own && (limiter || failFirst) ? createHash('sha1').update(`${req.method} ${req.url}\n${body ?? ''}`).digest('base64') : undefined;
-    // the rate limit stands before the API, like a gateway; its headers are on every answer (a request with a fault of its own is not counted)
-    const counted = limiter && !own ? limiter.take(sameRequest, arrivedAt, rateLimitBucket(limiter.limit, { path: u.pathname, header: (name) => flatHeaders[name] })) : undefined;
-    if (counted) Object.assign(cors, rateLimitHeaders(limiter!.limit, counted));
-    if (counted?.over) {
-      const sent = JSON.stringify({ error: 'rate_limited', message: rateLimitRefusal('mock server', limiter!.limit, counted) });
-      const headers = { ...cors, 'content-type': 'application/json', 'x-mock-fault': 'rate-limit', ...(counted.early ? { 'x-mock-early-retry': 'true' } : {}), 'content-length': String(Buffer.byteLength(sent)) };
-      res.writeHead(429, headers);
-      res.end(req.method === 'HEAD' ? undefined : sent);
-      opts.onRequest?.({ ...seen, status: 429, example: 'fault', responseHeaders: headers, responseBody: sent, ms: Date.now() - t0, ...(counted.early ? { early: true } : {}) });
-      return;
-    }
+    if (asksMockReset(flatHeaders)) state?.reset();
     // a fault comes before anything is looked up or changed: the request never reached the API (the server's faults, or the request's own x-mock-fault)
-    const bad = mockFaultFor(opts.faults, flatHeaders['x-mock-fault']);
-    if (bad.delayMs) await new Promise((ok) => setTimeout(ok, bad.delayMs));
-    if (bad.fault?.kind === 'drop') {
+    const at = await gate.pass({ method: seen.method, url: req.url ?? '/', path: u.pathname, headers: flatHeaders, body, arrivedAt });
+    Object.assign(cors, at.headers);
+    if (at.dropped) {
       req.socket.destroy();
       opts.onRequest?.({ ...seen, status: 0, example: 'fault', ms: Date.now() - t0 });
       return;
     }
-    const first = !bad.fault && sameRequest !== undefined && failFirst?.take(sameRequest);
-    if (bad.fault || first) {
-      const status = bad.fault?.status ?? opts.faults?.errorStatus ?? 503;
-      const sent = JSON.stringify({ error: 'mock_fault', message: `The mock server answered ${status} on purpose (a fault)` });
-      const headers = { ...cors, 'content-type': 'application/json', 'x-mock-fault': 'error', 'content-length': String(Buffer.byteLength(sent)) };
+    if (at.refused) {
+      const { status, code, message, early } = at.refused;
+      const sent = JSON.stringify({ error: code, message });
+      const headers = { ...cors, 'content-type': 'application/json', ...at.refused.headers, 'content-length': String(Buffer.byteLength(sent)) };
       res.writeHead(status, headers);
       res.end(req.method === 'HEAD' ? undefined : sent);
-      opts.onRequest?.({ ...seen, status, example: 'fault', responseHeaders: headers, responseBody: sent, ms: Date.now() - t0 });
+      opts.onRequest?.({ ...seen, status, example: 'fault', responseHeaders: headers, responseBody: sent, ms: Date.now() - t0, ...(early ? { early } : {}) });
       return;
     }
     // a stateful resource answers from what was created and changed (the examples seed it); the rest goes to the examples
@@ -451,7 +430,7 @@ export async function startMockServer(collection: Collection, opts: MockServerOp
       return;
     }
     const headers: Record<string, string> = { ...cors, 'x-mock-example': encodeURIComponent(r.example.name) };
-    for (const { key, value } of r.example.headers) if (key && !HOP_HEADERS.test(key) && !(counted && LIMIT_HEADER.test(key))) headers[key.toLowerCase()] = fillDynamic(value);
+    for (const { key, value } of r.example.headers) if (key && !HOP_HEADERS.test(key) && !(cors.ratelimit && LIMIT_HEADER.test(key))) headers[key.toLowerCase()] = fillDynamic(value);
     res.writeHead(r.example.status, r.example.statusText || undefined, headers);
     const sent = req.method === 'HEAD' ? undefined : fillDynamic(r.example.body);
     res.end(sent);
@@ -476,10 +455,10 @@ export async function startMockServer(collection: Collection, opts: MockServerOp
     port,
     faults: opts.faults,
     get earlyRetries() {
-      return limiter?.earlyRetries;
+      return gate.earlyRetries;
     },
     get gaveUp() {
-      return failFirst?.gaveUp;
+      return gate.gaveUp;
     },
     get routes() {
       return routes;

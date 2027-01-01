@@ -66,17 +66,19 @@ export function useUnsaved(key: string, dirty: boolean, label: string, o: { view
   }, [key, dirty, label, view, volatile]);
 }
 
-/** What is about to happen to unsaved edits. */
-export type Dropping = 'close' | 'workspace' | 'window' | 'reload';
+/** What is about to happen to unsaved edits (`item`: another one is opened in the same place). */
+export type Dropping = 'close' | 'item' | 'workspace' | 'window' | 'reload';
 
 /** The words of the one question, for what would be lost (`names`) and what is about to happen. */
 export function discardQuestion(names: string[], doing: Dropping = 'close'): { title: string; message: string; detail: string; confirmLabel: string } {
   const listed = `${names.slice(0, 4).join(', ')}${names.length > 4 ? ` and ${names.length - 4} more` : ''}`;
   const message =
-    doing !== 'close' ? `Unsaved changes would be lost: ${listed}.` : names.length === 1 ? `"${names[0]}" has unsaved changes.` : `${names.length} of the tabs you are closing have unsaved changes.`;
+    doing !== 'close' && doing !== 'item' ? `Unsaved changes would be lost: ${listed}.` : names.length === 1 ? `"${names[0]}" has unsaved changes.` : `${names.length} of the tabs you are closing have unsaved changes.`;
   const detail =
     doing === 'close'
       ? 'Close anyway and discard them? Save with Ctrl+S to keep them.'
+      : doing === 'item'
+        ? 'Open the other one and discard them? Cancel, then save with Ctrl+S to keep them.'
       : doing === 'workspace'
         ? 'Open the other workspace and discard them? Cancel, then save with Ctrl+S to keep them.'
         : `${doing === 'reload' ? 'Reload' : 'Close'} the window and discard them? Cancel, then save with Ctrl+S to keep them.`;

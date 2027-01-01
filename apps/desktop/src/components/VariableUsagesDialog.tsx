@@ -24,8 +24,9 @@ export function VariableUsagesDialog({ names, initial, onClose, onRenamed }: { n
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!name.trim()) return setUses(undefined);
-    const t = setTimeout(() => void call<VariableUsage[]>('vars.usages', { name: name.trim() }).then(setUses), 200);
-    return () => clearTimeout(t);
+    let live = true;
+    const t = setTimeout(() => void call<VariableUsage[]>('vars.usages', { name: name.trim() }).then((u) => live && setUses(u), toastError), 200);
+    return () => ((live = false), clearTimeout(t));
   }, [name]);
   const open = (u: VariableUsage) => {
     if (!u.requestId || !u.collectionId) return;

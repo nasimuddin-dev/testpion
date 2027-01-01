@@ -49,6 +49,12 @@ interface WsMessage {
   headers?: Record<string, string>;
 }
 
+/** What came while a connection was being made, by session. */
+interface Early {
+  messages: Array<{ id: string; message: WsMessage }>;
+  closed: Set<string>;
+}
+
 type Qos = 0 | 1 | 2;
 
 type Draft = {
@@ -189,12 +195,19 @@ export function WebSocketView() {
   const sessionRef = useRef<string | undefined>(undefined);
   sessionRef.current = session;
   useEffect(() => docDrafts.save(persistable(d)), [d, docDrafts]);
+  // while it connects: what came for a session this tab may be about to get (a server that greets, or hangs up, at once is
+  // faster than the answer with the session's id)
+  const early = useRef<Early | undefined>(undefined);
   useEffect(() => {
     const a = on<Array<{ id: string; message: WsMessage }>>('wsock.messages', (items) => {
       const mine = items.filter((i) => i.id === sessionRef.current).map((i) => i.message);
       if (mine.length) setMessages((m) => [...m, ...mine].slice(-20000));
+      if (early.current) early.current.messages = [...early.current.messages, ...items.filter((i) => i.id !== sessionRef.current)].slice(-20000);
     });
-    const b = on<{ id: string; status: 'closed' | 'open' | 'connecting' }>('wsock.status', (p) => p.id === sessionRef.current && setStatus(p.status));
+    const b = on<{ id: string; status: 'closed' | 'open' | 'connecting' }>('wsock.status', (p) => {
+      if (p.id === sessionRef.current) setStatus(p.status);
+      else if (p.status === 'closed') early.current?.closed.add(p.id);
+    });
     return () => {
       a();
       b();
@@ -202,6 +215,8 @@ export function WebSocketView() {
   }, []);
   const connect = async () => {
     setStatus('connecting');
+    const waiting: Early = { messages: [], closed: new Set() };
+    early.current = waiting;
     try {
       const r = kafka
         ? await call<{ id: string }>('kafka.connect', { url: d.url, clientId: d.clientId || undefined, groupId: d.groupId || undefined, username: d.username || undefined, password: d.password || undefined, mechanism: d.mechanism, reads: d.reads ?? [], environment: env })
@@ -210,8 +225,11 @@ export function WebSocketView() {
         : sio
           ? await call<{ id: string }>('sio.connect', { url: d.url, path: d.path || undefined, headers: d.headers, auth: d.auth, environment: env })
           : await call<{ id: string }>('wsock.connect', { url: d.url, protocols: d.protocols ? d.protocols.split(',').map((s) => s.trim()) : undefined, headers: d.headers, environment: env });
+      sessionRef.current = r.id;
       setSession(r.id);
-      setStatus('open');
+      const before = waiting.messages.filter((i) => i.id === r.id).map((i) => i.message);
+      if (before.length) setMessages((m) => [...m, ...before].slice(-20000));
+      setStatus(waiting.closed.has(r.id) ? 'closed' : 'open');
     } catch (e) {
       setStatus('closed');
       const err = asError(e);
@@ -221,6 +239,8 @@ export function WebSocketView() {
       setMessages((m) => [...m, line]);
       setSelected(line);
       toastError(e, 'Could not connect');
+    } finally {
+      early.current = undefined;
     }
   };
   // saved messages: pick one into the editor, save the current one under a name, delete one

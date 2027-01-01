@@ -86,7 +86,9 @@ export function GitItemHistoryBody({ itemRef, name, tab: first = 'versions', onC
   useEffect(() => {
     if (!target || !v) return setDiff(undefined);
     setDiff(undefined);
-    void call<ItemDiff>('git.itemDiff', { file: target.file, itemId: target.itemId, rev: v.commit.hash }).then(setDiff, () => setDiff({ title: '', parts: [] }));
+    let live = true;
+    void call<ItemDiff>('git.itemDiff', { file: target.file, itemId: target.itemId, rev: v.commit.hash }).then((d) => live && setDiff(d), () => live && setDiff({ title: '', parts: [] }));
+    return () => void (live = false);
   }, [target?.file, target?.itemId, v?.commit.hash]);
   const title = history?.title || name;
   /** A version in a sentence: a commit's short hash, or when the save was made. */

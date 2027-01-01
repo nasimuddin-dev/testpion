@@ -30,7 +30,7 @@ const steps = [
      const crumb = [...document.querySelectorAll('nav[aria-label="Where this request is saved"] button')].find((x) => x.offsetParent); if (!crumb) return 'NO CRUMB'; crumb.click(); await __t.sleep(1500);
      const shown = await __t.tab('Mock'); await __t.sleep(800);
      const row = await __t.waitFor(() => document.querySelector('[data-mock-faults]'), 6000); if (!row) return 'NO FAULTS ROW (tab: ' + shown + ')';
-     const fields = ['fail-rate', 'fail-status', 'drop-rate', 'jitter', 'rate-limit', 'fail-first'].filter((f) => document.querySelector('[data-mock-' + f + ']')).length;
+     const fields = ['fail-rate', 'fail-status', 'drop-rate', 'jitter', 'rate-limit', 'fail-first', 'retry-after'].filter((f) => document.querySelector('[data-mock-' + f + ']')).length;
      await window.__send(); await __t.sleep(500);
      const faulted = await __t.waitFor(() => document.querySelector('[data-mock-faulted]'), 4000);
      const said = /fault \\(on purpose\\)/.test(document.body.innerText);
@@ -68,7 +68,7 @@ const steps = [
   ),
   step(
     'each-request-fails-first-and-works-then',
-    `const info = await window.aps.invoke('mock.start', { collectionId: 'e2e-faults', faults: { failFirst: '2', errorStatus: '502' } });
+    `const info = await window.aps.invoke('mock.start', { collectionId: 'e2e-faults', faults: { failFirst: '2', errorStatus: '502', retryAfter: '1' } });
      window.__mockUrl = info.url;
      const answers = [await window.__send(), await window.__send(), await window.__send()];
      await window.aps.invoke('mock.stop', { collectionId: 'e2e-faults' });
@@ -88,9 +88,9 @@ const steps = [
 module.exports = withExpect(steps, {
   'a-mock-that-always-fails': /^refused: true \| running: true \| faults: 100% answered 429$/,
   'every-request-fails-unless-it-asks-for-none': /^by chance: 429 429 \| none: 200$/,
-  'the-mock-tab-says-so': /^faults: 100% answered 429 \| fields: 6 \| failed on purpose: 1 \| listed as a fault: true$/,
+  'the-mock-tab-says-so': /^faults: 100% answered 429 \| fields: 7 \| failed on purpose: 1 \| listed as a fault: true$/,
   'a-rate-limit-typed-in-the-tab': /^faults: at most 2 requests an hour \| answers: 200 200 429 200 \| did not wait: 1 true$/,
   'each-client-has-its-own-limit': /^at most 1 request an hour for each client \| answers: 200 429 200 \| at most 100 requests in total$/,
-  'each-request-fails-first-and-works-then': 'each request answered 502 the first 2 times | answers: 502 502 200',
+  'each-request-fails-first-and-works-then': 'each request answered 502 the first 2 times, with Retry-After: 1 | answers: 502 502 200',
   'a-request-asks-for-its-own': /^faults: none \| plain: 200 \| error=429: 429 \| drop: no answer$/,
 });

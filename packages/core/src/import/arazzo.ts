@@ -449,6 +449,28 @@ const pathText = (v: string) => v.replace(/\{\{[^{}]*\}\}|(?:(?!\{\{)[^])+/g, (p
 export const ARAZZO_WORKFLOW_MARK = 'arazzo-workflow:';
 export const ARAZZO_SOURCE_MARK = 'arazzo-source:';
 
+/**
+ * A parameter's value as the entries it is sent as: a list or an object in the form the API document declares (`style`
+ * and `explode`, in Swagger 2 `collectionFormat`), by default one `name=value` per entry in a query and commas elsewhere.
+ */
+function styledParameter(name: string, value: unknown, inn: string, declared: ArazzoJson | undefined): Array<[string, string]> {
+  const text = (v: unknown) => (typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v ?? ''));
+  // (a parameter with `content` is a document of its own, JSON as a rule)
+  if (typeof value !== 'object' || value === null || declared?.content) return [[name, text(value)]];
+  const form = inn === 'query' || inn === 'cookie';
+  const style = String(declared?.style ?? (form ? 'form' : 'simple'));
+  const swagger = declared?.collectionFormat ?? (declared?.type === 'array' ? 'csv' : undefined);
+  const explode = swagger ? swagger === 'multi' : typeof declared?.explode === 'boolean' ? declared.explode : style === 'form';
+  const separator = swagger === 'ssv' || style === 'spaceDelimited' ? ' ' : swagger === 'tsv' ? '\t' : swagger === 'pipes' || style === 'pipeDelimited' ? '|' : ',';
+  // (a cookie has one value for a name)
+  const each = explode && inn === 'query';
+  if (Array.isArray(value)) return each ? value.map((v) => [name, text(v)]) : [[name, value.map(text).join(separator)]];
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (style === 'deepObject') return entries.map(([k, v]) => [`${name}[${k}]`, text(v)]);
+  if (each) return entries.map(([k, v]) => [k, text(v)]);
+  return [[name, entries.map(([k, v]) => (explode && !form ? `${k}=${text(v)}` : `${k}${separator}${text(v)}`)).join(separator)]];
+}
+
 /** Convert an Arazzo document's workflows into flow files (nothing is written: the caller saves `flows`). */
 export function importArazzo(text: string, opts: ArazzoImportOptions = {}): ArazzoImportResult {
   const d = parseArazzo(text);
@@ -581,16 +603,19 @@ export function importArazzo(text: string, opts: ArazzoImportOptions = {}): Araz
           t.method = op.method.toUpperCase();
           const declared = [...(op.pathItem?.parameters ?? []), ...(op.op?.parameters ?? [])].map((p: ArazzoJson) => (p?.$ref ? deref(op.source?.doc, p) : p)) as ArazzoJson[];
           const pathValues = new Map<string, string>();
-          const query: ArazzoJson = {};
+          const query: Array<[string, string]> = [];
           const headers: ArazzoJson = {};
           const cookies: ArazzoJson = {};
           for (const p of params) {
             const name = String(p.name);
-            const inn = String(p.in ?? declared.find((x) => x?.name === name)?.in ?? '');
+            // (the operation's own declaration wins over the one of its path)
+            const said = declared.findLast((x) => x?.name === name && (!p.in || x.in === p.in));
+            const inn = String(p.in ?? said?.in ?? '');
             const value = ex.value(p.value, `${where} parameter ${name}`);
-            const text = typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value ?? '');
+            const sent = styledParameter(name, value, inn, said);
+            const text = sent[0]?.[1] ?? '';
             if (inn === 'path') pathValues.set(name, pathText(text));
-            else if (inn === 'query') query[name] = text;
+            else if (inn === 'query') query.push(...sent);
             else if (inn === 'header') headers[name] = text;
             else if (inn === 'cookie') cookies[name] = text;
             else keep(`parameter ${name}${inn ? ` (in: ${inn})` : ''} has no place in the request; not imported`);
@@ -598,7 +623,8 @@ export function importArazzo(text: string, opts: ArazzoImportOptions = {}): Araz
           // path parameters the step does not give stay {{variables}}
           const path = op.path.replace(/\{([^}]+)\}/g, (_, n: string) => pathValues.get(n) ?? `{{${n}}}`);
           t.url = `{{${baseVar(sources, op.source)}}}${path}`;
-          if (Object.keys(query).length) t.params = query;
+          // (a name that comes twice needs the list form)
+          if (query.length) t.params = new Set(query.map(([k]) => k)).size === query.length ? Object.fromEntries(query) : query.map(([key, value]) => ({ key, value }));
           if (Object.keys(headers).length) t.headers = headers;
           if (Object.keys(cookies).length) t.cookies = cookies;
         }
@@ -614,7 +640,7 @@ export function importArazzo(text: string, opts: ArazzoImportOptions = {}): Araz
           if (payload !== undefined) {
             if (/json/i.test(ct) && typeof payload === 'object') t.body = jsonBody(payload);
             else if (/x-www-form-urlencoded/i.test(ct) && payload && typeof payload === 'object' && !Array.isArray(payload))
-              t.body = { type: 'form-urlencoded', fields: Object.entries(payload).map(([key, value]) => ({ key, value: typeof value === 'object' ? JSON.stringify(value) : String(value ?? '') })) };
+              t.body = { type: 'form-urlencoded', fields: Object.entries(payload).flatMap(([key, value]) => (Array.isArray(value) ? value : [value]).map((v) => ({ key, value: typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v ?? '') }))) };
             else if (/multipart/i.test(ct) && payload && typeof payload === 'object' && !Array.isArray(payload))
               t.body = { type: 'multipart', fields: Object.entries(payload).map(([key, value]) => ({ key, value: typeof value === 'object' ? JSON.stringify(value) : String(value ?? '') })) };
             else {

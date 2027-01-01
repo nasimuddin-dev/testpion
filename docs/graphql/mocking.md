@@ -33,6 +33,8 @@ testpion mock-graphql --endpoint https://api.example.com/graphql --list-length 5
 | `--overrides <file>` | Fixed values per type, see below. |
 | `--list-length <n>` | Items in every list (default 2). |
 | `--delay <ms>` | Delay every response, to test loading states. |
+| `--fail`, `--fail-status`, `--fail-first`, `--retry-after`, `--drop`, `--jitter`, `--rate-limit` | A bad day on purpose, see [below](#a-bad-day-faults). |
+| `-q, --quiet` | Do not log requests. |
 
 ## What the data looks like
 
@@ -52,6 +54,20 @@ Give fixed values per type in a JSON file. Other fields stay generated:
   "Query": { "patients": [{ "name": "Rex" }, { "name": "Tom" }] }
 }
 ```
+
+## A bad day (faults)
+
+The mock can misbehave like a real server, to test what your client does then. The options are the ones of the [collection mock](/api-testing/mock-servers#faults):
+
+```bash
+testpion mock graphql --schema schema.graphql --fail 20 --fail-status 200   # errors in a normal answer
+testpion mock graphql --schema schema.graphql --fail-first 1 --retry-after 2   # each request fails once
+testpion mock graphql --schema schema.graphql --rate-limit "60/min per client"
+```
+
+Most GraphQL servers send their errors with status 200, and a client that only looks at the status misses them. `--fail-status 200` does the same. Without it the status is 503. The answer is `{"errors": [{"message": "…", "extensions": {"code": "MOCK_FAULT"}}]}`, with `RATE_LIMITED` as the code of a refused request (429).
+
+A single request asks for its own fault with the header `x-mock-fault`: `error`, `error=200`, `drop`, `delay=800` or `none`. In a [simulation](/api-testing/mock-servers#simulations), write `faults` in the GraphQL service.
 
 The mock only listens on localhost.
 

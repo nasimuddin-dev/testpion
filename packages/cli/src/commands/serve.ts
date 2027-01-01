@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { Command, Option } from 'commander';
 import { formatUsd, lintMcpTools } from '@testpion/shared';
 import { createInterface } from 'node:readline';
+import { addFaultOptions, faultsOf, logMockRequest, logMockRetries, mockStartError, type FaultFlags } from '../mock-faults.js';
 import { addGatewayOptions, gatewayFromFlags, type GatewayFlags } from './debug-enterprise.js';
 import {
   DebuggerSession,
@@ -47,6 +48,9 @@ import {
   serveMcpMockStdio,
   startMcpMockHttp,
   startGraphQLMockServer,
+  describeMockFaults,
+  type GraphQLMockServer,
+  type MockFaults,
   schemaFromText,
   introspect,
   buildGraphQLOperation,
@@ -257,25 +261,20 @@ ${cyan(r.url)}`);
           for (const n of r.notes) console.log(yellow(n));
         });
     });
-  program
-    .command('mock')
-    .description("serve a collection's saved examples on localhost (like a Postman mock server) until Ctrl+C\n<collection> is a collection name or id in the workspace, or a TestPion / Postman v2.1 collection or OpenAPI file or link")
-    .argument('<collection>', 'collection name or id, a file, or an http(s) link')
-    .option(...WORKSPACE_OPTION)
-    .option('-p, --port <port>', 'port to listen on (default: any free port)')
-    .option('--delay <ms>', 'delay every response by this many ms')
-    .option('--fallback <url>', 'forward requests that match no example to this API (partial mocking)')
-    .option('--stateful', 'keep state: a POST creates, a GET returns it, PUT / PATCH change it, DELETE removes it (the examples seed and answer the rest)')
-    .option('--fail <percent>', 'answer this share of the requests with an error (0 to 100): what the client does when the API has a bad day')
-    .option('--fail-status <code>', 'the status of those answers (default: 503)')
-    .option('--fail-first <times>', 'answer each request with the error this many times before it works: does the client try again often enough?')
-    .option('--drop <percent>', 'close the connection without an answer for this share of the requests')
-    .option('--jitter <ms>', 'delay every response by a random time up to this many ms')
-    .option('--rate-limit <n/time>', 'allow so many requests in a time, such as 60/min, 5/10s or 100 total (a quota), for all or "per client", "per path", "per header <name>"; answer the rest 429 with Retry-After and RateLimit headers')
-    .option('-q, --quiet', 'do not log requests')
-    .action(async (ref: string, o: { workspace?: string; port?: string; delay?: string; fallback?: string; stateful?: boolean; quiet?: boolean; fail?: string; failStatus?: string; drop?: string; jitter?: string; rateLimit?: string; failFirst?: string }) => {
-      process.exitCode = await executeMock(ref, o);
-    });
+  addFaultOptions(
+    program
+      .command('mock')
+      .description("serve a collection's saved examples on localhost (like a Postman mock server) until Ctrl+C\n<collection> is a collection name or id in the workspace, or a TestPion / Postman v2.1 collection or OpenAPI file or link")
+      .argument('<collection>', 'collection name or id, a file, or an http(s) link')
+      .option(...WORKSPACE_OPTION)
+      .option('-p, --port <port>', 'port to listen on (default: any free port)')
+      .option('--delay <ms>', 'delay every response by this many ms')
+      .option('--fallback <url>', 'forward requests that match no example to this API (partial mocking)')
+      .option('--stateful', 'keep state: a POST creates, a GET returns it, PUT / PATCH change it, DELETE removes it (the examples seed and answer the rest)')
+      .option('-q, --quiet', 'do not log requests'),
+  ).action(async (ref: string, o: FaultFlags & { workspace?: string; port?: string; delay?: string; fallback?: string; stateful?: boolean; quiet?: boolean }) => {
+    process.exitCode = await executeMock(ref, o);
+  });
   program
     .command('mock-mcp')
     .description('serve a fake MCP server from a mock definition (*.mcp-mock.yaml): over stdio for AI agents, or --http on localhost')
@@ -319,30 +318,42 @@ ${cyan(r.url)}`);
         });
       });
     });
-  program
-    .command('mock-graphql')
-    .description('serve fake, correctly typed data for any query against a GraphQL schema, on localhost until Ctrl+C')
-    .option('--schema <file>', 'schema file: SDL (.graphql) or an introspection result (.json)')
-    .option('--endpoint <url>', 'or: introspect this GraphQL endpoint')
-    .option('-p, --port <port>', 'port to listen on (default: any free port)')
-    .option('--overrides <file>', 'JSON file with fixed values per type, e.g. {"Patient": {"name": "Rex"}}')
-    .option('--list-length <n>', 'items in every list', '2')
-    .option('--delay <ms>', 'delay every response by this many ms')
-    .action(async (o: { schema?: string; endpoint?: string; port?: string; overrides?: string; listLength?: string; delay?: string }) => {
-      if (!o.schema === !o.endpoint) throw new CliError('Give --schema <file> or --endpoint <url>', EXIT.CONFIG_ERROR);
-      const schema = o.schema ? schemaFromText(readFileSync(o.schema, 'utf8')) : (await introspect({ endpoint: o.endpoint! })).schema;
-      const overrides = o.overrides ? (JSON.parse(readFileSync(o.overrides, 'utf8')) as Record<string, Record<string, unknown>>) : undefined;
-      const server = await startGraphQLMockServer(schema, { port: o.port ? Number(o.port) : 0, overrides, listLength: Number(o.listLength) || 2, delayMs: o.delay ? Number(o.delay) : undefined });
-      console.log(bold(`GraphQL mock: ${server.url}`));
-      emitEvent('listening', { url: server.url });
-      console.log(dim(`Queries: ${Object.keys(schema.getQueryType()?.getFields() ?? {}).join(', ') || 'none'}. Press Ctrl+C to stop.`));
-      await new Promise<void>((done) => {
-        const off = onStopSignals(() => {
-          off();
-          void server.close().then(done);
-        });
+  addFaultOptions(
+    program
+      .command('mock-graphql')
+      .description('serve fake, correctly typed data for any query against a GraphQL schema, on localhost until Ctrl+C')
+      .option('--schema <file>', 'schema file: SDL (.graphql) or an introspection result (.json)')
+      .option('--endpoint <url>', 'or: introspect this GraphQL endpoint')
+      .option('-p, --port <port>', 'port to listen on (default: any free port)')
+      .option('--overrides <file>', 'JSON file with fixed values per type, e.g. {"Patient": {"name": "Rex"}}')
+      .option('--list-length <n>', 'items in every list', '2')
+      .option('--delay <ms>', 'delay every response by this many ms')
+      .option('-q, --quiet', 'do not log requests'),
+    true,
+  ).action(async (o: FaultFlags & { schema?: string; endpoint?: string; port?: string; overrides?: string; listLength?: string; delay?: string; quiet?: boolean }) => {
+    if (!o.schema === !o.endpoint) throw new CliError('Give --schema <file> or --endpoint <url>', EXIT.CONFIG_ERROR);
+    const schema = o.schema ? schemaFromText(readFileSync(o.schema, 'utf8')) : (await introspect({ endpoint: o.endpoint! })).schema;
+    const overrides = o.overrides ? (JSON.parse(readFileSync(o.overrides, 'utf8')) as Record<string, Record<string, unknown>>) : undefined;
+    let faults: MockFaults | undefined;
+    let server: GraphQLMockServer;
+    try {
+      faults = faultsOf(o, true);
+      server = await startGraphQLMockServer(schema, { port: o.port ? Number(o.port) : 0, overrides, listLength: Number(o.listLength) || 2, delayMs: o.delay ? Number(o.delay) : undefined, faults, onRequest: (e) => !o.quiet && logMockRequest(e, 'not a GraphQL request') });
+    } catch (e) {
+      throw mockStartError(e);
+    }
+    console.log(bold(`GraphQL mock: ${server.url}`));
+    if (faults) console.log(yellow(`Faults: ${describeMockFaults(faults)}`));
+    emitEvent('listening', { url: server.url, ...(faults ? { faults } : {}) });
+    console.log(dim(`Queries: ${Object.keys(schema.getQueryType()?.getFields() ?? {}).join(', ') || 'none'}. Press Ctrl+C to stop.`));
+    await new Promise<void>((done) => {
+      const off = onStopSignals(() => {
+        off();
+        void server.close().then(done);
       });
     });
+    if (!o.quiet) logMockRetries(server);
+  });
   program
     .command('graphql-op')
     .description('build a ready-to-run operation for a root field of a GraphQL schema: variables for its arguments and a selection of its fields')

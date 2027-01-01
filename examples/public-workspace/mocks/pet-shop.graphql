@@ -1,0 +1,23 @@
+# The schema of the "Pet shop on a bad day" simulation (pet-shop.simulation.yaml): its mock answers any query with fake data.
+type Query {
+  pets(species: Species): [Pet!]!
+  pet(id: ID!): Pet
+}
+
+type Mutation {
+  addPet(name: String!, species: Species!): Pet!
+}
+
+type Pet {
+  id: ID!
+  name: String!
+  species: Species!
+  price: Float!
+  bornAt: String!
+}
+
+enum Species {
+  CAT
+  DOG
+  PARROT
+}

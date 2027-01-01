@@ -100,7 +100,7 @@ export function registerMockUpCommand(program: Command): void {
     .option(...WORKSPACE_OPTION)
     .option('-q, --quiet', 'do not log requests')
     .option('--fail-on-early-retry', 'with a command: end with exit code 1 when a request that a rate limit refused came again before the wait of Retry-After was over')
-    .option('--json', 'machine-readable output: the services and their variables first, then one line per request to a collection')
+    .option('--json', 'machine-readable output: the services and their variables first, then one line per request to a collection or GraphQL service')
     .action(async (name: string | undefined, command: string[], o: { workspace?: string; quiet?: boolean; json?: boolean; failOnEarlyRetry?: boolean }) => {
       await withWorkspace(o.workspace, async (store, ephemeral) => {
         if (ephemeral) throw new CliError('No workspace found: run inside a workspace folder or pass -w <name|path>', EXIT.CONFIG_ERROR);
@@ -121,7 +121,7 @@ export function registerMockUpCommand(program: Command): void {
           const found = findSimulation(store, name);
           if (o.failOnEarlyRetry && !command.length) throw new CliError('--fail-on-early-retry needs a command after --: testpion mock up <name> --fail-on-early-retry -- npm test', EXIT.CONFIG_ERROR);
           // (a check that can never fail would look like one that passed)
-          if (o.failOnEarlyRetry && !found.services.some((s) => s.kind === 'collection' && s.faults?.rateLimit)) throw new CliError(`--fail-on-early-retry: no collection of "${found.name}" has a rate limit (faults: { rateLimit: 5/10s })`, EXIT.CONFIG_ERROR);
+          if (o.failOnEarlyRetry && !found.services.some((s) => s.kind !== 'grpc' && (s.faults?.rateLimit || s.faults?.retryAfter))) throw new CliError(`--fail-on-early-retry: no collection or GraphQL service of "${found.name}" has a rate limit (faults: { rateLimit: 5/10s }) or asks to wait (faults: { failFirst: 2, retryAfter: 1 })`, EXIT.CONFIG_ERROR);
           sim = await startSimulation(store, found, {
             onRequest: (s, e) => {
               if (command.length) return;

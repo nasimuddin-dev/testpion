@@ -28,10 +28,13 @@ export function GitCommitPanel({ hash, onClose }: { hash: string; onClose(): voi
   useEffect(() => {
     setDetail(undefined);
     setFile(undefined);
+    let live = true;
     void call<CommitDetail | undefined>('git.commitDetail', { hash }).then((d) => {
+      if (!live) return;
       setDetail(d ?? null);
       if (d?.files[0]) setFile(d.files[0].path);
     });
+    return () => void (live = false);
   }, [hash]);
   const diff = useRpc<string>('git.commitDiff', { hash, path: file }, { fallback: '', enabled: !!file });
   if (detail === undefined) return <Busy>Reading the commit…</Busy>;

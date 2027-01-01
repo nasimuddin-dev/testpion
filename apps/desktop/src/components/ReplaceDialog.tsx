@@ -47,7 +47,9 @@ export function ReplaceDialog({ collection, onClose, onDone, initialFind, initia
     if (!find) return setPreview(undefined);
     // typing is ahead of the settled options: wait for them
     if (settled.find !== find) return;
-    void call<{ count: number; matches: Match[] }>('col.replace', settled).then(setPreview, (e) => setPreview({ count: 0, matches: [], error: asError(e).message }));
+    let live = true;
+    void call<{ count: number; matches: Match[] }>('col.replace', settled).then((p) => live && setPreview(p), (e) => live && setPreview({ count: 0, matches: [], error: asError(e).message }));
+    return () => void (live = false);
   }, [settled, find]);
 
   const apply = async () => {

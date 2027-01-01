@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Backend } from '../../apps/desktop/backend/backend.js';
 import { createTestPionMcpServer, EnvSecretStore, findSimulation, listSimulations, parseSimulation, simulationText, simulationVariable, startSimulation, WorkspaceManager, type Collection } from '../../packages/core/src/index.js';
@@ -117,9 +118,14 @@ services:
     const reply = await new Promise((ok, fail) => (ws.on('open', () => ws.send('ping')), ws.on('message', (m) => ok(String(m))), ws.on('error', fail)));
     expect(reply).toBe('pong');
     ws.close();
-    expect(seen).toEqual(['payments /payments/1 pay', 'catalog /items cat']);
+    const mcp = new Client({ name: 't', version: '1' });
+    await mcp.connect(new StreamableHTTPClientTransport(new URL(v.weatherUrl!)));
+    await mcp.listTools();
+    expect(JSON.stringify(await mcp.callTool({ name: 'forecast', arguments: {} }))).toContain('sunny');
+    await mcp.close();
+    expect(seen).toEqual(['payments /payments/1 pay', 'catalog /items cat', expect.stringMatching(/^shop \/graphql /)]);
     const by = Object.fromEntries(sim.services().map((s) => [s.name, s]));
-    expect([by.payments!.requests, by.payments!.routes, by.payments!.stateful, by.orders!.requests, by.shop!.requests]).toEqual([1, 1, true, 1, undefined]);
+    expect([by.payments!.requests, by.payments!.routes, by.payments!.stateful, by.orders!.requests, by.shop!.requests, by.weather!.requests, by.shipping!.requests]).toEqual([1, 1, true, 1, 1, 1, undefined]);
     expect(by.stock!.faults).toBe('10% answered UNAVAILABLE');
     // an edited collection is served as it is now
     sim.update(api('cat', 'Catalog', '/items', '["film"]'));

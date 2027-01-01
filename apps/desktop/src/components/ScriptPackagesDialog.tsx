@@ -1,11 +1,12 @@
 import { Package, Plus, Save, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { call } from '../api';
-import { promptText, useApp, attempt } from '../store';
+import { promptText, toastError, useApp, attempt } from '../store';
+import { confirmDiscard } from '../lib/unsaved-work';
 import { confirmDelete } from '../lib/undo-delete';
 import { CodeEditor } from './CodeEditor';
 import { GitMark } from './GitMark';
-import { Button, cx, Empty, Modal } from './ui';
+import { Busy, Button, cx, Empty, Modal } from './ui';
 
 const NAME = /^(@[A-Za-z0-9][\w.-]*\/)?[A-Za-z0-9][\w.-]*$/;
 const TEMPLATE = `// Shared code for scripts. Use it with: const utils = tp.require('NAME');
@@ -25,19 +26,33 @@ export function ScriptPackagesDialog({ onClose }: { onClose(): void }) {
   const [list, setList] = useState<Array<{ name: string; size: number }>>([]);
   const [sel, setSel] = useState<string>();
   const [code, setCode] = useState('');
-  const [saved, setSaved] = useState('');
+  /** The code as it is in the file; undefined while it is read. */
+  const [saved, setSaved] = useState<string>();
   const reload = () => call<Array<{ name: string; size: number }>>('packages.list').then(setList);
   useEffect(() => void reload(), []);
   useEffect(() => {
     if (!sel) return;
+    // never the code of the package before under this one's name: Save would write it there
+    let live = true;
+    setSaved(undefined);
     void call<string | null>('packages.get', { name: sel }).then((c) => {
+      if (!live) return;
       setCode(c ?? '');
       setSaved(c ?? '');
+    }, (e: unknown) => {
+      if (!live) return;
+      setSel(undefined);
+      toastError(e);
     });
+    return () => void (live = false);
   }, [sel]);
-  const dirty = !!sel && code !== saved;
+  const dirty = !!sel && saved !== undefined && code !== saved;
+  /** Another package: edits that are not saved are asked about first. */
+  const pick = async (name: string) => {
+    if (name !== sel && (!dirty || (await confirmDiscard([sel!], 'item')))) setSel(name);
+  };
   const save = async () => {
-    if (!sel) return;
+    if (!sel || saved === undefined) return;
     await attempt(async () => {
       await call('packages.save', { name: sel, code });
       setSaved(code);
@@ -49,6 +64,7 @@ export function ScriptPackagesDialog({ onClose }: { onClose(): void }) {
     const name = (await promptText('New script package', { message: 'Name, e.g. utils or @team/auth', okLabel: 'Create' }))?.trim();
     if (!name) return;
     if (!NAME.test(name)) return useApp.getState().toast('Use letters, digits, . _ - (and an optional @scope/)', 'error');
+    if (dirty && !(await confirmDiscard([sel!], 'item'))) return;
     if (list.some((p) => p.name === name)) return setSel(name);
     await call('packages.save', { name, code: TEMPLATE.replace('NAME', name) });
     await reload();
@@ -74,7 +90,7 @@ export function ScriptPackagesDialog({ onClose }: { onClose(): void }) {
       help="test-runner/script-packages"
       onClose={onClose}
       onSubmit={() => void save()}
-      dirty={code !== saved}
+      dirty={dirty}
       width={1000}
       footer={
         <>
@@ -103,7 +119,7 @@ export function ScriptPackagesDialog({ onClose }: { onClose(): void }) {
           </div>
           <div className="flex-1 overflow-auto py-1">
             {list.map((p) => (
-              <button key={p.name} className={cx('w-full text-left px-3 py-1.5 text-sm mono truncate flex items-center gap-2', sel === p.name ? 'bg-accent-soft text-accent' : 'hover:bg-hover')} onClick={() => setSel(p.name)}>
+              <button key={p.name} className={cx('w-full text-left px-3 py-1.5 text-sm mono truncate flex items-center gap-2', sel === p.name ? 'bg-accent-soft text-accent' : 'hover:bg-hover')} onClick={() => void pick(p.name)}>
                 <Package size={12} className="shrink-0 text-muted" />
                 <span className="truncate">{p.name}</span>
                 <span className="ml-auto" />
@@ -113,7 +129,9 @@ export function ScriptPackagesDialog({ onClose }: { onClose(): void }) {
           </div>
         </div>
         <div className="flex-1 min-w-0">
-          {sel ? (
+          {sel && saved === undefined ? (
+            <Busy>Reading the package…</Busy>
+          ) : sel ? (
             <CodeEditor key={sel} language="javascript" value={code} onChange={setCode} />
           ) : (
             <Empty icon={<Package size={24} />} title={list.length ? 'Select a package' : 'No packages yet'}>

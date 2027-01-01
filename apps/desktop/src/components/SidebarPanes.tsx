@@ -9,7 +9,8 @@ import { createEnvironment, deleteEnvironment, duplicateEnvironment, environment
 import { historyMenu, type HistoryMenuEntry } from '../lib/history-menu';
 import { useEnvironments } from '../lib/environments-store';
 import { useGitRepo } from '../lib/git';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { latestOnly } from '../lib/latest';
 import { call } from '../api';
 import { attempt, useApp } from '../store';
 import { openRef } from '../lib/open-ref';
@@ -125,10 +126,11 @@ export interface HistoryItem extends HistoryMenuEntry {
  */
 export function HistoryPane({ kind = 'http', onOpen, noun = 'Requests you send' }: { kind?: string; onOpen?(item: HistoryItem): void; noun?: string }) {
   const [items, setItems] = useState<HistoryItem[]>([]);
+  const latest = useRef(latestOnly()).current;
   const [filter, setFilter] = useState('');
   const [version, setVersion] = useState(0);
   useEffect(() => {
-    const load = () => void call<{ items: HistoryItem[] }>('history.list', { kind, query: filter || undefined, limit: 100 }).then((r) => setItems(r.items));
+    const load = () => void latest(call<{ items: HistoryItem[] }>('history.list', { kind, query: filter || undefined, limit: 100 })).then((r) => setItems(r.items));
     const t = setTimeout(load, 150);
     const off = useApp.subscribe((s, p) => s.activity !== p.activity && Object.keys(s.activity).length < Object.keys(p.activity).length && load());
     return () => (clearTimeout(t), off());

@@ -13,10 +13,12 @@ import { sha1Hex } from '../util/hash.js';
 export interface MockFaults {
   /** Percent of the requests answered with `errorStatus` (0 to 100). */
   errorRate?: number;
-  /** The status of those answers (400 to 599; default 503). */
+  /** The status of those answers (400 to 599, in GraphQL also 200; default 503). */
   errorStatus?: number;
   /** Each request is answered with `errorStatus` this many times before it works (1 to 100): what a client that tries again needs. */
   failFirst?: number;
+  /** The error answers say to come back after so many seconds (`Retry-After`, 1 to 3600). */
+  retryAfter?: number;
   /** Percent of the requests whose connection is closed without an answer (0 to 100). */
   dropRate?: number;
   /** A random extra delay before every answer, up to this many ms. */
@@ -36,6 +38,9 @@ export interface MockRateLimit {
 }
 
 export type MockFault = { kind: 'error'; status: number } | { kind: 'drop' };
+
+/** A GraphQL server says most errors in a 200. */
+const isErrorStatus = (s: number, graphql: boolean) => Number.isInteger(s) && ((s >= 400 && s <= 599) || (graphql && s === 200));
 
 const percent = (v: unknown, what: string): number => {
   const n = Number(String(v ?? '').replace(/%$/, ''));
@@ -84,8 +89,8 @@ function rateLimit(v: unknown): MockRateLimit | undefined {
   return requests ? { requests, ...(windowSeconds !== undefined ? { windowSeconds } : { total: true as const }), ...(per ? { per } : {}) } : undefined;
 }
 
-/** Checked faults from what a person or an agent gave (numbers or text, percent signs allowed). Undefined: none. */
-export function parseMockFaults(o: { errorRate?: unknown; errorStatus?: unknown; dropRate?: unknown; jitterMs?: unknown; rateLimit?: unknown; failFirst?: unknown } | undefined): MockFaults | undefined {
+/** Checked faults from what a person or an agent gave (numbers or text, percent signs allowed). Undefined: none. `graphql`: the error status may be 200 too. */
+export function parseMockFaults(o: { errorRate?: unknown; errorStatus?: unknown; dropRate?: unknown; jitterMs?: unknown; rateLimit?: unknown; failFirst?: unknown; retryAfter?: unknown } | undefined, graphql = false): MockFaults | undefined {
   if (!o) return undefined;
   const out: MockFaults = {};
   if (o.errorRate !== undefined && o.errorRate !== '') out.errorRate = percent(o.errorRate, 'The error rate');
@@ -93,7 +98,7 @@ export function parseMockFaults(o: { errorRate?: unknown; errorStatus?: unknown;
   if ((out.errorRate ?? 0) + (out.dropRate ?? 0) > 100) throw new ApsError('ValidationError', 'The error rate and the drop rate together are more than 100% of the requests');
   if (o.errorStatus !== undefined && o.errorStatus !== '') {
     const s = Number(o.errorStatus);
-    if (!Number.isInteger(s) || s < 400 || s > 599) throw new ApsError('ValidationError', `The error status is an HTTP status from 400 to 599, not "${String(o.errorStatus).slice(0, 30)}"`);
+    if (!isErrorStatus(s, graphql)) throw new ApsError('ValidationError', `The error status is an HTTP status from 400 to 599${graphql ? ', or 200 for errors in a normal answer' : ''}, not "${String(o.errorStatus).slice(0, 30)}"`);
     out.errorStatus = s;
   }
   if (o.jitterMs !== undefined && o.jitterMs !== '') {
@@ -105,6 +110,11 @@ export function parseMockFaults(o: { errorRate?: unknown; errorStatus?: unknown;
     const n = Number(o.failFirst);
     if (!Number.isInteger(n) || n < 0 || n > 100) throw new ApsError('ValidationError', `Fail first is how many times each request fails before it works, 0 to 100, not "${String(o.failFirst).slice(0, 30)}"`);
     if (n) out.failFirst = n;
+  }
+  if (o.retryAfter !== undefined && o.retryAfter !== '') {
+    const n = Number(o.retryAfter);
+    if (!Number.isInteger(n) || n < 0 || n > 3600) throw new ApsError('ValidationError', `Retry after is how many seconds the error answers ask to wait, 0 to 3600, not "${String(o.retryAfter).slice(0, 30)}"`);
+    if (n) out.retryAfter = n;
   }
   if (o.rateLimit !== undefined && o.rateLimit !== null && o.rateLimit !== '') {
     const limit = rateLimit(o.rateLimit);
@@ -246,6 +256,39 @@ export class MockFailFirst {
   }
 }
 
+/** Remembers which request was told to wait (`retryAfter`), to count the ones that came again before the time was over. */
+export class MockRetryAfter {
+  private readonly told = new Map<string, number>(); // bounded: `max`, the oldest first
+  earlyRetries = 0;
+
+  constructor(
+    readonly seconds: number,
+    private readonly max = MAX_REFUSED,
+  ) {}
+
+  /** A request came in at `arrivedAt` (ms): did it come too early? One sent side by side with the first is no retry. */
+  arrived(key: string, arrivedAt: number): boolean {
+    const at = this.told.get(key);
+    if (at === undefined || arrivedAt <= at) return false;
+    this.told.delete(key);
+    const early = arrivedAt < at + this.seconds * 1000;
+    if (early) this.earlyRetries++;
+    return early;
+  }
+
+  /** The request was answered with an error and told to wait. */
+  tell(key: string, now: number): void {
+    this.told.delete(key);
+    if (this.told.size >= this.max) this.told.delete(this.told.keys().next().value!);
+    this.told.set(key, now);
+  }
+
+  reset(): void {
+    this.told.clear();
+    this.earlyRetries = 0;
+  }
+}
+
 /** The headers of a rate limit, in the spelling of the IETF draft and in the older one (`X-RateLimit-Reset` as the time in seconds, like GitHub). */
 export function rateLimitHeaders(limit: MockRateLimit, s: RateLimitState, now = Date.now()): Record<string, string> {
   const reset = s.resetSeconds;
@@ -270,14 +313,14 @@ export const rateLimitRefusal = (what: string, l: MockRateLimit, s: RateLimitSta
  * What happens to one request: the fault its own `x-mock-fault` header asks for, else one by chance under the server's
  * faults, and how long the answer waits. `random` gives numbers in [0, 1) (Math.random; a test passes its own).
  */
-export function mockFaultFor(faults: MockFaults | undefined, header: string | undefined, random: () => number = Math.random): { fault?: MockFault; delayMs: number } {
+export function mockFaultFor(faults: MockFaults | undefined, header: string | undefined, random: () => number = Math.random, graphql = false): { fault?: MockFault; delayMs: number } {
   const asked = (header ?? '').trim().toLowerCase();
   if (asked) {
     const [name, value] = asked.split('=').map((x) => x.trim());
     if (name === 'drop') return { fault: { kind: 'drop' }, delayMs: 0 };
     if (name === 'error') {
       const s = Number(value);
-      return { fault: { kind: 'error', status: Number.isInteger(s) && s >= 400 && s <= 599 ? s : (faults?.errorStatus ?? 503) }, delayMs: 0 };
+      return { fault: { kind: 'error', status: isErrorStatus(s, graphql) ? s : (faults?.errorStatus ?? 503) }, delayMs: 0 };
     }
     if (name === 'delay') return { delayMs: Math.min(Math.max(Number(value) || 0, 0), 60_000) };
     if (name === 'none') return { delayMs: 0 };
@@ -293,7 +336,8 @@ export function mockFaultFor(faults: MockFaults | undefined, header: string | un
 /** One line for a log or a start message: `10% answered 503, 2% dropped, up to 300 ms late`. */
 export function describeMockFaults(f: MockFaults | undefined): string {
   if (!f) return '';
-  return [f.failFirst ? `each request answered ${f.errorStatus ?? 503} the first ${f.failFirst === 1 ? 'time' : `${f.failFirst} times`}` : '', f.errorRate ? `${f.errorRate}% answered ${f.errorStatus ?? 503}` : '', f.dropRate ? `${f.dropRate}% dropped` : '', f.jitterMs ? `up to ${f.jitterMs} ms late` : '', f.rateLimit ? `at most ${rateLimitWords(f.rateLimit)}` : '']
+  const status = f.errorStatus === 200 ? '200 with errors' : String(f.errorStatus ?? 503);
+  return [f.failFirst ? `each request answered ${status} the first ${f.failFirst === 1 ? 'time' : `${f.failFirst} times`}` : '', f.errorRate ? `${f.errorRate}% answered ${status}` : '', f.retryAfter && (f.failFirst || f.errorRate) ? `with Retry-After: ${f.retryAfter}` : '', f.dropRate ? `${f.dropRate}% dropped` : '', f.jitterMs ? `up to ${f.jitterMs} ms late` : '', f.rateLimit ? `at most ${rateLimitWords(f.rateLimit)}` : '']
     .filter(Boolean)
     .join(', ');
 }

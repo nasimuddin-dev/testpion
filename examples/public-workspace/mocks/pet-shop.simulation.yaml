@@ -1,0 +1,15 @@
+# Three services a pet shop's website depends on, started together on this computer; nothing goes to the internet.
+# Start it in any collection's Mock tab (Start several mocks together), or: testpion mock up pet-shop
+# With your own tests:                                          testpion mock up pet-shop -- npm test
+name: Pet shop on a bad day
+description: A GraphQL catalog that fails each request once, a payments server and a weather server; offline.
+services:
+  # {{catalogUrl}}: each query gets an error the first time, in a normal answer (200) as most GraphQL servers do.
+  # Does your page notice, wait the second it is asked to, and try again?
+  - name: catalog
+    graphql: mocks/pet-shop.graphql
+    faults: { failFirst: 1, errorStatus: 200, retryAfter: 1, jitterMs: 300 }
+  - name: payments
+    mcp: mocks/payments.mcp-mock.yaml
+  - name: weather
+    mcp: mocks/weather.mcp-mock.yaml

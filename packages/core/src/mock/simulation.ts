@@ -80,11 +80,11 @@ export interface RunningService {
   routes?: number;
   faults?: string;
   stateful?: boolean;
-  /** Requests, calls or messages so far; undefined for a service that is not counted (GraphQL, MCP, real). */
+  /** Requests, calls or messages so far; undefined for a real service (its requests do not pass through here). MCP: tool calls, resource reads and prompts. */
   requests?: number;
-  /** A collection with a rate limit: refused requests that came again before the wait of `Retry-After` was over. */
+  /** A collection or GraphQL service with a rate limit or `retryAfter`: refused requests that came again before the wait of `Retry-After` was over. */
   earlyRetries?: number;
-  /** A collection with `failFirst`: requests that failed and did not come again until they worked. */
+  /** A collection or GraphQL service with `failFirst`: requests that failed and did not come again until they worked. */
   gaveUp?: number;
 }
 
@@ -106,13 +106,14 @@ const SOURCES = ['collection', 'graphql', 'grpc', 'websocket', 'mcp', 'real'] as
 /** What each kind of service can be told besides its source, name, variable and port. */
 const OPTIONS: Record<SimulationKind, readonly string[]> = {
   collection: ['delayMs', 'stateful', 'fallback', 'faults'],
-  graphql: ['delayMs'],
+  graphql: ['delayMs', 'faults'],
   grpc: ['delayMs', 'faults'],
   websocket: [],
   mcp: [],
   real: [],
 };
-const FAULTS: Partial<Record<SimulationKind, readonly string[]>> = { collection: ['errorRate', 'errorStatus', 'dropRate', 'jitterMs', 'rateLimit', 'failFirst'], grpc: ['errorRate', 'jitterMs', 'rateLimit'] };
+const HTTP_FAULTS = ['errorRate', 'errorStatus', 'dropRate', 'jitterMs', 'rateLimit', 'failFirst', 'retryAfter'] as const;
+const FAULTS: Partial<Record<SimulationKind, readonly string[]>> = { collection: HTTP_FAULTS, graphql: HTTP_FAULTS, grpc: ['errorRate', 'jitterMs', 'rateLimit'] };
 
 const invalid = (message: string, suggestions?: string[]) => new ApsError('ValidationError', message, suggestions ? { suggestions } : undefined);
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -189,7 +190,7 @@ function serviceOf(v: unknown, i: number): SimulationService {
     const bad = Object.keys(v.faults).find((k) => !allowed.includes(k));
     if (bad) throw invalid(`${what}: \`faults\` has no "${bad}"${kind === 'grpc' ? ' for a gRPC service' : ''}: its fields are ${allowed.join(', ')}`);
     try {
-      faults = parseMockFaults(v.faults);
+      faults = parseMockFaults(v.faults, kind === 'graphql');
     } catch (e) {
       throw e instanceof ApsError ? invalid(`${what}: ${e.message}`) : e;
     }
@@ -263,7 +264,7 @@ type SimulationRequest = Parameters<NonNullable<MockServerOptions['onRequest']>>
 export async function startSimulation(
   store: WorkspaceStore,
   def: SimulationDefinition,
-  opts: { /** A request a collection's mock answered. */ onRequest?: (service: SimulationService, e: SimulationRequest, at: { url?: string; collectionId?: string }) => void; /** Something was counted (a request, a call, a message). */ onActivity?: () => void } = {},
+  opts: { /** A request a collection's or a GraphQL mock answered. */ onRequest?: (service: SimulationService, e: SimulationRequest, at: { url?: string; collectionId?: string }) => void; /** Something was counted (a request, a call, a message). */ onActivity?: () => void } = {},
 ): Promise<RunningSimulation> {
   const running = new Map<string, Started>();
   const counts = new Map<string, number>();
@@ -300,7 +301,7 @@ export async function startSimulation(
           ...(at.routes ? { routes: at.routes() } : {}),
           ...(faults ? { faults } : {}),
           ...(s.stateful ? { stateful: true } : {}),
-          ...(['collection', 'grpc', 'websocket'].includes(s.kind) ? { requests: counts.get(s.name) ?? 0 } : {}),
+          ...(s.kind !== 'real' ? { requests: counts.get(s.name) ?? 0 } : {}),
           ...(at.earlyRetries?.() === undefined ? {} : { earlyRetries: at.earlyRetries() }),
           ...(at.gaveUp?.() === undefined ? {} : { gaveUp: at.gaveUp() }),
         };
@@ -324,8 +325,8 @@ async function startService(store: WorkspaceStore, s: SimulationService, on: { c
       return { url: m.url, routes: () => m.routes.length, earlyRetries: () => m.earlyRetries, gaveUp: () => m.gaveUp, update: (c) => m.update(c), collectionId: collection.id, close: () => m.close() };
     }
     case 'graphql': {
-      const m = await startGraphQLMockServer(schemaFromText(textOf(store, first)), { port: s.port, delayMs: s.delayMs });
-      return { url: m.url, close: () => m.close() };
+      const m = await startGraphQLMockServer(schemaFromText(textOf(store, first)), { port: s.port, delayMs: s.delayMs, faults: s.faults, onRequest: (e) => (on.count(), on.onRequest?.(e)) });
+      return { url: m.url, earlyRetries: () => m.earlyRetries, gaveUp: () => m.gaveUp, close: () => m.close() };
     }
     case 'grpc': {
       const files = (Array.isArray(s.source) ? s.source : [s.source]).map((f) => ({ name: f.replace(/\\/g, '/').replace(/^protos\//, ''), text: textOf(store, f) }));
@@ -337,7 +338,7 @@ async function startService(store: WorkspaceStore, s: SimulationService, on: { c
       return { url: m.url, close: () => m.close() };
     }
     case 'mcp': {
-      const m = await startMcpMockHttp(loadMcpMock(textOf(store, first)), { port: s.port });
+      const m = await startMcpMockHttp(loadMcpMock(textOf(store, first)), { port: s.port, onUse: () => on.count() });
       return { url: m.url, close: () => m.close() };
     }
   }

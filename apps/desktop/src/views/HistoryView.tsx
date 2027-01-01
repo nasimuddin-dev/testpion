@@ -1,5 +1,6 @@
 import { plural } from '../lib/format';
 import { latestOnly } from '../lib/latest';
+import { pagedList, withPage } from '../lib/paged';
 import { trafficKindLabel, trafficKindOptions } from '../lib/traffic-kinds';
 import { CompareView, type Compared } from '../components/ResponseHistory';
 import { Database, History, RotateCcw, Trash2 } from 'lucide-react';
@@ -186,13 +187,15 @@ export function HistoryView() {
   // only a request can be a step of a flow
   const steps = (picked?.ids ?? []).filter((id) => ['http', 'graphql'].includes(pickedEntries.get(id)?.kind ?? ''));
   const noSteps = steps.length ? undefined : 'None of the picked entries is an HTTP or GraphQL request';
+  const pages = useRef(pagedList<Entry>()).current;
   const load = useCallback(
     async (reset = true) => {
-      const r = await call<{ items: Entry[]; total: number }>('history.list', { query: query || undefined, kind: kind || undefined, failed: failedOnly || undefined, limit: 200, offset: reset ? 0 : items.length });
-      setItems((x) => (reset ? r.items : [...x, ...r.items]));
+      const r = await pages.page(reset, (offset) => call<{ items: Entry[]; total: number }>('history.list', { query: query || undefined, kind: kind || undefined, failed: failedOnly || undefined, limit: 200, offset }));
+      if (!r) return;
+      setItems((x) => (reset ? r.items : withPage(x, r.items)));
       setTotal(r.total);
     },
-    [query, kind, failedOnly, items.length],
+    [query, kind, failedOnly, pages],
   );
   useFilteredLoad(() => void load(true), query, [kind, failedOnly]);
   useEffect(() => {

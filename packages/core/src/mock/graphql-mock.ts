@@ -8,6 +8,9 @@ import { nodeRequire } from '../util/lazy-require.js';
 let graphqlMod: typeof import('graphql') | undefined;
 const gql = (): typeof import('graphql') => (graphqlMod ??= typeof require === 'function' ? require('graphql') : nodeRequire('graphql'));
 import { ApsError } from '../errors.js';
+import { flattenHeaders } from '../util/headers.js';
+import { MockGate } from './mock-gate.js';
+import type { MockFaults } from './mock-faults.js';
 
 /**
  * GraphQL mock: answers any valid query against a schema with fake, correctly typed data, so a
@@ -136,6 +139,10 @@ export function createGraphQLMock(schema: GraphQLSchema, opts: GraphQLMockOption
 export interface GraphQLMockServer {
   url: string;
   port: number;
+  /** With a rate limit or `retryAfter`: how many refused requests came again before the wait was over. */
+  readonly earlyRetries?: number;
+  /** With `failFirst`: how many requests failed and have not come again until they worked. */
+  readonly gaveUp?: number;
   close(): Promise<void>;
   /** Replace the schema or overrides of a running mock. */
   update(schema: GraphQLSchema, opts?: GraphQLMockOptions): void;
@@ -143,15 +150,57 @@ export interface GraphQLMockServer {
 
 const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
 
+/** One request a GraphQL mock answered. `example`: `fault`, or the operation (`query Patients`); nothing when it could not be read. */
+export interface GraphQLMockRequest {
+  method: string;
+  path: string;
+  query?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  /** 0: the connection was closed without an answer. */
+  status: number;
+  example?: string;
+  responseHeaders?: Record<string, string>;
+  responseBody?: string;
+  ms: number;
+  /** Refused before, and sent again before the wait of `Retry-After` was over. */
+  early?: true;
+}
+
+export interface GraphQLMockServerOptions extends GraphQLMockOptions {
+  port?: number;
+  host?: string;
+  delayMs?: number;
+  /** A bad day on purpose (mock-faults.ts); `errorStatus: 200` sends the errors in a normal answer, as most GraphQL servers do. */
+  faults?: MockFaults;
+  onRequest?: (e: GraphQLMockRequest) => void;
+}
+
+/** `query Patients`, `mutation addPet`: the operation's own name, or its first field. */
+function operationLabel(query: string, operationName?: string): string | undefined {
+  try {
+    const ops = gql().parse(query).definitions.filter((d) => d.kind === 'OperationDefinition');
+    const op = ops.find((d) => d.name?.value === operationName) ?? ops[0];
+    const first = op?.selectionSet.selections[0];
+    return op && `${op.operation} ${op.name?.value ?? (first?.kind === 'Field' ? first.name.value : '')}`.trim();
+  } catch {
+    return undefined;
+  }
+}
+
 /** Serve a GraphQL mock on localhost: POST (or GET with ?query=) at any path, e.g. /graphql. */
-export async function startGraphQLMockServer(schema: GraphQLSchema, opts: GraphQLMockOptions & { port?: number; host?: string; delayMs?: number } = {}): Promise<GraphQLMockServer> {
+export async function startGraphQLMockServer(schema: GraphQLSchema, opts: GraphQLMockServerOptions = {}): Promise<GraphQLMockServer> {
   const host = opts.host ?? '127.0.0.1';
   if (!LOCAL_HOSTS.has(host)) throw new ApsError('ConfigurationError', `The GraphQL mock only listens on localhost, not ${host}`);
   let mock = createGraphQLMock(schema, opts);
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
-  const send = (res: ServerResponse, status: number, body: unknown) => {
-    res.writeHead(status, { ...cors, 'content-type': 'application/json', 'x-mock': 'graphql' });
-    res.end(JSON.stringify(body));
+  const gate = new MockGate(opts.faults, { what: 'GraphQL mock', graphql: true });
+  const write = (res: ServerResponse, status: number, body: unknown, extra: Record<string, string> = {}) => {
+    const headers = { ...cors, 'access-control-expose-headers': '*', 'content-type': 'application/json', 'x-mock': 'graphql', ...extra };
+    const text = JSON.stringify(body);
+    res.writeHead(status, headers);
+    res.end(text);
+    return { responseHeaders: headers, responseBody: text };
   };
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     // DNS rebinding: a page on another name that resolves to this computer sends its own Host header
@@ -163,38 +212,64 @@ export async function startGraphQLMockServer(schema: GraphQLSchema, opts: GraphQ
       res.writeHead(204, cors);
       return res.end();
     }
+    const t0 = Date.now();
+    const arrivedAt = performance.now();
     const u = new URL(req.url ?? '/', 'http://mock');
+    let body: string | undefined;
+    if (req.method !== 'GET') {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const c of req) {
+        size += (c as Buffer).length;
+        if (size > 1024 * 1024) return void write(res, 413, { errors: [{ message: 'Request body too large' }] });
+        chunks.push(c as Buffer);
+      }
+      body = Buffer.concat(chunks).toString('utf8');
+    }
+    const headers = flattenHeaders(req.headers);
+    const seen = { method: req.method ?? 'GET', path: u.pathname, query: u.search, headers, ...(body ? { body } : {}) };
+    // the faults stand before the API: a refused request is not even read
+    const at = await gate.pass({ method: seen.method, url: req.url ?? '/', path: u.pathname, headers, body, arrivedAt });
+    if (at.dropped) {
+      req.socket.destroy();
+      return opts.onRequest?.({ ...seen, status: 0, example: 'fault', ms: Date.now() - t0 });
+    }
+    if (at.refused) {
+      const { status, code, message, early } = at.refused;
+      const sent = write(res, status, { errors: [{ message, extensions: { code: code.toUpperCase() } }] }, { ...at.headers, ...at.refused.headers });
+      return opts.onRequest?.({ ...seen, status, example: 'fault', ...sent, ms: Date.now() - t0, ...(early ? { early } : {}) });
+    }
+    const send = (status: number, answer: unknown, example?: string) => {
+      const sent = write(res, status, answer, at.headers);
+      opts.onRequest?.({ ...seen, status, ...(example ? { example } : {}), ...sent, ms: Date.now() - t0 });
+    };
     let payload: { query?: string; variables?: Record<string, unknown>; operationName?: string } = {};
     if (req.method === 'GET') {
       let variables: Record<string, unknown> | undefined;
       try {
         variables = u.searchParams.get('variables') ? JSON.parse(u.searchParams.get('variables')!) : undefined;
       } catch {
-        return send(res, 400, { errors: [{ message: 'The parameter "variables" must be JSON' }] });
+        return send(400, { errors: [{ message: 'The parameter "variables" must be JSON' }] });
       }
       payload = { query: u.searchParams.get('query') ?? undefined, operationName: u.searchParams.get('operationName') ?? undefined, variables };
     } else {
-      const chunks: Buffer[] = [];
-      let size = 0;
-      for await (const c of req) {
-        size += (c as Buffer).length;
-        if (size > 1024 * 1024) return send(res, 413, { errors: [{ message: 'Request body too large' }] });
-        chunks.push(c as Buffer);
-      }
       try {
-        payload = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        payload = JSON.parse(body || '{}');
       } catch {
-        return send(res, 400, { errors: [{ message: 'The body must be JSON: { "query": "…", "variables": { … } }' }] });
+        return send(400, { errors: [{ message: 'The body must be JSON: { "query": "…", "variables": { … } }' }] });
       }
     }
-    if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return send(res, 400, { errors: [{ message: 'The body must be one request: { "query": "…", "variables": { … } }' }] });
-    if (typeof payload.query !== 'string' || !payload.query) return send(res, 400, { errors: [{ message: 'Missing "query"' }] });
+    if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return send(400, { errors: [{ message: 'The body must be one request: { "query": "…", "variables": { … } }' }] });
+    if (typeof payload.query !== 'string' || !payload.query) return send(400, { errors: [{ message: 'Missing "query"' }] });
     if (opts.delayMs) await new Promise((ok) => setTimeout(ok, opts.delayMs));
     const r = mock.run(payload.query, payload.variables, payload.operationName);
-    send(res, r.data === undefined && r.errors ? 400 : 200, r);
+    send(r.data === undefined && r.errors ? 400 : 200, r, operationLabel(payload.query, payload.operationName));
   };
   const server = createServer((req, res) => {
-    handle(req, res).catch((e) => send(res, 500, { errors: [{ message: (e as Error).message }] }));
+    handle(req, res).catch((e) => {
+      if (res.headersSent || res.destroyed) return void res.end();
+      write(res, 500, { errors: [{ message: (e as Error).message }] });
+    });
   });
   await new Promise<void>((ok, fail) => {
     server.once('error', (e: NodeJS.ErrnoException) => fail(e.code === 'EADDRINUSE' ? new ApsError('ConfigurationError', `Port ${opts.port} is already in use`, { suggestions: ['Pick another port, or 0 for any free port.'] }) : e));
@@ -204,6 +279,12 @@ export async function startGraphQLMockServer(schema: GraphQLSchema, opts: GraphQ
   return {
     url: `http://${host === '::1' ? '[::1]' : host}:${port}/graphql`,
     port,
+    get earlyRetries() {
+      return gate.earlyRetries;
+    },
+    get gaveUp() {
+      return gate.gaveUp;
+    },
     close: () =>
       new Promise((ok) => {
         server.close(() => ok());

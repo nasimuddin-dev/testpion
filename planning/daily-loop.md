@@ -53,7 +53,7 @@ Next to review: the views of the app that no plan opens. (`scripts/convert` stil
 
 **Candidates** (source, why):
 
-- Simulations, what is left: counting GraphQL and MCP requests, faults for GraphQL mocks, an example in the Examples workspace, a form beside the text, `--watch` that follows edited examples (the mocks keep the ones of the start).
+- Simulations, what is left: fault fields for the GraphQL tab's own **Mock** button (the CLI and simulations have them), a form beside the text, `--watch` that follows edited examples (the mocks keep the ones of the start).
 - Rate limits of mocks, what is left: a sliding window.
 - JSON trees and tables show a long number rounded (they read the parsed value); the Pretty and Raw views are right.
 - AI answers from a cache, what is left: a match that leaves out changing parts of a question (a date, an id), stored answers that grow old, the cache for a test step or an evaluation without the proxy (record and replay: https://pypi.org/project/pytest-agentcontract, https://www.docker.com/blog/deterministic-ai-testing-with-session-recording-in-cagent/).

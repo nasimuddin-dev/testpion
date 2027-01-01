@@ -224,9 +224,9 @@ export function SimulationDialog() {
                       </td>
                       <td className="mono text-xs">{`{{${s.variable}}}`}</td>
                       <td className="pr-3 text-right tabular-nums" data-simulation-requests>
-                        {s.requests ?? <span className="text-muted" title={s.kind === 'real' ? 'Requests to a real service do not pass through TestPion' : 'Not counted for this kind of service'}>—</span>}
+                        {s.requests ?? <span className="text-muted" title="Requests to a real service do not pass through TestPion">—</span>}
                         {!!s.earlyRetries && (
-                          <span className="block text-xs text-warn" title="Requests the rate limit refused that came again before the wait of Retry-After was over" data-simulation-early>
+                          <span className="block text-xs text-warn" title="Requests that were refused and came again before the wait of Retry-After was over" data-simulation-early>
                             {s.earlyRetries} did not wait
                           </span>
                         )}
