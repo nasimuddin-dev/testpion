@@ -94,6 +94,19 @@ export function folderChain(collection: Collection, requestId: string): Collecti
   return find(collection.items, []) ?? [];
 }
 
+/** A folder of a collection and the folders around it (outer to inner). */
+export function folderById(collection: Pick<Collection, 'items'>, id: string): { folder: CollectionFolder; parents: CollectionFolder[] } | undefined {
+  const find = (nodes: CollectionNode[], parents: CollectionFolder[]): { folder: CollectionFolder; parents: CollectionFolder[] } | undefined => {
+    for (const n of nodes) {
+      if (n.kind !== 'folder') continue;
+      const r = n.id === id ? { folder: n, parents } : find(n.items, [...parents, n]);
+      if (r) return r;
+    }
+    return undefined;
+  };
+  return find(collection.items, []);
+}
+
 /** Folder variables of a chain as one map (inner folders win). */
 export { folderVariables };
 
@@ -115,7 +128,7 @@ export function collectionRequestToTest(collection: Collection, ref: CollectionR
   };
   if (ref.node.kind === 'graphql') {
     const r = ref.node.request;
-    return { ...base, ...scripts, type: 'graphql', endpoint: r.endpoint, query: r.query, graphqlVariables: r.variables, operationName: r.operationName, headers: withInheritedHeaders(r.headers, inheritedHeaders(collection, ref.folders)), auth: ref.auth ?? r.auth, ...(r.persistedQueries ? { persistedQueries: true } : {}), ...(r.subscriptionTransport === 'sse' ? { subscriptionTransport: 'sse' as const } : {}) };
+    return { ...base, ...scripts, type: 'graphql', endpoint: r.endpoint, query: r.query, graphqlVariables: r.variables, operationName: r.operationName, ...withFolderDefaults({ headers: r.headers, settings: r.settings }, collection, ref.folders), auth: ref.auth ?? r.auth, ...(r.connectionParams ? { connectionParams: r.connectionParams } : {}), ...(r.persistedQueries ? { persistedQueries: true } : {}), ...(r.subscriptionTransport === 'sse' ? { subscriptionTransport: 'sse' as const } : {}) };
   }
   return { ...base, ...scripts, type: 'http', request: withFolderDefaults({ ...ref.node.request, auth: ref.auth ?? { type: 'none' } }, collection, ref.folders) };
 }

@@ -84,8 +84,8 @@ interface Draft {
 }
 
 /** A saved GraphQL request's fields, compared to tell unsaved edits and a change on disk apart. */
-function gqlSnapshot(x: Pick<Draft, 'endpoint' | 'query' | 'variables' | 'headers' | 'auth' | 'operationName' | 'assertions' | 'preRequestScript' | 'testScript' | 'persistedQueries' | 'subscriptionTransport'>): string {
-  return JSON.stringify([x.endpoint, x.query, x.variables, x.headers ?? [], x.auth ?? null, x.operationName ?? null, x.assertions ?? [], x.preRequestScript || null, x.testScript || null, !!x.persistedQueries, ...(x.subscriptionTransport ? [x.subscriptionTransport] : [])]);
+function gqlSnapshot(x: Pick<Draft, 'endpoint' | 'query' | 'variables' | 'headers' | 'auth' | 'operationName' | 'assertions' | 'preRequestScript' | 'testScript' | 'persistedQueries' | 'subscriptionTransport' | 'connectionParams'>): string {
+  return JSON.stringify([x.endpoint, x.query, x.variables, x.headers ?? [], x.auth ?? null, x.operationName ?? null, x.assertions ?? [], x.preRequestScript || null, x.testScript || null, !!x.persistedQueries, ...(x.subscriptionTransport ? [x.subscriptionTransport] : []), ...(x.connectionParams?.trim() ? [{ connectionParams: x.connectionParams }] : [])]);
 }
 
 interface SubEvent {
@@ -106,13 +106,13 @@ query GetPatient($id: ID!) {
   }
 }
 `;
-/** GraphQL variables as editor text: saved requests may keep them as a JSON object. */
 /** A saved request as this editor's fields (opening it, or taking the version on disk), with its snapshot as the base. */
 function draftOf(collectionId: string, n: SavedGraphQLRequest): Partial<Draft> {
-  const f = { endpoint: n.request.endpoint, query: n.request.query, variables: variablesText(n.request.variables), headers: n.request.headers ?? [], auth: n.request.auth, assertions: n.assertions ?? [], collectionId, requestId: n.id, name: n.name, operationName: n.request.operationName, persistedQueries: n.request.persistedQueries, subscriptionTransport: n.request.subscriptionTransport, preRequestScript: n.preRequestScript, testScript: n.testScript };
+  const f = { endpoint: n.request.endpoint, query: n.request.query, variables: variablesText(n.request.variables), headers: n.request.headers ?? [], auth: n.request.auth, assertions: n.assertions ?? [], collectionId, requestId: n.id, name: n.name, operationName: n.request.operationName, persistedQueries: n.request.persistedQueries, subscriptionTransport: n.request.subscriptionTransport, connectionParams: variablesText(n.request.connectionParams) || undefined, preRequestScript: n.preRequestScript, testScript: n.testScript };
   return { ...f, base: gqlSnapshot(f) };
 }
 
+/** A JSON map as editor text: saved requests may keep one as an object. */
 function variablesText(v: unknown): string {
   if (typeof v === 'string') return v;
   if (v == null) return '';
@@ -135,11 +135,17 @@ export function GraphQLView() {
   const [introspecting, setIntrospecting] = useState(false);
   const [schemaError, setSchemaError] = useState<NormalizedError>();
   const [mockUrl, setMockUrl] = useState<string>();
-  useEffect(() => void call<{ url: string } | null>('gql.mock.status').then((r) => setMockUrl(r?.url)), []);
+  /** The schema this tab gave the mock: another one since (introspected again) is taken over with a click. */
+  const [mockedSdl, setMockedSdl] = useState<string>();
+  const mockBehind = !!mockUrl && !!sdl && mockedSdl !== undefined && mockedSdl !== sdl;
+  // (there is one mock for all tabs: another one may have started or stopped it)
+  useEffect(() => {
+    if (active) void call<{ url: string } | null>('gql.mock.status').then((r) => setMockUrl(r?.url));
+  }, [active]);
   /** Serve fake data for the introspected schema on localhost, so a front end can work without the real API. */
   const toggleMock = async () => {
     try {
-      if (mockUrl) {
+      if (mockUrl && !mockBehind) {
         await call('gql.mock.stop');
         setMockUrl(undefined);
         useApp.getState().toast('GraphQL mock stopped', 'success');
@@ -148,6 +154,8 @@ export function GraphQLView() {
       if (!sdl) return useApp.getState().toast('Introspect the schema first, then mock it', 'error');
       const r = await call<{ url: string }>('gql.mock.start', { sdl });
       setMockUrl(r.url);
+      setMockedSdl(sdl);
+      if (mockBehind) return useApp.getState().toast('The GraphQL mock answers with the new schema', 'success');
       const copied = await copyQuietly(r.url);
       useApp.getState().toast(`GraphQL mock running at ${r.url}${copied ? ' (copied)' : ''}. Every valid query gets fake, correctly typed data.`, 'success');
     } catch (e) {
@@ -199,7 +207,7 @@ export function GraphQLView() {
     setIntrospecting(true);
     setSchemaError(undefined);
     try {
-      const r = await call<{ sdl: string; summary: SchemaSummary }>('gql.introspect', { request: { endpoint: d.endpoint, headers: d.headers, auth: d.auth?.type === 'inherit' ? undefined : d.auth }, environment: env });
+      const r = await call<{ sdl: string; summary: SchemaSummary }>('gql.introspect', { request: { endpoint: d.endpoint, headers: d.headers, auth: d.auth }, environment: env, collectionId: d.collectionId, requestId: d.requestId });
       setSchema(r.summary);
       setSdl(r.sdl);
       setGraphQLSchema(r.sdl);
@@ -307,11 +315,11 @@ export function GraphQLView() {
     earlyEvents.current = [];
     try {
       const answered = await callAsking<{ id: string; protocol: string }>('gql.subscribe', {
-        request: { endpoint: d.endpoint, query: d.query, variables: d.variables, headers: d.headers, auth: d.auth, subscriptionTransport: d.subscriptionTransport },
+        request: { endpoint: d.endpoint, query: d.query, variables: d.variables, headers: d.headers, auth: d.auth, subscriptionTransport: d.subscriptionTransport, connectionParams: d.connectionParams },
         environment: env,
         collectionId: d.collectionId,
+        requestId: d.requestId,
         operationName: d.operationName && operations.some((o) => o.name === d.operationName) ? d.operationName : undefined,
-        connectionParams: d.connectionParams,
       }, `GraphQL ${d.name}`);
       if (!answered) {
         earlyEvents.current = undefined;
@@ -341,7 +349,7 @@ export function GraphQLView() {
       const opName = d.operationName && operations.some((o) => o.name === d.operationName) ? d.operationName : operations.length > 1 ? operations[0]?.name : undefined;
       const answered = await callAsking<any>('gql.send', {
         id,
-        request: { endpoint: d.endpoint, query: d.query, variables: d.variables, operationName: opName, headers: d.headers, auth: d.auth?.type === 'inherit' ? undefined : d.auth, ...(d.persistedQueries ? { persistedQueries: true } : {}), ...(d.subscriptionTransport ? { subscriptionTransport: d.subscriptionTransport } : {}) },
+        request: { endpoint: d.endpoint, query: d.query, variables: d.variables, operationName: opName, headers: d.headers, auth: d.auth, ...(d.persistedQueries ? { persistedQueries: true } : {}), ...(d.subscriptionTransport ? { subscriptionTransport: d.subscriptionTransport } : {}) },
         environment: env,
         collectionId: d.collectionId,
         requestId: d.requestId,
@@ -425,7 +433,7 @@ export function GraphQLView() {
       kind: 'graphql',
       id: d.requestId ?? uid('gql-'),
       name,
-      request: { endpoint: d.endpoint, query: d.query, variables: d.variables, headers: d.headers, auth: d.auth, operationName: d.operationName, ...(d.persistedQueries ? { persistedQueries: true } : {}), ...(d.subscriptionTransport ? { subscriptionTransport: d.subscriptionTransport } : {}) },
+      request: { endpoint: d.endpoint, query: d.query, variables: d.variables, headers: d.headers, auth: d.auth, operationName: d.operationName, ...(d.persistedQueries ? { persistedQueries: true } : {}), ...(d.subscriptionTransport ? { subscriptionTransport: d.subscriptionTransport } : {}), ...(d.connectionParams?.trim() ? { connectionParams: d.connectionParams } : {}) },
       assertions: d.assertions,
       preRequestScript: d.preRequestScript || undefined,
       testScript: d.testScript || undefined,
@@ -455,7 +463,7 @@ export function GraphQLView() {
       // never saved without the variables as if there were none: the file would run another query
       return useApp.getState().toast(`The variables are not valid JSON (${asError(e).message}): fix them, then save the test file`, 'error');
     }
-    void saveAsTestFile(d.name || selectedOp?.name || 'GraphQL query', { kind: 'graphql', endpoint: d.endpoint, query: d.query, variables, operationName: operations.length > 1 ? selectedOp?.name : undefined, headers: d.headers, auth: d.auth, ...(d.persistedQueries ? { persistedQueries: true } : {}), ...(d.subscriptionTransport ? { subscriptionTransport: d.subscriptionTransport } : {}) }, d.assertions);
+    void saveAsTestFile(d.name || selectedOp?.name || 'GraphQL query', { kind: 'graphql', endpoint: d.endpoint, query: d.query, variables, operationName: operations.length > 1 ? selectedOp?.name : undefined, headers: d.headers, auth: d.auth, ...(d.persistedQueries ? { persistedQueries: true } : {}), ...(d.subscriptionTransport ? { subscriptionTransport: d.subscriptionTransport } : {}), connectionParams: d.connectionParams, preRequestScript: d.preRequestScript, testScript: d.testScript }, d.assertions);
   };
   const renameTabTo = (name: string) => setD((x) => ({ ...x, name }));
   // a request never saved is unsaved once it differs from what a new tab starts with: closing its tab asks
@@ -474,9 +482,9 @@ export function GraphQLView() {
         <Button icon={<Network size={13} />} variant={schemaOpen ? 'soft' : 'default'} aria-pressed={schemaOpen} title="Show or hide the schema explorer" onClick={() => setSchemaOpen(!schemaOpen)}>
           <span className="hidden @[52rem]:inline">Schema</span>
         </Button>
-        <Tooltip content={mockUrl ? `Mock running at ${mockUrl}: click to stop` : sdl ? 'Serve fake data for this schema on localhost' : 'Introspect a schema first'}>
+        <Tooltip content={mockBehind ? `Mock running at ${mockUrl} with the schema from before: click to give it the new one` : mockUrl ? `Mock running at ${mockUrl}: click to stop` : sdl ? 'Serve fake data for this schema on localhost' : 'Introspect a schema first'}>
           <Button variant={mockUrl ? 'soft' : 'default'} icon={<FlaskConical size={13} />} onClick={() => void toggleMock()} disabled={!mockUrl && !sdl} reason="Introspect the schema first">
-            <span className="hidden @[52rem]:inline">{mockUrl ? 'Mock on' : 'Mock'}</span>
+            <span className="hidden @[52rem]:inline">{mockBehind ? 'Update mock' : mockUrl ? 'Mock on' : 'Mock'}</span>
           </Button>
         </Tooltip>
         <Toggle checked={!!d.persistedQueries} onChange={(v) => set({ persistedQueries: v || undefined })} label="APQ" title="Automatic persisted queries (Apollo's APQ): the query's hash is sent first, and the query only when the server does not know it yet; the response says hit, registered or unsupported" className="shrink-0" data-gql-apq />

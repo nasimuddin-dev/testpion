@@ -37,7 +37,7 @@ import { headerAuth } from '../protocols/http/auth.js';
 import type { DeviceCodeNotice } from '../protocols/http/oauth-more.js';
 import type { StepTrace, TraceSink } from '../trace/span-checks.js';
 import { detectOperation, executeGraphQL, type GraphQLResult } from '../protocols/graphql/graphql.js';
-import { collectSubscriptionEvents, subscriptionUrl } from '../protocols/graphql/subscription.js';
+import { collectSubscriptionEvents, connectionParamsOf, subscriptionUrl } from '../protocols/graphql/subscription.js';
 import { executeGrpc, parseGrpcTarget } from '../protocols/grpc/grpc.js';
 import { reflectServer } from '../protocols/grpc/reflection.js';
 import { mcpResultBody, type McpManager } from '../protocols/mcp/client.js';
@@ -574,7 +574,7 @@ async function runHttp(test: HttpTest, scope: VariableScope, svc: ExecServices, 
  * collect `events` events (default 1) or listen `waitMs` at most, then stop. The body looks like a query's: the first
  * event's `data` and `errors`, plus every event in `events`, so `$.data.x` checks work the same.
  */
-async function runGraphQLSubscription(test: GraphQLTest, r: { endpoint: string; query: string; variables?: unknown; operationName?: string; headers?: KeyValue[] }, auth: AuthConfig | undefined, svc: ExecServices, s: SpanHandle, signal: AbortSignal): Runner {
+async function runGraphQLSubscription(test: GraphQLTest, r: { endpoint: string; query: string; variables?: unknown; operationName?: string; headers?: KeyValue[]; connectionParams?: unknown }, auth: AuthConfig | undefined, svc: ExecServices, s: SpanHandle, signal: AbortSignal): Runner {
   const t0 = Date.now();
   const headers = [...(r.headers ?? [])];
   // the usual header auth travels with the WebSocket handshake
@@ -591,6 +591,7 @@ async function runGraphQLSubscription(test: GraphQLTest, r: { endpoint: string; 
       variables: vars,
       operationName: r.operationName,
       headers,
+      connectionParams: connectionParamsOf(r.connectionParams),
       cookieJar: svc.cookieJar,
       maxEvents: Math.max(1, test.events ?? 1),
       durationMs: wait,
@@ -615,7 +616,7 @@ async function runGraphQLSubscription(test: GraphQLTest, r: { endpoint: string; 
 }
 
 async function runGraphQL(test: GraphQLTest, scope: VariableScope, svc: ExecServices, span: SpanHandle, signal: AbortSignal): Runner {
-  const r = scope.resolveDeep({ endpoint: test.endpoint, query: test.query, variables: test.graphqlVariables, operationName: test.operationName, headers: test.headers, auth: test.auth });
+  const r = scope.resolveDeep({ endpoint: test.endpoint, query: test.query, variables: test.graphqlVariables, operationName: test.operationName, headers: test.headers, auth: test.auth, ...(test.settings ? { settings: test.settings } : {}), ...(test.connectionParams ? { connectionParams: test.connectionParams } : {}) });
   const auth = !r.auth || r.auth.type === 'inherit' ? (svc.inheritedAuth ? scope.resolveDeep(svc.inheritedAuth) : undefined) : r.auth;
   const s = span.child(`graphql ${test.operationName ?? ''}`.trim(), 'graphql', { input: { query: r.query, variables: r.variables } });
   if (detectOperation(r.query, r.operationName).type === 'subscription') return runGraphQLSubscription(test, r, auth, svc, s, signal);

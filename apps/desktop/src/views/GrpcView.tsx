@@ -274,11 +274,13 @@ export function GrpcView() {
     setTab('protos');
   };
 
+  /** Where the call is saved (or will be): the variables of that collection and folder are its own. */
+  const place = currentSaved ? { collectionId: currentSaved.collectionId, folderId: currentSaved.folderId } : { collectionId, folderId };
   /** Ask the server for its services (gRPC server reflection) instead of using proto files. */
   const reflect = async (from: typeof d = d, quiet = false) => {
     setReflecting(true);
     try {
-      const r = await call<{ services: string[]; descriptorSet: string; methods: MethodInfo[] }>('grpc.reflect', { target: from.target, tls: from.tls || undefined, tlsOptions, metadata: from.metadata, environment: env });
+      const r = await call<{ services: string[]; descriptorSet: string; methods: MethodInfo[] }>('grpc.reflect', { target: from.target, tls: from.tls || undefined, tlsOptions, metadata: from.metadata, environment: env, ...place });
       // keep the method the request was saved with (functional update: the draft may have changed meanwhile)
       setD((cur) => (cur.target === from.target ? { ...cur, descriptorSet: r.descriptorSet, reflectedFrom: from.target } : cur));
       if (!quiet) useApp.getState().toast(`Server reflection: ${plural(r.services.length, 'service')}, ${plural(r.methods.length, 'method')}`, 'success');
@@ -298,7 +300,7 @@ export function GrpcView() {
     setError(undefined);
     setSelected(undefined);
     try {
-      const answered = await callAsking<GrpcResult>('grpc.send', { id, target: d.target, method: d.method, message: d.message, metadata: d.metadata, ...(d.descriptorSet ? { descriptorSet: d.descriptorSet } : { protoFiles: d.protoFiles }), tls: d.tls || undefined, web: d.web || undefined, connect: d.connect || undefined, tlsOptions, timeoutMs: d.timeoutMs, environment: env }, `gRPC ${d.method}`);
+      const answered = await callAsking<GrpcResult>('grpc.send', { id, target: d.target, method: d.method, message: d.message, metadata: d.metadata, ...(d.descriptorSet ? { descriptorSet: d.descriptorSet } : { protoFiles: d.protoFiles }), tls: d.tls || undefined, web: d.web || undefined, connect: d.connect || undefined, tlsOptions, timeoutMs: d.timeoutMs, environment: env, ...place }, `gRPC ${d.method}`);
       if (!answered) return;
       const r = answered.result;
       setResult(r);
@@ -424,7 +426,7 @@ export function GrpcView() {
           disabled={!d.method}
           reason="Choose a method first"
           onClick={() =>
-            void call<string>('grpc.grpcurl', { target: d.target, method: d.method, message: d.message, metadata: d.metadata, tls: d.tls, protoFiles: d.descriptorSet ? [] : d.protoFiles.map((f) => f.name), timeoutMs: d.timeoutMs, environment: env })
+            void call<string>('grpc.grpcurl', { target: d.target, method: d.method, message: d.message, metadata: d.metadata, tls: d.tls, protoFiles: d.descriptorSet ? [] : d.protoFiles.map((f) => f.name), timeoutMs: d.timeoutMs, environment: env, ...place })
               .then((cmd) => copyText(cmd, 'as grpcurl'), (e) => toastError(e))
           }
         >

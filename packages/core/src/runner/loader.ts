@@ -214,6 +214,7 @@ export function normalizeTest(raw: Record<string, unknown>, file?: string, index
         auth: authOf(raw.auth),
         ...(raw.persistedQueries === true ? { persistedQueries: true } : {}),
         ...(raw.subscriptionTransport === 'sse' ? { subscriptionTransport: 'sse' as const } : {}),
+        ...(raw.connectionParams ? { connectionParams: raw.connectionParams as Record<string, unknown> | string } : {}),
         events: raw.events === undefined ? undefined : Number(raw.events),
         waitMs: (raw.waitMs ?? raw.wait) === undefined ? undefined : Number(raw.waitMs ?? raw.wait),
         variables: raw.vars as Record<string, unknown> | undefined,

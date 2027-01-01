@@ -2,11 +2,12 @@ import { SaveButton } from '../components/SaveButton';
 import { ItemBreadcrumb } from '../components/ItemBreadcrumb';
 import { openItemMenu } from '../lib/item-menu';
 import { Copy, Database, Play, RotateCcw } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { asError, call, on } from '../api';
 import { persisted, useApp, attempt } from '../store';
 import { useIntent, useSaveShortcut } from '../hooks';
 import { useDoc } from '../lib/docs';
+import { useExternalChange } from '../lib/external-change';
 import { useSticky } from '../lib/sticky';
 import { copyText } from '../lib/clipboard';
 import { plural } from '../lib/format';
@@ -68,10 +69,18 @@ export function DatasetView() {
   // a SQLite database: the query whose rows the preview shows
   const [query, setQuery] = useState('');
 
+  // only the answers about the dataset shown, and of the last query, count
+  const wanted = useRef('');
+  const latestPreview = useRef(0);
   const loadPreview = useCallback(async (ds: string, q?: string) => {
+    const turn = ++latestPreview.current;
     try {
-      setPreview(await call<Preview>('datasets.preview', { name: ds, limit: PREVIEW_ROWS, query: q || undefined }));
+      const p = await call<Preview>('datasets.preview', { name: ds, limit: PREVIEW_ROWS, query: q || undefined });
+      if (turn !== latestPreview.current) return;
+      setPreview(p);
+      setError(undefined);
     } catch (e) {
+      if (turn !== latestPreview.current) return;
       setPreview(undefined);
       setError(asError(e).message);
     }
@@ -81,11 +90,13 @@ export function DatasetView() {
       setError(undefined);
       try {
         const f = await call<OpenedDataset>('datasets.open', { name: ds });
+        if (wanted.current !== ds) return;
         setFile(f);
         setText(f.text);
         setSaved(f.text);
         await loadPreview(ds);
       } catch (e) {
+        if (wanted.current !== ds) return;
         setFile(undefined);
         setPreview(undefined);
         setError(asError(e).message);
@@ -94,7 +105,15 @@ export function DatasetView() {
     [loadPreview],
   );
   useEffect(() => {
-    if (name) void load(name);
+    if (!name) return;
+    // never the rows of the file before under this one's name: Save would write them there
+    wanted.current = name;
+    setFile(undefined);
+    setText('');
+    setSaved('');
+    setPreview(undefined);
+    setQuery('');
+    void load(name);
   }, [name, load]);
   const dirty = text !== saved;
   // the file changed elsewhere (a run appended rows, an agent, the Collection Runner's Generate…): shown fresh unless edited here
@@ -105,8 +124,23 @@ export function DatasetView() {
     });
   }, [name, dirty, load]);
 
+  // changed on disk (a pull, another editor): followed, or asked about when it has unsaved edits (WF-15)
+  useExternalChange<OpenedDataset>({
+    kinds: ['datasets'],
+    items: () => (name && file && !file.binary ? [{ key: name, label: name, base: saved, dirty }] : []),
+    read: async (keys) => new Map((await Promise.all(keys.map((ds) => call<OpenedDataset>('datasets.open', { name: ds }).then((f) => [ds, { snapshot: f.text, value: f }] as const, () => undefined)))).filter((x) => !!x)),
+    take: (key, f) => {
+      if (key !== wanted.current) return;
+      setFile(f);
+      setText(f.text);
+      setSaved(f.text);
+      void loadPreview(key);
+    },
+    keep: (key, snapshot) => key === wanted.current && setSaved(snapshot),
+  });
+
   const save = async () => {
-    if (!name || !dirty) return;
+    if (!name || !dirty || file?.shared) return;
     await attempt(async () => {
       await call('datasets.write', { name, text });
       setSaved(text);

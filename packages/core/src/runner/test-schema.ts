@@ -114,6 +114,7 @@ const BY_TYPE: Record<string, TestKeyDoc[]> = {
     { key: 'auth', description: 'Authentication, as for http.', shape: 'map' },
     { key: 'persistedQueries', description: "true: automatic persisted queries (Apollo's APQ): the query's hash first, the query once the server asks.", shape: 'boolean' },
     { key: 'subscriptionTransport', description: 'A subscription over server-sent events (graphql-sse) instead of WebSocket: sse.', values: ['sse'] },
+    { key: 'connectionParams', description: 'A subscription: the data of connection_init, e.g. { authorization: "Bearer {{token}}" }.', shape: 'map' },
     { key: 'events', description: 'A subscription: stop after this many events (default 1). The body is the first event ($.data…), every event is in $.events.', shape: 'number' },
     { key: 'wait', description: 'A subscription: milliseconds to listen at most (default 10000; waitMs works too).', shape: 'number' },
   ],

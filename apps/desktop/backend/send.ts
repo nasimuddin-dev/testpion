@@ -1,5 +1,6 @@
 /** Sending a request: HTTP (httpSend), GraphQL (gqlSend) and the code snippet of a request. The Backend methods are one-line delegates. */
-import { ApsError, keepResponseBody, hostOfUrl, Tracer, executeHttp, executeGraphQL, inheritedAuthFor, normalizeError, runChecks, repeatOf, runScript, scriptScopes, applyScriptOutput, responseCookies, applyCookieJarOps, folderChain, withFolderDefaults, withInheritedHeaders, inheritedHeaders, folderVariables, scriptRequestSender, shortId, prepareHttpRequest, renderVisualizer, generateCode, type SnippetRequest, type CheckContext, type HttpRequestSpec, recordCertificate, timingSummary, timingSpans, requireEnvironment, assertProductionStep, isDataChangingMethod, recordDeprecation, deprecationOf } from '@testpion/core';
+import { ApsError, keepResponseBody, hostOfUrl, Tracer, executeHttp, executeGraphQL, inheritedAuthFor, normalizeError, runChecks, repeatOf, runScript, scriptScopes, applyScriptOutput, responseCookies, applyCookieJarOps, folderChain, withFolderDefaults, folderVariables, scriptRequestSender, shortId, prepareHttpRequest, renderVisualizer, generateCode, type SnippetRequest, type CheckContext, type HttpRequestSpec, recordCertificate, timingSummary, timingSpans, requireEnvironment, assertProductionStep, isDataChangingMethod, recordDeprecation, deprecationOf } from '@testpion/core';
+import { inCollection } from './place.js';
 import { clipConsole, consoleBody, consoleRefs } from './console-log.js';
 import type { GqlSendParams, HttpSendParams } from './params.js';
 import { takeAnswers, type AskParams } from './ask-values.js';
@@ -291,14 +292,12 @@ export async function gqlSend(be: Backend, p: GqlSendParams) {
   const tracer = new Tracer(p.operationName ?? 'GraphQL', ctx.redactor);
   const span = tracer.start('graphql', 'graphql', { input: { query: p.request.query, variables: p.request.variables } });
   const scriptLogs: Array<{ phase: 'pre-request' | 'test'; message: string }> = [];
-  const folders = ctx.collection && p.requestId ? folderChain(ctx.collection, p.requestId) : [];
+  const placed = inCollection(ctx, p.request, p.requestId);
+  const folders = placed.folders;
   const scripts = scriptHost(be, ctx, ctrl.signal, { requestName: p.name ?? p.operationName, requestId: p.requestId, environmentName: ctx.environment?.name }, () => ctx.vars.resolve(p.request.endpoint));
   try {
     // collection, folder (outer to inner) and request pre-request scripts, as for REST requests
-    let request = p.request;
-    request = { ...request, headers: withInheritedHeaders(request.headers, inheritedHeaders(ctx.collection, folders)) };
-    const fv = folderVariables(folders);
-    if (Object.keys(fv).length) ctx.vars.setScope('request', fv);
+    let request = placed.request;
     const asks = takeAnswers(ctx.vars, p, request, p.assertions);
     if (asks) return { id, asks };
     for (const script of [ctx.collection?.preRequestScript, ...folders.map((f) => f.preRequestScript), p.preRequestScript]) {
@@ -312,6 +311,7 @@ export async function gqlSend(be: Backend, p: GqlSendParams) {
       if (out.request) request = { ...request, endpoint: out.request.url, headers: out.request.headers };
     }
     const spec = ctx.vars.resolveDeep(request);
+    spec.settings = { timeoutMs: be.settings.defaultTimeoutMs, ...spec.settings };
     const sentAt = Date.now();
     const r = await executeGraphQL(spec, { signal: ctrl.signal, redactor: ctx.redactor, maxPreviewBytes: be.settings.maxPreviewBytes, payloadDir: store.path('payloads'), cookieJar: ctx.services.cookieJar });
     timingSpans(span, r.response.timeline, sentAt);

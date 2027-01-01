@@ -144,6 +144,7 @@ export interface GraphQLRequestSpec {
   headers?: KeyValue[];
   auth?: AuthConfig;
   settings?: HttpSettings;
+  connectionParams?: string | Record<string, unknown>; // a subscription over WebSocket: the data of connection_init (JSON)
   persistedQueries?: boolean; subscriptionTransport?: 'sse'; // automatic persisted queries (APQ): the query's hash first, the query once the server asks; subscriptions over server-sent events instead of WebSocket
 }
 
@@ -298,6 +299,7 @@ export interface GraphQLTest extends TestBase {
   operationName?: string;
   headers?: KeyValue[];
   auth?: AuthConfig;
+  connectionParams?: string | Record<string, unknown>; settings?: HttpSettings; // as in GraphQLRequestSpec (settings: of its collection and folders)
   persistedQueries?: boolean; subscriptionTransport?: 'sse'; // APQ (graphql.ts): the query's hash first; subscription.ts
   events?: number; // a subscription: stop after this many events (default 1)
   /** A subscription: listen at most this long, in milliseconds (default 10000). */

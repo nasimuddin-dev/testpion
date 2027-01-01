@@ -330,7 +330,7 @@ export interface RpcParamTypes {
   'gql.mock.status': RpcCommonParams;
   'gql.mock.stop': RpcCommonParams;
   'gql.send': RpcCommonParams & { request: Record<string, unknown>; canAsk?: boolean; answers?: Record<string, unknown> };
-  'gql.subscribe': RpcCommonParams & { request: Record<string, unknown>; operationName?: string; connectionParams?: string; canAsk?: boolean; answers?: Record<string, unknown> };
+  'gql.subscribe': RpcCommonParams & { request: Record<string, unknown>; operationName?: string; canAsk?: boolean; answers?: Record<string, unknown> };
   'gql.unsubscribe': RpcCommonParams & { id?: string };
   'grpc.cancel': RpcCommonParams & { id?: string };
   'grpc.describe': RpcCommonParams & { descriptorSet?: string };

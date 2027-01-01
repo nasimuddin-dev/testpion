@@ -81,7 +81,7 @@ Saved connections (URL, subprotocols, handshake headers and the message) belong 
 
 **Saved messages:** above the message editor, **Save message** keeps the current message under a name (for Socket.IO, with its event), and the list next to it puts one back in the editor to send again. They are saved with the connection, so a connection can carry the handful of messages you send to it (subscribe, ping, unsubscribe …).
 
-Saved connections live in the workspace (`library/websocket.json`, each with its collection's id). Use `{{variables}}` for tokens in headers, and keep the values in [secret variables](./environments.md#secrets).
+Saved connections live in the workspace (`library/websocket.json`, each with its collection's id). Variables of that collection and its folders work in them too. Use `{{variables}}` for tokens in headers, and keep the values in [secret variables](./environments.md#secrets).
 
 ## WebSocket tests
 

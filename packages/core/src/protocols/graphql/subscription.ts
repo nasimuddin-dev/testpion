@@ -58,6 +58,22 @@ export async function collectSubscriptionEvents(opts: Omit<SubscribeOptions, 'on
   return { protocol: sub.protocol, events, errors, completed };
 }
 
+/** The data of connection_init from what a request holds: JSON text (an editor's, {{variables}} filled in) or an object; nothing when empty. */
+export function connectionParamsOf(v: unknown): Record<string, unknown> | undefined {
+  let value = v;
+  if (typeof v === 'string') {
+    if (!v.trim()) return undefined;
+    try {
+      value = JSON.parse(v);
+    } catch {
+      throw new ApsError('ValidationError', 'The connection parameters are not valid JSON');
+    }
+  }
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'object' || Array.isArray(value)) throw new ApsError('ValidationError', 'The connection parameters are a JSON object, e.g. { "authorization": "Bearer …" }');
+  return value as Record<string, unknown>;
+}
+
 /** http(s)://host/graphql → ws(s)://host/graphql; ws URLs are kept. */
 export function subscriptionUrl(endpoint: string): string {
   return endpoint.replace(/^http(s?):\/\//i, 'ws$1://');

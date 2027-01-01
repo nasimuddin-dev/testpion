@@ -295,7 +295,7 @@ export const RPC_PARAMS: Record<string, ParamSpec> = {
   'gql.introspect': { request: 'o' },
   'gql.mock.start': { sdl: 's', port: 'n?', overrides: 'o?' },
   'gql.send': { request: 'o', canAsk: 'b?', answers: 'o?' },
-  'gql.subscribe': { request: 'o', operationName: 's?', connectionParams: 's?', canAsk: 'b?', answers: 'o?' },
+  'gql.subscribe': { request: 'o', operationName: 's?', canAsk: 'b?', answers: 'o?' },
   'grpc.grpcurl': { target: 's', method: 's', message: 's?', metadata: 'a?', protoFiles: 'sa?' },
   'grpc.parseGrpcurl': { text: 's' },
   'grpc.reflect': { target: 's', metadata: 'a?', tlsOptions: 'o?' },

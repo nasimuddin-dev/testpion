@@ -28,6 +28,12 @@
 
 **Fixed**
 
+- **GraphQL requests of a collection get what it gives.** Sent from the editor, a request set to inherit had no authorization at all, while the same request in a collection run did. Sending, **Introspect** and subscriptions now all use the authorization, headers, settings and variables of the collection and its folders.
+- **GraphQL subscriptions keep their connection data.** What you type in the **Connection** tab is saved with the request, and sent in collection runs and test files too (`connectionParams`). Before, it was lost when you closed the tab.
+- **Save as test** keeps all of a GraphQL request: its scripts, connection data, event stream and persisted queries. An HTTP request keeps a parameter or header that comes twice (`tag=a&tag=b`).
+- **gRPC, WebSocket, Socket.IO, MQTT and Kafka:** what is saved in a collection can use the variables of that collection and its folders.
+- **API definitions and datasets:** opening another file can no longer show the text of the one before, which **Save** would have written over it. Both follow changes on disk, such as a pull, and ask first when you have unsaved edits.
+- **GraphQL mock:** after you introspect a changed schema the button says **Update mock** and gives the running mock the new schema. Before, it stopped the mock.
 - Arazzo import: a parameter that is a list is sent as the API document says (`tag=a&tag=b`, or `tag=a,b`), no longer as JSON text.
 - **History** and **Traces**: a slow answer to an older filter no longer replaces the newer list, and scrolling to the end no longer lists entries twice.
 - **WebSocket, Socket.IO, MQTT and Kafka:** messages that arrive in the moment of connecting (a greeting, retained messages) are always listed, and a server that hangs up at once shows as closed.

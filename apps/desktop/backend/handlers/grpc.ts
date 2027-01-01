@@ -3,11 +3,11 @@ import { describeRoot, executeGrpc, grpcRoot, parseGrpcTarget, reflectServer, sh
 import type { Backend, Handlers } from '../backend.js';
 import { takeAnswers, type AskParams } from '../ask-values.js';
 import { linkedController } from '../request-context.js';
+import { placeContext, type Place } from '../place.js';
 
-export interface GrpcSendParams extends GrpcRequestSpec, AskParams {
+export interface GrpcSendParams extends GrpcRequestSpec, AskParams, Place {
   /** Call id, for grpc.cancel. */
   id?: string;
-  environment?: string;
 }
 
 /** TLS options with {{variables}} resolved; empty fields are left out. */
@@ -24,8 +24,8 @@ export function grpcHandlers(be: Backend): Handlers {
     /** Methods in the proto files (or reflected descriptors), with example requests. */
     'grpc.describe': ({ protoFiles, descriptorSet }: { protoFiles?: ProtoFile[]; descriptorSet?: string }) => describeRoot(grpcRoot({ protoFiles, descriptorSet })),
     /** Ask the server for its services through gRPC server reflection (no proto files needed). */
-    'grpc.reflect': async (p: { target: string; tls?: boolean; tlsOptions?: GrpcTlsOptions; metadata?: Array<{ key: string; value: string }>; environment?: string }) => {
-      const ctx = be.context({ environment: p.environment });
+    'grpc.reflect': async (p: { target: string; tls?: boolean; tlsOptions?: GrpcTlsOptions; metadata?: Array<{ key: string; value: string }> } & Place) => {
+      const ctx = placeContext(be, p);
       try {
         const r = await reflectServer(parseGrpcTarget(ctx.vars.resolve(p.target), p.tls), { metadata: ctx.vars.resolveDeep(p.metadata ?? []), tlsOptions: tlsFrom(p.tlsOptions, ctx) });
         return { ...r, methods: describeRoot(grpcRoot({ descriptorSet: r.descriptorSet })) };
@@ -39,7 +39,7 @@ export function grpcHandlers(be: Backend): Handlers {
       const ctrl = linkedController();
       be.controllers.set(id, ctrl);
       const store = be.ws; // the workspace the call belongs to: its history row never goes to one opened meanwhile
-      const ctx = be.context({ environment: p.environment });
+      const ctx = placeContext(be, p);
       const live = be.batched<unknown>('grpc.messages', 100);
       try {
         const asks = takeAnswers(ctx.vars, p, [p.target, p.message, p.metadata, p.tlsOptions]);

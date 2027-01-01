@@ -215,16 +215,18 @@ export function WebSocketView() {
   }, []);
   const connect = async () => {
     setStatus('connecting');
+    // the variables of the collection and folder it is saved in are its own
+    const place = current ? { collectionId: current.collectionId, folderId: current.folderId } : { collectionId, folderId };
     const waiting: Early = { messages: [], closed: new Set() };
     early.current = waiting;
     try {
       const r = kafka
-        ? await call<{ id: string }>('kafka.connect', { url: d.url, clientId: d.clientId || undefined, groupId: d.groupId || undefined, username: d.username || undefined, password: d.password || undefined, mechanism: d.mechanism, reads: d.reads ?? [], environment: env })
+        ? await call<{ id: string }>('kafka.connect', { url: d.url, clientId: d.clientId || undefined, groupId: d.groupId || undefined, username: d.username || undefined, password: d.password || undefined, mechanism: d.mechanism, reads: d.reads ?? [], environment: env, ...place })
         : mqtt
-        ? await call<{ id: string }>('mqtt.connect', { url: d.url, clientId: d.clientId || undefined, username: d.username || undefined, password: d.password || undefined, protocolVersion: d.mqttVersion ?? 4, subscriptions: d.subscriptions ?? [], environment: env })
+        ? await call<{ id: string }>('mqtt.connect', { url: d.url, clientId: d.clientId || undefined, username: d.username || undefined, password: d.password || undefined, protocolVersion: d.mqttVersion ?? 4, subscriptions: d.subscriptions ?? [], environment: env, ...place })
         : sio
-          ? await call<{ id: string }>('sio.connect', { url: d.url, path: d.path || undefined, headers: d.headers, auth: d.auth, environment: env })
-          : await call<{ id: string }>('wsock.connect', { url: d.url, protocols: d.protocols ? d.protocols.split(',').map((s) => s.trim()) : undefined, headers: d.headers, environment: env });
+          ? await call<{ id: string }>('sio.connect', { url: d.url, path: d.path || undefined, headers: d.headers, auth: d.auth, environment: env, ...place })
+          : await call<{ id: string }>('wsock.connect', { url: d.url, protocols: d.protocols ? d.protocols.split(',').map((s) => s.trim()) : undefined, headers: d.headers, environment: env, ...place });
       sessionRef.current = r.id;
       setSession(r.id);
       const before = waiting.messages.filter((i) => i.id === r.id).map((i) => i.message);

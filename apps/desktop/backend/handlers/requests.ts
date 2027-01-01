@@ -14,6 +14,7 @@ import {
   grpcurlCommand,
   parseGrpcurl,
   startGraphQLSubscription,
+  connectionParamsOf,
   WebSocketSession,
   introspect,
   normalizeError,
@@ -45,6 +46,7 @@ import {
   verifyJwt,
   recordCertificate,
   collectionTiming, snoozeAttention, splitSnoozed, unsnoozeAttention } from '@testpion/core';
+import { inCollection, placeContext, type Place } from '../place.js';
 import { takeAnswers, type AskParams } from '../ask-values.js';
 import type { Backend, Handlers, HttpSendParams, GqlSendParams } from '../backend.js';
 
@@ -80,8 +82,8 @@ export function requestsHandlers(be: Backend): Handlers {
     },
     'http.cancel': ({ id }: { id: string }) => be.controllers.get(id)?.abort(),
     /** A grpcurl command for the call, with {{variables}} resolved (like Copy as cURL, secrets included). */
-    'grpc.grpcurl': (p: { target: string; method: string; message?: string; metadata?: Array<{ key: string; value: string; enabled?: boolean }>; tls?: boolean; protoFiles?: string[]; timeoutMs?: number; environment?: string }) => {
-      const ctx = be.context({ environment: p.environment });
+    'grpc.grpcurl': (p: { target: string; method: string; message?: string; metadata?: Array<{ key: string; value: string; enabled?: boolean }>; tls?: boolean; protoFiles?: string[]; timeoutMs?: number; environment?: string; collectionId?: string; folderId?: string }) => {
+      const ctx = placeContext(be, p);
       try {
         return grpcurlCommand({ ...p, target: ctx.vars.resolve(p.target), message: ctx.vars.resolve(p.message ?? ''), metadata: ctx.vars.resolveDeep(p.metadata ?? []) });
       } finally {
@@ -212,10 +214,15 @@ export function requestsHandlers(be: Backend): Handlers {
     /** Compare two responses from history (`before`, `after` are history ids). */
     'history.compare': ({ before, after }: { before: string; after: string }) => compareHistory(be.ws, before, after),
 
-    'gql.introspect': async ({ request, environment }: { request: Omit<GraphQLRequestSpec, 'query'>; environment?: string }) => {
-      const ctx = be.context({ environment });
-      const { sdl, schema } = await introspect(ctx.vars.resolveDeep(request), { redactor: ctx.redactor });
-      return { sdl, summary: summarizeSchema(schema) };
+    /** The schema of an endpoint, asked for as the request itself is sent (its collection's variables, headers and authorization). */
+    'gql.introspect': async ({ request, environment, collectionId, requestId }: { request: Omit<GraphQLRequestSpec, 'query'>; environment?: string; collectionId?: string; requestId?: string }) => {
+      const ctx = be.context({ environment, collectionId });
+      try {
+        const { sdl, schema } = await introspect(ctx.vars.resolveDeep(inCollection(ctx, request, requestId).request), { redactor: ctx.redactor, cookieJar: ctx.services.cookieJar });
+        return { sdl, summary: summarizeSchema(schema) };
+      } finally {
+        void ctx.dispose();
+      }
     },
     'gql.send': async (p: GqlSendParams) => slimSendResult(await be.gqlSend(p), { events: false }),
     /** A ready-to-run operation for a root field of the introspected schema (SDL from gql.introspect). */
@@ -225,29 +232,22 @@ export function requestsHandlers(be: Backend): Handlers {
      * Start a GraphQL subscription over WebSocket (graphql-transport-ws or graphql-ws) or server-sent events. Events arrive as
      * `gql.subscription` { id, event }. The request's auth is sent as a handshake header.
      */
-    'gql.subscribe': async (p: { request: GraphQLRequestSpec; environment?: string; operationName?: string; connectionParams?: string; collectionId?: string } & AskParams) => {
+    'gql.subscribe': async (p: { request: GraphQLRequestSpec; environment?: string; operationName?: string; collectionId?: string; requestId?: string } & AskParams) => {
       const ctx = be.context({ environment: p.environment, collectionId: p.collectionId });
-      const asks = takeAnswers(ctx.vars, p, p.request, p.connectionParams);
+      const { request } = inCollection(ctx, p.request, p.requestId);
+      const asks = takeAnswers(ctx.vars, p, request);
       if (asks) return { id: '', protocol: '', asks };
-      const spec = ctx.vars.resolveDeep(p.request);
+      const spec = ctx.vars.resolveDeep(request);
       const headers = new Headers();
       for (const h of spec.headers ?? []) if (h.enabled !== false && h.key) headers.set(h.key, h.value);
-      const auth = !spec.auth || spec.auth.type === 'inherit' ? (ctx.collection?.auth ? ctx.vars.resolveDeep(ctx.collection.auth) : undefined) : spec.auth;
-      await applyAuth(auth, headers, new URL(spec.endpoint.replace(/^ws/i, 'http')), { redactor: ctx.redactor, openExternal: be.host.openExternal?.bind(be.host), onDeviceCode: be.deviceCode });
+      await applyAuth(spec.auth, headers, new URL(spec.endpoint.replace(/^ws/i, 'http')), { redactor: ctx.redactor, openExternal: be.host.openExternal?.bind(be.host), onDeviceCode: be.deviceCode });
       let variables: Record<string, unknown> | undefined;
       try {
         variables = typeof spec.variables === 'string' ? (spec.variables.trim() ? JSON.parse(spec.variables) : undefined) : spec.variables;
       } catch {
         throw new ApsError('ValidationError', 'The variables are not valid JSON');
       }
-      let connectionParams: Record<string, unknown> | undefined;
-      if (p.connectionParams?.trim()) {
-        try {
-          connectionParams = JSON.parse(ctx.vars.resolve(p.connectionParams));
-        } catch {
-          throw new ApsError('ValidationError', 'The connection parameters are not valid JSON');
-        }
-      }
+      const connectionParams = connectionParamsOf(spec.connectionParams);
       let subId = '';
       // events can come before the subscription has its id: they are sent with it, in order
       const early: unknown[] = [];
@@ -292,8 +292,8 @@ export function requestsHandlers(be: Backend): Handlers {
     },
     'gql.mock.status': () => (be.gqlMock ? { url: be.gqlMock.url } : null),
 
-    'wsock.connect': async ({ url, protocols, headers, environment }: { url: string; protocols?: string[]; headers?: Array<{ key: string; value: string }>; environment?: string }) => {
-      const ctx = be.context({ environment });
+    'wsock.connect': async ({ url, protocols, headers, ...at }: { url: string; protocols?: string[]; headers?: Array<{ key: string; value: string }> } & Place) => {
+      const ctx = placeContext(be, at);
       const s = new WebSocketSession(ctx.vars.resolve(url), { protocols, headers: ctx.vars.resolveDeep(headers), cookieJar: ctx.services.cookieJar });
       const shown = ctx.redactor.redactUrl(ctx.vars.resolve(url));
       const b = be.batched<unknown>('wsock.messages');
@@ -363,8 +363,8 @@ export function requestsHandlers(be: Backend): Handlers {
     },
 
     /* Socket.IO: messages and status arrive on the WebSocket channels (wsock.messages / wsock.status) */
-    'sio.connect': async (p: { url: string; path?: string; headers?: Array<{ key: string; value: string; enabled?: boolean }>; auth?: string; transport?: 'websocket' | 'polling'; environment?: string }) => {
-      const ctx = be.context({ environment: p.environment });
+    'sio.connect': async (p: { url: string; path?: string; headers?: Array<{ key: string; value: string; enabled?: boolean }>; auth?: string; transport?: 'websocket' | 'polling'; environment?: string; collectionId?: string; folderId?: string }) => {
+      const ctx = placeContext(be, p);
       let auth: Record<string, unknown> | undefined;
       if (p.auth?.trim()) {
         try {
@@ -411,8 +411,8 @@ export function requestsHandlers(be: Backend): Handlers {
     },
 
     /* MQTT: messages and status arrive on the WebSocket channels too (with the topic) */
-    'mqtt.connect': async (p: { url: string; clientId?: string; username?: string; password?: string; protocolVersion?: 4 | 5; clean?: boolean; keepaliveSec?: number; subscriptions?: Array<{ topic: string; qos?: 0 | 1 | 2 }>; environment?: string }) => {
-      const ctx = be.context({ environment: p.environment });
+    'mqtt.connect': async (p: { url: string; clientId?: string; username?: string; password?: string; protocolVersion?: 4 | 5; clean?: boolean; keepaliveSec?: number; subscriptions?: Array<{ topic: string; qos?: 0 | 1 | 2 }>; environment?: string; collectionId?: string; folderId?: string }) => {
+      const ctx = placeContext(be, p);
       const s = new MqttSession(ctx.vars.resolve(p.url), {
         clientId: p.clientId ? ctx.vars.resolve(p.clientId) : undefined,
         username: p.username ? ctx.vars.resolve(p.username) : undefined,
@@ -467,9 +467,9 @@ export function requestsHandlers(be: Backend): Handlers {
       password?: string;
       mechanism?: 'plain' | 'scram-sha-256' | 'scram-sha-512';
       reads?: Array<{ topic: string; fromBeginning?: boolean }>;
-      environment?: string;
+      environment?: string; collectionId?: string; folderId?: string;
     }) => {
-      const ctx = be.context({ environment: p.environment });
+      const ctx = placeContext(be, p);
       const s = new KafkaSession(ctx.vars.resolve(p.url), {
         clientId: p.clientId ? ctx.vars.resolve(p.clientId) : undefined,
         groupId: p.groupId ? ctx.vars.resolve(p.groupId) : undefined,

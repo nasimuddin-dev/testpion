@@ -7,7 +7,7 @@ import { ApsError } from '../errors.js';
 import { slugify } from '../util/ids.js';
 import { stringifyYaml as stringify } from '../util/lazy-yaml.js';
 import { savedConnectionToTest, savedGrpcCallToTest, type SavedConnection, type SavedGrpcCall } from './collection-realtime.js';
-import { testObjectFromRequest, type TestSource } from './test-from.js';
+import { graphqlSource, testObjectFromRequest, type TestSource } from './test-from.js';
 
 /**
  * WF-07 "Save as test", the one way: whatever names a request (a request in an editor, a saved request, folder or whole
@@ -38,19 +38,7 @@ const findNode = (nodes: CollectionNode[], id: string): CollectionNode | undefin
 /** A saved HTTP / SOAP / GraphQL request as a test (its own scripts and checks; auth inherited from folders stays inherited). */
 function requestTest(node: SavedHttpRequest | SavedGraphQLRequest, name = node.name): { test: TestObject; folder: string } {
   return node.kind === 'graphql'
-    ? testObjectFromRequest(
-        name,
-        {
-          kind: 'graphql',
-          endpoint: node.request.endpoint,
-          query: node.request.query,
-          variables: node.request.variables as Record<string, unknown> | undefined,
-          operationName: node.request.operationName,
-          headers: node.request.headers,
-          auth: node.request.auth,
-        },
-        node.assertions,
-      )
+    ? testObjectFromRequest(name, graphqlSource(node), node.assertions)
     : testObjectFromRequest(name, { kind: 'http', request: node.request, preRequestScript: node.preRequestScript, testScript: node.testScript }, node.assertions);
 }
 

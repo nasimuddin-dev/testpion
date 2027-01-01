@@ -6,7 +6,7 @@
 import { ApsError } from '../errors.js';
 import type { Collection, CollectionNode, SavedExample } from '../model/types.js';
 import { slugify } from '../util/ids.js';
-import { testObjectFromRequest } from './test-from.js';
+import { graphqlSource, testObjectFromRequest } from './test-from.js';
 import type { FlowStepInput } from './flow-edit.js';
 
 /** The keys that close a step (its checks and scripts): written last, after extract. */
@@ -52,19 +52,7 @@ type Saved = Exclude<CollectionNode, { kind: 'folder' }>;
 export function stepFromSavedRequest(node: Saved): FlowStepInput {
   const { test } =
     node.kind === 'graphql'
-      ? testObjectFromRequest(
-          node.name,
-          {
-            kind: 'graphql',
-            endpoint: node.request.endpoint,
-            query: node.request.query,
-            variables: node.request.variables as Record<string, unknown> | undefined,
-            operationName: node.request.operationName,
-            headers: node.request.headers,
-            auth: node.request.auth,
-          },
-          node.assertions,
-        )
+      ? testObjectFromRequest(node.name, graphqlSource(node), node.assertions)
       : testObjectFromRequest(node.name, { kind: 'http', request: node.request, preRequestScript: node.preRequestScript, testScript: node.testScript }, node.assertions);
   const extract = node.kind === 'http' ? suggestedExtracts(node.examples, node.name) : {};
   if (!Object.keys(extract).length) return test;

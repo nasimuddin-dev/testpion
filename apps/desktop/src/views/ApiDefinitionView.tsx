@@ -13,6 +13,7 @@ import { copyText } from '../lib/clipboard';
 import { persisted, useApp, attempt } from '../store';
 import { useIntent, useSaveShortcut } from '../hooks';
 import { useDoc } from '../lib/docs';
+import { useExternalChange } from '../lib/external-change';
 import { useSticky } from '../lib/sticky';
 import { CodeEditor } from '../components/CodeEditor';
 import { ApiCoverageDialog } from '../components/ApiCoverageDialog';
@@ -79,16 +80,30 @@ export function ApiDefinitionView() {
   const retry = () => setAttemptNo((n) => n + 1);
   useEffect(() => {
     if (!spec) return;
+    // never the text of the document before under this one's name: Save would write it there
+    let live = true;
     setError(undefined);
+    setText('');
+    setSaved('');
     call<{ text: string; shared?: string }>('openapi.spec.get', { path: spec }).then(
       (r) => {
+        if (!live) return;
         setText(r.text);
         setSaved(r.text);
         setShared(r.shared);
       },
-      (e) => setError(asError(e).message),
+      (e) => live && setError(asError(e).message),
     );
+    return () => void (live = false);
   }, [spec, attemptNo]);
+  // changed on disk (a pull, a branch switch, another editor): followed, or asked about when it has unsaved edits (WF-15)
+  useExternalChange<string>({
+    kinds: ['specs'],
+    items: () => (spec && saved && !error ? [{ key: spec, label: spec.replace(/^.*\//, ''), base: saved, dirty: text !== saved }] : []),
+    read: async (keys) => new Map((await Promise.all(keys.map((path) => call<{ text: string }>('openapi.spec.get', { path }).then((r) => [path, { snapshot: r.text, value: r.text }] as const, () => undefined)))).filter((x) => !!x)),
+    take: (key, value) => key === spec && (setText(value), setSaved(value)),
+    keep: (key, snapshot) => key === spec && setSaved(snapshot),
+  });
   const [designed, setDesigned] = useState(NO_HISTORY);
   const dirty = text !== saved;
   const save = async () => {
@@ -106,21 +121,28 @@ export function ApiDefinitionView() {
   const settledText = useDebounced(text, 400);
   useEffect(() => {
     if (!settledText || isAsync) return;
-    void call<ApiLintResult>('openapi.lint', { text: settledText }).then(setLint, () => setLint(undefined));
+    let live = true;
+    void call<ApiLintResult>('openapi.lint', { text: settledText }).then((r) => live && setLint(r), () => live && setLint(undefined));
+    return () => void (live = false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settledText]);
   // the operations as the docs read them, for the Preview tab (only while it is shown)
   const [outline, setOutline] = useState<{ outline?: ApiOutline; async?: AsyncOutline; error?: string }>({});
   useEffect(() => {
     if (!text || tab !== 'preview') return;
+    let live = true;
+    const take = (o: typeof outline) => live && setOutline(o);
     setOutline((o) => (o.error ? {} : o));
     const t = setTimeout(() => {
       const p = isAsync
-        ? call<AsyncOutline>('asyncapi.outline', { text }).then((o) => setOutline({ async: o }))
-        : call<ApiOutline>('openapi.outline', { text }).then((o) => setOutline({ outline: o }));
-      void p.catch((e) => setOutline({ error: asError(e).message }));
+        ? call<AsyncOutline>('asyncapi.outline', { text }).then((o) => take({ async: o }))
+        : call<ApiOutline>('openapi.outline', { text }).then((o) => take({ outline: o }));
+      void p.catch((e) => take({ error: asError(e).message }));
     }, 300);
-    return () => clearTimeout(t);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
   }, [text, tab, isAsync, attemptNo]);
   const editor = useRef<{ ed: Parameters<OnMount>[0]; monaco: Parameters<OnMount>[1] }>(undefined);
   const reveal = useRef<ApiLintProblem>(undefined);
