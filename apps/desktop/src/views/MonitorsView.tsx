@@ -35,7 +35,7 @@ import { useExternalChange } from '../lib/external-change';
 import { EnvBadge, EnvSelect } from '../components/EnvSelect';
 import { OutputActions } from '../components/output/OutputFrame';
 import type { OutputSpec } from '../components/output/output-core';
-import { outputFileName, COLLECTION_CALL_LIBRARIES, cronProblem, describeCron, nextCronTimes, timeZoneProblem } from '@testpion/shared';
+import { outputFileName, COLLECTION_CALL_LIBRARIES, cronProblem, cronRunsPerMonth, describeCron, nextCronTimes, timeZoneProblem } from '@testpion/shared';
 import { SuggestInput } from '../components/SuggestInput';
 
 /** The tab of a monitor being created (not saved yet, so no id). */
@@ -276,6 +276,14 @@ export function MonitorsView() {
   /** At once, with Undo in the message (the same as the list's Delete). */
   // a tenant row deletes the definition it comes from, so every tenant's row goes with it: the message says so
   const remove = (m: MonitorRow) => deleteWithUndo({ kind: 'monitor', name: definitionName(m), trash: true, run: () => monitorOps.deleteItem(m.id), note: m.tenant ? 'Every tenant of it went with it (one definition); its past runs stay in the Tests view' : 'Its past runs stay in the Tests view' });
+  /** Pause, or Resume while it waits: also a monitor that is paused for a while (it is enabled then). */
+  const pauseAction = (m: MonitorRow) => (m.paused ? { resume: () => void toggle(m) } : { pause: () => void toggle(m) });
+  /** A tenant's row is named "<monitor> · <environment>": the monitor's own name is what is renamed, for every tenant. */
+  const renameMonitor = async (m: MonitorRow) => {
+    const own = definitionName(m);
+    const name = (await promptText('Rename monitor', { message: m.tenant ? 'Monitor name (the same monitor runs for every environment of its group)' : 'Monitor name', value: own, okLabel: 'Rename' }))?.trim();
+    if (name && name !== own) await update(m.id, { name: m.tenant ? `${name}${m.name.slice(own.length)}` : name });
+  };
   /** The open monitor's ⋯ (its breadcrumb): its menu as its row in the list has it (lib/node-menu.ts): edit, run, pause, rename, duplicate, Delete… with Undo. */
   const monitorMenu = (m: MonitorRow): MenuItem[] =>
     openItemMenu('monitor', {
@@ -284,13 +292,8 @@ export function MonitorsView() {
       on: {
         edit: () => setEditing(m),
         run: () => void run(m),
-        ...(m.enabled ? { pause: () => void toggle(m) } : { resume: () => void toggle(m) }),
-        rename: async () => {
-          // (a tenant's row is named "<monitor> · <environment>": the monitor's own name is what is renamed, for every tenant)
-          const own = definitionName(m);
-          const name = (await promptText('Rename monitor', { message: m.tenant ? 'Monitor name (the same monitor runs for every environment of its group)' : 'Monitor name', value: own, okLabel: 'Rename' }))?.trim();
-          if (name && name !== own) await update(m.id, { name: m.tenant ? `${name}${m.name.slice(own.length)}` : name });
-        },
+        ...pauseAction(m),
+        rename: () => void renameMonitor(m),
         duplicate: () => void monitorOps.duplicateItem?.(m.id),
         delete: () => void remove(m),
       },
@@ -411,7 +414,7 @@ export function MonitorsView() {
                 itemActions={(id) => {
                   const m = rows.find((x) => x.id === id)!;
                   return {
-                    on: { edit: () => (openTab(id), setEditing(m)), run: () => void run(m), ...(m.enabled ? { pause: () => void toggle(m) } : { resume: () => void toggle(m) }) },
+                    on: { edit: () => (openTab(id), setEditing(m)), run: () => void run(m), ...pauseAction(m), ...(m.tenant ? { rename: () => void renameMonitor(m) } : {}) },
                     disabled: busy.includes(id) || m.running ? { run: 'It is running now' } : {},
                   };
                 }}
@@ -866,6 +869,7 @@ function MonitorEditor({ draft, collections, onCancel, onSave }: { draft: Monito
     for (const r of realtime) out.push(r);
     return out;
   }, [col, realtime]);
+  const cronMonth = useMemo(() => (unit === 'cron' && !cronProblem(cronText) && !(d.timezone && timeZoneProblem(d.timezone)) ? cronRunsPerMonth(cronText, Date.now(), d.timezone) : undefined), [unit, cronText, d.timezone]);
   const minutes = Math.round(Number(every) * (UNITS.find((u) => u.id === unit)?.f ?? 1));
   const submit = async () => {
     setError(undefined);
@@ -1022,9 +1026,9 @@ function MonitorEditor({ draft, collections, onCancel, onSave }: { draft: Monito
             {evalEstimate && (
               <div className="col-span-2 text-xs grid gap-0.5">
                 <EvalCostLine estimate={evalEstimate} model={(pickedEvaluation!.data as { model?: string }).model ?? ''} />
-                {!evalEstimate.free && evalEstimate.costUsd !== undefined && minutes >= 1 && (
+                {!evalEstimate.free && evalEstimate.costUsd !== undefined && (unit === 'cron' ? cronMonth !== undefined : minutes >= 1) && (
                   <span className="text-muted" data-monitor-month>
-                    At this schedule: about {formatCost(evalEstimate.costUsd * (43200 / minutes))} a month.
+                    At this schedule: about {formatCost(evalEstimate.costUsd * (unit === 'cron' ? cronMonth! : 43200 / minutes))} a month.
                   </span>
                 )}
               </div>
@@ -1085,7 +1089,7 @@ function MonitorEditor({ draft, collections, onCancel, onSave }: { draft: Monito
           </Field>
         )}
         <div className="flex items-center gap-6">
-          <Toggle checked={d.enabled} onChange={(v) => setD({ ...d, enabled: v })} label="Enabled" />
+          <Toggle checked={d.enabled} onChange={(v) => setD({ ...d, enabled: v })} label="Enabled" disabled={!!(d as Partial<MonitorRow>).tenant} reason="This is the row of one environment: pause or resume it with its button, or every environment at the monitor's own row" />
           <Toggle checked={!!d.bail} onChange={(v) => setD({ ...d, bail: v || undefined })} label="Stop at the first failure" />
         </div>
         <Field label="Response time limit (optional)" hint="A run fails when the p95 response time of its requests is over this, even when every check passes (and alerts like any failure).">

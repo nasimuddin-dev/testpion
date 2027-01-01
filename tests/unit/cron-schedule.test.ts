@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cronProblem, describeCron, nextCronTime, nextCronTimes } from '../../packages/shared/src/index.js';
+import { cronProblem, cronRunsPerMonth, describeCron, nextCronTime, nextCronTimes } from '../../packages/shared/src/index.js';
 import { isDue, monitorScheduleText, nextRunAt, parseSchedule, type Monitor } from '../../packages/core/src/index.js';
 
 // Monitors at set times: a cron schedule in the local time of the computer that runs it.
@@ -105,5 +105,16 @@ describe('cron: the hour the clocks skip', () => {
     const next = nextCronTime('30 2 * * *', at(2026, 3, 7, 21, 0))!;
     if (new Date(2026, 2, 8, 2, 30).getHours() === 3) expect(local(next)).toBe('2026-3-8 3:00 Sun'); // a zone with that gap
     else expect(local(next)).toBe('2026-3-8 2:30 Sun'); // a zone without one
+  });
+});
+
+describe('runs a month', () => {
+  it('counts a schedule over the next 30 days', () => {
+    const now = Date.parse('2027-01-01T12:00:00Z');
+    expect(cronRunsPerMonth('0 3 * * *', now, 'UTC')).toBe(30);
+    expect(cronRunsPerMonth('0 9 * * 1-5', now, 'UTC')).toBe(20);
+    expect(cronRunsPerMonth('0 * * * *', now, 'UTC')).toBe(720);
+    expect(cronRunsPerMonth('*/5 * * * *', now, 'UTC')).toBe(8640);
+    expect(cronRunsPerMonth('0 0 1 7 *', now, 'UTC')).toBe(0);
   });
 });

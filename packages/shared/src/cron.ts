@@ -156,6 +156,14 @@ export function nextCronTimes(expression: string, after: Date | number, count: n
   return out;
 }
 
+/** How often a schedule runs in the next 30 days (one that runs often is measured over its next 60 times). */
+export function cronRunsPerMonth(expression: string, now: number, timeZone?: string): number {
+  const month = 30 * 86_400_000;
+  const times = nextCronTimes(expression, now, 60, timeZone).map((t) => t.getTime());
+  const within = times.filter((t) => t <= now + month).length;
+  return within < 60 ? within : Math.round((59 * month) / (times[59]! - times[0]!));
+}
+
 /* ------------------------------------------------------------------ in a time zone */
 
 /** Why a time zone is not one (an IANA name such as Europe/Berlin or UTC); undefined: it is. */

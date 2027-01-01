@@ -54,6 +54,19 @@ const steps = [
      const note = await __t.waitFor(() => vis('main [data-testid=load-rate-limited]')[0], 30000);
      return note ? note.innerText.trim().slice(0, 62) : 'NO NOTE';`,
   ),
+  // the rules are the ones the test was started with, also when another tab is open at its end
+  step(
+    'the-verdict-is-of-the-test-that-ran',
+    `const box = vis('main input, main textarea').find((x) => /p95/.test(x.placeholder || '')); if (!box) return 'NO PASS IF FIELD';
+     type(box, 'errors<1%'); type(field('Duration (s)'), '3'); type(field('Iterations per user'), ''); await __t.sleep(300);
+     if (!(await start())) return 'NO START';
+     if (!(await __t.waitFor(() => vis('main [data-output="load.results"]').find((x) => /running/.test(x.innerText.slice(0, 80))), 10000))) return 'NOT RUNNING';
+     vis('main [aria-label="New load test"]')[0]?.click(); await __t.sleep(300);
+     const other = vis('main input, main textarea').find((x) => /p95/.test(x.placeholder || ''))?.value;
+     const out = await finished(); if (!out) return 'NOT FINISHED';
+     const says = await __t.waitFor(() => { const c = [...out.querySelectorAll('span')].find((x) => /^(Passed|Failed)$/.test(x.textContent.trim())); return c && c.parentElement.innerText.replace(/\\s+/g, ' ').trim(); }, 4000);
+     return 'the other tab: ' + JSON.stringify(other) + ' | verdict: ' + (says || 'NONE');`,
+  ),
   step(
     'clean-up',
     `await window.aps.invoke('mock.stop', { collectionId: 'e2e-loadsamples' }).catch(() => undefined);
@@ -66,5 +79,6 @@ module.exports = withExpect(steps, {
   'a-failing-test-says-its-apdex-and-why-it-failed': /^Requests 3 \| APDEX 0\.00 unacceptable, satisfied within T \| HTTP 503 3$/,
   'the-sample-log-keeps-the-failures-and-a-row-opens-the-exchange': /^3 rows \| first: 1 GET http:\/\/\S+\/pay 503 \| sent: true \| came back: true \| secret shown: false \| expanded: true$/,
   'a-test-that-hits-a-rate-limit-says-so': /^67% of the requests were refused by a rate limit \(429\)/,
+  'the-verdict-is-of-the-test-that-ran': /^the other tab: "" \| verdict: Failed ✗ errors<1% \(100%\)/,
   'clean-up': /^done$/,
 });

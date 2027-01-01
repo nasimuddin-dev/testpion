@@ -32,6 +32,16 @@ const steps = [
      const inAnHour = st.pausedUntil && Math.abs(Date.parse(st.pausedUntil) - Date.now() - 3600000) < 120000;
      return 'menu: ' + labels + ' | says: ' + sched.textContent.split('').map((ch) => (ch >= '0' && ch <= '9' ? '#' : ch)).join('').replace(/#+:##( [AP]M)?/, 'HH:MM') + ' | paused: ' + st.paused + ' | due: ' + st.due + ' | enabled: ' + st.enabled + ' | in an hour: ' + inAnHour + ' | resume shown: ' + !![...document.querySelectorAll('[data-monitor-resume]')].find((b) => b.offsetParent);`,
   ),
+  // paused for a while it is still enabled: its menus offer Resume, never a "Pause" that would resume it
+  step(
+    'the-menus-of-a-paused-monitor-say-resume',
+    `const row = [...document.querySelectorAll('[data-tree-row]')].find((r) => r.offsetParent && /Pause me/.test(r.textContent)); if (!row) return 'NO ROW';
+     await __t.real.rightClick(row);
+     const items = await __t.waitFor(() => { const l = [...document.querySelectorAll('[role=menuitem]')].map((m) => m.textContent.trim()); return l.length ? l : null; }, 4000); if (!items) return 'NO MENU';
+     const says = items.filter((t) => /^(Pause|Resume)/.test(t)).join(' | ');
+     await __t.real.key('Escape'); await __t.sleep(300);
+     return 'row menu: ' + says;`,
+  ),
   step(
     'resume-brings-the-schedule-back',
     `const btn = await __t.waitFor(() => [...document.querySelectorAll('[data-monitor-resume]')].find((b) => b.offsetParent), 5000); if (!btn) return 'NO RESUME BUTTON';
@@ -58,6 +68,7 @@ const steps = [
 ];
 
 module.exports = withExpect(steps, {
+  'the-menus-of-a-paused-monitor-say-resume': /^row menu: Resume[^|]*$/,
   'a-monitor-to-pause': /^saved: Pause me$/,
   'pause-for-an-hour-asks-why-and-says-until-when': /^menu: Until I resume it \| For 1 hour \| For 4 hours \| Until tomorrow 09:00 \| says: paused until (?:[A-Z][a-z]{2} ##?, )?HH:MM \(deploy\) \| paused: true \| due: false \| enabled: true \| in an hour: true \| resume shown: true$/,
   'the-status-page-is-offered': /^offered: true \| buttons: true \| says: true$/,

@@ -1,6 +1,7 @@
 import { Database, FileSpreadsheet, History, ListChecks, Play, Wand2, X } from 'lucide-react';
 import { LABEL } from '../lib/vocabulary';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useLatest } from '../hooks';
 import { call, on } from '../api';
 import { useDatasets } from '../lib/use-datasets';
 import { promptText, toastError, useApp, attempt } from '../store';
@@ -159,10 +160,12 @@ export function CollectionRunner({ collection, folderId, onFolderChange, dataPat
     return out;
   }, [collection.items]);
 
+  // (of the collection on screen: an answer for the one before it is not shown)
+  const latestRuns = useLatest();
   const loadRuns = useCallback(async () => {
-    const r = await call<{ items: RunRow[] }>('runs.list', { query: collection.name, limit: 30 });
+    const r = await latestRuns(call<{ items: RunRow[] }>('runs.list', { query: collection.name, limit: 30 }));
     setRuns(r.items.filter((x) => x.name === collection.name || x.name.startsWith(`${collection.name} / `)));
-  }, [collection.name]);
+  }, [collection.name, latestRuns]);
   useEffect(() => {
     void loadRuns();
     setRunId(undefined);
@@ -175,11 +178,14 @@ export function CollectionRunner({ collection, folderId, onFolderChange, dataPat
   useEffect(() => on<{ runId: string }>('run.finished', (p) => setRunning((r) => (r === p.runId ? undefined : r))), []);
   useEffect(() => on<{ runId: string }>('run.error', (p) => setRunning((r) => (!p.runId || r === p.runId ? undefined : r))), []);
   useEffect(() => setUnchecked(new Set()), [folderId]);
+  // of several files picked quickly, the rows of the last one
+  const latestData = useLatest();
+  const readData = (p: { path: string; query?: string; environment?: string }) => latestData(call<DataFile>('col.previewDataFile', p));
   // a dataset picked in the sidebar or its tab: previewed and set as the run's data, whichever collection is chosen
   useEffect(() => {
     if (!dataPath) return;
     let live = true;
-    call<DataFile>('col.previewDataFile', { path: dataPath }).then(
+    readData({ path: dataPath }).then(
       (d) => {
         if (!live) return;
         setData(d);
@@ -190,6 +196,7 @@ export function CollectionRunner({ collection, folderId, onFolderChange, dataPat
     return () => {
       live = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dataPath]);
   useEffect(() => setEnvironment((e) => e || activeEnv || ''), [activeEnv]);
 
@@ -231,7 +238,7 @@ export function CollectionRunner({ collection, folderId, onFolderChange, dataPat
   const applyQuery = async (q = query) => {
     if (!data) return;
     await attempt(async () => {
-      setData(await call<DataFile>('col.previewDataFile', { path: data.path, query: q, environment: environment || undefined }));
+      setData(await readData({ path: data.path, query: q, environment: environment || undefined }));
     });
   };
 
@@ -314,7 +321,7 @@ export function CollectionRunner({ collection, folderId, onFolderChange, dataPat
                       });
                       if (!url?.trim()) return;
                       await attempt(async () => {
-                        setData(await call<DataFile>('col.previewDataFile', { path: url.trim(), environment: environment || undefined }));
+                        setData(await readData({ path: url.trim(), environment: environment || undefined }));
                         setIterations('');
                       });
                     }}
@@ -330,7 +337,7 @@ export function CollectionRunner({ collection, folderId, onFolderChange, dataPat
                       onDone={async (g) => {
                         setGenerating(false);
                         await attempt(async () => {
-                          setData(await call<DataFile>('col.previewDataFile', { path: g.file }));
+                          setData(await readData({ path: g.file }));
                           setIterations('');
                         });
                       }}
@@ -345,7 +352,7 @@ export function CollectionRunner({ collection, folderId, onFolderChange, dataPat
                         const ds = datasets.find((d) => d.path === e.target.value);
                         if (!ds) return;
                         try {
-                          setData(await call<DataFile>('col.previewDataFile', { path: ds.path }));
+                          setData(await readData({ path: ds.path }));
                           setIterations('');
                         } catch (err) {
                           toastError(err, 'Could not read the data file');

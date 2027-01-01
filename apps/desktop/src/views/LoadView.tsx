@@ -240,19 +240,19 @@ export function LoadView() {
   const [preparing, setPreparing] = useState(false);
   const [prep, setPrep] = useState<{ requests?: string[]; unresolved: string[]; warmUp?: { passed: number; failed: number }; feed?: { rows: number; truncated: boolean; text: string }; setup?: HookResult }>();
   const [tornDown, setTornDown] = useState<HookResult>();
+  /** The run on screen (its id is given before it starts, so an answer that overtakes load.start's is its own), and the last one that ended. */
   const lastId = useRef<string | undefined>(undefined);
+  const endedId = useRef<string | undefined>(undefined);
   const starting = useRef(false);
   const [preparingId, setPreparingId] = useState<string>();
   /** What the shown results were run with, and when: the exports say this, not what the form holds now. */
-  const ran = useRef<{ at: number; vus: unknown; duration: unknown; rampUp: unknown; rampDown: unknown; plan?: string; model?: string; staged: boolean } | undefined>(undefined);
+  const ran = useRef<{ tab: string; name?: string; kind: string; rules: string[]; at: number; vus: unknown; duration: unknown; rampUp: unknown; rampDown: unknown; plan?: string; model?: string; staged: boolean } | undefined>(undefined);
   const datasets = useDatasets();
   /** Targets that take a data feed (a row's fields as variables). */
   const feedable = d.kind === 'http' || d.kind === 'collection' || d.kind === 'flow';
   // pass/fail rules, checked when the test finishes
   const [checked, setChecked] = useState<Array<{ expr: string; actual?: number; passed: boolean; percent?: boolean }>>();
   const rules = (d.thresholds ?? '').split(/[,\n]/).map((r: string) => r.trim()).filter(Boolean);
-  const rulesRef = useRef<string[]>([]);
-  rulesRef.current = rules;
   // the plan: what the backend reads (stages, model, pauses, stop rules), checked and drawn as it is edited
   const custom = d.shape === 'stages';
   const arrivals = d.loadModel === 'arrivals';
@@ -361,19 +361,23 @@ export function LoadView() {
   useEffect(() => {
     void call<ProviderConfig[]>('ai.providers').then(setProviders);
     const a = on<{ id: string; snapshot: Snapshot }>('load.snapshot', (p) => {
-      if (p.id !== idRef.current) return;
+      if (p.id !== lastId.current || p.id === endedId.current) return;
       setSnap(p.snapshot);
       if (p.snapshot.done) {
+        endedId.current = p.id;
         useApp.getState().setActivity(p.id);
         setId(undefined);
-        if (rulesRef.current.length)
-          void call<Array<{ expr: string; actual?: number; passed: boolean; percent?: boolean }>>('load.thresholds', { rules: rulesRef.current, snapshot: p.snapshot }).then(setChecked, (e) => toastError(e));
+        // (the rules it was started with: another tab may be open by now)
+        const rules = ran.current?.rules ?? [];
+        if (rules.length)
+          void call<Array<{ expr: string; actual?: number; passed: boolean; percent?: boolean }>>('load.thresholds', { rules, snapshot: p.snapshot }).then((c) => p.id === lastId.current && setChecked(c), (e) => toastError(e));
       }
     });
     // (the tear-down ends after the last snapshot, when the run's id is already let go)
     const t = on<{ id: string; result: HookResult }>('load.teardown', (p) => p.id === lastId.current && setTornDown(p.result));
     const b = on<{ id: string; error: NormalizedError }>('load.error', (p) => {
-      if (p.id !== idRef.current) return;
+      if (p.id !== lastId.current || p.id === endedId.current) return;
+      endedId.current = p.id;
       setError(p.error);
       useApp.getState().setActivity(p.id);
       setId(undefined);
@@ -466,6 +470,8 @@ export function LoadView() {
     const startId = `load-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
     setPreparingId(startId);
     setPreparing(true);
+    lastId.current = startId;
+    ran.current = { tab: tabs.active.id, name: current?.name, kind: d.kind, rules, at: Date.now(), vus: d.vus, duration: d.duration, rampUp: d.rampUp, rampDown: d.rampDown, plan: preview?.text, model: d.loadModel, staged: d.shape !== 'classic' };
     try {
       const r = await call<{ id: string; requests?: string[]; unresolved?: string[]; warmUp?: { passed: number; failed: number }; feed?: { rows: number; truncated: boolean; text: string }; setup?: HookResult }>('load.start', {
         environment: env,
@@ -482,11 +488,12 @@ export function LoadView() {
         teardown: d.teardown || undefined,
       });
       lastId.current = r.id;
-      ran.current = { at: Date.now(), vus: d.vus, duration: d.duration, rampUp: d.rampUp, rampDown: d.rampDown, plan: preview?.text, model: d.loadModel, staged: d.shape !== 'classic' };
-      setId(r.id);
+      if (ran.current) ran.current.at = Date.now();
+      const running = endedId.current !== r.id; // (a very short one may have ended before this answer)
+      if (running) setId(r.id);
       setRanIn({ name: env });
       if (r.requests || r.feed || r.setup || r.unresolved?.length) setPrep({ requests: r.requests, unresolved: r.unresolved ?? [], warmUp: r.warmUp, feed: r.feed, setup: r.setup });
-      useApp.getState().setActivity(r.id, d.kind === 'accessLog' ? 'Load test: access log' : `Load test: ${d.vus} VUs`);
+      if (running) useApp.getState().setActivity(r.id, d.kind === 'accessLog' ? 'Load test: access log' : `Load test: ${d.vus} VUs`);
     } catch (e) {
       setError(asError(e));
     } finally {
@@ -504,7 +511,9 @@ export function LoadView() {
   const s = snap;
   // the down arrow of the results: the summary the view holds (small), as data, tables, a page or Markdown
   const spec = useMemo<OutputSpec>(() => {
-    const title = current?.name ?? 'Load test';
+    // what was run, whatever tab is open by now (one saved since has its name)
+    const title = (!ran.current || ran.current.tab === tabs.active.id ? current?.name : ran.current.name) ?? 'Load test';
+    const kind = ran.current?.kind ?? d.kind;
     const tables = () => loadTables(s!, checked);
     const verdict = s?.done ? (checked?.length ? (checked.every((c) => c.passed) ? 'passed' : 'failed') : 'finished') : undefined;
     return {
@@ -513,7 +522,7 @@ export function LoadView() {
       name: outputFileName({ name: `load-${title}`, status: verdict, ext: '' }),
       environment: ranIn?.name,
       formats: [
-        { format: 'json', build: () => jsonPretty({ name: title, environment: ranIn?.name, target: d.kind, config: ran.current ? { ...(ran.current.staged ? {} : { virtualUsers: ran.current.vus, durationSec: ran.current.duration, rampUpSec: ran.current.rampUp, rampDownSec: ran.current.rampDown }), plan: ran.current.plan, model: ran.current.model } : {}, thresholds: checked, results: s }) },
+        { format: 'json', build: () => jsonPretty({ name: title, environment: ranIn?.name, target: kind, config: ran.current ? { ...(ran.current.staged ? {} : { virtualUsers: ran.current.vus, durationSec: ran.current.duration, rampUpSec: ran.current.rampUp, rampDownSec: ran.current.rampDown }), plan: ran.current.plan, model: ran.current.model } : {}, thresholds: checked, results: s }) },
         ...(s?.perRequest?.length ? [{ key: 'csv', format: 'csv' as const, label: s.iteration ? 'Per step (CSV)' : 'Per request (CSV)', build: () => { const t = tables().perRequest!; return toCsv([t.columns, ...t.rows]); } }] : []),
         ...(s?.errorCauses?.length ? [{ key: 'csv-errors', format: 'csv' as const, label: 'Errors by cause (CSV)', build: () => { const t = tables().errors!; return toCsv([t.columns, ...t.rows]); } }] : []),
         ...(s?.samples?.length ? [{ key: 'samples', format: 'jsonl' as const, label: 'Samples (JSON Lines)', build: () => samplesJsonl(s.samples!) }, { key: 'samples-jtl', format: 'csv' as const, label: 'Samples (JMeter .jtl columns)', build: () => samplesJtl(s.samples!, ran.current?.at ?? Date.now() - s.elapsedSec * 1000) }] : []),
@@ -529,7 +538,7 @@ export function LoadView() {
       ],
       empty: s ? (s.done ? undefined : 'The load test is still running') : 'Start a load test first',
     };
-  }, [s, checked, current?.name, ranIn?.name, d.kind, d.vus, d.duration, d.rampUp, d.rampDown, d.loadModel, preview?.text]);
+  }, [s, checked, current?.name, tabs.active.id, ranIn?.name, d.kind, d.vus, d.duration, d.rampUp, d.rampDown, d.loadModel, preview?.text]);
   return (
     <Split id="load-sidebar" sidebar initial={18} min={12}>
       <SidebarShell
@@ -980,7 +989,7 @@ export function LoadView() {
                 {s.done && (
                   <AiAction variant="ghost" label="Analyze with AI" request={() => {
                       const { series, ...summary } = s;
-                      return { task: 'analyze-load', title: 'Load test analysis', context: { config: { virtualUsers: d.vus, durationSec: d.duration, plan: preview?.text, model: d.loadModel, target: d.kind }, results: summary, lastSeconds: series.slice(-30) } };
+                      return { task: 'analyze-load', title: 'Load test analysis', context: { config: ran.current ? { virtualUsers: ran.current.vus, durationSec: ran.current.duration, plan: ran.current.plan, model: ran.current.model, target: ran.current.kind } : {}, results: summary, lastSeconds: series.slice(-30) } };
                     }}
                   />
                 )}
