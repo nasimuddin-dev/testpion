@@ -74,7 +74,7 @@ import {
 import { cli, emitEvent, machine, noteError, noteWarning } from './output.js';
 import { triageAfterRun } from './run-triage.js';
 import { SIMULATION_OPTION } from './commands/mock-up.js';
-import { EARLY_RETRY, EXIT, green, red, yellow, dim, bold, cyan, CliError, printJson, collectVar, openWorkspace, cliContext, requireCollection, requireEnvironment, readImport, loadCollectionRef, cleanupFailedRun, readResults, numberOption, reporterNames, headerOption, onStopSignals } from './shared.js';
+import { EARLY_RETRY, GAVE_UP, EXIT, green, red, yellow, dim, bold, cyan, CliError, printJson, collectVar, openWorkspace, cliContext, requireCollection, requireEnvironment, readImport, loadCollectionRef, cleanupFailedRun, readResults, numberOption, reporterNames, headerOption, onStopSignals } from './shared.js';
 import { saveResponseBody, savedLine, sendFormat } from './output-save.js';
 
 export function printResult(r: TestResult, verbose: boolean): void {
@@ -748,14 +748,14 @@ export async function executeSend(
 }
 
 /** `testpion mock`: serve saved examples until interrupted. */
-export async function executeMock(ref: string, o: { workspace?: string; port?: string; delay?: string; fallback?: string; stateful?: boolean; quiet?: boolean; fail?: string; failStatus?: string; drop?: string; jitter?: string; rateLimit?: string }): Promise<number> {
+export async function executeMock(ref: string, o: { workspace?: string; port?: string; delay?: string; fallback?: string; stateful?: boolean; quiet?: boolean; fail?: string; failStatus?: string; drop?: string; jitter?: string; rateLimit?: string; failFirst?: string }): Promise<number> {
   const collection = await loadCollectionRef(ref, o.workspace);
   const port = o.port ? Number(o.port) : 0;
   if (!(port >= 0 && port < 65536)) throw new CliError('--port must be between 0 and 65535', EXIT.CONFIG_ERROR);
   let mock: MockServer;
   let faults: MockFaults | undefined;
   try {
-    faults = parseMockFaults({ errorRate: o.fail, errorStatus: o.failStatus, dropRate: o.drop, jitterMs: o.jitter, rateLimit: o.rateLimit });
+    faults = parseMockFaults({ errorRate: o.fail, errorStatus: o.failStatus, dropRate: o.drop, jitterMs: o.jitter, rateLimit: o.rateLimit, failFirst: o.failFirst });
     mock = await startMockServer(collection, {
       port,
       delayMs: o.delay ? Number(o.delay) : undefined,
@@ -789,6 +789,7 @@ export async function executeMock(ref: string, o: { workspace?: string; port?: s
     process.on('SIGTERM', stop);
   });
   if (mock.earlyRetries && !o.quiet) console.log(yellow(`${mock.earlyRetries} request${mock.earlyRetries === 1 ? '' : 's'} ${EARLY_RETRY}`));
+  if (mock.gaveUp && !o.quiet) console.log(yellow(`${mock.gaveUp} request${mock.gaveUp === 1 ? '' : 's'} ${GAVE_UP}`));
   await mock.close();
   return EXIT.SUCCESS;
 }

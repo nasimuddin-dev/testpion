@@ -47,7 +47,7 @@ features, review, regression, documents, push to main. No releases.
 | `.env`, CSV and the other data readers (`runner/*datasets*`), `load/jtl`, thresholds, AI cost limits | 2027-01-01 | a quote inside a CSV cell lost the rows after it; tabs, `\|` and `--` in tables; `C:\new` in a `.env`; repairs did not count in the cost limit |
 | `load/` (all), `samplers/` (all), `runner/flow-history.ts`, `flow-data-run.ts` | 2027-01-01 | a database password with `@` shown in a name; the address of an A2A agent in a trace; `read.until` of a tcp step without its variables |
 
-Next to review: `debugger/browser-host*`, the views of the app that no plan opens. (`scripts/convert` still parses each Bruno script at least twice.) (YAML aliases are not looked at in `spec-patch.ts` and `design.ts`.)
+Next to review: the views of the app that no plan opens. (`scripts/convert` still parses each Bruno script at least twice.) (YAML aliases are not looked at in `spec-patch.ts` and `design.ts`.)
 
 **End-to-end plans**, in the order of the file names (`ls apps/desktop/e2e/plans`, without `_`): 1–46 (`a11y-names` … `datasets`) on 2026-12-27; 47–96 (`debugger-ai` … `git-identity`) and `git-item-ops` … `pact-contract` on 2026-12-28. `perf-console` … `test-file-intel` and `tests-tabs` … `workspace-note` on 2026-12-29: every plan was run once in three days. Second round: 1–46 (`a11y-names` … ) on 2026-12-29, in the evening; 47–98 (`core` … `friendlier`) on 2026-12-30; 99–159 (`git-auto-pull` … `perf-output-download`) on 2026-12-30, in the afternoon; 160–225 (`pinnable-panel` … `tree-mcp-server`) in the evening. 226–257 (`tree-multi-select` … `workspace-note`) on 2026-12-31: the second round is done. Round three: 1–45 (`a11y-names` … `comments`) on 2026-12-31, in the evening. Next: from 46 (`connection-controls` …).
 
@@ -67,6 +67,7 @@ Next to review: `debugger/browser-host*`, the views of the app that no plan open
 - `{{?Label}}` in WebSocket, Socket.IO, MQTT and Kafka messages, in MCP tool arguments and at the start of a collection run in the window (now the default, or an error that says how).
 - `{{?` in the list that opens after `{{` in a field, so that people find it (`VarInput.tsx`; only in requests that ask: the same field is used for WebSocket and MCP addresses, which do not).
 - *Safe to send twice* (`repeat-safe`), what is left: several copies at the same moment (a race), GraphQL mutations.
+- **Start of the command line:** a listing takes about 330 to 420 ms on an idle machine (bare node 46 to 70 ms); `cli-fast-path` allows six times bare node and now fails now and then, also alone. Measured 2027-01-01: loading the bundle from the compile cache 80 ms, the start code of hundreds of engine modules 120 to 175 ms (no single big one: the RAG metrics and `shared/index` are the largest, 10 ms each), registering all commands 45 to 85 ms, the command 40 ms. A smaller (minified) bundle brings nothing. What would: register only the group of the command that runs, and load `runner`, `eval` and `ai` at first use.
 - Message signatures, what is left: checking the signature of an answer, header parameters (`;sf`, `;bs`), the key in a header (https://datatracker.ietf.org/doc/draft-hardt-httpbis-signature-key/), cURL's new experimental signature options (https://daniel.haxx.se/blog/2026/07/27/) in import and code snippets.
 - MCP: the next revision of the protocol is planned for 2027-03-30 (https://microsoft.github.io/mcp-azure-security-guide/whats-new/); nothing newer than 2026-07-28 was found.
 - An Arazzo parameter that is a list is sent as JSON text; the usual form is one `name=value` per entry.
@@ -76,6 +77,19 @@ Next to review: `debugger/browser-host*`, the views of the app that no plan open
 - The verbose MCP tool list is at its limit (330 KB, 228 tools): the next tool or parameter has to shorten older descriptions first.
 - A secret typed straight into the `key` of a `jwt` check: the commit check for typed secrets should know the field.
 - Socket.IO, MQTT, gRPC-Web, HAR import, `.env` and MCP are wanted elsewhere too; TestPion has them.
+
+## 2027-01-01, 11:20 to 15:20 (an owner's session, "continue the development loop next 4 hours")
+
+**NOT PUSHED: all local commits on main since 67fb31b1.** The dependency audit is still red (`js-yaml`, `ws`; what to do after a yes: the entry of 2026-12-30, 20:34). **The owner decides.**
+
+**Research:** lists of common gaps in API testing name retries and idempotency first (https://tech-insider.org/api-testing-tools-postman-vs-bruno-vs-insomnia-vs-hoppscotch-2026/); WireMock answers a request differently the second time with its scenarios (https://wiremock.org/2.x/docs/stubbing). No other client has a check for either.
+
+**Built:**
+- Checks `repeat-safe` (the same request sent again, the same answer) and `not-modified` (asked again with the ETag, 304): `eval/repeat-check.ts`; `repeatOf` gives the check its second send, in a run (`runner/execute.ts`) and in the editor's Send (`backend/send.ts`: the e2e plan found that it was missing there).
+- A mock that fails each request the first times, then works: `failFirst`, with `gaveUp` (`MockFailFirst`).
+- Rate limits per client, path or header, and quotas; load tests and monitor alerts that say what failed (ae1b2376).
+
+**Found, not ours:** `TimeoutNegativeWarning: -17988…` in the test logs comes from kafkajs 2.2.4 (`network/requestQueue`: -1 minus the current time); Node makes it 1 ms, nothing is wrong.
 
 ## 2026-12-31, 20:04 (the 20:00 run)
 

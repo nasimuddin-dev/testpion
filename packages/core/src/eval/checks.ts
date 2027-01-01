@@ -11,6 +11,7 @@ import { runJudge, judgeFailed } from './check-judge.js';
 import './legacy-rag-checks.js';
 import '../trace/span-checks.js';
 import './xsd-check.js';
+import './repeat-check.js';
 import { compileUserRegex, safeReplace, safeTest } from '../util/safe-regex.js';
 import { jqValues } from '../util/jq.js';
 import { jmespathValue, selectAll, xmlProblem, xpathResult } from '../util/extractors.js';
@@ -461,12 +462,14 @@ for (const [type, fields, example] of [
   ['css', 'path (CSS selector), expected?, attr?', { type: 'css', path: 'h1.title', expected: 'Welcome' }],
   ['size', 'max / min / expected: body bytes', { type: 'size', max: 100000 }],
   ['is-xml', 'well-formed XML', { type: 'is-xml' }],
-  ['xml-schema', 'schema: XSD text, or schemaFile: a workspace path; maxErrors?', { type: 'xml-schema', schemaFile: 'schemas/order.xsd' }],
-  ['is-html', 'elements closed in order; max: problems allowed', { type: 'is-html' }],
+  ['xml-schema', 'schema: XSD text, or schemaFile', { type: 'xml-schema', schemaFile: 'schemas/order.xsd' }],
+  ['is-html', 'max: problems allowed', { type: 'is-html' }],
   ['hash', 'expected (hex), algorithm: md5 | sha1 | sha256 | sha512', { type: 'hash', algorithm: 'sha256', expected: '{{sha}}' }],
-  ['same-as', 'expected: another response (extract: { first: $text }); ignore: patterns', { type: 'same-as', expected: '{{first}}', ignore: ['\\d+'] }],
+  ['same-as', 'expected: another response ($text); ignore: patterns', { type: 'same-as', expected: '{{first}}', ignore: ['\\d+'] }],
+  ['not-modified', '304 when asked again', { type: 'not-modified' }],
+  ['repeat-safe', 'sent twice, same answer; expected?: 2nd status', { type: 'repeat-safe' }],
   ['json-schema', 'schema: a JSON Schema (or a file path)', { type: 'json-schema', schema: { type: 'object', required: ['id'] } }],
-  ['spans', 'expect: [{ name, service, count }], noErrors: OpenTelemetry spans the request caused', { type: 'spans', expect: [{ name: 'SELECT *', count: { max: 2 } }] }],
+  ['spans', 'OpenTelemetry spans it caused; noErrors', { type: 'spans', expect: [{ name: 'SELECT *', count: { max: 2 } }] }],
 ] as Array<[string, string, CheckConfig]>)
   documentCheck(type, { fields, example });
 

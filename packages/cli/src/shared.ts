@@ -77,6 +77,8 @@ export function groupOptions(group: Command, o: { workspace?: string; json?: boo
 
 /** What the log of a mock says of a request that did not wait as `Retry-After` asked. */
 export const EARLY_RETRY = 'came again before Retry-After was over';
+/** What is said about a request that a mock failed first (`--fail-first`) and that was not tried often enough. */
+export const GAVE_UP = 'failed and did not come again until it worked';
 
 export const EXIT = { SUCCESS: 0, TEST_FAILURE: 1, CONFIG_ERROR: 2, EXECUTION_ERROR: 3 } as const;
 

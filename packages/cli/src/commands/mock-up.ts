@@ -1,7 +1,7 @@
 /** Simulations: several mocks started together (`mock up`), and for the length of a run (`--simulation` of test, run, run-collection and send). */
 import type { Command } from 'commander';
 import { ApsError, findSimulation, listSimulations, startSimulation, type RunningService, type RunningSimulation, type SimulationFile } from '@testpion/core';
-import { EARLY_RETRY, EXIT, green, red, yellow, dim, bold, cyan, CliError, onStopSignals, printJson, withWorkspace, WORKSPACE_OPTION } from '../shared.js';
+import { EARLY_RETRY, GAVE_UP, EXIT, green, red, yellow, dim, bold, cyan, CliError, onStopSignals, printJson, withWorkspace, WORKSPACE_OPTION } from '../shared.js';
 import { cli, emitEvent } from '../output.js';
 import { runChildCommand } from '../child-command.js';
 
@@ -85,6 +85,7 @@ async function runWith(sim: RunningSimulation, command: string[], quiet: boolean
   }
   const early = sim.services().filter((s) => s.earlyRetries);
   for (const s of early) if (!quiet || failOnEarlyRetry) console.error((failOnEarlyRetry ? red : yellow)(`${s.name}: ${s.earlyRetries} request${s.earlyRetries === 1 ? '' : 's'} ${EARLY_RETRY}`));
+  for (const s of sim.services()) if (s.gaveUp && !quiet) console.error(yellow(`${s.name}: ${s.gaveUp} request${s.gaveUp === 1 ? '' : 's'} ${GAVE_UP}`));
   return early.length && failOnEarlyRetry && code === 0 ? EXIT.TEST_FAILURE : code;
 }
 

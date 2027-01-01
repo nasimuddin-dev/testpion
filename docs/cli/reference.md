@@ -634,6 +634,7 @@ testpion mock service.wsdl                     # a SOAP service: every operation
 | `--fail-status <code>` | The status of those answers (default `503`). |
 | `--drop <percent>` | Close the connection without an answer for this share of the requests. |
 | `--jitter <ms>` | Delay every response by a random time up to this. |
+| `--fail-first <times>` | Answer each request with the error this many times before it works, to see whether the client tries again. |
 | `--rate-limit <n/time>` | Allow so many requests in a time (`5/10s`, `60/min`) or in all (`"100 total"`), also for each client, path or header value (`"60/min per client"`); answer the rest `429` with `Retry-After` and `RateLimit` headers. |
 | `-q, --quiet` | Don't log requests. |
 

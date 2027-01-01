@@ -45,6 +45,7 @@ export function MockPanel({ collectionId, onOpenRequest, onShowRequests }: { col
   // a bad day on purpose (kept per collection, like the port): a share of errors, a share of dropped connections, a random delay
   const [failRate, setFailRate] = usePersisted(`aps.mockFail.${collectionId}`, '', { text: true });
   const [failStatus, setFailStatus] = usePersisted(`aps.mockFailStatus.${collectionId}`, '', { text: true });
+  const [failFirst, setFailFirst] = usePersisted(`aps.mockFailFirst.${collectionId}`, '', { text: true });
   const [dropRate, setDropRate] = usePersisted(`aps.mockDrop.${collectionId}`, '', { text: true });
   const [jitter, setJitter] = usePersisted(`aps.mockJitter.${collectionId}`, '', { text: true });
   const [rateLimit, setRateLimit] = usePersisted(`aps.mockRateLimit.${collectionId}`, '', { text: true });
@@ -62,7 +63,7 @@ export function MockPanel({ collectionId, onOpenRequest, onShowRequests }: { col
     try {
       const p = port.trim() ? Number(port) : undefined;
       if (p !== undefined && !(p > 0 && p < 65536)) throw new Error('Port must be between 1 and 65535, or empty for any free port');
-      const r = await call<MockInfo>('mock.start', { collectionId, port: p, delayMs: delay ? Number(delay) : undefined, fallbackUrl: fallback.trim() || undefined, stateful, faults: failRate || dropRate || jitter || rateLimit.trim() ? { errorRate: failRate, errorStatus: failStatus, dropRate, jitterMs: jitter, rateLimit: rateLimit.trim() } : undefined });
+      const r = await call<MockInfo>('mock.start', { collectionId, port: p, delayMs: delay ? Number(delay) : undefined, fallbackUrl: fallback.trim() || undefined, stateful, faults: failRate || failFirst || dropRate || jitter || rateLimit.trim() ? { errorRate: failRate, errorStatus: failStatus, dropRate, jitterMs: jitter, rateLimit: rateLimit.trim(), failFirst } : undefined });
       setInfo(r);
       toast(`Mock server running on ${r.url}`, 'success');
     } catch (e) {
@@ -173,6 +174,9 @@ export function MockPanel({ collectionId, onOpenRequest, onShowRequests }: { col
         </Field>
         <Field label="Error status" hint="The status of those answers" className="w-48">
           <Input value={failStatus} onChange={(e) => setFailStatus(e.target.value.replace(/\D/g, ''))} placeholder="503" className="w-28 mono" disabled={info.running} aria-label="Error status" data-mock-fail-status />
+        </Field>
+        <Field label="Fail first (times)" hint="Each request gets the error this many times, then works" className="w-48">
+          <Input value={failFirst} onChange={(e) => setFailFirst(e.target.value.replace(/\D/g, ''))} placeholder="0" className="w-28 mono" disabled={info.running} aria-label="Times each request fails first" data-mock-fail-first />
         </Field>
         <Field label="Dropped (%)" hint="Share whose connection is closed without an answer" className="w-48">
           <Input value={dropRate} onChange={(e) => setDropRate(e.target.value.replace(/[^\d.]/g, ''))} placeholder="0" className="w-28 mono" disabled={info.running} aria-label="Drop rate in percent" data-mock-drop-rate />

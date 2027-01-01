@@ -7,7 +7,7 @@ export interface CheckDef {
   type: string;
   label: string;
   group: string;
-  fields: Array<'path' | 'expected' | 'max' | 'min' | 'threshold' | 'header' | 'tool' | 'schema' | 'schemaFile' | 'criteria' | 'judge' | 'method' | 'values' | 'spec' | 'operationId' | 'snapshot' | 'key' | 'metric'>;
+  fields: Array<'path' | 'expected' | 'max' | 'min' | 'threshold' | 'header' | 'tool' | 'schema' | 'schemaFile' | 'criteria' | 'judge' | 'method' | 'values' | 'spec' | 'operationId' | 'snapshot' | 'ignore' | 'key' | 'metric'>;
   /** The placeholder of the expected-value field (how to write it). */
   hint?: string;
   /** The name and the placeholder of the `metric` field. */
@@ -48,6 +48,15 @@ export const CHECK_DEFS: CheckDef[] = [
     fields: ['values'],
     hint: 'HSTS, nosniff, clickjacking, CORS with credentials, server version; list items to skip: hsts, nosniff, frame, cors, server-version',
     what: 'The response sets the headers that protect browsers (and does not give the server version away).',
+  },
+  { type: 'not-modified', label: 'Answers 304 when nothing changed', group: 'Response', fields: [], what: 'Asked again with the ETag of its own answer, the server says that nothing changed and sends no body (caching works).' },
+  {
+    type: 'repeat-safe',
+    label: 'Safe to send twice',
+    group: 'Response',
+    fields: ['expected', 'ignore'],
+    hint: 'another status the second answer may have, e.g. 409 (optional)',
+    what: 'The request is sent a second time, and the answer is the same: a client that tries again does not order twice.',
   },
   { type: 'exists', label: 'Exists', group: 'Body', fields: ['path'], what: 'The field at this path is in the body.' },
   { type: 'not-exists', label: 'Does not exist', group: 'Body', fields: ['path'], what: 'The field at this path is not in the body.' },

@@ -37,6 +37,8 @@ All checks share `type`, an optional `name`, and usually `path` (JSONPath such a
 | `jwt` | A JSON Web Token in the response: from `header` (e.g. `Authorization`), from `path` (a JSONPath such as `$.access_token`), or the first one found. Fails when there is none, it has expired, or it expires within `min` seconds; `claims` must match (a list claim such as `aud` must contain the value). With `key` the signature is checked too: a shared secret (`{{jwtSecret}}`, or `base64:…`), a public key (PEM, certificate, JWK), the address of a key set (JWKS), or the issuer (its discovery document names the keys, and the token must name the issuer). Without `key` the signature is not verified. Example: `{ type: jwt, path: $.id_token, min: 300, claims: { aud: my-app }, key: https://auth.example.com }`. |
 | `certificate` | HTTPS: `min` days the server's TLS certificate must still be valid (default 14). Fails when it expires sooner or has expired; the message names the subject, issuer and date. Useful in [monitors](./monitors.md). |
 | `spans` | What the request caused inside the system, from its OpenTelemetry spans: `expect` (rules), `noErrors`, `maxSpans`, `wait`, `port`. See [checks on traces](#checks-on-traces-spans). |
+| `repeat-safe` | The request can be sent twice: it is sent again and must get the same answer. `expected` (another status the second answer may have), `ignore` (paths not compared). See [safe to send twice](#safe-to-send-twice-repeat-safe). |
+| `not-modified` | GET and HEAD: asked again with the `ETag` (or `Last-Modified`) of the answer, the server must say `304` and send no body, so clients and proxies can keep what they have. Fails when the answer has neither header, or an `ETag` that changes every time. |
 | `graphql-no-errors`, `graphql-errors` | `expected` (count or message) |
 | `grpc-status` | `expected`: a gRPC status name (`OK`, `NOT_FOUND` …), a code, or a list. Default `OK`. |
 | AI, RAG, agent and safety checks | see [evaluations](../ai-testing/evaluations.md) |
@@ -80,6 +82,30 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_EXPORTER_OTLP_PROTOCOL=ht
 | `port` | Where TestPion listens (default 4318). The first `spans` check of a run decides it. |
 
 It works on `http` and `graphql` steps. A `traceparent` header of your own is kept and its trace read. Only the spans of the run's own requests are kept; gRPC export (`4317`) is not read. When no span arrives, the check fails and says where the system should export to. This is for a system you start for the test (locally or in CI): the receiver listens on this computer only.
+
+## Safe to send twice (`repeat-safe`) {#safe-to-send-twice-repeat-safe}
+
+When an answer gets lost, a client sends the request again. An API that is not ready for that charges a card twice or creates two orders. The `repeat-safe` check finds it: after the answer, the same request goes out a second time, and the second answer must be the first one again.
+
+```yaml
+name: Create an order
+type: http
+method: POST
+url: "{{baseUrl}}/orders"
+headers:
+  Idempotency-Key: "{{$uuid}}"     # made once: both requests carry the same key
+assertions:
+  - type: repeat-safe
+```
+
+A failure names what changed: *sent twice, the second answer is another one: $.id is 2, was 1. The server may not look at the Idempotency-Key header*.
+
+- A `200` after a `201` is fine when the body is the same, and so is a `404` or `410` after a `DELETE`.
+- An API that refuses the repeat instead: `expected: 409` (or a list, or `4xx`) allows that answer.
+- `ignore: ["$.requestId", "$..servedAt"]` leaves out what changes with every answer.
+- The request really goes out twice, with its authorization. Against an API that is not ready, the second one leaves its record behind: use a test environment. In a load test, a request with this check counts once but is sent twice.
+
+In the app, add **Safe to send twice** in the request's **Tests** tab. It works on HTTP requests, in collections, flows and [monitors](./monitors.md).
 
 ## Snapshots
 

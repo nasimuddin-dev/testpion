@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { MockState } from './mock-state.js';
-import { MockRateLimiter, asksOwnFault, mockFaultFor, rateLimitBucket, rateLimitHeaders, rateLimitRefusal, type MockFaults } from './mock-faults.js';
+import { MockFailFirst, MockRateLimiter, asksOwnFault, mockFaultFor, rateLimitBucket, rateLimitHeaders, rateLimitRefusal, type MockFaults } from './mock-faults.js';
 import type { AddressInfo } from 'node:net';
 import type { Collection, CollectionNode, SavedExample, SavedHttpRequest } from '../model/types.js';
 import { ApsError } from '../errors.js';
@@ -242,6 +242,8 @@ export interface MockServer {
   faults?: MockFaults;
   /** With a rate limit: how many refused requests came again before the wait of `Retry-After` was over. */
   readonly earlyRetries?: number;
+  /** With `failFirst`: how many requests failed and have not come again until they worked. */
+  readonly gaveUp?: number;
   close(): Promise<void>;
 }
 
@@ -327,6 +329,7 @@ export async function startMockServer(collection: Collection, opts: MockServerOp
   let routes = collectMockRoutes(collection);
   // (a SOAP call is always a POST: it creates nothing)
   const limiter = opts.faults?.rateLimit ? new MockRateLimiter(opts.faults.rateLimit) : undefined;
+  const failFirst = opts.faults?.failFirst ? new MockFailFirst(opts.faults.failFirst) : undefined;
   const kept = (list: MockRoute[]) => list.filter((r) => !r.soap);
   const state = opts.stateful ? new MockState(kept(routes)) : undefined;
 
@@ -357,9 +360,13 @@ export async function startMockServer(collection: Collection, opts: MockServerOp
     if (/^(true|1|yes)$/i.test(flatHeaders['x-mock-state-reset'] ?? '')) {
       state?.reset();
       limiter?.reset();
+      failFirst?.reset();
     }
+    const own = asksOwnFault(flatHeaders['x-mock-fault']);
+    // (which request it is: the same method, address and body)
+    const sameRequest = !own && (limiter || failFirst) ? createHash('sha1').update(`${req.method} ${req.url}\n${body ?? ''}`).digest('base64') : undefined;
     // the rate limit stands before the API, like a gateway; its headers are on every answer (a request with a fault of its own is not counted)
-    const counted = limiter && !asksOwnFault(flatHeaders['x-mock-fault']) ? limiter.take(createHash('sha1').update(`${req.method} ${req.url}\n${body ?? ''}`).digest('base64'), arrivedAt, rateLimitBucket(limiter.limit, { path: u.pathname, header: (name) => flatHeaders[name] })) : undefined;
+    const counted = limiter && !own ? limiter.take(sameRequest, arrivedAt, rateLimitBucket(limiter.limit, { path: u.pathname, header: (name) => flatHeaders[name] })) : undefined;
     if (counted) Object.assign(cors, rateLimitHeaders(limiter!.limit, counted));
     if (counted?.over) {
       const sent = JSON.stringify({ error: 'rate_limited', message: rateLimitRefusal('mock server', limiter!.limit, counted) });
@@ -377,8 +384,9 @@ export async function startMockServer(collection: Collection, opts: MockServerOp
       opts.onRequest?.({ ...seen, status: 0, example: 'fault', ms: Date.now() - t0 });
       return;
     }
-    if (bad.fault) {
-      const status = bad.fault.status;
+    const first = !bad.fault && sameRequest !== undefined && failFirst?.take(sameRequest);
+    if (bad.fault || first) {
+      const status = bad.fault?.status ?? opts.faults?.errorStatus ?? 503;
       const sent = JSON.stringify({ error: 'mock_fault', message: `The mock server answered ${status} on purpose (a fault)` });
       const headers = { ...cors, 'content-type': 'application/json', 'x-mock-fault': 'error', 'content-length': String(Buffer.byteLength(sent)) };
       res.writeHead(status, headers);
@@ -469,6 +477,9 @@ export async function startMockServer(collection: Collection, opts: MockServerOp
     faults: opts.faults,
     get earlyRetries() {
       return limiter?.earlyRetries;
+    },
+    get gaveUp() {
+      return failFirst?.gaveUp;
     },
     get routes() {
       return routes;

@@ -104,6 +104,7 @@ export * from './ai/assist.js';
 export * from './ai/tasks/index.js';
 
 export * from './eval/checks.js';
+export { repeatOf } from './eval/repeat-check.js';
 export * from './eval/snapshot.js';
 export * from './eval/security.js';
 export * from './eval/text.js';

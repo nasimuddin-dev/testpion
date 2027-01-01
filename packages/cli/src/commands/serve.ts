@@ -268,11 +268,12 @@ ${cyan(r.url)}`);
     .option('--stateful', 'keep state: a POST creates, a GET returns it, PUT / PATCH change it, DELETE removes it (the examples seed and answer the rest)')
     .option('--fail <percent>', 'answer this share of the requests with an error (0 to 100): what the client does when the API has a bad day')
     .option('--fail-status <code>', 'the status of those answers (default: 503)')
+    .option('--fail-first <times>', 'answer each request with the error this many times before it works: does the client try again often enough?')
     .option('--drop <percent>', 'close the connection without an answer for this share of the requests')
     .option('--jitter <ms>', 'delay every response by a random time up to this many ms')
     .option('--rate-limit <n/time>', 'allow so many requests in a time, such as 60/min, 5/10s or 100 total (a quota), for all or "per client", "per path", "per header <name>"; answer the rest 429 with Retry-After and RateLimit headers')
     .option('-q, --quiet', 'do not log requests')
-    .action(async (ref: string, o: { workspace?: string; port?: string; delay?: string; fallback?: string; stateful?: boolean; quiet?: boolean; fail?: string; failStatus?: string; drop?: string; jitter?: string; rateLimit?: string }) => {
+    .action(async (ref: string, o: { workspace?: string; port?: string; delay?: string; fallback?: string; stateful?: boolean; quiet?: boolean; fail?: string; failStatus?: string; drop?: string; jitter?: string; rateLimit?: string; failFirst?: string }) => {
       process.exitCode = await executeMock(ref, o);
     });
   program

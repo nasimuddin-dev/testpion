@@ -84,6 +84,8 @@ export interface RunningService {
   requests?: number;
   /** A collection with a rate limit: refused requests that came again before the wait of `Retry-After` was over. */
   earlyRetries?: number;
+  /** A collection with `failFirst`: requests that failed and did not come again until they worked. */
+  gaveUp?: number;
 }
 
 export interface RunningSimulation {
@@ -110,7 +112,7 @@ const OPTIONS: Record<SimulationKind, readonly string[]> = {
   mcp: [],
   real: [],
 };
-const FAULTS: Partial<Record<SimulationKind, readonly string[]>> = { collection: ['errorRate', 'errorStatus', 'dropRate', 'jitterMs', 'rateLimit'], grpc: ['errorRate', 'jitterMs', 'rateLimit'] };
+const FAULTS: Partial<Record<SimulationKind, readonly string[]>> = { collection: ['errorRate', 'errorStatus', 'dropRate', 'jitterMs', 'rateLimit', 'failFirst'], grpc: ['errorRate', 'jitterMs', 'rateLimit'] };
 
 const invalid = (message: string, suggestions?: string[]) => new ApsError('ValidationError', message, suggestions ? { suggestions } : undefined);
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -247,6 +249,7 @@ interface Started {
   routes?: () => number;
   update?: (c: Collection) => void;
   earlyRetries?: () => number | undefined;
+  gaveUp?: () => number | undefined;
   collectionId?: string;
   close(): Promise<void>;
 }
@@ -299,6 +302,7 @@ export async function startSimulation(
           ...(s.stateful ? { stateful: true } : {}),
           ...(['collection', 'grpc', 'websocket'].includes(s.kind) ? { requests: counts.get(s.name) ?? 0 } : {}),
           ...(at.earlyRetries?.() === undefined ? {} : { earlyRetries: at.earlyRetries() }),
+          ...(at.gaveUp?.() === undefined ? {} : { gaveUp: at.gaveUp() }),
         };
       }),
     update: (c) => {
@@ -317,7 +321,7 @@ async function startService(store: WorkspaceStore, s: SimulationService, on: { c
       const collection = collectionOf(store, first);
       if (!s.fallback && !collectMockRoutes(collection).length) throw new ApsError('ConfigurationError', `The collection "${collection.name}" has no saved examples to answer with`, { suggestions: ['Send a request and save its response as an example, or give the service a `fallback`.'] });
       const m = await startMockServer(collection, { port: s.port, delayMs: s.delayMs, stateful: s.stateful, fallbackUrl: s.fallback, faults: s.faults, onRequest: (e) => (on.count(), on.onRequest?.(e)) });
-      return { url: m.url, routes: () => m.routes.length, earlyRetries: () => m.earlyRetries, update: (c) => m.update(c), collectionId: collection.id, close: () => m.close() };
+      return { url: m.url, routes: () => m.routes.length, earlyRetries: () => m.earlyRetries, gaveUp: () => m.gaveUp, update: (c) => m.update(c), collectionId: collection.id, close: () => m.close() };
     }
     case 'graphql': {
       const m = await startGraphQLMockServer(schemaFromText(textOf(store, first)), { port: s.port, delayMs: s.delayMs });

@@ -15,6 +15,8 @@ export interface MockFaults {
   errorRate?: number;
   /** The status of those answers (400 to 599; default 503). */
   errorStatus?: number;
+  /** Each request is answered with `errorStatus` this many times before it works (1 to 100): what a client that tries again needs. */
+  failFirst?: number;
   /** Percent of the requests whose connection is closed without an answer (0 to 100). */
   dropRate?: number;
   /** A random extra delay before every answer, up to this many ms. */
@@ -83,7 +85,7 @@ function rateLimit(v: unknown): MockRateLimit | undefined {
 }
 
 /** Checked faults from what a person or an agent gave (numbers or text, percent signs allowed). Undefined: none. */
-export function parseMockFaults(o: { errorRate?: unknown; errorStatus?: unknown; dropRate?: unknown; jitterMs?: unknown; rateLimit?: unknown } | undefined): MockFaults | undefined {
+export function parseMockFaults(o: { errorRate?: unknown; errorStatus?: unknown; dropRate?: unknown; jitterMs?: unknown; rateLimit?: unknown; failFirst?: unknown } | undefined): MockFaults | undefined {
   if (!o) return undefined;
   const out: MockFaults = {};
   if (o.errorRate !== undefined && o.errorRate !== '') out.errorRate = percent(o.errorRate, 'The error rate');
@@ -99,11 +101,16 @@ export function parseMockFaults(o: { errorRate?: unknown; errorStatus?: unknown;
     if (!Number.isFinite(j) || j < 0 || j > 60_000) throw new ApsError('ValidationError', `The jitter is a time in ms, 0 to 60000, not "${String(o.jitterMs).slice(0, 30)}"`);
     out.jitterMs = j;
   }
+  if (o.failFirst !== undefined && o.failFirst !== '') {
+    const n = Number(o.failFirst);
+    if (!Number.isInteger(n) || n < 0 || n > 100) throw new ApsError('ValidationError', `Fail first is how many times each request fails before it works, 0 to 100, not "${String(o.failFirst).slice(0, 30)}"`);
+    if (n) out.failFirst = n;
+  }
   if (o.rateLimit !== undefined && o.rateLimit !== null && o.rateLimit !== '') {
     const limit = rateLimit(o.rateLimit);
     if (limit) out.rateLimit = limit;
   }
-  return out.errorRate || out.dropRate || out.jitterMs || out.rateLimit ? out : undefined;
+  return out.errorRate || out.dropRate || out.jitterMs || out.rateLimit || out.failFirst ? out : undefined;
 }
 
 /** Whether a request says what is to happen to it (`x-mock-fault`): the server's own faults and its rate limit leave it alone. */
@@ -205,6 +212,40 @@ export class MockRateLimiter {
   }
 }
 
+/**
+ * Each request (`key`: method, address and body) fails `times` times, then works once, and its count starts again: a
+ * client that tries often enough always gets through, without chance.
+ */
+export class MockFailFirst {
+  private readonly failed = new Map<string, number>(); // bounded: `max`, the oldest first
+
+  constructor(
+    readonly times: number,
+    private readonly max = MAX_REFUSED,
+  ) {}
+
+  /** Whether this request fails. */
+  take(key: string): boolean {
+    const n = this.failed.get(key) ?? 0;
+    if (n >= this.times) {
+      this.failed.delete(key);
+      return false;
+    }
+    if (!n && this.failed.size >= this.max) this.failed.delete(this.failed.keys().next().value!);
+    this.failed.set(key, n + 1);
+    return true;
+  }
+
+  /** The requests that failed and did not get through: the client has stopped trying, or is about to try again. */
+  get gaveUp(): number {
+    return this.failed.size;
+  }
+
+  reset(): void {
+    this.failed.clear();
+  }
+}
+
 /** The headers of a rate limit, in the spelling of the IETF draft and in the older one (`X-RateLimit-Reset` as the time in seconds, like GitHub). */
 export function rateLimitHeaders(limit: MockRateLimit, s: RateLimitState, now = Date.now()): Record<string, string> {
   const reset = s.resetSeconds;
@@ -252,7 +293,7 @@ export function mockFaultFor(faults: MockFaults | undefined, header: string | un
 /** One line for a log or a start message: `10% answered 503, 2% dropped, up to 300 ms late`. */
 export function describeMockFaults(f: MockFaults | undefined): string {
   if (!f) return '';
-  return [f.errorRate ? `${f.errorRate}% answered ${f.errorStatus ?? 503}` : '', f.dropRate ? `${f.dropRate}% dropped` : '', f.jitterMs ? `up to ${f.jitterMs} ms late` : '', f.rateLimit ? `at most ${rateLimitWords(f.rateLimit)}` : '']
+  return [f.failFirst ? `each request answered ${f.errorStatus ?? 503} the first ${f.failFirst === 1 ? 'time' : `${f.failFirst} times`}` : '', f.errorRate ? `${f.errorRate}% answered ${f.errorStatus ?? 503}` : '', f.dropRate ? `${f.dropRate}% dropped` : '', f.jitterMs ? `up to ${f.jitterMs} ms late` : '', f.rateLimit ? `at most ${rateLimitWords(f.rateLimit)}` : '']
     .filter(Boolean)
     .join(', ');
 }

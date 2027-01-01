@@ -40,6 +40,16 @@ export function AssertionEditor({ checks, onChange, groups }: { checks: CheckCon
   const set = (i: number, patch: Partial<CheckConfig>) => onChange(checks.map((c, j) => (j === i ? { ...c, ...patch } : c)));
   // a removed check moves the ones after it up a row: the rows are drawn anew, so no field keeps text typed for another check
   const [removed, setRemoved] = useState(0);
+  const ignorePaths = (c: CheckConfig, i: number) => (
+    <ListInput
+      className="h-7 min-h-7 mono flex-1 min-w-40"
+      placeholder="ignore, e.g. $.id, $..updatedAt, $.items[*].price"
+      title="Paths not compared: [*] any index, * any key, $.. any depth"
+      aria-label="Paths not compared"
+      value={(c.ignore as string[]) ?? []}
+      onValue={(ignore) => set(i, { ignore })}
+    />
+  );
   const byGroup = defs.reduce<Record<string, CheckDef[]>>((a, d) => ((a[d.group] ??= []).push(d), a), {});
   return (
     <div className="p-3 flex flex-col gap-2 text-sm">
@@ -113,20 +123,14 @@ export function AssertionEditor({ checks, onChange, groups }: { checks: CheckCon
                 onChange={(e) => set(i, { operationId: e.target.value || undefined })}
               />
             )}
+            {def.fields.includes('ignore') && ignorePaths(c, i)}
             {def.fields.includes('snapshot') && (
               <>
                 <Select className="h-7 min-h-7 py-0" value={c.mode === 'values' ? 'values' : 'shape'} onChange={(e) => set(i, { mode: e.target.value })} title={def.hint} aria-label="Snapshot comparison">
                   <option value="shape">same shape</option>
                   <option value="values">same values</option>
                 </Select>
-                <ListInput
-                  className="h-7 min-h-7 mono flex-1 min-w-40"
-                  placeholder="ignore, e.g. $.id, $..updatedAt, $.items[*].price"
-                  title="Paths not compared: [*] any index, * any key, $.. any depth"
-                  aria-label="Paths not compared"
-                  value={(c.ignore as string[]) ?? []}
-                  onValue={(ignore) => set(i, { ignore })}
-                />
+                {ignorePaths(c, i)}
                 <span className="text-xs text-muted" title={c.expected === undefined ? '' : JSON.stringify(c.expected, null, 2).slice(0, 2000)}>
                   {c.expected === undefined ? 'no snapshot yet' : `snapshot ${(JSON.stringify(c.expected).length / 1024).toFixed(1)} KB`}
                 </span>

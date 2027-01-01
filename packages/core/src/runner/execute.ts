@@ -32,6 +32,7 @@ import { summarizeParsed } from '../util/body-head.js';
 import type { Logger } from '../log/logger.js';
 import { executeHttp, timingSummary } from '../protocols/http/client.js';
 import { executeHttpGuarded, redirectGuardOf, type RedirectHostGuard } from './redirect-guard.js';
+import { repeatOf } from '../eval/repeat-check.js';
 import { headerAuth } from '../protocols/http/auth.js';
 import type { DeviceCodeNotice } from '../protocols/http/oauth-more.js';
 import type { StepTrace, TraceSink } from '../trace/span-checks.js';
@@ -495,7 +496,7 @@ async function runHttp(test: HttpTest, scope: VariableScope, svc: ExecServices, 
     const traced = await traceOf(test, spec.headers, svc, signal);
     if (traced?.header) spec.headers = [...(spec.headers ?? []), traced.header];
     const redirectGuard = redirectGuardOf(svc);
-    const { response, prepared } = await executeHttpGuarded(spec, {
+    const sendOptions = {
       signal,
       redactor: svc.redactor,
       maxPreviewBytes: svc.maxPreviewBytes ?? 1024 * 1024,
@@ -503,7 +504,8 @@ async function runHttp(test: HttpTest, scope: VariableScope, svc: ExecServices, 
       onDeviceCode: svc.onDeviceCode,
       cookieJar: svc.cookieJar,
       variableNames: () => scope.names(),
-    }, redirectGuard);
+    };
+    const { response, prepared } = await executeHttpGuarded(spec, sendOptions, redirectGuard);
     svc.onHttpResponse?.({ testId: test.id ?? test.name, status: response.status, statusText: response.statusText ?? '', headers: response.headers, body: response.bodyPreview, durationMs: response.durationMs, url: prepared.url, ...(response.redirects ? { redirects: response.redirects } : {}), timing: timingSummary(response), ...(response.signatureBase ? { signatureBase: response.signatureBase } : {}) });
     if (response.connection?.certificate) svc.onCertificate?.(prepared.url, response.connection.certificate);
     const deprecation = deprecationOf(response.headers);
@@ -545,6 +547,17 @@ async function runHttp(test: HttpTest, scope: VariableScope, svc: ExecServices, 
         request: { method: prepared.method, url: prepared.url },
         certificate: response.connection?.certificate,
         readFile: svc.readFile,
+        repeat: repeatOf(spec, prepared, async (request) => {
+          const again = span.child(`${spec.method} again`, 'http', { attributes: { method: spec.method } });
+          try {
+            const r = await executeHttpGuarded(request, sendOptions, redirectGuard);
+            again.end({ status: r.response.status >= 400 ? 'error' : 'ok', output: { status: r.response.status, body: summarize(r.response.bodyPreview, 16_000) } });
+            return r;
+          } catch (e) {
+            again.fail(e);
+            throw e;
+          }
+        }),
         ...(traced ? { trace: traced.trace } : {}),
       },
       partial: { input: `${prepared.method} ${prepared.url}`, output: summarizeResponse(svc.redactor, response) },

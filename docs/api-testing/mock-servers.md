@@ -81,11 +81,14 @@ testpion mock "My API" --fail 10 --fail-status 503 --drop 2 --jitter 300
 | Fault | In the Mock tab | CLI | What happens |
 |---|---|---|---|
 | Errors | **Errors (%)**, **Error status** | `--fail <percent>`, `--fail-status <code>` | That share of the requests is answered with the status (default `503`) and `{"error": "mock_fault"}`, with the header `x-mock-fault: error`. |
+| Fails first | **Fail first (times)** | `--fail-first <times>` | Each request gets the error status this many times, then works. |
 | Dropped connections | **Dropped (%)** | `--drop <percent>` | The connection is closed without an answer: the client sees a network error, not a status. |
 | Jitter | **Jitter (ms)** | `--jitter <ms>` | Every answer is late by a random time up to this (on top of **Delay**). |
 | Rate limit | **Rate limit** | `--rate-limit <n/time>` | So many requests in a time (`5/10s`, `60/min`, `1000/h`; `60` alone is a minute) or in all (`100 total`), for everybody together or for each client, path or header value (`60/min per client`). The rest get `429`. |
 
 A fault comes before anything else: the request is not matched, not forwarded, and a stateful mock keeps nothing of it, as when a request never reached the API. The Mock tab's request list shows these requests as *fault (on purpose)*, apart from the ones answered by an example.
+
+**Does your client try again?** With `--fail-first 2` each request fails twice and works the third time, without chance: a client that tries three times gets through, one that gives up earlier does not. The same request means the same method, address and body; after it worked, its count starts again. When the mock stops, the terminal says how many requests *failed and did not come again until it worked*, and a simulation shows it while it runs (*not tried again*).
 
 **Rate limits.** Most APIs allow a number of requests in a time, and a client that ignores it fails in production first. With `--rate-limit 5/10s` the mock lets five requests through, counted from the first one, and answers the others `429` with `{"error": "rate_limited"}` and a `Retry-After` header: a client that waits that long is let through again. Every answer says how much is left, in the new spelling (`RateLimit`, `RateLimit-Policy`) and in the older one (`X-RateLimit-Limit`, `-Remaining`, `-Reset`, the last one as a time in seconds since 1970). The limit is for all clients of the mock together, unless you say for whom it counts:
 
@@ -159,7 +162,7 @@ testpion run-collection "Checkout" --simulation shop
 | `variable` | all | The variable that holds the address. Default: the name with `Url` (`payments` gives `paymentsUrl`). |
 | `port` | mocks | A fixed port. |
 | `delayMs` | `collection`, `graphql`, `grpc` | Every answer is late by this time. |
-| `faults` | `collection`, `grpc` | [Faults](#faults): `errorRate`, `errorStatus`, `dropRate`, `jitterMs` and `rateLimit` (gRPC: `errorRate`, `jitterMs` and `rateLimit`). |
+| `faults` | `collection`, `grpc` | [Faults](#faults): `errorRate`, `errorStatus`, `dropRate`, `jitterMs`, `rateLimit` and `failFirst` (gRPC: `errorRate`, `jitterMs` and `rateLimit`). |
 | `stateful`, `fallback` | `collection` | As in the Mock tab. |
 
 **With your own tests.** Write a command after `--` and it runs while the services are up: your unit tests, a browser test, the application itself. It gets each address as an environment variable, under the variable's name and in capitals: `paymentsUrl` is also `PAYMENTS_URL`. An application that reads `PAYMENTS_URL` therefore needs no change, and a service with `variable: OPENAI_BASE_URL` stands in for the real one. `{{paymentsUrl}}` in the command itself becomes the address too (write it in quotes). The services stop when the command ends, and `testpion` ends with its exit code, so a CI job fails when the tests do. Its output stays its own: what TestPion says goes to stderr, and nothing with `-q`. Because the file comes with the workspace, only names that end in `Url`, `Uri`, `Host`, `Address` or `Endpoint` become environment variables.

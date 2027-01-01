@@ -1,5 +1,5 @@
 /** Sending a request: HTTP (httpSend), GraphQL (gqlSend) and the code snippet of a request. The Backend methods are one-line delegates. */
-import { ApsError, keepResponseBody, hostOfUrl, Tracer, executeHttp, executeGraphQL, inheritedAuthFor, normalizeError, runChecks, runScript, scriptScopes, applyScriptOutput, responseCookies, applyCookieJarOps, folderChain, withFolderDefaults, withInheritedHeaders, inheritedHeaders, folderVariables, scriptRequestSender, shortId, prepareHttpRequest, renderVisualizer, generateCode, type SnippetRequest, type CheckContext, type HttpRequestSpec, recordCertificate, timingSummary, timingSpans, requireEnvironment, assertProductionStep, isDataChangingMethod, recordDeprecation, deprecationOf } from '@testpion/core';
+import { ApsError, keepResponseBody, hostOfUrl, Tracer, executeHttp, executeGraphQL, inheritedAuthFor, normalizeError, runChecks, repeatOf, runScript, scriptScopes, applyScriptOutput, responseCookies, applyCookieJarOps, folderChain, withFolderDefaults, withInheritedHeaders, inheritedHeaders, folderVariables, scriptRequestSender, shortId, prepareHttpRequest, renderVisualizer, generateCode, type SnippetRequest, type CheckContext, type HttpRequestSpec, recordCertificate, timingSummary, timingSpans, requireEnvironment, assertProductionStep, isDataChangingMethod, recordDeprecation, deprecationOf } from '@testpion/core';
 import { clipConsole, consoleBody, consoleRefs } from './console-log.js';
 import type { GqlSendParams, HttpSendParams } from './params.js';
 import { takeAnswers, type AskParams } from './ask-values.js';
@@ -131,6 +131,7 @@ export async function httpSend(be: Backend, p: HttpSendParams) {
       latencyMs: response.durationMs,
       request: { method: prepared.method, url: prepared.url },
       readFile: ctx.services.readFile,
+      repeat: repeatOf(spec, prepared, (again) => executeHttp(again, { signal: ctrl.signal, maxPreviewBytes: be.settings.maxPreviewBytes, redactor: ctx.redactor, cookieJar: ctx.services.cookieJar })),
     };
     const checks = await runChecks(ctx.vars.resolveDeep(p.assertions ?? []), cctx);
     // tp.visualizer.set in any test script (collection, folders, request); the last call wins

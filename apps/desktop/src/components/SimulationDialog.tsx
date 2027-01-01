@@ -25,6 +25,7 @@ interface Service {
   stateful?: boolean;
   requests?: number;
   earlyRetries?: number;
+  gaveUp?: number;
 }
 interface Status {
   file: string;
@@ -227,6 +228,11 @@ export function SimulationDialog() {
                         {!!s.earlyRetries && (
                           <span className="block text-xs text-warn" title="Requests the rate limit refused that came again before the wait of Retry-After was over" data-simulation-early>
                             {s.earlyRetries} did not wait
+                          </span>
+                        )}
+                        {!!s.gaveUp && (
+                          <span className="block text-xs text-warn" title="Requests that failed on purpose and have not come again until they worked" data-simulation-gave-up>
+                            {s.gaveUp} not tried again
                           </span>
                         )}
                       </td>
