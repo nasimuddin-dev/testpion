@@ -1,5 +1,6 @@
 import { Columns2, ExternalLink, History, Minus, Plus, RotateCcw, Undo2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { useLatest } from '../hooks';
 import { KIND_INFO, outputFileName, refOfWorkspacePath, type KindId } from '@testpion/shared';
 import { call } from '../api';
 import { confirmAction, toastError, useApp } from '../store';
@@ -79,7 +80,9 @@ export function GitChanges({
   const rows = useMemo(() => groups.flatMap((g): ChangeRow[] => [{ g }, ...(g.single ? [] : g.items.map((c) => ({ g, c })))]), [groups]);
   // a changed file's menu (right-click or ⋯): open · show the line diff (Stage and Discard are the buttons on the row, not repeated here)
   const [menu, setMenu] = useState<string>();
-  const showDiff = (f: GitFile) => void call<string>('git.diff', { path: f.path, staged: f.staged }).then((text) => setDiff(diff?.path === f.path ? undefined : { path: f.path, text }), toastError);
+  const latestDiff = useLatest();
+  /** The line diff of a file, or closed when it is the one open; of several files clicked quickly the last. */
+  const showDiff = (f: GitFile) => void latestDiff(diff?.path === f.path ? Promise.resolve(undefined) : call<string>('git.diff', { path: f.path, staged: f.staged })).then((text) => setDiff(text === undefined ? undefined : { path: f.path, text }), toastError);
   const discard = async (f: GitFile) => {
     if (await confirmAction({ title: 'Discard changes', message: `Throw away the changes to ${f.path}?`, detail: `${f.state === 'untracked' || f.state === 'added' ? 'The file is new: it is deleted.' : 'The file goes back to the last commit.'} Undo puts it back right after.`, confirmLabel: 'Discard', danger: true }))
       await run('discard', async () => {

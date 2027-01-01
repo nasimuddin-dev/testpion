@@ -293,7 +293,7 @@ export const RPC_PARAMS: Record<string, ParamSpec> = {
   'git.switch': { branch: 's', from: 's?' },
   'git.unstage': { paths: 'wpa' },
   'gql.introspect': { request: 'o' },
-  'gql.mock.start': { sdl: 's', port: 'n?', overrides: 'o?' },
+  'gql.mock.start': { sdl: 's', port: 'n?', overrides: 'o?', faults: 'o?' },
   'gql.send': { request: 'o', canAsk: 'b?', answers: 'o?' },
   'gql.subscribe': { request: 'o', operationName: 's?', canAsk: 'b?', answers: 'o?' },
   'grpc.grpcurl': { target: 's', method: 's', message: 's?', metadata: 'a?', protoFiles: 'sa?' },

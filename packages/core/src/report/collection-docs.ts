@@ -22,6 +22,15 @@ const cell = (s: string) => s.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
 const langOf = (text: string, contentType?: string) =>
   /json/i.test(contentType ?? '') || /^\s*[{[]/.test(text) ? 'json' : /xml/i.test(contentType ?? '') || /^\s*</.test(text) ? 'xml' : '';
 
+/** A query name as it is meant; one with a stray `%` as it is written. */
+const nameOf = (s: string) => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
+
 /** Like Redactor.redactUrl, but also for templated URLs (`{{baseUrl}}/x?token=…`) that URL() can't parse. */
 function redactTemplateUrl(url: string, r: Redactor): string {
   const i = url.indexOf('?');
@@ -31,7 +40,7 @@ function redactTemplateUrl(url: string, r: Redactor): string {
     .split('&')
     .map((part) => {
       const eq = part.indexOf('=');
-      return eq > 0 && r.isSensitiveKey(decodeURIComponent(part.slice(0, eq))) ? `${part.slice(0, eq)}=REDACTED` : part;
+      return eq > 0 && r.isSensitiveKey(nameOf(part.slice(0, eq))) ? `${part.slice(0, eq)}=REDACTED` : part;
     })
     .join('&');
   return r.redactString(url.slice(0, i) + '?' + qs);
@@ -99,7 +108,7 @@ export function collectionMarkdown(collection: Collection, opts: CollectionDocsO
   if (collection.description?.trim()) lines.push(collection.description.trim(), '');
   const auth = authText(collection.auth);
   if (auth) lines.push(`**Authorization:** ${auth}`, '');
-  lines.push(...table('Variables', collection.variables, r));
+  lines.push(...table('Headers of every request', collection.headers, r), ...table('Variables', collection.variables, r));
 
   // table of contents
   const toc: string[] = [];
@@ -120,14 +129,21 @@ export function collectionMarkdown(collection: Collection, opts: CollectionDocsO
     for (const n of nodes) {
       if (n.kind === 'folder') {
         lines.push(`<a id="${docsAnchor(n.id)}"></a>`, '', `${h} ${n.name}`, '');
+        if (n.description?.trim()) lines.push(n.description.trim(), '');
         const fa = authText(n.auth);
         if (fa) lines.push(`**Authorization:** ${fa}`, '');
+        lines.push(...table('Headers of every request in this folder', n.headers, r));
         walk(n.items, level + 1);
         continue;
       }
       lines.push(`<a id="${docsAnchor(n.id)}"></a>`, '', `${h} ${n.name}`, '');
       if (n.kind === 'graphql') {
         lines.push(`\`POST ${redactTemplateUrl(n.request.endpoint, r)}\` · GraphQL`, '', fence(n.request.query, 'graphql'), '');
+        const g = n.request;
+        const ga = authText(g.auth);
+        if (ga) lines.push(`**Authorization:** ${ga}`, '');
+        const variables = typeof g.variables === 'string' ? g.variables : g.variables && Object.keys(g.variables).length ? JSON.stringify(g.variables) : '';
+        lines.push(...table('Headers', g.headers, r), ...(/^\s*(\{\s*\})?\s*$/.test(variables) ? [] : bodyText({ type: 'json', content: variables }, r).map((l) => (l === '**Body**' ? '**Variables**' : l))));
         continue;
       }
       const q = n.request;

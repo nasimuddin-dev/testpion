@@ -2,6 +2,7 @@ import { Copy, Play, Radio, RotateCcw, Square } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { call, on } from '../api';
 import { attempt, toastError, useApp } from '../store';
+import { MockFaultFields, useMockFaults } from './MockFaultFields';
 import { Badge, Button, cx, Empty, Field, Input, LinkButton, statusTone, Toggle } from './ui';
 import { usePersisted } from '../lib/sticky';
 import { copyText } from '../lib/clipboard';
@@ -42,14 +43,8 @@ export function MockPanel({ collectionId, onOpenRequest, onShowRequests }: { col
   const [delay, setDelay] = useState('');
   const [fallback, setFallback] = usePersisted(`aps.mockFallback.${collectionId}`, '', { text: true });
   const [stateful, setStateful] = usePersisted(`aps.mockStateful.${collectionId}`, false);
-  // a bad day on purpose (kept per collection, like the port): a share of errors, a share of dropped connections, a random delay
-  const [failRate, setFailRate] = usePersisted(`aps.mockFail.${collectionId}`, '', { text: true });
-  const [failStatus, setFailStatus] = usePersisted(`aps.mockFailStatus.${collectionId}`, '', { text: true });
-  const [failFirst, setFailFirst] = usePersisted(`aps.mockFailFirst.${collectionId}`, '', { text: true });
-  const [retryAfter, setRetryAfter] = usePersisted(`aps.mockRetryAfter.${collectionId}`, '', { text: true });
-  const [dropRate, setDropRate] = usePersisted(`aps.mockDrop.${collectionId}`, '', { text: true });
-  const [jitter, setJitter] = usePersisted(`aps.mockJitter.${collectionId}`, '', { text: true });
-  const [rateLimit, setRateLimit] = usePersisted(`aps.mockRateLimit.${collectionId}`, '', { text: true });
+  // a bad day on purpose (kept per collection, like the port)
+  const faults = useMockFaults(collectionId);
   const [busy, setBusy] = useState(false);
   const [hits, setHits] = useState<MockHit[]>([]);
 
@@ -64,7 +59,7 @@ export function MockPanel({ collectionId, onOpenRequest, onShowRequests }: { col
     try {
       const p = port.trim() ? Number(port) : undefined;
       if (p !== undefined && !(p > 0 && p < 65536)) throw new Error('Port must be between 1 and 65535, or empty for any free port');
-      const r = await call<MockInfo>('mock.start', { collectionId, port: p, delayMs: delay ? Number(delay) : undefined, fallbackUrl: fallback.trim() || undefined, stateful, faults: failRate || failFirst || dropRate || jitter || rateLimit.trim() ? { errorRate: failRate, errorStatus: failStatus, dropRate, jitterMs: jitter, rateLimit: rateLimit.trim(), failFirst, retryAfter } : undefined });
+      const r = await call<MockInfo>('mock.start', { collectionId, port: p, delayMs: delay ? Number(delay) : undefined, fallbackUrl: fallback.trim() || undefined, stateful, faults: faults.params });
       setInfo(r);
       toast(`Mock server running on ${r.url}`, 'success');
     } catch (e) {
@@ -169,29 +164,7 @@ export function MockPanel({ collectionId, onOpenRequest, onShowRequests }: { col
       </div>
 
       <div className="flex flex-col gap-1.5" data-mock-faults={info.running ? (info.faults ?? '') : undefined}>
-        <div className="flex flex-wrap items-start gap-3">
-        <Field label="Errors (%)" hint="Share of the requests answered with an error" className="w-48">
-          <Input value={failRate} onChange={(e) => setFailRate(e.target.value.replace(/[^\d.]/g, ''))} placeholder="0" className="w-28 mono" disabled={info.running} aria-label="Error rate in percent" data-mock-fail-rate />
-        </Field>
-        <Field label="Error status" hint="The status of those answers" className="w-48">
-          <Input value={failStatus} onChange={(e) => setFailStatus(e.target.value.replace(/\D/g, ''))} placeholder="503" className="w-28 mono" disabled={info.running} aria-label="Error status" data-mock-fail-status />
-        </Field>
-        <Field label="Fail first (times)" hint="Each request gets the error this many times, then works" className="w-48">
-          <Input value={failFirst} onChange={(e) => setFailFirst(e.target.value.replace(/\D/g, ''))} placeholder="0" className="w-28 mono" disabled={info.running} aria-label="Times each request fails first" data-mock-fail-first />
-        </Field>
-        <Field label="Retry after (s)" hint="The errors ask to wait so long (Retry-After)" className="w-48">
-          <Input value={retryAfter} onChange={(e) => setRetryAfter(e.target.value.replace(/\D/g, ''))} placeholder="0" className="w-28 mono" disabled={info.running} aria-label="Seconds the errors ask to wait" data-mock-retry-after />
-        </Field>
-        <Field label="Dropped (%)" hint="Share whose connection is closed without an answer" className="w-48">
-          <Input value={dropRate} onChange={(e) => setDropRate(e.target.value.replace(/[^\d.]/g, ''))} placeholder="0" className="w-28 mono" disabled={info.running} aria-label="Drop rate in percent" data-mock-drop-rate />
-        </Field>
-        <Field label="Jitter (ms)" hint="Every answer is late by a random time up to this" className="w-48">
-          <Input value={jitter} onChange={(e) => setJitter(e.target.value.replace(/\D/g, ''))} placeholder="0" className="w-28 mono" disabled={info.running} aria-label="Jitter in ms" data-mock-jitter />
-        </Field>
-        <Field label="Rate limit" hint="5/10s, 100 total, or 5/10s per client (per path, per header x-tenant); the rest get 429" className="w-64">
-          <Input value={rateLimit} onChange={(e) => setRateLimit(e.target.value)} placeholder="60/min per client" className="w-44 mono" disabled={info.running} aria-label="Rate limit" data-mock-rate-limit />
-        </Field>
-        </div>
+        <MockFaultFields faults={faults} disabled={info.running} />
         <p className="text-xs text-muted">
           {info.running && info.faults ? <span className="text-warn">Faults on: {info.faults}. </span> : null}
           Faults test what the client does when the API has a bad day (retries, timeouts, error handling). One request can ask for its own with the header <span className="mono">x-mock-fault: error=429</span>,{' '}

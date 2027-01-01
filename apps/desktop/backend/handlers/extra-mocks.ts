@@ -24,6 +24,7 @@ import {
   type WsMockServer,
 } from '@testpion/core';
 import type { Backend, Handlers } from '../backend.js';
+import { graphqlMockHandlers } from './graphql-mock.js';
 import { closeSimulation, simulationHandlers, simulationItems } from './simulations.js';
 
 interface ExtraMocks {
@@ -218,6 +219,7 @@ export function extraMockHandlers(be: Backend): Handlers {
       }),
     'mock.ws.status': wsStatus,
     ...simulationHandlers(be),
+    ...graphqlMockHandlers(be),
 
     /** The overlay kept for a definition (overlays/<name>.overlay.yaml), or the sample a new one starts as. */
     'openapi.overlay.read': ({ path }: { path: string }) => {

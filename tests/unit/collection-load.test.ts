@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { fakeServices } from '../helpers.js';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { VariableScope, collectionLoadTarget, runLoadTest, type Collection, type ExecServices } from '../../packages/core/src/index.js';
+import { VariableScope, collectionLoadTarget, jmxStepsOfCollection, jmxVariablesOf, runLoadTest, type Collection, type CollectionFolder, type ExecServices } from '../../packages/core/src/index.js';
 
 let server: Server;
 let base: string;
@@ -65,6 +65,31 @@ describe('load-testing a collection', () => {
     expect(seen).toBeGreaterThanOrEqual(snap.requests - 2);
     expect(snap.http!.reused).toBeGreaterThan(snap.http!.newConnections);
     expect(snap.http!.ttfb.p50).toBeGreaterThanOrEqual(0);
+  });
+
+  it('sends what the collection and its folders give: headers, settings and variables', async () => {
+    const c = collection();
+    c.headers = [{ key: 'X-Team', value: 'pets', enabled: true }];
+    const folder = c.items[1] as CollectionFolder;
+    folder.variables = [{ key: 'tenant', value: 'of-the-folder', enabled: true }];
+    folder.headers = [{ key: 'X-Tenant', value: '{{tenant}}', enabled: true }, { key: 'X-Gone', value: '{{nobody}}', enabled: true }];
+    folder.settings = { timeoutMs: 1234 };
+    const { target, unresolved } = await collectionLoadTarget({ collection: c, services: services(), rows: [{ token: 'a' }, { token: 'b' }] });
+    const headersOf = (i: number) => Object.fromEntries((target.requests[i]!.request.headers ?? []).map((h) => [h.key, h.value]));
+    expect(headersOf(0)).toEqual({ 'X-Team': 'pets' });
+    expect(headersOf(1)).toMatchObject({ 'X-Team': 'pets', 'X-Tenant': 'of-the-folder' });
+    expect(target.requests[1]!.request.settings).toEqual({ timeoutMs: 1234 });
+    expect(target.requests[1]!.variants!.map((v) => (v.auth as { token: string }).token)).toEqual(['a', 'b']);
+    expect(headersOf(2)).toMatchObject({ 'X-Team': 'pets', 'Content-Type': 'application/json' });
+    expect(unresolved).toEqual(['nobody']);
+
+    // the same as JMeter steps, and the collection's variables over the environment's, as in a run
+    const steps = JSON.stringify(jmxStepsOfCollection(c));
+    expect(steps).toContain('of-the-folder');
+    expect(steps).not.toContain('{{tenant}}');
+    expect(steps.match(/X-Team/g)).toHaveLength(3);
+    const values = { variables: [{ key: 'a', value: 'env' }, { key: 's', value: 'x', secret: true }] };
+    expect(jmxVariablesOf(values, { variables: [{ key: 'a', value: 'col' }, { key: 'b', value: '1' }, { key: 's', value: 'plain' }] })).toEqual({ variables: { a: 'col', b: '1', s: 'plain' }, secretVariables: [] });
   });
 
   it('without a warm-up the variable stays unresolved, and remote hosts need opt-in', async () => {

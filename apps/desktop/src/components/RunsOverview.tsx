@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useLatest } from '../hooks';
 import { Play } from 'lucide-react';
 import { call } from '../api';
 import { formatMs, plural } from '../lib/format';
@@ -186,8 +187,9 @@ interface ScorePoint {
 function ScoreTrends({ runIds, onSelect }: { runIds: string[]; onSelect?(id: string): void }) {
   const [points, setPoints] = useState<ScorePoint[]>([]);
   const key = runIds.join(',');
+  const latestTrend = useLatest();
   useEffect(() => {
-    void call<ScorePoint[]>('runs.scoreTrend', { runIds, limit: runIds.length }).then(setPoints, () => setPoints([]));
+    void latestTrend(call<ScorePoint[]>('runs.scoreTrend', { runIds, limit: runIds.length })).then(setPoints, () => setPoints([]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
   const evaluators = [...new Set(points.flatMap((p) => Object.keys(p.scores)))].sort();

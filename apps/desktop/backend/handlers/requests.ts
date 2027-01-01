@@ -20,8 +20,6 @@ import {
   normalizeError,
   summarizeSchema,
   parseCurl,
-  schemaFromText,
-  startGraphQLMockServer,
   compareHistory,
   parseRequestSnippet,
   detectRequestSnippet,
@@ -276,22 +274,6 @@ export function requestsHandlers(be: Backend): Handlers {
       be.gqlSubs.get(id)?.stop();
       be.gqlSubs.delete(id);
     },
-    /** Serve fake data for a schema on localhost (restarts with the new schema when already running). */
-    'gql.mock.start': async ({ sdl, port, overrides }: { sdl: string; port?: number; overrides?: Record<string, Record<string, unknown>> }) => {
-      const schema = schemaFromText(sdl);
-      if (be.gqlMock) {
-        be.gqlMock.update(schema, { overrides });
-        return { url: be.gqlMock.url };
-      }
-      be.gqlMock = await startGraphQLMockServer(schema, { port: port ?? 0, overrides });
-      return { url: be.gqlMock.url };
-    },
-    'gql.mock.stop': async () => {
-      await be.gqlMock?.close();
-      be.gqlMock = undefined;
-    },
-    'gql.mock.status': () => (be.gqlMock ? { url: be.gqlMock.url } : null),
-
     'wsock.connect': async ({ url, protocols, headers, ...at }: { url: string; protocols?: string[]; headers?: Array<{ key: string; value: string }> } & Place) => {
       const ctx = placeContext(be, at);
       const s = new WebSocketSession(ctx.vars.resolve(url), { protocols, headers: ctx.vars.resolveDeep(headers), cookieJar: ctx.services.cookieJar });

@@ -1,3 +1,4 @@
+import { kv } from '../runner/test-from.js';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { parseYaml, stringifyYaml as stringify } from '../util/lazy-yaml.js';
@@ -31,8 +32,8 @@ export function stepRequestKeys(r: HttpRequestSpec, headers: KeyValue[]): Record
   return {
     method: r.method,
     url: r.url,
-    ...(params.length ? { params: Object.fromEntries(params.map((p) => [p.key, p.value])) } : {}),
-    ...(headers.length ? { headers: Object.fromEntries(headers.map((h) => [h.key, h.value])) } : {}),
+    ...(params.length ? { params: kv(params) } : {}),
+    ...(headers.length ? { headers: kv(headers) } : {}),
     ...(r.auth && r.auth.type !== 'inherit' && r.auth.type !== 'none' ? { auth: r.auth } : {}),
   };
 }

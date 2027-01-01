@@ -15,6 +15,8 @@ A GraphQL mock answers **any valid query** against a schema with fake but correc
 2. Click **Mock**. The mock starts on `http://127.0.0.1:<port>/graphql` and the URL is copied to the clipboard.
 3. Point your app (or another GraphQL tab) at that URL. The button shows **Mock on**; click it again to stop.
 
+The button next to it, **Mock options**, opens the port and the [faults](#a-bad-day-faults) the mock starts with: errors, failing first, dropped connections, a rate limit. While the mock runs it shows how many requests came, how many failed on purpose, and whether your client tried again. Every request is also in the Debugger.
+
 After you introspect a changed schema the button says **Update mock**: click it to give the running mock the new schema.
 
 ## From the CLI

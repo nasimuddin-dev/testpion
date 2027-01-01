@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { latestOnly } from './lib/latest';
 import { ask, confirmAction, useApp, type ViewId } from './store';
 import { useDoc } from './lib/docs';
 import { setLeaveGuard } from './lib/leave-guard';
@@ -149,4 +150,9 @@ export function useStableCallbacks<T extends object>(fns: T): T {
     return o as T;
   });
   return stable;
+}
+
+/** `latestOnly` of a component: of the questions it asks about what is selected, only the answer to the last one counts. */
+export function useLatest(): ReturnType<typeof latestOnly> {
+  return useState(latestOnly)[0];
 }

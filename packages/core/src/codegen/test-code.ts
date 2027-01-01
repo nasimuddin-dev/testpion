@@ -1,6 +1,6 @@
 import { ApsError } from '../errors.js';
 import type { AuthConfig, BodyConfig, CheckConfig, Collection, CollectionFolder, CollectionNode, HttpRequestSpec, SavedGraphQLRequest, SavedHttpRequest } from '../model/types.js';
-import { withFolderDefaults } from '../runner/folder-defaults.js';
+import { withFolderDefaults, withFolderValues } from '../runner/folder-defaults.js';
 import { Redactor } from '../util/redact.js';
 import { emitTestCode } from './test-code-emit.js';
 import { envName, variablesOf, type CodeCheck, type CodeRequest, type TestCodeFormat } from './test-code-model.js';
@@ -136,7 +136,7 @@ export function collectionToTestCode(c: Collection, format: TestCodeFormat): { t
               content: `{"query":${JSON.stringify(n.request.query)}${n.request.operationName ? `,"operationName":${JSON.stringify(n.request.operationName)}` : ''},"variables":${typeof variables === 'string' ? variables.trim() || '{}' : JSON.stringify(variables ?? {})}}`,
             },
           };
-    const spec = withFolderDefaults(own, c, folders);
+    const spec = withFolderValues(withFolderDefaults(own, c, folders), folders);
     const path = new Map(on(spec.pathVariables).map((v) => [v.key, v.value] as const));
     const r: CodeRequest = {
       name: [...folders.map((f) => f.name), n.name].join(' / '),
@@ -151,7 +151,7 @@ export function collectionToTestCode(c: Collection, format: TestCodeFormat): { t
     };
     const cookies = on(spec.cookies);
     if (cookies.length) r.headers.push(['Cookie', cookies.map((k) => `${k.key}=${/\{\{/.test(k.value) ? k.value : (secretNames.add(`cookie_${k.key}`), `{{cookie_${k.key}}}`)}`).join('; ')]);
-    applyAuth(r, !spec.auth || spec.auth.type === 'inherit' ? inherited : spec.auth);
+    applyAuth(r, !spec.auth || spec.auth.type === 'inherit' ? withFolderValues(inherited, folders) : spec.auth);
     bodyOf(r, spec.body);
     for (const a of n.assertions ?? []) {
       if ((a as { enabled?: boolean }).enabled === false) continue;

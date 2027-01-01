@@ -1,4 +1,4 @@
-import { BookOpen, ChevronLeft, Code2, FlaskConical, Network, Play, Radio, RefreshCw, Square, Wand2 } from 'lucide-react';
+import { BookOpen, ChevronLeft, Code2, FlaskConical, Network, Play, Radio, RefreshCw, SlidersHorizontal, Square, Wand2 } from 'lucide-react';
 import { rehydrateResponse } from '../lib/send-result';
 import { AiAction } from '../components/ai/AiAction';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -13,6 +13,7 @@ import { openRef, reportIfGone } from '../lib/open-ref';
 import { setGraphQLSchema } from '../monaco';
 import type { AuthConfig, CheckConfig, CheckResult, Collection, HttpRequestSpec, HttpResponseData, KeyValue, SavedGraphQLRequest } from '../types';
 import { CodeModal } from '../components/CodeModal';
+import { GraphqlMockDialog, type GraphqlMockStatus } from '../components/GraphqlMockDialog';
 import { formatMs, uid, plural } from '../lib/format';
 import { AssertionEditor } from '../components/AssertionEditor';
 import { AuthEditor } from '../components/AuthEditor';
@@ -134,26 +135,34 @@ export function GraphQLView() {
   const [sdl, setSdl] = useState<string>();
   const [introspecting, setIntrospecting] = useState(false);
   const [schemaError, setSchemaError] = useState<NormalizedError>();
-  const [mockUrl, setMockUrl] = useState<string>();
+  const [mock, setMock] = useState<GraphqlMockStatus>();
+  const mockUrl = mock?.url;
+  const [mockOptions, setMockOptions] = useState(false);
   /** The schema this tab gave the mock: another one since (introspected again) is taken over with a click. */
   const [mockedSdl, setMockedSdl] = useState<string>();
-  const mockBehind = !!mockUrl && !!sdl && mockedSdl !== undefined && mockedSdl !== sdl;
-  // (there is one mock for all tabs: another one may have started or stopped it)
   useEffect(() => {
-    if (active) void call<{ url: string } | null>('gql.mock.status').then((r) => setMockUrl(r?.url));
+    if (!mockUrl) setMockedSdl(undefined);
+  }, [mockUrl]);
+  const mockBehind = !!mockUrl && !!sdl && mockedSdl !== undefined && mockedSdl !== sdl;
+  // (there is one mock for all tabs: another one, or the status bar, may have started or stopped it)
+  useEffect(() => {
+    if (!active) return;
+    const load = () => void call<GraphqlMockStatus | null>('gql.mock.status').then((r) => setMock(r ?? undefined), () => undefined);
+    load();
+    return on('gql.mock.changed', load);
   }, [active]);
   /** Serve fake data for the introspected schema on localhost, so a front end can work without the real API. */
   const toggleMock = async () => {
     try {
       if (mockUrl && !mockBehind) {
         await call('gql.mock.stop');
-        setMockUrl(undefined);
+        setMock(undefined);
         useApp.getState().toast('GraphQL mock stopped', 'success');
         return;
       }
       if (!sdl) return useApp.getState().toast('Introspect the schema first, then mock it', 'error');
-      const r = await call<{ url: string }>('gql.mock.start', { sdl });
-      setMockUrl(r.url);
+      const r = await call<GraphqlMockStatus>('gql.mock.start', { sdl });
+      setMock(r);
       setMockedSdl(sdl);
       if (mockBehind) return useApp.getState().toast('The GraphQL mock answers with the new schema', 'success');
       const copied = await copyQuietly(r.url);
@@ -487,6 +496,9 @@ export function GraphQLView() {
             <span className="hidden @[52rem]:inline">{mockBehind ? 'Update mock' : mockUrl ? 'Mock on' : 'Mock'}</span>
           </Button>
         </Tooltip>
+        <IconButton label="Mock options: port, errors, rate limit" onClick={() => setMockOptions(true)} data-gql-mock-options>
+          <SlidersHorizontal />
+        </IconButton>
         <Toggle checked={!!d.persistedQueries} onChange={(v) => set({ persistedQueries: v || undefined })} label="APQ" title="Automatic persisted queries (Apollo's APQ): the query's hash is sent first, and the query only when the server does not know it yet; the response says hit, registered or unsupported" className="shrink-0" data-gql-apq />
         {operations.length > 1 && (
           <Select aria-label="Operation" value={d.operationName ?? operations[0]?.name ?? ''} onChange={(e) => set({ operationName: e.target.value })}>
@@ -524,6 +536,7 @@ export function GraphQLView() {
           onCreate={saveCollection}
         />
       )}
+      {mockOptions && <GraphqlMockDialog sdl={sdl} status={mock} onStarted={() => setMockedSdl(sdl)} onClose={() => setMockOptions(false)} />}
       {showCode && <CodeModal request={asHttpRequest()} collectionId={d.collectionId} requestId={d.requestId} onClose={() => setShowCode(false)} />}
       <div className="flex-1 min-h-0">
         <Split id="gql-schema" initial={74} min={40} collapsedSecond={!schemaOpen}>

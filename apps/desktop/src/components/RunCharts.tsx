@@ -1,5 +1,6 @@
 import { trafficKindLabel } from '../lib/traffic-kinds';
 import { useEffect, useState } from 'react';
+import { useLatest } from '../hooks';
 import { call } from '../api';
 import { formatMs, plural } from '../lib/format';
 import { BarRow, ChartCard, StackedColumns, Swatch } from './charts';
@@ -187,9 +188,10 @@ function ByType({ byType }: { byType: Breakdown['byType'] }) {
 /** The run at a glance: response-time histogram, results per type, slowest tests and the checks that failed most. */
 export function RunCharts({ runId, onPick }: { runId: string; onPick?(name: string): void }) {
   const [data, setData] = useState<Breakdown>();
+  const latest = useLatest();
   useEffect(() => {
     setData(undefined);
-    void call<Breakdown>('runs.breakdown', { runId }).then(setData, () => setData(undefined));
+    void latest(call<Breakdown>('runs.breakdown', { runId })).then(setData, () => setData(undefined));
   }, [runId]);
   if (!data) return <Busy>Loading the charts…</Busy>;
   if (!data.timed && !Object.keys(data.byType).length) return <Empty title="No results in this run" />;

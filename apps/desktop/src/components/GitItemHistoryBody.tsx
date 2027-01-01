@@ -77,10 +77,13 @@ export function GitItemHistoryBody({ itemRef, name, tab: first = 'versions', onC
     );
     return () => void (live = false);
   }, [key, attempt, tab]);
+  useEffect(() => setBlame(undefined), [key]); // (another item: its own authors)
   useEffect(() => {
     if (tab !== 'blame' || blame) return;
     setFailed((f) => ({ ...f, blame: undefined }));
-    void call<Blame>('git.itemBlame', { ref: itemRef }).then(setBlame, (e) => setFailed((f) => ({ ...f, blame: asError(e).message })));
+    let live = true;
+    void call<Blame>('git.itemBlame', { ref: itemRef }).then((b) => live && setBlame(b), (e) => live && setFailed((f) => ({ ...f, blame: asError(e).message })));
+    return () => void (live = false);
   }, [tab, key, attempt]);
   const v = history?.versions[sel];
   useEffect(() => {

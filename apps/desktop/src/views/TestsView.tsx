@@ -246,9 +246,11 @@ export function TestsView() {
   // the latest result of each test in the previewed file
   const [latest, setLatest] = useState<Record<string, { status: string; runId: string; startedAt: string }>>({});
   useEffect(() => {
+    let live = true;
     const names = preview && !('error' in preview) && !preview.suite ? preview.tests.map((t) => t.name) : [];
     if (!names.length) return setLatest({});
-    void call<typeof latest>('runs.latestResults', { names }).then(setLatest, () => setLatest({}));
+    void call<typeof latest>('runs.latestResults', { names }).then((r) => live && setLatest(r), () => live && setLatest({}));
+    return () => void (live = false);
   }, [preview]);
   const [opts, setOpts] = useState({ concurrency: 4, retries: 0, grep: '', tags: '' });
   const env = useApp((s) => s.environment);

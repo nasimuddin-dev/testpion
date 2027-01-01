@@ -195,7 +195,7 @@ export function createEngineContext(opts: ContextOptions): EngineContext {
     defaultTimeoutMs: settings.defaultTimeoutMs,
     maxPreviewBytes: settings.maxPreviewBytes,
     inheritedAuth: collection?.auth,
-    savedRequest: collection ? (ref) => savedRequestSpec(collection, ref) : undefined,
+    savedRequest: collection ? (ref) => savedRequestSpec(collection, ref, (name) => vars.describe(name)?.scope === 'runtime') : undefined,
     openExternal: opts.openExternal,
     onDeviceCode: opts.onDeviceCode,
     cookieJar: opts.cookieJar === false ? undefined : ((typeof opts.cookieJar === 'function' ? opts.cookieJar(environment) : opts.cookieJar) ?? new CookieJar()),

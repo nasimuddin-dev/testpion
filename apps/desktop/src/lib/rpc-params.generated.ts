@@ -326,7 +326,7 @@ export interface RpcParamTypes {
   'git.unstage': RpcCommonParams & { paths: string[] };
   'gql.buildOperation': RpcCommonParams & { sdl: string; field: string; depth?: number; requiredArgsOnly?: boolean };
   'gql.introspect': RpcCommonParams & { request: Record<string, unknown> };
-  'gql.mock.start': RpcCommonParams & { sdl: string; port?: number; overrides?: Record<string, unknown> };
+  'gql.mock.start': RpcCommonParams & { sdl: string; port?: number; overrides?: Record<string, unknown>; faults?: Record<string, unknown> };
   'gql.mock.status': RpcCommonParams;
   'gql.mock.stop': RpcCommonParams;
   'gql.send': RpcCommonParams & { request: Record<string, unknown>; canAsk?: boolean; answers?: Record<string, unknown> };

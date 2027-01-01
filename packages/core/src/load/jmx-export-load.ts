@@ -9,6 +9,7 @@ import { existsSync } from 'node:fs';
 import { ApsError } from '../errors.js';
 import type { Collection, TestCase } from '../model/types.js';
 import { collectionRequests } from '../runner/collection-run.js';
+import { withFolderDefaults, withFolderValues } from '../runner/folder-defaults.js';
 import { loadFlowSteps } from '../runner/flow-data-run.js';
 import { testFileRef } from '../runner/flow-steps.js';
 import type { WorkspaceStore } from '../storage/workspace.js';
@@ -18,49 +19,51 @@ import type { LoadTestConfig } from './load.js';
 
 type EnvironmentValues = { variables?: Array<{ key?: string; value?: unknown; enabled?: boolean; secret?: boolean }> } | undefined;
 
-/** An environment's values for a plan: secrets by name only (the plan reads them from a JMeter property). */
-export function jmxVariablesOf(environment: EnvironmentValues): { variables: Record<string, string>; secretVariables: string[] } {
+/** The values for a plan: the environment's, and over them those of the collection, as in a run. Secrets by name only (the plan reads them from a JMeter property). */
+export function jmxVariablesOf(environment: EnvironmentValues, collection?: EnvironmentValues): { variables: Record<string, string>; secretVariables: string[] } {
   const variables: Record<string, string> = {};
-  const secretVariables: string[] = [];
-  for (const v of environment?.variables ?? []) {
+  const secret = new Set<string>();
+  for (const v of [...(environment?.variables ?? []), ...(collection?.variables ?? [])]) {
     if (v.enabled === false || !v.key) continue;
-    if (v.secret || isSecretRef(v.value)) secretVariables.push(v.key);
+    delete variables[v.key];
+    secret.delete(v.key);
+    if (v.secret || isSecretRef(v.value)) secret.add(v.key);
     else variables[v.key] = String(v.value ?? '');
   }
-  return { variables, secretVariables };
+  return { variables, secretVariables: [...secret] };
 }
 
-/** The requests of a collection (or of the folders and requests of `selection`) as steps: each with the headers of the folders around it (its own win) and the authorization it inherits. */
+/** The requests of a collection (or of the folders and requests of `selection`) as steps: each with the headers and settings of the collection and the folders around it (its own win), their variables and the authorization it inherits. */
 export function jmxStepsOfCollection(collection: Collection, selection?: string[]): JmxStep[] {
   const refs = collectionRequests(collection, selection);
   if (!refs.length) throw new ApsError('ValidationError', 'Nothing to export: the selection has no requests');
   return jmxStepsOfTests(
     refs.map((ref) => {
       const name = [...ref.path, ref.name].join(' / ');
-      const inherited = ref.folders.flatMap((f) => f.headers ?? []);
+      // (written into the request: a JMeter variable would hold for the whole plan; its secrets stay variables, by name)
+      const own = ref.folders;
       const scripts = { ...(ref.node.preRequestScript ? { preRequestScript: ref.node.preRequestScript } : {}), ...(ref.node.testScript ? { testScript: ref.node.testScript } : {}) };
       if (ref.node.kind === 'graphql') {
-        const g = ref.node.request;
-        return {
+        const g = withFolderDefaults(ref.node.request, collection, ref.folders);
+        return withFolderValues({
           name,
           type: 'graphql',
           endpoint: g.endpoint,
           query: g.query,
           graphqlVariables: g.variables,
           operationName: g.operationName,
-          headers: [...inherited, ...(g.headers ?? [])],
+          headers: g.headers ?? [],
           auth: ref.auth ?? g.auth,
           ...scripts,
-        } as unknown as TestCase;
+        } as unknown as TestCase, own);
       }
-      const own = new Set((ref.node.request.headers ?? []).map((h) => h.key.toLowerCase()));
-      return {
+      return withFolderValues({
         name,
         type: 'http',
-        request: { ...ref.node.request, headers: [...inherited.filter((h) => !own.has(h.key.toLowerCase())), ...(ref.node.request.headers ?? [])], auth: ref.auth ?? ref.node.request.auth },
+        request: { ...withFolderDefaults(ref.node.request, collection, ref.folders), auth: ref.auth ?? ref.node.request.auth },
         assertions: ref.node.kind === 'http' ? ref.node.assertions : undefined,
         ...scripts,
-      } as unknown as TestCase;
+      } as unknown as TestCase, own);
     }),
   );
 }
@@ -93,7 +96,7 @@ export interface LoadJmxInput {
 
 /** A load test (a URL, a collection, a flow or several) as the text of a JMeter plan, with notes on what could not be carried. */
 export async function loadTestToJmx(store: WorkspaceStore, input: LoadJmxInput): Promise<JmxExportResult> {
-  const common = jmxVariablesOf(input.environment);
+  const common = jmxVariablesOf(input.environment, input.collection?.collection);
   const cfg = input.config;
   const t = cfg.target;
   const feedFile = input.feedFile;

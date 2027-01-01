@@ -4,13 +4,15 @@ import type { VariableScope } from '../vars/variables.js';
 import type { FlowLoadScenario } from './flow-load.js';
 import type { ExecServices } from '../runner/execute.js';
 import { collectionRequests, runCollection } from '../runner/collection-run.js';
+import { folderVariables, withFolderDefaults } from '../runner/folder-defaults.js';
 import { ApsError } from '../errors.js';
 import type { LoadTarget } from './load.js';
 import { rowScope } from './feed.js';
 
 /**
  * A collection (or some folders / requests of it) as a load-test target: each virtual user sends its
- * HTTP and GraphQL requests in order, again and again, with the collection's auth inheritance.
+ * HTTP and GraphQL requests in order, again and again, with what the collection and its folders
+ * give them: authorization, headers, settings and variables.
  *
  * Scripts don't run under load unless asked (`collectionScriptScenario` below runs them for every user and
  * says what they cost). A `warmUp` pass runs the
@@ -33,8 +35,13 @@ export async function collectionLoadTarget(opts: {
   if (opts.warmUp) warmUp = await runCollection({ name: `${collection.name} (warm-up)`, collection, selection: opts.selection, services, signal: opts.signal, traceMode: 'none' });
 
   const vars = services.vars.clone();
-  const resolved = (ref: (typeof refs)[number], vars: typeof services.vars): HttpRequestSpec => {
+  const missing = new Set<string>();
+  const resolved = (ref: (typeof refs)[number], scope: typeof services.vars): HttpRequestSpec => {
     const n = ref.node;
+    // the folders' variables are this request's only
+    const own = folderVariables(ref.folders);
+    const vars = Object.keys(own).length ? scope.clone() : scope;
+    if (vars !== scope) vars.setScope('request', own);
     let spec: HttpRequestSpec;
     if (n.kind === 'graphql') {
       const g = n.request;
@@ -45,9 +52,12 @@ export async function collectionLoadTarget(opts: {
         headers: [{ key: 'Content-Type', value: 'application/json', enabled: true }, ...(g.headers ?? [])],
         body: { type: 'json', content: JSON.stringify({ query: g.query, variables, operationName: g.operationName }) },
         auth: ref.auth ?? g.auth,
+        ...(g.settings ? { settings: g.settings } : {}),
       };
     } else spec = { ...n.request, auth: ref.auth ?? n.request.auth };
-    return vars.resolveDeep(spec);
+    const out = vars.resolveDeep(withFolderDefaults(spec, collection, ref.folders));
+    if (vars !== scope) for (const name of vars.unresolved) missing.add(name);
+    return out;
   };
   const scopes = opts.rows?.map((row) => rowScope(services.vars, row));
   // with rows the request as written has the rows' variables in it: the first row's stands for it
@@ -55,7 +65,7 @@ export async function collectionLoadTarget(opts: {
     const variants = scopes?.map((s) => resolved(ref, s));
     return { name: [...ref.path, ref.name].join(' / '), request: variants?.[0] ?? resolved(ref, vars), ...(variants ? { variants } : {}) };
   });
-  const unresolved = new Set<string>(scopes ? scopes.flatMap((s) => [...s.unresolved]) : vars.unresolved);
+  const unresolved = new Set<string>([...(scopes ? scopes.flatMap((s) => [...s.unresolved]) : vars.unresolved), ...missing]);
   return { target: { kind: 'sequence', name: collection.name, requests }, warmUp, unresolved: [...unresolved] };
 }
 

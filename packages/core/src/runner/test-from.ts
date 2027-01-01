@@ -16,8 +16,8 @@ export type TestSource =
   /** A prompt (the AI Playground): the model, the prompt and its inputs, what is expected, the evaluators. */
   | { kind: 'llm'; model: { provider: string; name?: string; temperature?: number; topP?: number; maxTokens?: number; seed?: number }; system?: string; prompt: string; input?: Record<string, unknown>; responseFormat?: unknown; expected?: unknown };
 
-/** `{ name: value }`, or a list when a name comes twice (`?tag=a&tag=b`). */
-const kv = (list?: KeyValue[]) => {
+/** Parameters or headers as a test file writes them: `{ name: value }`, or a list when a name comes twice (`?tag=a&tag=b`). */
+export const kv = (list?: KeyValue[]) => {
   const on = (list ?? []).filter((h) => h.key && h.enabled !== false);
   if (new Set(on.map((h) => h.key)).size < on.length) return on.map((h) => ({ key: h.key, value: h.value }));
   return on.length ? Object.fromEntries(on.map((h) => [h.key, h.value])) : undefined;

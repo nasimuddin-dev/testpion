@@ -253,7 +253,10 @@ export async function codeSnippet(be: Backend, p: { request: HttpRequestSpec; en
   let request = p.request;
   if ((!request.auth || request.auth.type === 'inherit') && ctx.collection)
     request = { ...request, auth: p.requestId ? inheritedAuthFor(ctx.collection, p.requestId) : ctx.collection.auth };
-  if (ctx.collection) request = withFolderDefaults(request, ctx.collection, p.requestId ? folderChain(ctx.collection, p.requestId) : []);
+  const folders = ctx.collection && p.requestId ? folderChain(ctx.collection, p.requestId) : [];
+  request = withFolderDefaults(request, ctx.collection, folders);
+  const fv = folderVariables(folders);
+  if (Object.keys(fv).length) ctx.vars.setScope('request', fv);
   const spec = ctx.vars.resolveDeep(request);
   // OAuth would trigger a token request just to show code; show a placeholder header instead
   const auth = spec.auth?.type === 'oauth2' ? undefined : spec.auth;

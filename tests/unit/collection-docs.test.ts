@@ -102,5 +102,28 @@ describe('collection docs as HTML', () => {
     expect(html).not.toContain('javascript:alert(3)');
     expect(html).not.toContain('<img src="http://tracker');
   });
+
+  it('documents a GraphQL request with its variables and headers, and what the collection and folders add', () => {
+    const c = {
+      schemaVersion: '1.0', id: 'c', name: 'G', version: 1, variables: [], updatedAt: '',
+      headers: [{ key: 'X-Team', value: 'pets', enabled: true }],
+      items: [
+        { kind: 'folder', id: 'f', name: 'F', description: 'What F is for.', headers: [{ key: 'X-Api-Key', value: 'plain-secret', enabled: true }], items: [
+          { kind: 'graphql', id: 'g', name: 'Pet', request: { endpoint: '{{host}}/graphql?50%=1', query: 'query P($id: ID!) { pet(id: $id) { name } }', variables: '{ "id": 7, "password": "hunter22" }', headers: [{ key: 'X-Trace', value: '1', enabled: true }], auth: { type: 'inherit' } } },
+          { kind: 'graphql', id: 'g2', name: 'All', request: { endpoint: 'https://a.test/graphql', query: '{ pets { id } }', variables: '{}' } },
+        ] },
+      ],
+    } as unknown as Collection;
+    const md = collectionMarkdown(c);
+    expect(md).toContain('**Headers of every request**');
+    expect(md).toContain('**Headers of every request in this folder**');
+    expect(md).toContain('What F is for.');
+    expect(md).not.toContain('plain-secret');
+    expect(md).toContain('**Authorization:** Inherited');
+    expect(md).toMatch(/\*\*Variables\*\*\n\n```json\n\{\n {2}"id": 7,/);
+    expect(md).not.toContain('hunter22');
+    expect(md).toContain('| `X-Trace` | 1 |');
+    expect(md.match(/\*\*Variables\*\*/g)).toHaveLength(1);
+  });
 });
 

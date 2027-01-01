@@ -186,7 +186,7 @@ testpion load --saved "Health smoke" -e Staging --duration 30
 
 Choose **Collection** as the target in the **Load** view (or `testpion load --collection`) to load-test a user journey instead of one endpoint: every virtual user sends the collection's HTTP and GraphQL requests in order, again and again, like Postman's performance tests. Pick the whole collection or one folder.
 
-- **Auth and variables:** the collection's auth inheritance applies, and variables come from the environment picked in the **Environment** field. They are resolved once, before the load starts.
+- **Auth, headers and variables:** each request has what the collection and its folders give it, as in a normal run: authorization, headers, settings and variables. The other variables come from the environment picked in the **Environment** field. They are resolved once, before the load starts.
 - **Warm-up:** unless you ask (see below), scripts don't run under load (they would measure the script sandbox rather than the API). Turn on **Run it once first with scripts** (`--warm-up`) to run the selection once like the Collection Runner: values its scripts set, such as a login token, are then used by the load test. Variables that are still undefined are listed.
 - **Cookies:** each virtual user keeps its own cookies, so a *log in → use the session → log out* sequence works for every user.
 - **Results:** besides the totals, a **Per request** table shows each request's count, errors and p50/p95/p99, and how many passes through the collection were made.

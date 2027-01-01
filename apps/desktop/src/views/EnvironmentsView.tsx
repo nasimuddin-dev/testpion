@@ -11,7 +11,7 @@ import { persisted, promptText, toastError, useApp, attempt } from '../store';
 import { useLibraryTabs } from '../lib/library-tabs';
 import { LibraryTabStrip, NoOpenItems } from '../components/LibraryTabStrip';
 import { createEnvironment, deleteEnvironment, duplicateEnvironment, environmentMenu, moveEnvironment, nameProblem, onEnvironmentDeleted, renameEnvironment, sharedReason } from '../lib/environment-menu';
-import { useIntent } from '../hooks';
+import { useIntent, useLatest } from '../hooks';
 import type { Environment, KeyValue } from '../types';
 import { CollectionVariablesPane } from '../components/CollectionVariablesPane';
 import { plural } from '../lib/format';
@@ -121,10 +121,12 @@ export function EnvironmentsView() {
   };
   // variables of the open environment that nothing reads (refreshed when it is opened or saved)
   const [unused, setUnused] = useState<string[]>([]);
-  const refreshUnused = (env?: string) => void (env ? call<string[]>('vars.unused', { environment: env }).then(setUnused, () => setUnused([])) : setUnused([]));
+  const latestUnused = useLatest();
+  const refreshUnused = (env?: string) => void latestUnused(env ? call<string[]>('vars.unused', { environment: env }) : Promise.resolve([])).then(setUnused, () => setUnused([]));
   const [secretStatus, setSecretStatus] = useState<Record<string, boolean>>({});
+  const latestStatus = useLatest();
   const refreshSecretStatus = (e = envs.find((x) => x.id === sel)) => {
-    if (e && !e.problem) void call('env.secretStatus', { envId: e.id, keys: (e.variables ?? []).filter((v) => v.secret).map((v) => v.key) }).then(setSecretStatus, toastError);
+    if (e && !e.problem) void latestStatus(call<Record<string, boolean>>('env.secretStatus', { envId: e.id, keys: (e.variables ?? []).filter((v) => v.secret).map((v) => v.key) })).then(setSecretStatus, toastError);
   };
   const [scope, setScope] = useState<'environment' | 'collection' | 'workspace' | 'global'>('environment');
   const [colVarsFor, setColVarsFor] = useState<string>();
@@ -640,7 +642,8 @@ export function EnvironmentsView() {
 /** Values set by scripts (tp.environment.set) for this environment — local to this machine, like Postman's current values. */
 function CurrentValues({ envName }: { envName: string }) {
   const [values, setValues] = useState<Record<string, unknown>>({});
-  const load = () => void call<Record<string, unknown>>('currentValues.get', { scope: 'environment', owner: envName }).then(setValues);
+  const latest = useLatest();
+  const load = () => void latest(call<Record<string, unknown>>('currentValues.get', { scope: 'environment', owner: envName })).then(setValues, toastError);
   useEffect(load, [envName]); // eslint-disable-line react-hooks/exhaustive-deps
   const keys = Object.keys(values);
   return (

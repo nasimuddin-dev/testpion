@@ -1,5 +1,6 @@
 import { RefreshCw, ShieldCheck, Vault } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useLatest } from '../hooks';
 import { call } from '../api';
 import { allowSecretRefs } from '../lib/secret-refs';
 import { toastError } from '../store';
@@ -18,7 +19,8 @@ interface RefRow {
 /** The variables of an environment read from a secret manager (op://, vault:// …): allowed and read, or a way to allow them. */
 export function SecretRefsLine({ environment, version }: { environment: string; version: unknown }) {
   const [rows, setRows] = useState<RefRow[]>([]);
-  const load = () => void call<RefRow[]>('secrets.refs', { environment }).then(setRows, () => setRows([]));
+  const latest = useLatest();
+  const load = () => void latest(call<RefRow[]>('secrets.refs', { environment })).then(setRows, () => setRows([]));
   useEffect(load, [environment, version]);
   if (!rows.length) return null;
   const waiting = rows.filter((r) => !r.allowed && !r.error);

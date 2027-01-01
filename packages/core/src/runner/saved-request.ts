@@ -1,14 +1,14 @@
 import type { AuthConfig, Collection, HttpRequestSpec } from '../model/types.js';
 import { folderChain } from './collection-run.js';
-import { withFolderDefaults } from './folder-defaults.js';
+import { withFolderDefaults, withFolderValues } from './folder-defaults.js';
 
 /**
  * `tp.execution.runRequest("Get patient")` (Bruno's `bru.runRequest`, Thunder's `tc.runRequest`): a script runs another
  * HTTP request saved in the same collection and gets its response. This finds it, by id, by name or by its path
- * (`Patients / Get patient`), with the auth it inherits and the headers and settings of its collection and folders; the
+ * (`Patients / Get patient`), with the auth it inherits and the headers, settings and variables of its collection and folders; the
  * caller resolves the variables and sends it. The request's own scripts and checks do not run (it is a call, not a step).
  */
-export function savedRequestSpec(collection: Collection, ref: string): HttpRequestSpec | undefined {
+export function savedRequestSpec(collection: Collection, ref: string, isSet?: (name: string) => boolean): HttpRequestSpec | undefined {
   const found: Array<{ id: string; name: string; path: string; request: HttpRequestSpec }> = [];
   const walk = (nodes: Collection['items'], path: string[]) => {
     for (const n of nodes) {
@@ -25,5 +25,7 @@ export function savedRequestSpec(collection: Collection, ref: string): HttpReque
   let auth: AuthConfig | undefined = hit.request.auth && hit.request.auth.type !== 'inherit' ? hit.request.auth : undefined;
   if (!auth) for (const f of [...folders].reverse()) if (f.auth && f.auth.type !== 'inherit') (auth = f.auth), (folders.length = 0);
   const base = auth ?? (collection.auth && collection.auth.type !== 'inherit' ? collection.auth : undefined);
-  return withFolderDefaults({ ...hit.request, auth: base ?? { type: 'none' } }, collection, folderChain(collection, hit.id));
+  const around = folderChain(collection, hit.id);
+  // (a value a script set wins over a folder's, as in a run)
+  return withFolderValues(withFolderDefaults({ ...hit.request, auth: base ?? { type: 'none' } }, collection, around), around, isSet);
 }

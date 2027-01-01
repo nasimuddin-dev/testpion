@@ -9,7 +9,7 @@ import { buildSchema, graphqlSync } from 'graphql';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocketServer } from 'ws';
 import { Backend } from '../../apps/desktop/backend/backend.js';
-import { connectionParamsOf, loadTestsFromFile, runTests, startGrpcMockServer, testFromRequest, type Collection, type SavedGraphQLRequest, type TestCase, type TestResult } from '../../packages/core/src/index.js';
+import { connectionParamsOf, loadTestsFromFile, runTests, savedRequestSpec, startGrpcMockServer, testFromRequest, type Collection, type CollectionFolder, type SavedGraphQLRequest, type TestCase, type TestResult } from '../../packages/core/src/index.js';
 import { graphqlSource } from '../../packages/core/src/runner/test-from.js';
 import { fakeServices } from '../helpers.js';
 
@@ -89,6 +89,19 @@ describe('a GraphQL request of a collection', () => {
     await be.invoke('gql.send', { request: { ...gql('{ me }'), auth: { type: 'bearer', token: 'mine' } }, collectionId: 'shop', requestId: 'top' });
     await be.invoke('gql.send', { request: { ...gql('{ me }'), auth: { type: 'none' } }, collectionId: 'shop', requestId: 'top' });
     expect(seen.map((h) => h.authorization)).toEqual(['Bearer mine', undefined]);
+  });
+
+  it('code of a request, and a request a script runs, have the values of its folders', async () => {
+    const http = { ...be.ws.getCollection('shop')! };
+    const folder = { ...(http.items[1] as CollectionFolder) };
+    folder.items = [...folder.items, { kind: 'http', id: 'h', name: 'Who', request: { method: 'GET', url: 'http://{{host}}/{{token}}', auth: { type: 'none' } } }];
+    const c = { ...http, items: [http.items[0]!, folder] } as Collection;
+    be.ws.saveCollection(c);
+    const code = await be.codeSnippet({ request: { method: 'GET', url: 'http://{{host}}/{{token}}', auth: { type: 'none' } }, language: 'curl', collectionId: 'shop', requestId: 'h' });
+    expect(code).toContain('/of-the-folder');
+    expect(savedRequestSpec(c, 'Who')!.url).toBe('http://{{host}}/of-the-folder');
+    expect(savedRequestSpec(c, 'Who', (name) => name === 'token')!.url).toBe('http://{{host}}/{{token}}');
+    be.ws.saveCollection({ ...http });
   });
 
   it('is introspected with them too', async () => {

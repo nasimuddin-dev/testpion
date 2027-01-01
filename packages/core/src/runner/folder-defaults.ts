@@ -1,4 +1,5 @@
 import type { Collection, CollectionFolder, HttpSettings, KeyValue } from '../model/types.js';
+import { isSecretRef } from '../vars/external-secrets.js';
 
 /**
  * What a request inherits besides its auth, variables and scripts: the headers and the settings of its collection and
@@ -12,6 +13,22 @@ export function folderVariables(folders: Array<Pick<CollectionFolder, 'variables
   const out: Record<string, string> = {};
   for (const f of folders) for (const v of f.variables ?? []) if (v.key && v.enabled !== false) out[v.key] = v.value ?? '';
   return out;
+}
+
+/**
+ * What a request holds with the variables of the folders around it written in, for a reader that has no scope for them
+ * (code, a JMeter plan, a request a script runs). `except`: names something nearer gives.
+ */
+export function withFolderValues<T>(value: T, folders: Array<Pick<CollectionFolder, 'variables'>>, except?: (name: string) => boolean): T {
+  // (a value of a secret manager is never written out: its variable stays)
+  const vars = folderVariables(folders.map((f) => ({ variables: f.variables?.filter((v) => !isSecretRef(v.value)) })));
+  if (!Object.keys(vars).length) return value;
+  const fill = (v: unknown, depth: number): unknown => {
+    if (typeof v === 'string') return v.replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (all, name: string) => (Object.hasOwn(vars, name) && !except?.(name) ? vars[name]! : all));
+    if (depth > 50 || !v || typeof v !== 'object') return v;
+    return Array.isArray(v) ? v.map((x) => fill(x, depth + 1)) : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fill(x, depth + 1)]));
+  };
+  return fill(value, 0) as T;
 }
 
 /** Join collection-level, folder-level and request-level scripts; blocks keep their `const`s apart. */

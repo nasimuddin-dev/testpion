@@ -242,7 +242,7 @@ export async function exportLoadJmx(o: Options, url: string | undefined, scenari
           throw new CliError((e as Error).message, EXIT.CONFIG_ERROR);
         }
         const scenario: JmxScenario = { name: col.name, steps };
-        plan = { name: String(o._savedName ?? col.name), load, scenarios: [scenario], ...common };
+        plan = { name: String(o._savedName ?? col.name), load, scenarios: [scenario], ...jmxVariablesOf(ctx.environment, col) };
         if (o.scripts || o.warmUp)
           plan.scenarios[0]!.steps.push({
             unsupported: `${o.scripts ? '--scripts' : '--warm-up'}: the scripts of the collection do not run in JMeter (they are JavaScript; JMeter scripts are Groovy).`,

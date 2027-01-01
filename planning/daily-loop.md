@@ -53,7 +53,7 @@ Next to review: the views of the app that no plan opens. (`scripts/convert` stil
 
 **Candidates** (source, why):
 
-- Simulations, what is left: fault fields for the GraphQL tab's own **Mock** button (the CLI and simulations have them), a form beside the text, `--watch` that follows edited examples (the mocks keep the ones of the start).
+- Simulations, what is left: a form beside the text, `--watch` that follows edited examples (the mocks keep the ones of the start).
 - Rate limits of mocks, what is left: a sliding window.
 - JSON trees and tables show a long number rounded (they read the parsed value); the Pretty and Raw views are right.
 - AI answers from a cache, what is left: a match that leaves out changing parts of a question (a date, an id), stored answers that grow old, the cache for a test step or an evaluation without the proxy (record and replay: https://pypi.org/project/pytest-agentcontract, https://www.docker.com/blog/deterministic-ai-testing-with-session-recording-in-cagent/).
@@ -70,7 +70,6 @@ Next to review: the views of the app that no plan opens. (`scripts/convert` stil
 - **Start of the command line:** a listing takes about 330 to 420 ms on an idle machine (bare node 46 to 70 ms); `cli-fast-path` allows six times bare node and now fails now and then, also alone. Measured 2027-01-01: loading the bundle from the compile cache 80 ms, the start code of hundreds of engine modules 120 to 175 ms (no single big one: the RAG metrics and `shared/index` are the largest, 10 ms each), registering all commands 45 to 85 ms, the command 40 ms. A smaller (minified) bundle brings nothing. What would: register only the group of the command that runs, and load `runner`, `eval` and `ai` at first use.
 - Message signatures, what is left: checking the signature of an answer, header parameters (`;sf`, `;bs`), the key in a header (https://datatracker.ietf.org/doc/draft-hardt-httpbis-signature-key/), cURL's new experimental signature options (https://daniel.haxx.se/blog/2026/07/27/) in import and code snippets.
 - MCP: the next revision of the protocol is planned for 2027-03-30 (https://microsoft.github.io/mcp-azure-security-guide/whats-new/); nothing newer than 2026-07-28 was found.
-- An Arazzo parameter that is a list is sent as JSON text; the usual form is one `name=value` per entry.
 - An Arazzo export does not say that a step waits for nothing, so steps that were independent come back one after another.
 - The check reference sent to AI models is at its token budget (1,700): `jwt` and `server-timing` are named there without fields or an example.
 - The main bundle of the desktop app is about 70 KB under its limit (8.2 MB); more groups can load at first use (`scripts/lazy-engine.mjs`).
@@ -88,6 +87,17 @@ Next to review: the views of the app that no plan opens. (`scripts/convert` stil
 - Checks `repeat-safe` (the same request sent again, the same answer) and `not-modified` (asked again with the ETag, 304): `eval/repeat-check.ts`; `repeatOf` gives the check its second send, in a run (`runner/execute.ts`) and in the editor's Send (`backend/send.ts`: the e2e plan found that it was missing there).
 - A mock that fails each request the first times, then works: `failFirst`, with `gaveUp` (`MockFailFirst`).
 - Rate limits per client, path or header, and quotas; load tests and monitor alerts that say what failed (ae1b2376).
+- `retryAfter` of a failing mock (`Retry-After` on its errors); GraphQL mocks with the same faults, `--fail-status 200` for errors in a normal answer. One `MockGate` (`mock/mock-gate.ts`) stands before all of them.
+- **Mock options** of a GraphQL tab (`GraphqlMockDialog`, handlers in `backend/handlers/graphql-mock.ts`); the fault fields are one component with the Mock tab (`MockFaultFields`).
+- An example simulation (`examples/public-workspace/mocks/pet-shop.simulation.yaml`).
+
+**Fixed** (all found by reading):
+- What is saved in a collection did not always get what the collection and its folders give: GraphQL from the editor had no inherited authorization, introspection nothing at all, subscriptions no headers, gRPC and live connections no collection variables (`backend/place.ts` is the one place now); load tests of a collection and the JMeter export had no inherited headers, settings or folder variables; code and `runRequest` no folder variables (`withFolderValues`).
+- `connectionParams` of a GraphQL subscription was not saved. **Save as test** lost the scripts of a GraphQL request and a parameter that comes twice.
+- Late answers: History, Traces, Git, Environments, API definitions, datasets, script packages, run charts, prompt versions (`useLatest` in `hooks.ts`, `latestOnly`, `lib/paged.ts`). API definitions and datasets follow changes on disk now.
+- Arazzo parameters that are a list; collection docs without a GraphQL request's variables and headers, and without inherited headers.
+
+**Reviewed:** the views History, Traces, gRPC, WebSocket, GraphQL, API definition, Dataset, Environments and the Git list; the readers of `folder-defaults.ts`. **Next to review:** Monitors, Load and Debugger views, `CollectionRunner` with a slow data file.
 
 **Found, not ours:** `TimeoutNegativeWarning: -17988…` in the test logs comes from kafkajs 2.2.4 (`network/requestQueue`: -1 minus the current time); Node makes it 1 ms, nothing is wrong.
 

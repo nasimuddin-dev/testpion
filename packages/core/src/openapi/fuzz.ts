@@ -1,3 +1,4 @@
+import { kv } from '../runner/test-from.js';
 import { jsonMediaType, pathOperation, pathOperations } from './operations.js';
 import { stringifyYaml } from '../util/lazy-yaml.js';
 import { ApsError } from '../errors.js';
@@ -393,8 +394,8 @@ export function fuzzFindingsToTests(report: FuzzReport, opts: { baseUrl?: string
       description: `Found by fuzzing: ${r.message}`,
       method: req.method,
       url,
-      ...(params.length ? { params: Object.fromEntries(params.map((p) => [p.key, p.value])) } : {}),
-      ...(headers.length ? { headers: Object.fromEntries(headers.map((h) => [h.key, h.value])) } : {}),
+      ...(params.length ? { params: kv(params) } : {}),
+      ...(headers.length ? { headers: kv(headers) } : {}),
       ...(req.auth && req.auth.type !== 'inherit' && req.auth.type !== 'none' ? { auth: req.auth } : {}),
       ...(body !== undefined ? { body } : {}),
       assertions: [{ type: 'status', expected: '4xx' }],

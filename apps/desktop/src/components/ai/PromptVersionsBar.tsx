@@ -1,5 +1,6 @@
 import { GitCompare, History } from 'lucide-react';
 import { useState } from 'react';
+import { useLatest } from '../../hooks';
 import type { PromptVersionDiff, PromptVersions } from '@testpion/core';
 import { asError, call } from '../../api';
 import { timeAgo } from '../../lib/format';
@@ -55,12 +56,13 @@ export function PromptVersionsBar({ evaluation, dirty, onUsed }: { evaluation?: 
   // what a version changed against the prompt in use, word by word (a click on its "Changes")
   const [diffOf, setDiffOf] = useState<string>();
   const [diff, setDiff] = useState<PromptVersionDiff>();
+  const latestDiff = useLatest();
   const toggleDiff = async (v: PromptVersions['versions'][number]) => {
     if (diffOf === v.id) return setDiffOf(undefined);
     setDiffOf(v.id);
     setDiff(undefined);
     try {
-      setDiff(await call<PromptVersionDiff>('eval.versionDiff', { evaluation, version: v.id }));
+      setDiff(await latestDiff(call<PromptVersionDiff>('eval.versionDiff', { evaluation, version: v.id })));
     } catch (e) {
       toastError(e);
       setDiffOf(undefined);
