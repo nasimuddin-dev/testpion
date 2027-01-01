@@ -76,6 +76,7 @@ export function monitorTools(d: ModuleToolDeps): Tool[] {
             store,
             monitor: m,
             trigger: 'manual',
+            silent: true,
             context: (o) => createEngineContext({ store, secrets, settings, environment: o.environment, collectionId: o.collectionId }),
             onEvent: (e: RunEvent) => e.type === 'test-end' && e.result.status !== 'passed' && e.result.status !== 'skipped' && failures.push(e.result),
           });

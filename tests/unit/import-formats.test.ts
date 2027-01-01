@@ -18,6 +18,7 @@ const SAMPLES: Record<ImportFormat, { file: string; text: string }> = {
   dotenv: { file: '.env', text: 'A=1\n' },
   wsdl: { file: 's.wsdl', text: '<definitions xmlns="http://schemas.xmlsoap.org/wsdl/"></definitions>' },
   asyncapi: { file: 'a.yaml', text: 'asyncapi: 3.0.0\ninfo: { title: A, version: "1" }\n' },
+  'http-env': { file: 'http-client.env.json', text: '{"httpClientEnvironments":1,"public":{"dev":{"host":"http://localhost"}}}' },
   'http-file': { file: 'r.http', text: 'GET https://x.test/pets\n' },
   arazzo: { file: 'f.yaml', text: 'arazzo: 1.0.0\nworkflows: []\n' },
 };

@@ -5,6 +5,7 @@ import { ocFilesToBundle } from './opencollection-import.js';
 import { looksLikePostmanV3 } from './postman-versions.js';
 import { yaakFilesToExport } from './yaak-import.js';
 import { parseYaml } from '../util/lazy-yaml.js';
+import { isHttpEnvFileName, joinHttpEnvFiles } from './http-env.js';
 import { isZip, readZip } from './zip.js';
 import { isWireMock } from './mock-tools-import.js';
 import { joinSpecFiles, refersToFiles } from './spec-files.js';
@@ -189,6 +190,23 @@ export function expandImportFiles(files: RawImportFile[], opts: { folderName?: s
         else files[f.path.slice(at.length + '__files/'.length)] = toText(f.data);
       }
     inputs.push({ name: (dir ? base(dir) : opts.folderName) ?? 'WireMock', text: handOffJson({ mappings, __files: files }), source: dir || opts.folderName || 'mappings', fileCount: stubs + Object.keys(files).length });
+  }
+
+  // the environments beside .http files: the public file and the one with the secrets are one set
+  const envDirs = new Map<string, typeof flat>();
+  for (const f of flat) {
+    if (rootOf(f.path) !== undefined || !isHttpEnvFileName(base(f.path)) || f.data.length > MAX_FILE) continue;
+    const dir = f.path.slice(0, f.path.length - base(f.path).length);
+    (envDirs.get(dir) ?? envDirs.set(dir, []).get(dir)!).push(f);
+  }
+  for (const list of envDirs.values()) {
+    try {
+      const joined = joinHttpEnvFiles(list.map((f) => ({ name: base(f.path), text: toText(f.data) })));
+      inputs.push({ name: 'http-client', text: handOffJson(joined), source: list[0]!.path, fileCount: list.length });
+    } catch (e) {
+      for (const f of list) skipped.push({ path: f.path, why: `cannot be read as JSON: ${(e as Error).message}` });
+    }
+    for (const f of list) taken.add(f.path);
   }
 
   // an OpenAPI description over several files: the files it points at become a part of it

@@ -1,7 +1,8 @@
-import type { AuthConfig, BodyConfig, Collection, CollectionNode, HttpRequestSpec, KeyValue, SavedGraphQLRequest, SavedHttpRequest } from '../model/types.js';
+import type { AuthConfig, BodyConfig, Collection, CollectionNode, HttpRequestSpec, HttpSettings, KeyValue, SavedGraphQLRequest, SavedHttpRequest } from '../model/types.js';
 import { SCHEMA_VERSION } from '../model/types.js';
 import { applyPathVariables } from '../protocols/http/client.js';
 import { shortId, slugify } from '../util/ids.js';
+import { askPrompts, httpFileVariables, readDirective, unknownVariables, unwrittenSettings, writeDirectives, writePrompts, type HttpDirectives } from './http-env.js';
 import { readGrpc, readMultipart, readWebSocket, splitGraphQlBody, writeCalls, writeMultipart, type HttpFileItems } from './http-file-kinds.js';
 
 /**
@@ -60,8 +61,11 @@ interface HttpFileImport {
   notes: string[];
 }
 
-export function importHttpFile(text: string, opts: { name?: string } = {}): HttpFileImport {
+export function importHttpFile(written: string, opts: { name?: string } = {}): HttpFileImport {
   const notes: string[] = [];
+  const { text, unknown } = httpFileVariables(written);
+  const left = unknownVariables(unknown);
+  if (left) notes.push(left);
   const variables: KeyValue[] = [];
   const items: Array<SavedHttpRequest | SavedGraphQLRequest> = [];
   const saved: Required<HttpFileItems> = { grpc: [], websocket: [] };
@@ -76,8 +80,10 @@ export function importHttpFile(text: string, opts: { name?: string } = {}): Http
   for (const block of blocks) {
     let name = block.title;
     let i = 0;
-    const ls = block.lines;
+    let ls = block.lines;
     let pre = '';
+    const directives: HttpDirectives = { settings: {}, prompts: new Map() };
+    const ignored: string[] = [];
     // comments, file variables, @name and pre-request scripts before the request line
     for (; i < ls.length; i++) {
       const l = ls[i]!.trim();
@@ -93,8 +99,10 @@ export function importHttpFile(text: string, opts: { name?: string } = {}): Http
         named.add(at[1]!);
         continue;
       }
-      if (/^(?:#|\/\/)\s*@/.test(l)) continue; // @no-redirect, @no-cookie-jar …
-      if (l.startsWith('#') || l.startsWith('//')) continue;
+      if (l.startsWith('#') || l.startsWith('//')) {
+        readDirective(l, directives, (what) => void ignored.push(what));
+        continue;
+      }
       if (l.startsWith('< {%')) {
         // an unclosed script runs to the end of the block (never a negative index: that parsed the block forever)
         const found = ls.findIndex((x, j) => j >= i && x.includes('%}'));
@@ -112,6 +120,7 @@ export function importHttpFile(text: string, opts: { name?: string } = {}): Http
       break;
     }
     if (i >= ls.length) continue;
+    ls = askPrompts(ls, directives.prompts);
     const other = otherLine(ls[i]!.trim());
     const m = other ? ['', other.kind, other.url] : (REQUEST_LINE.exec(ls[i]!.trim()) ?? OWN_METHOD.exec(ls[i]!.trim())) ?? /^((?:https?:\/\/|\{\{)\S.*)$/i.exec(ls[i]!.trim());
     if (!m) {
@@ -136,6 +145,8 @@ export function importHttpFile(text: string, opts: { name?: string } = {}): Http
     let handler = '';
     const label = name ?? `${method} ${url}`;
     const note = (what: string) => void notes.push(`${label}: ${what}`);
+    ignored.forEach(note);
+    const settings = Object.keys(directives.settings).length ? { settings: directives.settings } : {};
     if (handlerAt >= 0) {
       const tail = rest.slice(handlerAt).join('\n');
       const inline = /^\s*>\s*\{%([\s\S]*?)%\}/.exec(tail);
@@ -216,7 +227,7 @@ export function importHttpFile(text: string, opts: { name?: string } = {}): Http
       const type = headers.findIndex((h) => h.key.toLowerCase() === 'content-type' && /json|graphql/i.test(h.value));
       if (type >= 0) headers.splice(type, 1); // the client sends the operation as JSON and says so
       const { query, variables } = splitGraphQlBody(bodyText);
-      const request = { endpoint: url, query, ...(variables ? { variables } : {}), ...(operationName ? { operationName } : {}), headers, auth: auth ?? { type: 'inherit' as const } };
+      const request = { endpoint: url, query, ...(variables ? { variables } : {}), ...(operationName ? { operationName } : {}), headers, auth: auth ?? { type: 'inherit' as const }, ...settings };
       items.push({ kind: 'graphql', id: shortId('gql-'), name: reqName, request, ...texts, ...chained });
       continue;
     }
@@ -224,7 +235,7 @@ export function importHttpFile(text: string, opts: { name?: string } = {}): Http
       kind: 'http',
       id: shortId('req-'),
       name: reqName,
-      request: { method, url, headers, ...(body ? { body } : {}), auth: auth ?? { type: 'inherit' } },
+      request: { method, url, headers, ...(body ? { body } : {}), auth: auth ?? { type: 'inherit' }, ...settings },
       ...texts,
       // the REST Client name, to add the chaining script once every reference is known
       ...chained,
@@ -290,19 +301,24 @@ export function collectionToHttpFile(c: Collection, saved?: HttpFileItems): { te
   const enc = (v: string) => encodeURIComponent(v).replace(/%7B%7B(.*?)%7D%7D/g, (_m, x: string) => `{{${decodeURIComponent(x)}}}`);
   const has = (headers: KeyValue[], name: string) => headers.some((h) => h.key.toLowerCase() === name);
   let graphql = 0;
-  const walk = (nodes: CollectionNode[], path: string[], inherited: AuthConfig | undefined, above: KeyValue[]) => {
+  const walk = (nodes: CollectionNode[], path: string[], inherited: AuthConfig | undefined, above: KeyValue[], around: HttpSettings) => {
     for (const n of nodes) {
       if (n.kind === 'folder') {
         if (n.variables?.some((v) => v.key && v.enabled !== false)) notes.push(`${n.name}: a folder's variables aren't written (the variables of an .http file are for the whole file)`);
         if (n.testScript || n.preRequestScript) notes.push(`${n.name}: scripts aren't written (they use tp.*)`);
-        walk(n.items, [...path, n.name], n.auth && n.auth.type !== 'inherit' ? n.auth : inherited, headersOver(above, n.headers));
+        walk(n.items, [...path, n.name], n.auth && n.auth.type !== 'inherit' ? n.auth : inherited, headersOver(above, n.headers), { ...around, ...n.settings });
         continue;
       }
       if (n.kind === 'graphql') graphql++;
       const g = n.kind === 'graphql' ? n.request : undefined;
-      const r: HttpRequestSpec = n.kind === 'graphql' ? { method: 'POST', url: n.request.endpoint, headers: n.request.headers, auth: n.request.auth } : n.request;
+      const r: HttpRequestSpec = n.kind === 'graphql' ? { method: 'POST', url: n.request.endpoint, headers: n.request.headers, auth: n.request.auth, settings: n.request.settings } : n.request;
       out.push(`### ${[...path, n.name].join(' / ')}`);
       out.push(`# @name ${slugify(n.name).replace(/-/g, '_') || 'request'}`);
+      const settings = { ...around, ...r.settings };
+      out.push(...writeDirectives(settings));
+      const lost = unwrittenSettings(settings);
+      if (lost.length) notes.push(`${n.name}: its settings ${lost.join(', ')} aren't written (the .http format has no place for them)`);
+      const from = out.length;
       const q = (r.params ?? []).filter((p) => p.enabled !== false && p.key);
       // the values of :id in the path are filled in: the format has none (a {{variable}} in one stays readable)
       const at = applyPathVariables(r.url, r.pathVariables?.map((v) => ({ ...v, value: enc(v.value ?? '') })), false);
@@ -350,11 +366,13 @@ export function collectionToHttpFile(c: Collection, saved?: HttpFileItems): { te
         else if (multipart) out.push(...multipart.lines);
       }
       if (n.testScript || n.preRequestScript) notes.push(`${n.name}: scripts aren't written (they use tp.*)`);
+      const asked = writePrompts(out.slice(from));
+      if (asked.comments.length) out.splice(from, out.length, ...asked.comments, ...asked.lines);
       out.push('');
     }
   };
   if (c.testScript || c.preRequestScript) notes.push(`${c.name}: the collection's scripts aren't written (they use tp.*)`);
-  walk(c.items, [], c.auth && c.auth.type !== 'inherit' ? c.auth : undefined, headersOver([], c.headers));
+  walk(c.items, [], c.auth && c.auth.type !== 'inherit' ? c.auth : undefined, headersOver([], c.headers), c.settings ?? {});
   if (graphql) notes.push(`${graphql} GraphQL request${graphql === 1 ? ' is' : 's are'} written for VS Code's REST Client (X-REQUEST-TYPE: GraphQL): in the JetBrains HTTP Client, write GRAPHQL in place of POST`);
   out.push(...writeCalls(c, saved, notes));
   return {

@@ -5,6 +5,7 @@ import { importWsdl } from './wsdl.js';
 import { parseBruno, parseHoppscotch, parseInsomnia } from './other-tools.js';
 import { importDotenv } from './dotenv.js';
 import { importAsyncApi } from './asyncapi.js';
+import { isHttpEnv, parseHttpEnv } from './http-env.js';
 import { importHttpFile } from './http-file.js';
 import type { ImportScriptsMode } from './import-scripts.js';
 import { importArazzo } from './arazzo.js';
@@ -44,7 +45,7 @@ const withFormat = (doc: ImportDocument, format: string): ImportDocument => ({ .
 function parseImport(textIn: string, opts: { name?: string } = {}): ImportDocument {
   // (a file saved with a byte order mark)
   const text = textIn.charCodeAt(0) === 0xfeff ? textIn.slice(1) : textIn;
-  const format = detectFormat(text);
+  const format = isHttpEnv(text, opts.name) ? 'http-env' : detectFormat(text);
   switch (format) {
     case 'openapi':
     case 'swagger':
@@ -97,6 +98,8 @@ function parseImport(textIn: string, opts: { name?: string } = {}): ImportDocume
       f.notes(r.notes);
       return newDocument(format, text, { tool: '.http file', collections: [r.collection], savedItems: r.savedItems, findings: f.list });
     }
+    case 'http-env':
+      return parseHttpEnv(text, opts.name);
     case 'asyncapi': {
       const r = importAsyncApi(text);
       return newDocument(format, text, { tool: 'AsyncAPI', collections: [r.collection], environments: r.environment ? [r.environment] : [], savedItems: r.savedItems });
@@ -134,7 +137,7 @@ function parseImport(textIn: string, opts: { name?: string } = {}): ImportDocume
         }
       }
       throw new ApsError('ValidationError', `Unrecognised import format (${format})`, {
-        suggestions: ['Supported: OpenAPI 3 / Swagger 2 (JSON or YAML), Postman v2.1 collections & environments, Insomnia (v4 export, v5 YAML), Bruno collections (folder, .bru file or export, OpenCollection YAML), Hoppscotch collections, Thunder Client, Yaak, HTTPie and Apidog exports, SoapUI projects, WireMock and Mockoon mocks, Postman collections v1 and v3, JMeter test plans (.jmx), WSDL 1.1 and 2.0 (SOAP), AsyncAPI 2 and 3 (Kafka, MQTT, WebSocket), .http / .rest files (REST Client, JetBrains), .env files, HAR, GraphQL schemas (SDL), TestPion collections and workspace exports, Arazzo 1.0 workflows (as flow files).'],
+        suggestions: ['Supported: OpenAPI 3 / Swagger 2 (JSON or YAML), Postman v2.1 collections & environments, Insomnia (v4 export, v5 YAML), Bruno collections (folder, .bru file or export, OpenCollection YAML), Hoppscotch collections, Thunder Client, Yaak, HTTPie and Apidog exports, SoapUI projects, WireMock and Mockoon mocks, Postman collections v1 and v3, JMeter test plans (.jmx), WSDL 1.1 and 2.0 (SOAP), AsyncAPI 2 and 3 (Kafka, MQTT, WebSocket), .http / .rest files (REST Client, JetBrains) and their http-client.env.json environments, .env files, HAR, GraphQL schemas (SDL), TestPion collections and workspace exports, Arazzo 1.0 workflows (as flow files).'],
       });
     }
   }

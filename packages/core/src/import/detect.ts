@@ -11,6 +11,7 @@ import { detectOtherTool } from './other-tools.js';
 import { isDotenv } from './dotenv.js';
 import { isAsyncApi } from './asyncapi.js';
 import { isHttpFile } from './http-file.js';
+import { isHttpEnvBundle } from './http-env.js';
 import { isArazzo } from './arazzo.js';
 import { isOpenCollection } from './opencollection-import.js';
 import { isThunder } from './thunder-import.js';
@@ -69,5 +70,7 @@ export function detectFormat(text: string): ImportFormat | 'unknown' {
   if (d.log?.entries) return 'har';
   if (WORKSPACE_FORMATS.has(d.format)) return 'aps-workspace';
   if (d.schemaVersion && Array.isArray(d.items)) return 'aps-collection';
+  // the environments beside .http files, put together by expandImportFiles (one file alone is told by its name: importers.ts)
+  if (isHttpEnvBundle(d)) return 'http-env';
   return 'unknown';
 }

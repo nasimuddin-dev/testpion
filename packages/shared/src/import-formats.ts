@@ -31,6 +31,7 @@ export const IMPORT_FORMATS = {
   mockoon: ['json'],
   asyncapi: ['yaml', 'yml', 'json'],
   'http-file': ['http', 'rest'],
+  'http-env': ['json'],
   arazzo: ['yaml', 'yml', 'json'],
 } as const satisfies Record<string, readonly string[]>;
 

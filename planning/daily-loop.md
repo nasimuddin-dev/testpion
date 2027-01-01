@@ -40,10 +40,13 @@ features, review, regression, documents, push to main. No releases.
 | `import/bruno-import.ts`, `hoppscotch-import.ts`, `insomnia-tags.ts` | 2026-12-31 | form fields of Hoppscotch lost, its empty current values, secrets of two environments mixed; GraphQL variables of Bruno lost, only the first WebSocket message taken; a variable without quotes in an Insomnia tag read as text |
 | `mock/ws-mock.ts`, `mock/asyncapi-mock.ts` | 2026-12-31 | a JSON reply broken by quotes in the message it repeats; nothing in `asyncapi-mock` |
 | `runner/monitor-rag.ts`, `debugger/ai-cache.ts` | 2026-12-31 | the previous run of a monitor was looked for among the last 100 runs of everything; nothing in `ai-cache` |
+| `import/yaak-import.ts`, `thunder-import.ts`, `httpie-import.ts`, `apidog-import.ts` | 2026-12-31 | several Yaak workspaces shared the headers, auth and environments of the first, folder variables became an environment, items of a missing folder dropped; Thunder tests on a list or a dashed name broke the script, *is JSON* always failed; a query in the address only was lost (HTTPie); `{{x}}` in a path damaged (Apidog) |
+| `import/postman-import.ts`, `runner/monitor-quiet.ts` (reading), `storage/env-edit.ts` | 2026-12-31 | nothing in the first two; a secret was written before a shared environment refused the change |
+| `runner/monitors.ts`, secrets in `workspace-import.ts` | 2026-12-31 | a failure seen with Run now held back the alert of the schedule; a prompt evaluation's environment and webhook were not checked; an import that updates an environment added secrets without their values |
 
-Next to review: `import/yaak-import.ts`, `thunder-import.ts`, `httpie-import.ts`, `apidog-import.ts`, `postman-import.ts`, `storage/env-edit.ts`, `runner/monitors.ts`, `runner/monitor-quiet.ts`. (`scripts/convert` still parses each Bruno script at least twice.) (YAML aliases are not looked at in `spec-patch.ts` and `design.ts`.)
+Next to review: `runner/monitor-alerts.ts`, `import/soapui-import.ts`, `mock-tools-import.ts`, `wsdl.ts`, `har-import.ts`, `reimport.ts`, `foreign-auth*.ts`. (`scripts/convert` still parses each Bruno script at least twice.) (YAML aliases are not looked at in `spec-patch.ts` and `design.ts`.)
 
-**End-to-end plans**, in the order of the file names (`ls apps/desktop/e2e/plans`, without `_`): 1–46 (`a11y-names` … `datasets`) on 2026-12-27; 47–96 (`debugger-ai` … `git-identity`) and `git-item-ops` … `pact-contract` on 2026-12-28. `perf-console` … `test-file-intel` and `tests-tabs` … `workspace-note` on 2026-12-29: every plan was run once in three days. Second round: 1–46 (`a11y-names` … ) on 2026-12-29, in the evening; 47–98 (`core` … `friendlier`) on 2026-12-30; 99–159 (`git-auto-pull` … `perf-output-download`) on 2026-12-30, in the afternoon; 160–225 (`pinnable-panel` … `tree-mcp-server`) in the evening. 226–257 (`tree-multi-select` … `workspace-note`) on 2026-12-31: the second round is done. Next: round three from 1 (`a11y-names` …).
+**End-to-end plans**, in the order of the file names (`ls apps/desktop/e2e/plans`, without `_`): 1–46 (`a11y-names` … `datasets`) on 2026-12-27; 47–96 (`debugger-ai` … `git-identity`) and `git-item-ops` … `pact-contract` on 2026-12-28. `perf-console` … `test-file-intel` and `tests-tabs` … `workspace-note` on 2026-12-29: every plan was run once in three days. Second round: 1–46 (`a11y-names` … ) on 2026-12-29, in the evening; 47–98 (`core` … `friendlier`) on 2026-12-30; 99–159 (`git-auto-pull` … `perf-output-download`) on 2026-12-30, in the afternoon; 160–225 (`pinnable-panel` … `tree-mcp-server`) in the evening. 226–257 (`tree-multi-select` … `workspace-note`) on 2026-12-31: the second round is done. Round three: 1–45 (`a11y-names` … `comments`) on 2026-12-31, in the evening. Next: from 46 (`connection-controls` …).
 
 **Candidates** (source, why):
 
@@ -57,7 +60,7 @@ Next to review: `import/yaak-import.ts`, `thunder-import.ts`, `httpie-import.ts`
 - Hide secrets: a value broken over two lines of the terminal, a visualizer page and pictures are not covered; a list of what was covered would help before a recording.
 - The Debugger often does not find the name of a program that hangs up at once (its connection is gone before the process list is read): a faster owner lookup on Windows (`GetExtendedTcpTable` instead of `netstat`) would name them. Seen in the plan `debugger-unreadable`.
 - jq, what is left: `def`, taking values apart (`as [$a, $b]`), `label` and `break`, regular expressions in the app's filter field, suggestions while typing a jq path, `--jq` for the other commands that print JSON.
-- `.http` files, what is left: `import` and `run` lines, `# @no-redirect`, `@timeout` and the like, response handlers in a `.js` file, `http-client.env.json` as environments (https://www.jetbrains.com/help/idea/exploring-http-syntax.html).
+- `.http` files, what is left: `import` and `run` lines, `# @connection-timeout`, response handlers in a `.js` file, `Security` blocks of the environment files as OAuth 2, environments written as `http-client.env.json`, the `rest-client.environmentVariables` of VS Code's settings (https://www.jetbrains.com/help/idea/exploring-http-syntax.html).
 - A repeated request after 429, what is left: gRPC mocks (they have no `Retry-After`), a check that the wait grows (exponential backoff), the same for `503` with `Retry-After`.
 - A gRPC call of Bruno or OpenCollection with several messages keeps the first one (it is reported).
 - A mail alert could list the first requests that failed; now it has the counts and the reason.
@@ -75,6 +78,22 @@ Next to review: `import/yaak-import.ts`, `thunder-import.ts`, `httpie-import.ts`
 - The verbose MCP tool list is at its limit (330 KB, 228 tools): the next tool or parameter has to shorten older descriptions first.
 - A secret typed straight into the `key` of a `jwt` check: the commit check for typed secrets should know the field.
 - Socket.IO, MQTT, gRPC-Web, HAR import, `.env` and MCP are wanted elsewhere too; TestPion has them.
+
+## 2026-12-31, 20:04 (the 20:00 run)
+
+**NOT PUSHED: three local commits on main** (67fb31b1, 74238b5e and this run's). The dependency audit is still red (`js-yaml` 4.3.2, `ws` 8.23.1; what to do after a yes: the entry below). **The owner decides.**
+
+**Research:** JetBrains' environment files (https://www.jetbrains.com/help/idea/http-client-variables.html): a public and a private file, the private one wins. The comments (`# @no-redirect`, `@timeout`, `@prompt`) were not in what the search returned; they are built from knowledge of the two tools, so compare them with the documentation once. No release of another client that is missing from the table.
+
+**Built:** what surrounds an `.http` file, `import/http-env.ts`:
+- `http-client.env.json` with `http-client.private.env.json` (or `.env.json.user`) as environments (format `http-env`). A file is told by its name: by content alone, much JSON looks like it (a list in Postman's data export did).
+- The comments as request settings and `{{?Label}}`, both ways; built-in variables with arguments (`{{$randomInt 1 10}}`). They count in runnable documentation too.
+
+**Fixed:** the faults in the table above (tests: `import-review-1231b`, `http-env`, `monitor-silent-runs`).
+
+**Regression:** unit and AI 7,709 passed, 6 skipped, 1 failed (`migrate-docs`: the pages had been generated from the build before; generated again, it passes). Integration 465 passed, 1 skipped. Typecheck and docs build clean; dependency audit **failed** (above). End to end: 56 plans (1–45 and eleven on imports, environments and monitors), all passed.
+
+**Not done:** `npm run screenshots` was not run.
 
 ## 2026-12-31, 13:06 (the 13:00 run)
 

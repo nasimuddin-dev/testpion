@@ -2,7 +2,7 @@
 import { Command } from 'commander';
 import {
   MonitorScheduler,
-  alertAfterOf,
+  ALERT_LOOKBACK,
   monitorAlert,
   monitorOwners,
   alertSentText,
@@ -307,7 +307,7 @@ export function registerMonitorCommands(program: Command): void {
         const results: Array<MonitorResult & { name: string; environment: string | null }> = [];
         for (const m of chosen) {
           if (!o.json) process.stdout.write(`${m.name} … `);
-          const recent = monitorResults(store, m.id, alertAfterOf(m));
+          const recent = monitorResults(store, m.id, ALERT_LOOKBACK);
           const r = await run(m, ref || o.all ? 'manual' : 'schedule');
           // cron (`--due`) and manual runs alert too: at the failure that makes the streak, and at the recovery after one
           if (monitorAlerts(m) && monitorAlert(m, r, recent)) {

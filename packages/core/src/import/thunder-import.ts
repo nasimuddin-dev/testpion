@@ -35,7 +35,8 @@ const CHAI: Record<string, (v: string) => string> = {
   '<=': (v) => `.to.be.at.most(${v})`,
   startswith: (v) => `.to.satisfy((s) => String(s).startsWith(${v}))`,
   istype: (v) => `.to.be.a(${v})`,
-  isjson: () => `.to.be.an('object')`,
+  // (an object or a list, or the text of one)
+  isjson: () => `.to.satisfy((v) => { if (v && typeof v === 'object') return true; try { JSON.parse(v); return true; } catch { return false; } })`,
   regex: (v) => `.to.match(new RegExp(${v}))`,
 };
 
@@ -53,9 +54,17 @@ function numeric(v: unknown): number | undefined {
 
 /** The JSONPath of a Thunder `json-query` (`json.data.id`, `json.items[0].id`). */
 function queryPath(q: string): string {
-  const p = q.trim().replace(/^json\.?/, '');
-  return p ? `$.${p}` : '$';
+  const p = q.trim().replace(/^json(?=$|[.[])/, '');
+  return `$${(p && !/^[.[]/.test(p) ? `.${p}` : p).replace(DASHED, "['$1']")}`;
 }
+/** A name that is no identifier (`.user-id`): a path and a script read it in brackets only. */
+const DASHED = /\.([\w$]+(?:-[\w$]+)+)(?=$|[.[])/g;
+/** What stands after `json` (`.data[0].id`), as optional steps of a script. */
+const optionalSteps = (path: string): string =>
+  path
+    .replace(DASHED, "['$1']")
+    .replace(/\.([A-Za-z_$][\w$]*)/g, '?.$1')
+    .replace(/\[/g, '?.[');
 
 /** GUI tests: the simple ones as assertions, the rest as one `tp.test` each in a script. */
 function thunderTests(tests: unknown, where: string, findings: Findings): { assertions: CheckConfig[]; script: string } {
@@ -95,11 +104,7 @@ function thunderTests(tests: unknown, where: string, findings: Findings): { asse
     else if (t.type === 'res-body') actual = 'tp.response.text()';
     else if (t.type === 'res-header') actual = `tp.response.headers.get(${JSON.stringify(custom)})`;
     else if (t.type === 'json-query') {
-      const p = queryPath(custom)
-        .slice(1)
-        .replace(/\.([A-Za-z_$][\w$]*)/g, '?.$1')
-        .replace(/\[(\d+)\]/g, '?.[$1]');
-      actual = `tp.response.json()${p}`;
+      actual = `tp.response.json()${optionalSteps(queryPath(custom).slice(1))}`;
     }
     if (!actual || !cmp) {
       findings.add({ code: 'NOT_IMPORTED', severity: 'not-imported', where: [where], field: 'tests', message: `"${where}": the Thunder Client test "${t.type} ${t.action}" has no TestPion equivalent and was not imported` });
@@ -126,7 +131,7 @@ function setEnvLines(list: unknown, where: string, findings: Findings): string {
     const v = String((a as Any)?.value ?? '').trim();
     if (!key) continue;
     let expr: string | undefined;
-    if (/^json(\.|\[|$)/.test(v)) expr = `tp.response.json()${v.slice(4).replace(/\.([A-Za-z_$][\w$]*)/g, '?.$1').replace(/\[(\d+)\]/g, '?.[$1]')}`;
+    if (/^json(\.|\[|$)/.test(v)) expr = `tp.response.json()${optionalSteps(v.slice(4))}`;
     else if (/^header\./i.test(v)) expr = `tp.response.headers.get(${JSON.stringify(v.slice(7))})`;
     else if (/^cookie\./i.test(v)) expr = `tp.cookies.get(${JSON.stringify(v.slice(7))})`;
     else if (v === 'body' || v === 'text') expr = 'tp.response.text()';
@@ -262,8 +267,10 @@ export function parseThunder(text: string): ImportDocument {
     });
   };
   // requests of a collection export with no folder id match: the ones at the root have containerId ''
-  const items = build('');
   const folderIds = new Set(folders.map((f) => String(f._id)));
+  // (a folder whose own folder is not in the file goes to the top, with all it holds)
+  for (const [parent, list] of foldersIn) if (parent !== '' && !folderIds.has(parent)) foldersIn.set('', [...(foldersIn.get('') ?? []), ...list]);
+  const items = build('');
   const orphans = requests.filter((r) => String(r.containerId ?? '') !== '' && !folderIds.has(String(r.containerId)));
   if (orphans.length) {
     findings.add({ code: 'NOT_IMPORTED', severity: 'changed', where: [], message: `${orphans.length} request${orphans.length > 1 ? 's name' : ' names'} a folder that is not in the file: ${orphans.length > 1 ? 'they were' : 'it was'} put at the top of the collection` });

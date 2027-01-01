@@ -3,6 +3,7 @@ import type { WorkspaceStore } from './workspace.js';
 import { ApsError } from '../errors.js';
 import { slugify } from '../util/ids.js';
 import { secretKeys, workspaceSecrets, type SecretStore } from './secrets.js';
+import { refuseSharedEnvironment } from './shared-sources.js';
 import { environmentLabel, environmentRef, environmentsOfGroup, matchEnvironment , variableTypeProblem, type VariableType } from '@testpion/shared';
 
 /**
@@ -157,6 +158,8 @@ export async function copyVariableToEnvironment(
   const src = requireEnvironment(store, from);
   const dst = requireEnvironment(store, to);
   if (src.id === dst.id) throw new ApsError('ValidationError', 'Pick two different environments');
+  // (before its secret is written: the file would be refused only after that)
+  refuseSharedEnvironment(store, dst.id, 'change');
   const v = src.variables.find((x) => x.key === key);
   if (!v) throw new ApsError('ValidationError', `"${src.name}" has no variable ${key}`);
   const secret = !!(v as { secret?: boolean }).secret;

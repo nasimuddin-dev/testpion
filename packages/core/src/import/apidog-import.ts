@@ -21,6 +21,13 @@ export function isApidog(d: Any): boolean {
 }
 
 const n = (s: unknown) => normalizeTemplate(s);
+/** The example or default of a parameter as text (a list or an object as JSON). */
+const sample = (p: Any): string => {
+  const v = p.example ?? p.defaultValue ?? '';
+  return typeof v === 'object' ? JSON.stringify(v) : String(v);
+};
+/** `/pets/{id}` with TestPion's `:id`; a `{{variable}}` in a path stays one. */
+const pathOf = (path: string) => n(path).replace(/(?<!\{)\{([A-Za-z_][\w-]*)\}(?!\})/g, ':$1');
 
 /** Schemas by id, so `#/definitions/<id>` references resolve (`sampleFromSchema` walks a spec document). */
 function schemaSpec(d: Any): Any {
@@ -44,7 +51,7 @@ export function parseApidog(text: string): ImportDocument {
   let usesBaseUrl = false;
 
   const params = (list: unknown): KeyValue[] =>
-    (Array.isArray(list) ? list : []).filter((p: Any) => p?.name).map((p: Any) => ({ key: String(p.name), value: p.example !== undefined ? String(p.example) : p.defaultValue !== undefined ? String(p.defaultValue) : '', enabled: p.required !== false, ...(p.description ? { description: String(p.description) } : {}) }));
+    (Array.isArray(list) ? list : []).filter((p: Any) => p?.name).map((p: Any) => ({ key: String(p.name), value: sample(p), enabled: p.required !== false, ...(p.description ? { description: String(p.description) } : {}) }));
 
   const body = (b: Any | undefined, where: string): BodyConfig | undefined => {
     if (!b || typeof b !== 'object' || !b.type || b.type === 'none') return undefined;
@@ -58,7 +65,7 @@ export function parseApidog(text: string): ImportDocument {
       return { type: type.includes('xml') ? 'xml' : type.includes('json') ? 'json' : 'text', content: n(content) };
     }
     if (type.includes('x-www-form-urlencoded')) return { type: 'form-urlencoded', fields: params(b.parameters) };
-    if (type.includes('multipart')) return { type: 'multipart', fields: (b.parameters ?? []).filter((p: Any) => p?.name).map((p: Any) => ({ key: String(p.name), value: p.example !== undefined ? String(p.example) : '', kind: p.type === 'file' ? ('file' as const) : ('text' as const), enabled: p.required !== false })) };
+    if (type.includes('multipart')) return { type: 'multipart', fields: (b.parameters ?? []).filter((p: Any) => p?.name).map((p: Any) => ({ key: String(p.name), value: sample(p), kind: p.type === 'file' ? ('file' as const) : ('text' as const), enabled: p.required !== false })) };
     findings.add({ code: 'NOT_IMPORTED', severity: 'changed', where: [where], field: 'body', message: `"${where}": a ${type} body was not imported` });
     return undefined;
   };
@@ -99,7 +106,7 @@ export function parseApidog(text: string): ImportDocument {
       ...(description ? { description } : {}),
       request: {
         method: String(api.method ?? 'get').toUpperCase(),
-        url: absolute ? n(path) : `{{baseUrl}}${n(path.startsWith('/') || !path ? path : `/${path}`).replace(/\{([A-Za-z_][\w-]*)\}/g, ':$1')}`,
+        url: absolute ? pathOf(path) : `{{baseUrl}}${pathOf(path.startsWith('/') || !path ? path : `/${path}`)}`,
         params: params(p.query),
         ...(pathVars.length ? { pathVariables: pathVars.map((v) => ({ key: v.key, value: v.value })) } : {}),
         headers,

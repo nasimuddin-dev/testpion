@@ -30,7 +30,7 @@ export async function runMonitorNow(be: Backend, m: Monitor, trigger: MonitorRes
   be.runningMonitors.add(m.id);
   be.host.emit('monitor.started', { id: m.id });
   try {
-    const r = await executeMonitor({ store, monitor: m, trigger, context: (o) => be.context(o) });
+    const r = await executeMonitor({ store, monitor: m, trigger, silent: trigger === 'manual', context: (o) => be.context(o) });
     be.logger[r.status === 'passed' ? 'info' : 'warn'](`Monitor ${m.name}: ${r.status}${r.error ? ` (${r.error})` : ` ${r.passed}/${r.total}`}`, { runId: r.runId });
     return r;
   } finally {

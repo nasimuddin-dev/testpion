@@ -24,6 +24,10 @@ function prepare() {
   writeFileSync(join(DROP, 'dropped.postman_collection.json'), JSON.stringify(POSTMAN));
   writeFileSync(join(DROP, 'bruno-drop', 'bruno.json'), JSON.stringify({ name: 'Dropped Bruno', version: '1' }));
   writeFileSync(join(DROP, 'bruno-drop', 'Ping.bru'), BRU);
+  mkdirSync(join(DROP, 'http-drop'), { recursive: true });
+  writeFileSync(join(DROP, 'http-drop', 'dropped-calls.http'), '### Health\n# @no-redirect\nGET {{host}}/health\n');
+  writeFileSync(join(DROP, 'http-drop', 'http-client.env.json'), JSON.stringify({ 'dropped-dev': { host: 'http://127.0.0.1:4010' } }));
+  writeFileSync(join(DROP, 'http-drop', 'http-client.private.env.json'), JSON.stringify({ 'dropped-dev': { pin: 'e2e-7391' } }));
 }
 
 const dialog = () => `const dlg = () => document.querySelector('[role=dialog]');
@@ -126,6 +130,22 @@ const steps = [
      const added = (await names()).filter((n) => !before.includes(n));
      return 'plan: ' + /collection "Dropped Bruno": 1 request/.test(text) + ' | added: ' + added.join(',');`,
   ),
+  // .http files and the environments beside them: both files are one environment, and the private one's value is no text of the workspace
+  step(
+    'drop-http-files-with-their-environments',
+    `const before = await names();
+     const r = await __t.real.dropFiles('main', [${JSON.stringify(join(DROP, 'http-drop'))}]);
+     if (r !== 'ok') return r;
+     const plans = await __t.waitFor(() => document.querySelector('[data-import-plan]') && btn(/^Import 2 files$/), 8000);
+     if (!plans) return 'NO DIALOG after the drop';
+     const text = dlg().textContent.replace(/\\s+/g, ' ');
+     plans.click();
+     await __t.waitFor(() => document.querySelector('[data-import-done]'), 8000);
+     await __t.esc();
+     const added = (await names()).filter((n) => !before.includes(n));
+     const env = (await window.aps.invoke('env.list')).find((e) => e.name === 'dropped-dev');
+     return 'plan: ' + /environment "dropped-dev": 2 variables, 1 secret/.test(text) + ' | added: ' + added.join(',') + ' | variables: ' + (env?.variables ?? []).map((v) => v.key + (v.secret ? ' (secret)' : '=' + v.value)).join(',') + ' | value shown: ' + JSON.stringify(env ?? '').includes('e2e-7391');`,
+  ),
   step(
     'drag-of-something-else-is-left-alone',
     `await __t.esc();
@@ -160,6 +180,7 @@ module.exports = withExpect(
     'drop-a-file-from-the-os': /^plan names the collection: true \| overlay gone: true \| added: Dropped sample$/,
     'import-again-updates': /^update offered: true \| result: true \| no second collection: true$/,
     'drop-a-folder-from-the-os': /^plan: true \| added: Dropped Bruno$/,
+    'drop-http-files-with-their-environments': /^plan: true \| added: dropped-calls \| variables: host=http:\/\/127\.0\.0\.1:4010,pin \(secret\) \| value shown: false$/,
     'drag-of-something-else-is-left-alone': /^dialog opened: false$/,
     'migrate-from-on-home': /^tools: Postman,Insomnia,Bruno,Hoppscotch,Thunder Client,Yaak,HTTPie,Apidog,Another tool \| bruno guide: true \| title: true$/,
   },

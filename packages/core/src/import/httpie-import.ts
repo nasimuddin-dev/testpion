@@ -94,6 +94,7 @@ export function parseHttpie(text: string): ImportDocument {
       return { kind: 'graphql', id: shortId('gql-'), name, request: { endpoint: n(r.url), query: n(g.query ?? ''), ...(typeof g.variables === 'string' && g.variables.trim() ? { variables: n(g.variables) } : {}), headers, auth } };
     }
     const pathParams = kv(r.pathParams);
+    const params = kv(r.queryParams);
     return {
       kind: 'http',
       id: shortId('req-'),
@@ -101,8 +102,9 @@ export function parseHttpie(text: string): ImportDocument {
       ...(r.docs ? { description: String(r.docs) } : {}),
       request: {
         method: String(r.method ?? 'GET').toUpperCase(),
-        url: n(String(r.url ?? '').replace(/\?.*$/, '')),
-        params: kv(r.queryParams),
+        // (a query that stands in the address only is part of it)
+        url: n(params.length ? String(r.url ?? '').replace(/\?.*$/, '') : r.url),
+        params,
         ...(pathParams.length ? { pathVariables: pathParams.map((p) => ({ key: p.key, value: p.value })) } : {}),
         headers,
         ...(cookies.length ? { cookies } : {}),

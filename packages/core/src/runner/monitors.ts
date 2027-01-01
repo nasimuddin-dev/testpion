@@ -118,18 +118,23 @@ export const alertAfterOf = (m: Pick<Monitor, 'alertAfter'>): number => Math.min
 /**
  * Whether this result is the moment to alert: `failing` at the run that makes `alertAfter` failures in a row (a shorter streak
  * stays quiet), `recovered` at the first pass after such a streak (a pass after a shorter one told nobody, so says nothing).
- * `recent` is the results before this one, newest first (at least `alertAfter` of them to decide).
+ * `recent` is the results before this one, newest first (`ALERT_LOOKBACK` of them). A run that tells nobody (Run now in the
+ * app, an agent's run) is no part of a streak: a failure seen there first would keep the alert of the next scheduled run back.
  */
 export function monitorAlert(m: Pick<Monitor, 'alertAfter'>, result: MonitorResult, recent: MonitorResult[]): 'failing' | 'recovered' | undefined {
   const n = alertAfterOf(m);
   let streak = 0;
   for (const r of recent) {
+    if (r.silent) continue;
     if (r.status === 'passed') break;
     streak++;
   }
   if (result.status !== 'passed') return streak + 1 === n ? 'failing' : undefined;
   return streak >= n ? 'recovered' : undefined;
 }
+
+/** How many results `monitorAlert` is given: enough to find a streak behind runs that told nobody. */
+export const ALERT_LOOKBACK = 100;
 
 /** The owners (CODEOWNERS) of what a monitor runs: its collection's file or its test file; none without CODEOWNERS. */
 export async function monitorOwners(store: WorkspaceStore, m: Monitor): Promise<string[]> {
@@ -173,6 +178,8 @@ export interface MonitorResult {
   rag?: MonitorRagInfo;
   /** What started it. */
   trigger: 'schedule' | 'manual';
+  /** Run where no alert goes out (Run now in the app, an agent's run): monitorAlert passes over it. */
+  silent?: boolean;
 }
 
 /** A problem with a monitor definition; the message says what to change (no response-oriented hints). */
@@ -262,6 +269,18 @@ export function findMonitor(store: WorkspaceStore, ref: string): Monitor {
   return m;
 }
 
+/** What only an evaluation of a bot with sources has. */
+function validateRagMonitor(m: MonitorData): void {
+  if (m.judgeSample !== undefined && !(m.judgeSample > 0 && m.judgeSample <= 1)) throw invalid('The judged share is more than 0 and at most 1 (0.2 judges one sample in five)');
+  if (m.judgeBudgetUsdPerDay !== undefined && !(m.judgeBudgetUsdPerDay >= 0)) throw invalid('The daily judge budget is an amount in USD (0 or more)');
+  if (m.limit !== undefined && !(Number.isInteger(m.limit) && m.limit >= 1)) throw invalid('The limit is a number of records (1 or more)');
+  if (m.rotate && m.limit === undefined) throw invalid('A rotating sample needs the number of records to score each run (the limit)');
+  if (m.maxCostUsd !== undefined && !(m.maxCostUsd >= 0)) throw invalid('The cost limit of a run is an amount in USD (0 or more)');
+  if (m.maxDrop !== undefined && !(m.maxDrop > 0 && m.maxDrop <= 1)) throw invalid('The largest drop allowed is more than 0 and at most 1 (0.05 fails a metric that fell by 5 points)');
+  if (m.baseline !== undefined && !m.baseline.trim()) throw invalid('The baseline is previous, best or a run id');
+  for (const k of Object.keys(m.gates ?? {})) if (!resolveMetric(k)) throw invalid(`"${k}" is not a metric name (testpion rag metrics lists them)`);
+}
+
 /** Check a monitor definition against the workspace (collection, selection, environment, interval). */
 export function validateMonitor(store: WorkspaceStore, m: Pick<Monitor, 'name'> & MonitorData): void {
   if (!m.name?.trim()) throw invalid('A monitor needs a name');
@@ -296,16 +315,7 @@ export function validateMonitor(store: WorkspaceStore, m: Pick<Monitor, 'name'> 
       if (m.limit !== undefined && !(Number.isInteger(m.limit) && m.limit >= 1)) throw invalid('The limit is a number of cases (1 or more)');
       if (m.maxDrop !== undefined && !(m.maxDrop > 0 && m.maxDrop <= 1)) throw invalid('The largest drop allowed is more than 0 and at most 1 (0.1 fails a pass rate that fell by 10 points)');
       if (m.baseline !== undefined && m.baseline !== 'previous') throw invalid('A prompt or agent evaluation can be compared with the previous run only (baseline: previous)');
-      return;
-    }
-    if (m.judgeSample !== undefined && !(m.judgeSample > 0 && m.judgeSample <= 1)) throw invalid('The judged share is more than 0 and at most 1 (0.2 judges one sample in five)');
-    if (m.judgeBudgetUsdPerDay !== undefined && !(m.judgeBudgetUsdPerDay >= 0)) throw invalid('The daily judge budget is an amount in USD (0 or more)');
-    if (m.limit !== undefined && !(Number.isInteger(m.limit) && m.limit >= 1)) throw invalid('The limit is a number of records (1 or more)');
-    if (m.rotate && m.limit === undefined) throw invalid('A rotating sample needs the number of records to score each run (the limit)');
-    if (m.maxCostUsd !== undefined && !(m.maxCostUsd >= 0)) throw invalid('The cost limit of a run is an amount in USD (0 or more)');
-    if (m.maxDrop !== undefined && !(m.maxDrop > 0 && m.maxDrop <= 1)) throw invalid('The largest drop allowed is more than 0 and at most 1 (0.05 fails a metric that fell by 5 points)');
-    if (m.baseline !== undefined && !m.baseline.trim()) throw invalid('The baseline is previous, best or a run id');
-    for (const k of Object.keys(m.gates ?? {})) if (!resolveMetric(k)) throw invalid(`"${k}" is not a metric name (testpion rag metrics lists them)`);
+    } else validateRagMonitor(m);
   } else if (file) {
     if (m.selection?.length) throw invalid('Folders and requests are picked in a collection; a test file runs as a whole');
     monitorTestPath(store, file);
@@ -621,6 +631,8 @@ interface ExecuteMonitorOptions {
   /** Engine services for the monitor's environment and collection (the host creates them, e.g. createEngineContext). */
   context(opts: { environment?: string; collectionId?: string }): { services: ExecServices; dispose(): Promise<void> };
   trigger?: MonitorResult['trigger'];
+  /** The caller sends no alert for this run (see MonitorResult.silent). */
+  silent?: boolean;
   /** How the environment's secret manager references are read (the CLI trusts the workspace it was pointed at). */
   secretReads?: { trustAll?: boolean };
   signal?: AbortSignal;
@@ -645,7 +657,7 @@ async function runMonitorOnce(o: ExecuteMonitorOptions): Promise<MonitorResult> 
   const { store, monitor } = o;
   const firstRunId = shortId('run-');
   const startedAt = new Date().toISOString();
-  const base = { monitorId: monitor.id, runId: firstRunId, startedAt, trigger: o.trigger ?? 'manual' } as const;
+  const base = { monitorId: monitor.id, runId: firstRunId, startedAt, trigger: o.trigger ?? 'manual', ...(o.silent ? { silent: true } : {}) } as const;
   let summary: RunSummary;
   let runId = firstRunId;
   /** The evaluation monitors record their own run (and say which gates failed). */
@@ -804,7 +816,7 @@ interface MonitorSchedulerOptions {
   last(id: string): MonitorResult | undefined;
   /** The owners of what a monitor runs (CODEOWNERS), named first in its alert. Default: none. */
   owners?(m: Monitor): Promise<string[]>;
-  /** The latest results of a monitor, newest first (`alertAfter` of them): a monitor that alerts after n failures in a row needs them. Default: the last one. */
+  /** The latest results of a monitor, newest first (`ALERT_LOOKBACK` of them): a monitor that alerts after n failures in a row needs them. Default: the last one. */
   recent?(id: string, limit: number): MonitorResult[];
   run(m: Monitor): Promise<MonitorResult>;
   onResult?(m: Monitor, r: MonitorResult, previous: MonitorResult | undefined): void;
@@ -852,7 +864,7 @@ export class MonitorScheduler {
         if (!isDue(m, previous, now)) continue;
         try {
           // the results before this run, read before it: the run records its own result, which is not one of them
-          const before = monitorAlerts(m) ? (this.o.recent ? this.o.recent(m.id, alertAfterOf(m)) : previous ? [previous] : []) : [];
+          const before = monitorAlerts(m) ? (this.o.recent ? this.o.recent(m.id, ALERT_LOOKBACK) : previous ? [previous] : []) : [];
           const r = await this.o.run(m);
           ran++;
           this.o.onResult?.(m, r, previous);

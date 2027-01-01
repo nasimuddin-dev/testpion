@@ -285,6 +285,15 @@ export function importIntoWorkspace(
   // an import never replaces an environment the workspace already has: a clash gets a new id and name
   // (an update adds the variables an existing environment of the same name lacks, and keeps its values)
   const existingEnvs = store.listEnvironments();
+  // secret values (from a .env file) go to the secret store; without one they are reported, never written
+  const keepSecrets = (env: Pick<Environment, 'id' | 'name'>, values: Record<string, string>) => {
+    for (const [k, v] of Object.entries(values)) {
+      if (opts.secrets) {
+        void workspaceSecrets(opts.secrets, store).set(secretKeys.envVar(env.id, k), v);
+        made.secrets.push({ environment: env.id, key: k });
+      } else (out.secretsToSet ??= []).push(`${env.name} › ${k}`);
+    }
+  };
   const updatedEnvs = new Set<string>();
   if (opts.update) {
     for (const e of r.environments ?? (r.environment ? [r.environment] : [])) {
@@ -297,6 +306,7 @@ export function importIntoWorkspace(
       const savedEnv = store.saveEnvironment({ ...ex, variables: [...ex.variables, ...add] });
       // what was added, as it was written (a secret's value is not in the file): Undo takes back exactly these, and only while they are unchanged
       const addedKeys = new Set(add.map((v) => v.key));
+      keepSecrets(ex, Object.fromEntries(Object.entries(r.secretValues?.[e.id] ?? {}).filter(([k]) => addedKeys.has(k))));
       made.envUpdated!.push({ id: ex.id, name: ex.name, before: JSON.parse(JSON.stringify(ex)) as Environment, added: savedEnv.variables.filter((v) => addedKeys.has(v.key)).map((v) => ({ key: v.key, value: String(v.value ?? '') })) });
       (out.notes ??= []).push(`Environment "${ex.name}": ${add.length} variable${add.length === 1 ? '' : 's'} added (${add.map((v) => v.key).slice(0, 5).join(', ')}${add.length > 5 ? ' …' : ''}); its values are kept`);
     }
@@ -317,14 +327,7 @@ export function importIntoWorkspace(
     const { originalId, ...e } = raw as Environment & { originalId?: string };
     store.saveEnvironment(e);
     made.environments.push({ id: e.id, name: e.name });
-    // secret values (from a .env file) go to the secret store; without one they are reported, never written
-    const values = r.secretValues?.[originalId ?? e.id] ?? {};
-    for (const [k, v] of Object.entries(values)) {
-      if (opts.secrets) {
-        void workspaceSecrets(opts.secrets, store).set(secretKeys.envVar(e.id, k), v);
-        made.secrets.push({ environment: e.id, key: k });
-      } else (out.secretsToSet ??= []).push(`${e.name} › ${k}`);
-    }
+    keepSecrets(e, r.secretValues?.[originalId ?? e.id] ?? {});
   }
   if (envs.length) {
     out.environment = envs[0];
