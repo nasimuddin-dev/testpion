@@ -313,7 +313,7 @@ testpion flow edit rest/checkout.yaml --remove health --dry-run            # pri
 
 ## Record a flow
 
-Click through your app with the [HTTP Debugger](/api-testing/http-debugger) capturing, and the requests become a flow that runs again.
+Click through your app with the [HTTP Debugger](/api-testing/http-debugger) capturing, and the requests become a flow that runs again. To repeat what you do **on the page** instead of the requests behind it, [record a browser step](/test-runner/protocol-steps#record-a-browser-step).
 
 1. In the **HTTP Debugger**, select the exchanges (<kbd>Ctrl</kbd>/<kbd>Shift</kbd>+click) and pick **Create flow from selection…** in the row's right-click menu or the toolbar's **Flow** menu. Or pick **Flow ▸ Record a flow…** (or **Record from the Debugger** in an empty flow's designer): capturing starts with a **Recording** badge, you use your program, and **Stop recording** takes every exchange since.
 2. The dialog lists the steps it will make, in the order the requests were made, and the values it found passing between them, such as *`{{accessToken}}` from step 1 (`$.access_token`) → Authorization header in step 3*. Untick a step to leave it out, name the file (`tests/recorded/<name>.yaml`) and pick the environment whose variables it should use.

@@ -1,4 +1,5 @@
 import { plural } from '../lib/format';
+import { openBrowserRecord } from '../lib/capture';
 import { startFlowGenerate } from './ai/flow-generate';
 import { useAiEnabled } from '../lib/use-ai-enabled';
 import {
@@ -14,6 +15,7 @@ import {
   Grid3x3,
   LayoutGrid,
   Map as MapIcon,
+  MousePointerClick,
   Play,
   Plus,
   Search,
@@ -555,6 +557,7 @@ export function FlowDesigner({
           { id: 'example', label: 'API example', icon: <Globe size={14} />, tone: 'var(--ok)', title: 'A ready request to a public API with an extract and a check: Run flow works at once', onClick: () => addStep(API_EXAMPLE) },
           { id: 'collection', label: 'Create from collection', icon: <FolderInput size={14} />, tone: 'var(--warn)', title: 'Saved requests (or a folder, chained)', onClick: () => setPicking(true) },
           { id: 'record', label: 'Record from the debugger', icon: <Bug size={14} />, tone: 'var(--bad)', title: 'Use your app; the exchanges become steps', onClick: () => useApp.getState().openIntent('debugger', { record: true }) },
+          { id: 'browser', label: 'Record in a browser', icon: <MousePointerClick size={14} />, tone: 'var(--bad)', title: 'Click and type on a page; it becomes a browser step', onClick: () => openBrowserRecord() },
           ...(aiOn ? [{ id: 'ai', ...aiButton('designFlow'), tone: 'oklch(0.62 0.18 300)', title: 'From a collection or folder, or described in words: the AI writes it, you review it', onClick: generate }] : []),
         ],
   };

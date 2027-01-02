@@ -50,6 +50,8 @@ export function closeWorkspaceSessions(be: Backend, another: boolean): void {
   be.gqlSubs.clear();
   quietly(() => be.recorder?.close());
   be.recorder = undefined;
+  quietly(() => be.browserRecording?.stop()); // its flow is not written: it belongs to the old workspace
+  be.browserRecording = undefined;
   // the Debugger's rules are read once from the workspace's debugger/rules.json: the next read is the new workspace's
   // (kept, the old rules would act on the new one's traffic and be written into its file at the next edit)
   if (be.debugger) be.debugger.rules = undefined;

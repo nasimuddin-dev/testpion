@@ -555,6 +555,9 @@ export interface RpcParamTypes {
   'rag.testset.sources': RpcCommonParams;
   'rag.trend': RpcCommonParams & { evaluation?: string; runIds?: string[]; metrics?: string[]; runs?: number; since?: string; minDelta?: number };
   'rag.trySample': RpcCommonParams & { run?: boolean };
+  'record.browser.start': RpcCommonParams & { url: string; name?: string };
+  'record.browser.status': RpcCommonParams;
+  'record.browser.stop': RpcCommonParams & { discard?: boolean };
   'record.clear': RpcCommonParams;
   'record.save': RpcCommonParams & { name: string };
   'record.start': RpcCommonParams & { target: string; port?: number };
@@ -713,4 +716,4 @@ export interface RpcParamTypes {
   'wsock.send': RpcCommonParams & { id: string; data: string };
 }
 
-export const RPC_METHOD_COUNT = 696;
+export const RPC_METHOD_COUNT = 699;

@@ -197,6 +197,23 @@ tests:
 | `waitFor: text`, `waitForGone: text`, `waitForUrl: /done` | until something is there, is gone, or the address holds a text |
 | `back`, `reload` | |
 
+### Record a browser step {#record-a-browser-step}
+
+Instead of writing the step, do it once: **Record in a browser** (an empty flow's designer, the Tests view's **New** menu or the command palette). Give the page's address and press **Start recording**: a Chrome or Edge window opens with a profile of its own, without your sign-ins.
+
+- Each click, typed value, choice, tick box and <kbd>Enter</kbd> becomes an action, listed in the dialog as you go. Elements are named as you would write them, by label or text, and by a selector only when they have neither.
+- **To check that a text is there**, select it on the page: it becomes a `waitFor`. The flow also checks the title of the page you ended on, and its address.
+- **Passwords are never recorded.** What you type into a password, card or token field never leaves the page; the step has `{{password}}` in its place, to set in an environment.
+- Finish with **Stop and create flow**, or close the browser window. The flow is written to `tests/recorded/` and opens in the designer.
+
+In the terminal:
+
+```bash
+testpion flow record-browser https://shop.example.com/login --name Sign-in -w my-workspace
+```
+
+Not recorded: what happens inside frames, choosing a file, a tab you open yourself (a tab the page opens is followed), and reloading. Other values you type, such as an email address, are written as they are: replace them with `{{variables}}` before you share the file.
+
 | Key | |
 |---|---|
 | `read` | `{ name: element }`, or `{ name: { from, what, attribute } }` with `what: text` (default; a field gives its value), `all` (a list) or `count` |

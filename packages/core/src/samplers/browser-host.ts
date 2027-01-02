@@ -35,13 +35,18 @@ export function findBrowser(env: NodeJS.ProcessEnv = process.env): string | unde
 /** One running browser: commands and events, as JSON messages that end with a zero byte. */
 class Browser {
   private next = 1;
-  private waiting = new Map<number, { resolve(v: Params): void; reject(e: Error): void }>(); // bounded: the commands on their way
+  private waiting = new Map<number, { method: string; session?: string; resolve(v: Params): void; reject(e: Error): void }>(); // bounded: the commands on their way
   private listeners = new Map<string, Listener>(); // bounded: one per open page, taken off when it closes
   /** Tabs a page opened itself, by the tab that opened them. */
   readonly opened = new Map<string, string>(); // bounded: tabs not followed yet; dropped with their page
+  /** Tabs that were closed (a sign-in window that closes itself): whoever was in one goes back. */
+  readonly closedTabs = new Set<string>(); // bounded: one per tab closed in the life of one browser
   ended?: string;
+  /** What happens to tabs (created, changed, closed), for the recorder. */
+  onTarget?: (method: string, params: Params) => void;
   private errors = '';
-  private exited: Promise<void>;
+  /** Resolves when the browser has ended, by itself or closed. */
+  readonly exited: Promise<void>;
 
   constructor(
     private child: ChildProcess,
@@ -97,16 +102,29 @@ class Browser {
     }
     const info = m.params?.targetInfo as { targetId: string; type: string; openerId?: string } | undefined;
     if (m.method === 'Target.targetCreated' && info?.type === 'page' && info.openerId) this.opened.set(info.openerId, info.targetId);
+    if (m.method === 'Target.detachedFromTarget') this.left(String(m.params?.sessionId));
+    if (m.method === 'Target.targetDestroyed') this.closedTabs.add(String(m.params?.targetId));
     if (m.sessionId) this.listeners.get(m.sessionId)?.(m.method ?? '', m.params ?? {});
+    else if (m.method?.startsWith('Target.')) this.onTarget?.(m.method, m.params ?? {});
   }
 
   send(method: string, params: Params = {}, sessionId?: string): Promise<Params> {
     if (this.ended) return Promise.reject(this.gone());
     const id = this.next++;
     return new Promise((resolve, reject) => {
-      this.waiting.set(id, { resolve, reject });
+      this.waiting.set(id, { method, session: sessionId, resolve, reject });
       (this.child.stdio[3] as Writable).write(`${JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })}\0`);
     });
+  }
+
+  /** A tab went away with commands on their way, which may never be answered: a click or a key that closed it is done. */
+  private left(session: string): void {
+    for (const [id, w] of this.waiting) {
+      if (w.session !== session) continue;
+      this.waiting.delete(id);
+      if (w.method.startsWith('Input.')) w.resolve({});
+      else w.reject(new Error('The tab was closed'));
+    }
   }
 
   listen(sessionId: string, l: Listener): () => void {
@@ -125,7 +143,8 @@ class Browser {
 }
 export type { Browser };
 
-async function start(): Promise<Browser> {
+/** Start the installed browser with a profile of its own; `headed` opens a window a person works in (the recorder). */
+export async function startBrowser(headed = false): Promise<Browser> {
   const file = findBrowser();
   if (!file || !existsSync(file))
     throw new ApsError('ConfigurationError', file ? `There is no browser at ${file} (TESTPION_BROWSER)` : 'No browser was found for the browser step', {
@@ -137,7 +156,7 @@ async function start(): Promise<Browser> {
     'browser step',
     file,
     [
-      '--headless=new',
+      ...(headed ? [] : ['--headless=new', '--mute-audio', '--hide-scrollbars']),
       '--remote-debugging-pipe',
       `--user-data-dir=${profile}`,
       '--no-first-run',
@@ -149,10 +168,8 @@ async function start(): Promise<Browser> {
       '--disable-sync',
       '--disable-features=Translate,MediaRouter,OptimizationHints,msEdgeFirstRunExperience',
       '--metrics-recording-only',
-      '--mute-audio',
       '--password-store=basic',
       '--use-mock-keychain',
-      '--hide-scrollbars',
       'about:blank',
     ],
     { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], windowsHide: true },
@@ -186,7 +203,7 @@ export class BrowserHost<S extends Closable = Closable> {
   readonly kept = new Map<string, { page: S; busy: Promise<unknown> }>(); // bounded: MAX_SESSIONS, refused beyond; emptied by close
 
   get(): Promise<Browser> {
-    const b = (this.browser ??= start());
+    const b = (this.browser ??= startBrowser());
     // one that did not start, or ended meanwhile, is started again by the next step
     return b.then(
       (x) => {

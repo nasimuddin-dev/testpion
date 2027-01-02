@@ -257,6 +257,7 @@ interface AppState {
   variableUsages?: string | true;
   /** The "Record traffic" dialog. */
   recordOpen?: boolean;
+  browserRecordOpen?: boolean;
   /** The cookie jar (status bar ▸ Tools ▸ Cookies…). */
   cookiesOpen?: boolean;
   /** Help ▸ Send feedback, with what to start from (a crash's error, a kind). */

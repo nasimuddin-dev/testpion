@@ -35,6 +35,8 @@ export const LAZY_ENGINE = {
   wire: ['samplers/mail-imap.js', 'samplers/mail-pop3.js', 'samplers/nats-jetstream.js', 'protocols/a2a/client.js'],
   // load tests from several machines
   agents: ['load/agents.js'],
+  // recording a browser into a flow (its page script is the step's, which stays)
+  record: ['record/browser-record.js', 'record/browser-record-script.js'],
 };
 
 const HOST = "globalThis[Symbol.for('testpion.engine')]";

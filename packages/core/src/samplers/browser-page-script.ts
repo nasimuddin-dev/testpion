@@ -96,6 +96,27 @@ export const PAGE_SCRIPT = String.raw`(() => {
       return {};
     },
     has(q) { const e = find(q, 'any'); return !!e && shown(e); },
+    /** What a step would call this element, checked with the search the step does: its label or text, else a selector. */
+    describe(e, kind) {
+      const names = kind === 'field' ? fieldNames : clickNames;
+      const plain = (n) => n.length <= 60 && !/^(css=|testid=|text=|[#.\[])/.test(n) && n.indexOf('{{') < 0;
+      // (a label wrapped around its field holds the field's own texts too: its words alone come first)
+      const words = [...(e.labels || [])].map((l) => norm([...l.childNodes].filter((c) => c !== e && !(c.contains && c.contains(e))).map((c) => c.textContent).join(' ')));
+      for (const n of [...words, ...names(e)]) if (n && plain(n) && find(n, kind) === e) return n;
+      const t = e.getAttribute('data-testid');
+      if (t && find('testid=' + t, kind) === e) return 'testid=' + t;
+      // (an id a framework made up is another one on the next visit)
+      const stable = (i) => !!i && !/\d{3,}|:|^(radix|ember|react|mui|headlessui)/i.test(i);
+      if (stable(e.id) && find('#' + CSS.escape(e.id), kind) === e) return '#' + CSS.escape(e.id);
+      const path = [];
+      for (let n = e; n && n.nodeType === 1; n = n.parentElement) {
+        if (n !== e && stable(n.id)) { path.unshift('#' + CSS.escape(n.id)); break; }
+        const same = n.parentElement ? [...n.parentElement.children].filter((c) => c.tagName === n.tagName) : [];
+        path.unshift(n.tagName.toLowerCase() + (same.length > 1 ? ':nth-of-type(' + (same.indexOf(n) + 1) + ')' : ''));
+      }
+      return 'css=' + path.join(' > ');
+    },
+    names: fieldNames,
     read(r) {
       const list = isCss(r.from) || /^testid=/.test(r.from) ? (/^testid=/.test(r.from) ? all('[data-testid="' + CSS.escape(r.from.slice(7)) + '"]') : all(r.from.replace(/^css=/, ''))) : [find(r.from, 'any')].filter(Boolean);
       if (r.what === 'count') return { value: list.filter(shown).length };

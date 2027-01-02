@@ -5,7 +5,7 @@ import { pickAndShareSession } from './lib/git-share';
 import { askAssistant } from './components/ai/AiAction';
 import { useAiEnabled } from './lib/use-ai-enabled';
 import { RightPanel } from './components/RightPanel';
-import { openReverseProxyCapture } from './lib/capture';
+import { openBrowserRecord, openReverseProxyCapture, showRecordedFlow, type RecordedFlow } from './lib/capture';
 import { createElement, lazy, memo, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { lazyMemoView, type LazyView } from './lib/memo-view';
 import { call, modKey, on } from './api';
@@ -82,6 +82,7 @@ const TidyImportDialog = lazy(async () => ({ default: (await import('./component
 const AiAnalysisDialog = lazy(async () => ({ default: (await import('./components/ai/AiAnalysisDialog')).AiAnalysisDialog }));
 const DriftDialog = lazy(async () => ({ default: (await import('./components/ai/DriftDialog')).DriftDialog }));
 const RecordDialog = lazy(async () => ({ default: (await import('./components/RecordDialog')).RecordDialog }));
+const BrowserRecordDialog = lazy(async () => ({ default: (await import('./components/BrowserRecordDialog')).BrowserRecordDialog }));
 import { SaveConflictDialog } from './components/SaveConflictDialog';
 import { AI_TAB_NAME, RAG_TAB_NAME, VIEW_NAME, where } from './lib/ui-names';
 import './lib/save-conflict'; // registers the answer to a refused save
@@ -270,6 +271,7 @@ export default function App() {
   const explorerInTests = useApp((s) => !!s.explorerInTests);
   const variableUsages = useApp((s) => s.variableUsages);
   const recordOpen = useApp((s) => s.recordOpen);
+  const browserRecordOpen = useApp((s) => s.browserRecordOpen);
   const feedback = useApp((s) => s.feedback);
   const saveConflict = useApp((s) => s.saveConflict);
   const shortcutsOpen = useApp((s) => s.shortcutsOpen);
@@ -309,6 +311,11 @@ export default function App() {
         setReady(true);
       }
     })();
+    // the recorded browser window was closed: its flow is written, with or without the dialog open
+    const offRecorded = on('record.browser', (p: { saved?: RecordedFlow; error?: string }) => {
+      if (p.saved) showRecordedFlow(p.saved);
+      else if (p.error) toastError(new Error(p.error), 'The recorded flow was not saved');
+    });
     const off = on('run.error', (p: { error: { message: string } }) => toastError(p.error, 'Run failed'));
     const offMonitors = watchMonitorAlerts();
     const offRuns = watchRunNotifications();
@@ -381,6 +388,7 @@ export default function App() {
     return () => {
       off();
       offUpdate();
+      offRecorded();
       offSettings();
       offDisk();
       offPulled();
@@ -545,6 +553,7 @@ export default function App() {
       { id: 'm-open-examples', label: 'Open examples workspace', hint: 'Help', run: () => void runMenuCommand('open-examples') },
       { id: 'm-ci', label: 'Run in CI (GitHub Actions, GitLab, Azure, Jenkins, Bitbucket, CircleCI)…', hint: VIEW_NAME.tests, run: () => useApp.getState().set({ ci: {} }) },
       { id: 'm-record', label: LABEL.captureReverseProxy, hint: 'Debugger: a reverse proxy in front of one API', run: () => openReverseProxyCapture() },
+      { id: 'm-record-browser', label: LABEL.recordBrowser, hint: 'Tests: clicks and typing in a browser become a flow', run: () => openBrowserRecord() },
       { id: 'm-var-usages', label: 'Find variable usages / rename a variable everywhere…', hint: VIEW_NAME.environments, run: () => useApp.getState().set({ variableUsages: true }) },
       { id: 'm-openapi-diff', label: 'Compare OpenAPI versions (breaking changes)…', hint: VIEW_NAME.tests, run: () => useApp.getState().set({ openapiDiff: true }) },
       { id: 'm-api-coverage', label: 'API coverage (OpenAPI operations tested)…', hint: VIEW_NAME.tests, run: () => useApp.getState().set({ apiCoverage: {} }) },
@@ -785,6 +794,14 @@ export default function App() {
             <RecordDialog onClose={() => useApp.getState().set({ recordOpen: false })} />
           </Suspense>,
           close({ recordOpen: false }),
+        )}
+      {browserRecordOpen &&
+        guard(
+          'browser record dialog',
+          <Suspense fallback={null}>
+            <BrowserRecordDialog onClose={() => useApp.getState().set({ browserRecordOpen: false })} />
+          </Suspense>,
+          close({ browserRecordOpen: false }),
         )}
       {variableUsages &&
         guard(

@@ -1,11 +1,12 @@
 /**
  * `testpion flow from-har <file.har>` and `testpion flow from-history [id...]`: recorded traffic (a HAR file, or requests
- * of the History) as a flow file whose steps pass values along.
+ * of the History) as a flow file whose steps pass values along. `testpion flow record-browser <url>`: what a person does
+ * in a browser window as a flow with a browser step.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, extname } from 'node:path';
 import type { Command } from 'commander';
-import { ApsError, flowFromExchanges, flowFromHar, flowWithThinkTimes, harFlowWithThinkTimes, historyExchanges, type FlowFromExchangesOptions, type FlowFromExchangesResult, type WorkspaceStore, parseDurationSec, isSecretRef, recordedFlowPath, Redactor, requireEnvironment, secretKeys, workspaceSecrets } from '@testpion/core';
+import { ApsError, flowFromExchanges, flowFromHar, flowWithThinkTimes, harFlowWithThinkTimes, historyExchanges, type FlowFromExchangesOptions, type FlowFromExchangesResult, type WorkspaceStore, parseDurationSec, isSecretRef, recordBrowser, recordedFlowPath, Redactor, requireEnvironment, secretKeys, workspaceSecrets } from '@testpion/core';
 import { cliSecrets, dim, green, printJson, withWorkspace, yellow, WORKSPACE_OPTION, groupOptions, subcommand } from '../shared.js';
 
 export function registerFlowFromHarCommand(program: Command): void {
@@ -26,6 +27,18 @@ export function registerFlowFromHarCommand(program: Command): void {
       make: (_store, think) => ({ notes: [], flow: (opts) => (think ? harFlowWithThinkTimes : flowFromHar)(text, opts) }),
     });
   });
+  const page = flow
+    .command('record-browser')
+    .description(
+      'make a flow file from what you do in a browser: a window of the installed Chrome or Edge opens on the address with a profile of its own, and each click, typed value and choice becomes an action of a browser step; select a text of the page to check that it is there; close the window or press Ctrl+C to finish. What is typed into password fields becomes a variable to set, never written',
+    )
+    .argument('<url>', 'the address to start at')
+    .option('-o, --out <file>', 'the flow file to write, inside tests/ (default: tests/recorded/<name>.yaml)')
+    .option('--name <name>', "the flow's name (default: browser-<date>)")
+    .option('--dry-run', 'print the flow without writing it')
+    .option(...WORKSPACE_OPTION)
+    .option('--json', 'print { file, actions, secrets, notes, text } as JSON');
+  page.action(async (url: string, o: RecordBrowserOptions) => recordBrowserFlow(url, groupOptions(flow, o), o));
   const history = flow
     .command('from-history')
     .description('make a flow file from requests you sent (the History), in the order they were sent, with the values one answer gives to a later request passed along. A flow on a schedule is a monitor: testpion monitor add --test <file>')
@@ -45,6 +58,51 @@ export function registerFlowFromHarCommand(program: Command): void {
         return { notes, flow: (opts) => (think ? flowWithThinkTimes : flowFromExchanges)(exchanges, opts) };
       },
     });
+  });
+}
+
+/** The file a flow goes to: --out, else tests/recorded/<name>.yaml under a name that is free. */
+function flowPath(store: WorkspaceStore, out: string | undefined, name: string): string {
+  let path = out ? out.replace(/\\/g, '/').replace(/^(\.\/)?tests\//, '') : recordedFlowPath(name);
+  if (!/\.ya?ml$/i.test(path)) throw new ApsError('ValidationError', '--out is a .yaml file inside tests/ (e.g. tests/recorded/checkout.yaml)');
+  if (!out) for (let i = 2; existsSync(store.safePath(path, store.path('tests'))); i++) path = recordedFlowPath(name).replace(/\.yaml$/, `-${i}.yaml`);
+  return path;
+}
+
+interface RecordBrowserOptions {
+  out?: string;
+  name?: string;
+  dryRun?: boolean;
+  workspace?: string;
+  json?: boolean;
+}
+
+/** Open the browser, wait until its window is closed (or Ctrl+C), and write the flow. */
+async function recordBrowserFlow(url: string, workspace: string | undefined, o: RecordBrowserOptions): Promise<void> {
+  return withWorkspace(workspace, async (store) => {
+    const name = o.name?.trim() || `browser-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}`;
+    // (asked before the recording: a wrong --out must not cost what was recorded)
+    const path = flowPath(store, o.out, name);
+    let shown = 0;
+    const rec = await recordBrowser({
+      url,
+      name,
+      redactor: new Redactor(),
+      // a line is said once the next action begins: until then it may still be typed into
+      onChange: (lines) => {
+        for (; shown < lines.length - 1; shown++) console.error(dim(`  ${lines[shown]}`));
+      },
+    });
+    console.error(`Recording. Do it in the browser window, then close the window (or press Ctrl+C here). Select a text of the page to check that it is there.`);
+    const interrupted = new Promise<void>((resolve) => process.once('SIGINT', () => resolve()));
+    await Promise.race([rec.closed, interrupted]);
+    const r = await rec.stop();
+    if (!o.dryRun) store.writeTestFile(path, r.text);
+    if (o.json) return printJson({ file: `tests/${path}`, written: !o.dryRun, ...r });
+    if (o.dryRun) return void process.stdout.write(r.text);
+    console.log(`${green('wrote')} tests/${path}  ${dim(`(${r.actions.length} ${r.actions.length === 1 ? 'action' : 'actions'})`)}`);
+    for (const a of r.actions) console.log(dim(`  ${a}`));
+    for (const n of r.notes) console.error(yellow(`  ${n}`));
   });
 }
 
@@ -120,9 +178,7 @@ async function writeFlow(workspace: string | undefined, o: FlowFromOptions, sour
       },
     });
     r.notes.unshift(...made.notes);
-    let path = o.out ? o.out.replace(/\\/g, '/').replace(/^(\.\/)?tests\//, '') : recordedFlowPath(name);
-    if (!/\.ya?ml$/i.test(path)) throw new ApsError('ValidationError', '--out is a .yaml file inside tests/ (e.g. tests/recorded/checkout.yaml)');
-    if (!o.out) for (let i = 2; existsSync(store.safePath(path, store.path('tests'))); i++) path = recordedFlowPath(name).replace(/\.yaml$/, `-${i}.yaml`);
+    const path = flowPath(store, o.out, name);
     if (!o.dryRun) store.writeTestFile(path, r.text);
     if (o.json) return printJson({ file: `tests/${path}`, written: !o.dryRun, ...r });
     if (o.dryRun) return void process.stdout.write(r.text);

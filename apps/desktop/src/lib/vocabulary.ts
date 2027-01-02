@@ -12,6 +12,8 @@ export const LABEL = {
   allowHere: 'Allow on this computer',
   /** The one name of the reverse proxy that captures the traffic of one API (menus, the palette, the dialog's title is the same without the …). */
   captureReverseProxy: 'Capture traffic for one API…',
+  /** A browser window whose clicks and typing become a flow (the command palette, the Tests view's New menu, the flow designer). */
+  recordBrowser: 'Record in a browser…',
   /** The Debugger's one way to start: the proxy, the system proxy and HTTPS in one click. */
   captureAll: 'Capture all traffic',
   /** A new AI prompt in the Playground (AI Lab); an AI test file of the Tests view only. */

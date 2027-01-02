@@ -33,6 +33,7 @@ import {
   loadSuite,
   normalizeError,
   type Recorder,
+  type BrowserRecording,
   type GraphQLSubscription,
   CurrentValues,
   CookieJarStore,
@@ -259,6 +260,8 @@ export class Backend {
   gqlSubs = new Map<string, GraphQLSubscription>();
   /** The traffic recorder (reverse proxy), when one is running. */
   recorder?: Recorder;
+  /** The browser being recorded into a flow (record.browser.*), when one is. */
+  browserRecording?: BrowserRecording;
   /** The HTTP Debugger's proxy and session (handlers/debugger.ts). */
   debugger?: DebuggerState;
   /** Monitors running right now (by id), from the schedule or "Run now". */
@@ -936,7 +939,7 @@ export class Backend {
     for (const s of this.gqlSubs.values()) s.stop();
     const closing = [...this.mcpSessions.values(), ...this.mocks.values()].map((s) => s.close());
     for (const s of this.kafkaSessions.values()) closing.push(s.closeAndWait());
-    await settleWithin([...closing, closeExtraMocks(this), this.gqlMock?.close(), stopFlowWebhooks(this), this.recorder?.close(), this.debugger?.proxy?.close()], DISPOSE.closeMs);
+    await settleWithin([...closing, closeExtraMocks(this), this.gqlMock?.close(), stopFlowWebhooks(this), this.recorder?.close(), this.browserRecording?.stop(), this.debugger?.proxy?.close()], DISPOSE.closeMs);
     this.ownWrites.dispose();
     this.net.dispose();
     this.store?.close();

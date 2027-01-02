@@ -13,7 +13,7 @@ import { runningScaleJobs } from './flow-scale.js';
 import { fuzzRuns } from './fuzz.js';
 import { monitorApproved } from '../monitor-trust.js';
 
-export type RunningKind = 'run' | 'load' | 'fuzz' | 'mock' | 'graphql-mock' | 'grpc-mock' | 'ws-mock' | 'simulation' | 'recorder' | 'debugger' | 'websocket' | 'socketio' | 'mqtt' | 'kafka' | 'mcp' | 'subscription' | 'webhooks' | 'scale' | 'terminal' | 'call' | 'monitor' | 'schedule';
+export type RunningKind = 'run' | 'load' | 'fuzz' | 'mock' | 'graphql-mock' | 'grpc-mock' | 'ws-mock' | 'simulation' | 'recorder' | 'browser-recording' | 'debugger' | 'websocket' | 'socketio' | 'mqtt' | 'kafka' | 'mcp' | 'subscription' | 'webhooks' | 'scale' | 'terminal' | 'call' | 'monitor' | 'schedule';
 
 /** How the controller of a download of data kept out of git is named (the file follows). */
 export const DOWNLOAD_ID = 'download-';
@@ -49,6 +49,7 @@ export function runningItems(be: Backend): RunningItem[] {
   if (be.gqlMock) out.push({ kind: 'graphql-mock', id: 'graphql-mock', label: 'GraphQL mock', detail: be.gqlMock.url });
   out.push(...extraMockItems(be));
   if (be.recorder) out.push({ kind: 'recorder', id: 'recorder', label: `Recorder for ${be.recorder.target}`, detail: be.recorder.url });
+  if (be.browserRecording) out.push({ kind: 'browser-recording', id: 'browser-recording', label: 'Recording a browser' });
   const proxy = be.debugger?.proxy;
   if (proxy) out.push({ kind: 'debugger', id: 'debugger', label: 'HTTP Debugger capture', detail: `port ${proxy.port}` });
   for (const [id, s] of be.wsSessions) out.push({ kind: 'websocket', id, label: 'WebSocket', detail: s.url });
@@ -84,6 +85,8 @@ const STOP: Partial<Record<RunningKind, (id: string) => [string, Record<string, 
   'ws-mock': () => ['mock.ws.stop', {}],
   simulation: () => ['mock.simulation.stop', {}],
   recorder: () => ['record.stop', {}],
+  // stopping it keeps what was recorded: the flow is written
+  'browser-recording': () => ['record.browser.stop', {}],
   debugger: () => ['debug.stop', {}],
   websocket: (id) => ['wsock.close', { id }],
   socketio: (id) => ['sio.close', { id }],

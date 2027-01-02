@@ -151,6 +151,7 @@ testpion flow edit <file> -w  Edit a flow as the app's designer does: --op '<jso
 testpion flow export <file> --arazzo -w   A flow as an Arazzo 1.0 workflow document (-o file.arazzo.yaml, --spec specs/api.yaml, --json)
 testpion flow from-har <file.har> -w   Recorded traffic as a flow file: values that flow between requests extracted, noise left out, secrets as variables (-o tests/x.yaml, -e env, --dry-run, --json)
 testpion flow from-history [id...] -w  Requests you sent (the History) as a flow file: --last n [--query text] instead of ids; the other options as from-har
+testpion flow record-browser <url> -w  What you do in a browser window as a flow with a browser step (-o tests/x.yaml, --name, --dry-run, --json)
 testpion flow report <file> -w   A run of a flow as a timeline with its critical path (--run <id>, --html out.html, --json)
 testpion flows -w             The flows exposed as MCP tools (test files and suites with an expose: block): tool, file, inputs (--json)
 testpion serve flows -w       Run flows behind their webhooks (webhook: blocks): POST JSON to the path, get the flow's output (--port 4020, --host, -e env, --jsonl)
@@ -1263,6 +1264,15 @@ Requests you sent (the History) as a flow file, in the order they were sent: the
 | `-q, --query <text>` | With `--last`: only entries that match (name, URL, method, status). |
 
 The other options are those of [`flow from-har`](#flow-from-har).
+
+## `flow record-browser`
+
+```bash
+testpion flow record-browser https://shop.example.com/login -w my-workspace
+testpion flow record-browser localhost:3000 --name "Sign in" -o tests/recorded/sign-in.yaml -w my-workspace
+```
+
+A window of the installed Chrome or Edge opens on the address. What you click, type and choose becomes a [browser step](/test-runner/protocol-steps#record-a-browser-step); close the window or press <kbd>Ctrl</kbd>+<kbd>C</kbd> to finish. It needs a person at the window, so it is not for CI. `--dry-run` prints the flow without writing it; `--json` prints `{ file, actions, secrets, notes, text }`.
 
 ## `load --access-log` and `load --export-jmx` {#load-extras}
 

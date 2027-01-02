@@ -1,4 +1,4 @@
-import { FileCode2, FilePlus2, FileSpreadsheet, History, KeyRound, Layers, Play, ShieldCheck, Workflow } from 'lucide-react';
+import { FileCode2, FilePlus2, FileSpreadsheet, History, KeyRound, Layers, MousePointerClick, Play, ShieldCheck, Workflow } from 'lucide-react';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { pickRequest, type Picked } from '../lib/picked-requests';
@@ -9,6 +9,7 @@ import { useIntent, useSaveShortcut } from '../hooks';
 import { useExternalChange } from '../lib/external-change';
 import { touchesFiles, type DataChangedEvent } from '../lib/data-changed';
 import { LABEL } from '../lib/vocabulary';
+import { openBrowserRecord } from '../lib/capture';
 import { noteClosedTabs } from '../lib/closed-tabs';
 import { confirmCloseUnsaved, useUnsaved } from '../lib/unsaved-work';
 import { draftTarget } from '../lib/library-tabs';
@@ -753,7 +754,8 @@ export function TestsView() {
   });
   /** The tree's header (and its blank area): every kind of new test file, expand or collapse everything, Run in CI. */
   const testsMenu = (): NodeMenuCtx => ({
-    create: (
+    create: [
+      ...(
       [
         ['http', 'New HTTP test'],
         ['graphql', 'New GraphQL test'],
@@ -766,7 +768,10 @@ export function TestsView() {
         ['flow', 'New flow (designer)'],
         ['suite', 'New suite'],
       ] as const
-    ).map(([kind, label]) => ({ label, icon: kind === 'suite' ? <Layers size={14} /> : kind === 'flow' ? <Workflow size={14} /> : <FilePlus2 size={14} />, onSelect: () => void newFile(kind) })),
+    )
+      .map(([kind, label]) => ({ label, icon: kind === 'suite' ? <Layers size={14} /> : kind === 'flow' ? <Workflow size={14} /> : <FilePlus2 size={14} />, onSelect: () => void newFile(kind) })),
+      { label: LABEL.recordBrowser, icon: <MousePointerClick size={14} />, onSelect: () => openBrowserRecord() },
+    ],
     on: {
       expandAll: () => setDirs(tree.flatMap(dirsUnder), true),
       collapseAll: () => setDirs(tree.flatMap(dirsUnder), false),

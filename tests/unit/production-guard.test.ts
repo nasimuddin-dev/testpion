@@ -238,6 +238,8 @@ describe('the backend boundary: every send and run method', () => {
       // starts the mocks of a file, as the four above: nothing is sent (a service that stays real is only named)
       'mock.simulation.start',
       'record.start',
+      // opens a window a person works in: TestPion sends nothing itself
+      'record.browser.start',
       'tests.scaleRun',
       'tests.scaleCancel',
       'tests.scaleRuns',

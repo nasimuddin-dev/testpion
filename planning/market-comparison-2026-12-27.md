@@ -80,7 +80,7 @@ Ordered by value for the effort. None needs the cloud.
 3. **Programs that ignore the proxy.** Start small: list the programs with connections that did not come through the proxy (`process-list.ts` already reads them) and offer to restart them through the launcher. True capture needs a signed network driver on Windows and an extension approved by Apple on macOS; both need certificates that cost money. *Recommendation:* the list now, the driver only if users ask.
 4. **OpenAPI 3.2.** The `query` method, `additionalOperations`, streamed answers (`itemSchema`) and tags with parents, in import, contract check, diff, lint and the Design tab. An unknown 3.2 field must be named in the import report meanwhile, not dropped.
 5. **Hide secrets on screen.** One switch in the top bar and in Settings: values of secret variables, `Authorization` and cookies become dots everywhere until a click shows one. Uses the redactor the logs use. Good for shared screens.
-6. **Browser recording.** Open the browser the browser step already drives, listen to clicks and typing, and write `do:` steps with a name or label as the target rather than a CSS path. Passwords become secret variables. Then propose checks. *Risk:* pages with frames and shadow DOM; start without them.
+6. **Browser recording.** *(Built 2027-01-02: app, terminal; without frames.)* Open the browser the browser step already drives, listen to clicks and typing, and write `do:` steps with a name or label as the target rather than a CSS path. Passwords become secret variables. Then propose checks. *Risk:* pages with frames and shadow DOM; start without them.
 
 ## 5. What not to build
 

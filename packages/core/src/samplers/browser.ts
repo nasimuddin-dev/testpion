@@ -105,6 +105,8 @@ export class Page implements Closable {
   private off: () => void = () => undefined;
   private sessionId = '';
   private target = '';
+  /** The tabs this one was opened from: where to go on when it closes. */
+  private openers: string[] = []; // bounded: as deep as a page opens tabs from tabs
   loading = false;
   /** What the page last said about loading since `goto` asked it to open an address. */
   private heard?: boolean;
@@ -190,10 +192,15 @@ export class Page implements Closable {
 
   /** Go on in the tab the page opened, as a person's browser does. */
   async follow(): Promise<void> {
+    while (this.browser.closedTabs.has(this.target) && this.openers.length) await this.attach(this.openers.pop()!).catch(() => undefined);
     const next = this.browser.opened.get(this.target);
     if (!next) return;
     this.browser.opened.delete(this.target);
-    await this.attach(next).catch(() => undefined); // (closed again already: stay here)
+    const from = this.target;
+    await this.attach(next).then(
+      () => this.openers.push(from),
+      () => undefined, // (closed again already: stay here)
+    );
   }
 
   /** Call the page script; undefined while a page is being replaced by the next. */
@@ -310,6 +317,16 @@ const said = (a: Action) =>
         .map((k) => `"${k}"`)
         .join(', ')}`;
 
+/** A page asks for what it likes, from this computer: not on a server that keeps its users from its own network and programs. */
+export function assertBrowserAllowed(message: string): void {
+  const policy = getNetworkPolicy();
+  if (!policy.allowProcesses || policy.blockPrivateNetworks || policy.allowLocalFiles === false)
+    throw new ApsError('ConfigurationError', message, {
+      why: 'It may not start programs, or its users may not reach its network, and a page could do both.',
+      suggestions: ['Use the desktop app, the command line or your pipeline.'],
+    });
+}
+
 const sampler: Pick<Sampler, 'type' | 'summary' | 'read'> & {
   run(test: BrowserTest, ...rest: Parameters<Sampler['run']> extends [unknown, ...infer R] ? R : never): ReturnType<Sampler['run']>;
   production(test: BrowserTest): { action: string; changesData: boolean };
@@ -357,13 +374,7 @@ const sampler: Pick<Sampler, 'type' | 'summary' | 'read'> & {
     return out;
   },
   async run(test, scope, svc, span, signal) {
-    const policy = getNetworkPolicy();
-    // a page asks for what it likes, from this computer: not on a server that keeps its users from its own network and programs
-    if (!policy.allowProcesses || policy.blockPrivateNetworks || policy.allowLocalFiles === false)
-      throw new ApsError('ConfigurationError', 'Browser steps do not run on this server', {
-        why: 'It may not start programs, or its users may not reach its network, and a page could do both.',
-        suggestions: ['Run the flow in the desktop app, on the command line or in your pipeline.'],
-      });
+    assertBrowserAllowed('Browser steps do not run on this server');
     const host = svc.browsers ?? shared;
     const t0 = performance.now();
     const limit = test.timeoutMs ?? svc.defaultTimeoutMs;

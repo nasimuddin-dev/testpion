@@ -507,6 +507,7 @@ export * from './import/curl.js';
 export * from './import/snippet.js';
 export * from './import/save-request.js';
 export * from './record/recorder.js';
+export { recordBrowser, recordingAddress, BrowserActions, type BrowserRecording, type BrowserRecordOptions, type RecordedBrowserFlow } from './record/browser-record.js';
 export * from './record/reverse-capture.js';
 export * from './import/postman-export.js';
 export * from './codegen/codegen.js';
