@@ -1,7 +1,9 @@
 import { passesQuick, type QuickFilter } from './quick-filter';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { call, on } from '../../api';
+import { afterBurst } from '../../lib/after-burst';
 import type { Exchange } from './model';
+import { latestOnly } from './use-exchange-detail';
 
 /** The grid's filter: everything but a search in headers and bodies is applied in the window. */
 export interface ListFilter {
@@ -32,6 +34,9 @@ interface Changes {
 
 /** How often at most a search in bodies runs again for rows that arrived while capturing. */
 const DEEP_SEARCH_EVERY_MS = 2000;
+
+/** How long a search in bodies still waits: until typing stopped for a moment, and two seconds after the one before. */
+export const deepSearchWait = (now: number, typedAt: number, searchedAt: number): number => Math.max(0, typedAt + 250 - now, searchedAt + DEEP_SEARCH_EVERY_MS - now);
 
 const statusOk = (e: Exchange, st: ListFilter['status']) => {
   const s = e.status ?? 0;
@@ -112,13 +117,10 @@ export function useExchangeList(filter: ListFilter) {
   }, []);
   useEffect(() => {
     void sync();
-    // rows arrive as programs send; a burst of signals is one request for the changes
-    let t: ReturnType<typeof setTimeout> | undefined;
-    const off = on('debug.exchange', () => {
-      clearTimeout(t);
-      t = setTimeout(() => void sync(), 100);
-    });
-    return () => (off(), clearTimeout(t));
+    // rows arrive as programs send; a burst of signals is one request for the changes (steady traffic signals every 50 ms)
+    const burst = afterBurst(() => void sync(), 100, 500);
+    const off = on('debug.exchange', burst.signal);
+    return () => (off(), burst.cancel());
   }, [sync]);
   // a search in headers and bodies runs in the backend (the rows here have no bodies); the rest filters here
   const [deepIds, setDeepIds] = useState<Set<string>>();
@@ -126,16 +128,19 @@ export function useExchangeList(filter: ListFilter) {
   // a new text is searched a moment after typing stops; rows that arrive during a capture are searched too, but at most
   // once every two seconds (the backend scans every body of the session for it)
   const deepAt = useRef(0);
+  const typed = useRef({ text: '', at: 0 });
+  const asked = useRef(latestOnly<string[]>());
   useEffect(() => {
+    if (deepText !== typed.current.text) {
+      typed.current = { text: deepText, at: Date.now() };
+      asked.current.cancel(); // (a slow answer to the text before is not one to this text)
+    }
     if (!deepText) return setDeepIds(undefined);
-    const wait = Math.max(250, DEEP_SEARCH_EVERY_MS - (Date.now() - deepAt.current));
+    // (from when the text was typed, not from now: rows that keep arriving would put the search off for as long as they do)
     const t = setTimeout(() => {
       deepAt.current = Date.now();
-      void call<string[]>('debug.exchanges', { text: deepText, deep: true, idsOnly: true }).then(
-        (ids) => setDeepIds(new Set(ids)),
-        () => setDeepIds(new Set()),
-      );
-    }, wait);
+      asked.current.ask(call<string[]>('debug.exchanges', { text: deepText, deep: true, idsOnly: true }), (ids) => setDeepIds(new Set(ids)), () => setDeepIds(new Set()));
+    }, deepSearchWait(Date.now(), typed.current.at, deepAt.current));
     return () => clearTimeout(t);
   }, [deepText, all]);
   const rows = useMemo(() => filterRows(all, filter, deepIds), [all, filter, deepIds]);

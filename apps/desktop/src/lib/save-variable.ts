@@ -37,7 +37,7 @@ export async function saveResponseVariable(v: TreeVariable, environment: string 
     return undefined;
   }
   // a pattern or a header may find nothing in the next answer: the variable then keeps what it had
-  const line = v.read.startsWith('tp.response.json()') ? `tp.${scope}.set('${name}', ${v.read});` : `{ const found = ${v.read}; if (found) tp.${scope}.set('${name}', found); }`;
+  const line = v.read.startsWith('tp.response.json(') ? `tp.${scope}.set('${name}', ${v.read});` : `{ const found = ${v.read}; if (found) tp.${scope}.set('${name}', found); }`;
   useApp.getState().toast(`{{${name}}} is set, and the Scripts tab keeps it up to date after each send. Save the request to keep the script.`, 'success');
   return testScript?.trim() ? `${testScript.trimEnd()}\n${line}` : line;
 }

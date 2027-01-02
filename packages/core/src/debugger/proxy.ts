@@ -738,6 +738,8 @@ export async function startDebuggerProxy(opts: DebuggerProxyOptions = {}): Promi
       if (keep) e.responseBody = (changed ? outBody : (decodeBody(outBody, ures.headers['content-encoding']) ?? outBody)).subarray(0, maxBody).toString('utf8');
       else if (keepBin && outBody.length <= maxBody) e.responseBodyBase64 = outBody.toString('base64');
       if (bp) {
+        // (said before it is held: the dialog does not offer a part of the body to be edited as if it were all of it)
+        e.responseBodyTruncated = (changed ? outBody : (decodeBody(outBody, ures.headers['content-encoding']) ?? outBody)).length > maxBody;
         const edits = await bp(e, 'response').catch(() => undefined);
         if (edits?.abort) {
           e.error = 'Aborted at the breakpoint';

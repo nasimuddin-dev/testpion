@@ -3,6 +3,7 @@ import { memo, useMemo, useState } from 'react';
 import { plural } from '../lib/format';
 import { Button, cx, FilterInput, Segmented, Select } from './ui';
 import { ChartCard } from './charts';
+import { stringifyView } from '@testpion/shared';
 import { promptText, useApp, attempt } from '../store';
 import { call } from '../api';
 import { copyText } from '../lib/clipboard';
@@ -42,7 +43,10 @@ function rowsToCsv(rows: Row[], columns: string[]): string {
   return [columns.map(q).join(','), ...rows.map((r) => columns.map((c) => q(cell(r[c]))).join(','))].join('\r\n') + '\r\n';
 }
 
-const cell = (v: unknown) => (v === null ? 'null' : v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v));
+const cell = (v: unknown) => (v === null ? 'null' : v === undefined ? '' : typeof v === 'object' ? stringifyView(v) : String(v));
+
+/** A number, or one too long for JavaScript (a BigInt of `parseJsonForView`). */
+const isNumber = (v: unknown): v is number | bigint => typeof v === 'number' || typeof v === 'bigint';
 
 /** A JSON array of objects as a table: a column per key, click a header to sort, filter any cell. `columnTypes` adds the kind of value under each column name. */
 export function JsonTable({ rows, path, columnTypes }: { rows: Row[]; path: string; columnTypes?: Record<string, string> }) {
@@ -58,7 +62,7 @@ export function JsonTable({ rows, path, columnTypes }: { rows: Row[]; path: stri
       out = [...out].sort((a, b) => {
         const x = a[key];
         const y = b[key];
-        if (typeof x === 'number' && typeof y === 'number') return (x - y) * dir;
+        if (isNumber(x) && isNumber(y)) return (x < y ? -1 : x > y ? 1 : 0) * dir;
         return cell(x).localeCompare(cell(y), undefined, { numeric: true }) * dir;
       });
     }
@@ -181,7 +185,7 @@ const TableRow = memo(function TableRow({ row, columns }: { row: Row; columns: s
       {columns.map((c) => {
         const v = row[c];
         return (
-          <td key={c} title={cell(v)} data-secret-of={c} className={cx('border-b border-r border-line/60 px-2 py-1 max-w-80 truncate', typeof v === 'number' && 'text-right tabular-nums', v === null || v === undefined ? 'text-muted' : typeof v === 'boolean' && 'text-accent')}>
+          <td key={c} title={cell(v)} data-secret-of={c} className={cx('border-b border-r border-line/60 px-2 py-1 max-w-80 truncate', isNumber(v) && 'text-right tabular-nums', v === null || v === undefined ? 'text-muted' : typeof v === 'boolean' && 'text-accent')}>
             {cell(v)}
           </td>
         );

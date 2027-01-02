@@ -5,6 +5,8 @@
  * apostrophe and is quoted. A cell that is a plain number (-12.5) is kept as a number, so the data stays usable.
  */
 
+import { stringifyView } from '../exact-integers.js';
+
 const RISKY = /^[=+\-@\t\r\n＝＋－＠]/;
 const NUMBER = /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/;
 
@@ -15,7 +17,7 @@ function cellText(v: unknown): string {
   if (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'bigint') return String(v);
   if (v instanceof Date) return v.toISOString();
   try {
-    return JSON.stringify(v) ?? '';
+    return stringifyView(v) ?? '';
   } catch {
     return String(v);
   }

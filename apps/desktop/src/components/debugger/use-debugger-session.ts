@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { call, on } from '../../api';
+import { afterBurst } from '../../lib/after-burst';
 import { toastError } from '../../store';
 import { loadRules, type HeldBreakpoint, type RulesState } from '../DebuggerRules';
 
@@ -34,12 +35,9 @@ export function useDebuggerSession() {
   const loadStatus = useCallback(() => call<Status>('debug.status').then(setStatus, toastError), []);
   useEffect(() => {
     void loadStatus();
-    let t: ReturnType<typeof setTimeout> | undefined;
-    const off = on('debug.exchange', () => {
-      clearTimeout(t);
-      t = setTimeout(() => void loadStatus(), 500);
-    });
-    return () => (off(), clearTimeout(t));
+    const burst = afterBurst(() => void loadStatus(), 500, 2000);
+    const off = on('debug.exchange', burst.signal);
+    return () => (off(), burst.cancel());
   }, [loadStatus]);
   // the rules (DBG-3): the active profile's count for the bar, and exchanges held at a breakpoint
   useEffect(() => {

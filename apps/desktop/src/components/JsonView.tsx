@@ -9,7 +9,7 @@ import { ExpandCollapseToggle } from './ExpandCollapseToggle';
 import { jsonPathProblem, jsonPaths, rootedJsonPath, suggestJsonPaths } from '../lib/json-paths';
 import { copyText } from '../lib/clipboard';
 import { plural } from '../lib/format';
-import { variableNameOf } from '@testpion/shared';
+import { mapBigInts, parseJsonForView, selectInView, stringifyView, variableNameOf } from '@testpion/shared';
 import { jq, looksLikeJq } from '@testpion/shared/jq';
 
 const ROW = 20;
@@ -36,7 +36,7 @@ function embeddedJson(v: unknown): unknown {
   const c = v.charCodeAt(0);
   if (c !== 123 && c !== 91) return undefined; // { or [
   try {
-    const parsed: unknown = JSON.parse(v);
+    const parsed: unknown = parseJsonForView(v);
     return parsed && typeof parsed === 'object' ? parsed : undefined;
   } catch {
     return undefined;
@@ -72,16 +72,19 @@ export interface TreeAssertion {
 }
 
 
-const typeName = (v: unknown) => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v);
+/** A check compares the value as the engine reads it: a number too long for JavaScript (a BigInt of the view) is a number there. */
+const asChecked = (v: unknown) => mapBigInts(v, Number);
+
+const typeName = (v: unknown) => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v === 'bigint' ? 'number' : typeof v);
 const short = (v: unknown) => {
-  const s = JSON.stringify(v);
+  const s = stringifyView(v);
   return s.length > 28 ? `${s.slice(0, 27)}…` : s;
 };
 
 /** What a field can be checked for: equal to its current value, present, of its type, its length. */
 function assertionItems(r: { path: string; value: unknown; expandable: boolean }, onAssert: (a: TreeAssertion) => void): MenuItem[] {
   const items: MenuItem[] = [];
-  if (!r.expandable) items.push({ label: `Equals ${short(r.value)}`, icon: <Equal size={14} />, onSelect: () => onAssert({ type: 'equals', path: r.path, expected: r.value }) });
+  if (!r.expandable) items.push({ label: `Equals ${short(r.value)}`, icon: <Equal size={14} />, onSelect: () => onAssert({ type: 'equals', path: r.path, expected: asChecked(r.value) }) });
   items.push({ label: 'Exists', icon: <CircleCheck size={14} />, onSelect: () => onAssert({ type: 'exists', path: r.path }) });
   items.push({
     label: `Is ${typeName(r.value) === 'object' ? 'an object' : typeName(r.value) === 'array' ? 'an array' : `a ${typeName(r.value)}`}`,
@@ -96,7 +99,7 @@ function assertionItems(r: { path: string; value: unknown; expandable: boolean }
     });
     items.push({ label: 'Is not empty', icon: <ListChecks size={14} />, onSelect: () => onAssert({ type: 'length', path: r.path, min: 1 }) });
   }
-  if (r.expandable) items.push({ label: 'Keeps this shape (snapshot)', icon: <Camera size={14} />, onSelect: () => onAssert({ type: 'snapshot', path: r.path, expected: r.value, mode: 'shape' }) });
+  if (r.expandable) items.push({ label: 'Keeps this shape (snapshot)', icon: <Camera size={14} />, onSelect: () => onAssert({ type: 'snapshot', path: r.path, expected: asChecked(r.value), mode: 'shape' }) });
   return items;
 }
 
@@ -127,7 +130,7 @@ export function JsonTree({ data: full, query, onAssert: assertOnFull, onSaveVari
     if (!f) return undefined;
     if (looksLikeJq(f)) {
       try {
-        return { data: jq(f, full), error: undefined };
+        return { data: selectInView(full, (b) => jq(f, b)) as unknown[], error: undefined };
       } catch (e) {
         return { data: undefined, error: (e as Error).message, jq: true };
       }
@@ -288,7 +291,7 @@ export function JsonTree({ data: full, query, onAssert: assertOnFull, onSaveVari
                     items={() => [
                       { label: 'Copy JSONPath', icon: <Copy size={14} />, onSelect: () => void copyText(r.path, 'the JSONPath') },
                       ...(onSaveVariable
-                        ? [{ label: 'Save to variable…', icon: <Variable size={14} />, onSelect: () => onSaveVariable({ name: variableNameOf(r.key!), read: `tp.response.json()${r.access ?? ''}`, value: r.value }) }]
+                        ? [{ label: 'Save to variable…', icon: <Variable size={14} />, onSelect: () => onSaveVariable({ name: variableNameOf(r.key!), ...(mapBigInts(r.value, String) === r.value ? { read: `tp.response.json()${r.access ?? ''}`, value: r.value } : { read: `tp.response.json({ exact: true })${r.access ?? ''}`, value: mapBigInts(r.value, String) }) }) }]
                         : []),
                       ...(onAssert ? assertionItems(r, onAssert).map((it, i) => (i === 0 ? { ...it, separator: true } : it)) : []),
                       ...(pickItems ? pickItems({ path: r.path, key: r.key!, value: r.value }).map((it, i) => (i === 0 ? { ...it, separator: true } : it)) : []),
@@ -342,7 +345,7 @@ function Scalar({ v, of }: { v: unknown; /** The field it is the value of. */ of
       </span>
     );
   }
-  if (typeof v === 'number') return <span className="syn-number">{v}</span>;
+  if (typeof v === 'number' || typeof v === 'bigint') return <span className="syn-number">{String(v)}</span>;
   if (typeof v === 'boolean') return <span className="syn-keyword">{String(v)}</span>;
   return <span>{String(v)}</span>;
 }

@@ -5,6 +5,7 @@ import { promptText, toastError, attempt, useApp } from '../store';
 import { confirmDelete } from '../lib/undo-delete';
 import { LABEL } from '../lib/vocabulary';
 import { deleteRuleWithUndo } from './debugger/DockRules';
+import { breakpointEdits, heldBodyIsPart, parseHeaders } from './debugger/breakpoint-edits';
 import { RulesApproval } from './debugger/RulesApproval';
 import { Badge, Busy, Button, cx, Empty, Field, IconButton, Input, Menu, type MenuItem, Modal, SectionTitle, Select, Textarea, Toggle } from './ui';
 import { sameInput } from './modal-guard';
@@ -81,7 +82,7 @@ export interface HeldBreakpoint {
   id: string;
   phase: 'request' | 'response';
   since: string;
-  exchange: { id: string; method: string; url: string; requestHeaders: Record<string, string>; requestBody?: string; status?: number; responseHeaders?: Record<string, string>; responseBody?: string };
+  exchange: { id: string; method: string; url: string; requestHeaders: Record<string, string>; requestBody?: string; requestBodyBytes?: number; requestBodyTruncated?: boolean; status?: number; responseHeaders?: Record<string, string>; responseBody?: string; responseBodyBytes?: number; responseBodyTruncated?: boolean };
 }
 
 const KIND_TONE: Record<RuleKind, 'default' | 'ok' | 'bad' | 'warn' | 'accent'> = { ignore: 'default', only: 'ok', highlight: 'accent', modify: 'warn', reply: 'bad', redirect: 'warn', breakpoint: 'bad', remap: 'warn', fault: 'bad', frame: 'warn', script: 'accent', cache: 'ok' };
@@ -112,11 +113,10 @@ export function RulesPanel({ state, onChange, host }: { state?: RulesState; onCh
   useEffect(() => {
     void call<typeof presets>('debug.rulePresets', { host }).then(setPresets, () => undefined);
   }, [host]);
-  const act = async (method: string, params: unknown) => {
-    await attempt(async () => {
+  const act = (method: string, params: unknown) =>
+    attempt(async () => {
       onChange(await call<RulesState>(method, params));
     });
-  };
   const profileItems: MenuItem[] = [
     {
       label: 'New profile…',
@@ -146,7 +146,7 @@ export function RulesPanel({ state, onChange, host }: { state?: RulesState; onCh
       disabled: (state?.profiles.length ?? 0) <= 1,
       reason: 'The only profile: make another one first',
       // a profile and its rules cannot be put back: it asks first, through the one helper
-      onSelect: () => void confirmDelete({ what: `the profile "${state?.active ?? ''}"`, detail: 'Its rules go with it.', run: () => act('debug.profile', { action: 'delete', name: state?.active }) }),
+      onSelect: () => void confirmDelete({ what: `the profile "${state?.active ?? ''}"`, detail: 'Its rules go with it.', run: async () => void (await act('debug.profile', { action: 'delete', name: state?.active })) }),
     },
   ];
   const importHosts = async () => {
@@ -281,8 +281,8 @@ export function RulesPanel({ state, onChange, host }: { state?: RulesState; onCh
           rule={editing}
           onClose={() => setEditing(null)}
           onSave={async (rule) => {
-            await act('debug.saveRule', { rule });
-            setEditing(null);
+            // (a rule that is refused stays open, to correct it)
+            if (await act('debug.saveRule', { rule })) setEditing(null);
           }}
         />
       )}
@@ -294,14 +294,6 @@ const headersText = (h?: Record<string, string>) =>
   Object.entries(h ?? {})
     .map(([k, v]) => `${k}: ${v}`)
     .join('\n');
-const parseHeaders = (text: string): Record<string, string> =>
-  Object.fromEntries(
-    text
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => l.includes(':'))
-      .map((l) => [l.slice(0, l.indexOf(':')).trim().toLowerCase(), l.slice(l.indexOf(':') + 1).trim()]),
-  );
 /** Header edits as lines: "Name: value" sets, "-Name" removes. */
 const editsText = (edits?: HeaderEdit[]) => (edits ?? []).map((e) => (e.op === 'remove' ? `-${e.name}` : `${e.name}: ${e.value ?? ''}`)).join('\n');
 const parseEdits = (text: string): HeaderEdit[] =>
@@ -527,7 +519,9 @@ export function BreakpointDialog({ bp, onDone }: { bp: HeldBreakpoint; onDone():
     }
     onDone();
   };
-  const edits = () => (req ? { method, url, headers: parseHeaders(headers), body } : { status: Number(status) || undefined, headers: parseHeaders(headers), body });
+  const edits = () => breakpointEdits(bp.phase, opened, held);
+  const part = heldBodyIsPart(bp);
+  const wrong = req && !URL.canParse(url) ? 'The URL is not a full address (https://host/path)' : undefined;
   return (
     <Modal
       title={`Breakpoint: the ${bp.phase} of ${e.method} ${e.url}`}
@@ -546,6 +540,8 @@ export function BreakpointDialog({ bp, onDone }: { bp: HeldBreakpoint; onDone():
           <Button
             variant="primary"
             icon={<Play size={13} />}
+            disabled={!!wrong}
+            reason={wrong}
             onClick={() => void resume(edits())}
           >
             Continue with changes
@@ -571,8 +567,8 @@ export function BreakpointDialog({ bp, onDone }: { bp: HeldBreakpoint; onDone():
         <Field label="Headers" hint="Name: value per line">
           <Textarea className="field mono text-xs w-full" rows={6} value={headers} onChange={(ev) => setHeaders(ev.target.value)} />
         </Field>
-        <Field label="Body">
-          <Textarea className="field mono text-xs w-full" rows={8} value={body} onChange={(ev) => setBody(ev.target.value)} />
+        <Field label="Body" hint={part ? 'Not text, or larger than the capture keeps: it goes on as it came.' : undefined}>
+          <Textarea className="field mono text-xs w-full" rows={part ? 3 : 8} value={part ? '' : body} disabled={part} onChange={(ev) => setBody(ev.target.value)} />
         </Field>
       </div>
     </Modal>

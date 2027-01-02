@@ -3,9 +3,9 @@
  * last matching rule wins, as GitHub reads the file), and who last changed that file in git. The Info panel, `ref_info`,
  * `testpion item owners` and a Needs-attention line (*@payments-team: monitor "Checkout" is failing*) read them here.
  */
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { gitLog, repoRoot, toRepoPath } from './git.js';
+import { gitLog, realFolder, repoRoot, toRepoPath } from './git.js';
 
 export interface OwnerRule {
   pattern: string;
@@ -106,10 +106,29 @@ function codeownersNear(ws: string): boolean {
   }
 }
 
+/**
+ * The root of the repository that holds the workspace, read from the folders: the nearest one with a `.git` that is a repository's (or the
+ * file of a worktree or submodule). Asking git costs a process for every listing. Undefined when only git can say: its variables name
+ * another repository, or the `.git` is not an ordinary one.
+ */
+function rootFromFolders(ws: string): string | undefined {
+  if (process.env.GIT_DIR || process.env.GIT_WORK_TREE || process.env.GIT_CEILING_DIRECTORIES) return undefined;
+  for (let dir = realFolder(ws); ; dir = dirname(dir)) {
+    const git = join(dir, '.git');
+    try {
+      if (!statSync(git).isDirectory()) return dir;
+      // (`core.worktree` puts the files somewhere else)
+      return existsSync(join(git, 'HEAD')) && !/^\s*worktree\s*=/im.test(readFileSync(join(git, 'config'), 'utf8')) ? dir : undefined;
+    } catch {
+      if (existsSync(git) || dirname(dir) === dir) return undefined;
+    }
+  }
+}
+
 /** The CODEOWNERS rules of the repository the workspace is in, from where GitHub reads them; none when there is no file. */
 export async function workspaceCodeowners(ws: string): Promise<{ repo: string; rules: OwnerRule[] } | undefined> {
   if (!codeownersNear(ws)) return undefined;
-  const repo = await repoRoot(ws);
+  const repo = rootFromFolders(ws) ?? (await repoRoot(ws));
   if (!repo) return undefined;
   const place = PLACES.map((p) => join(repo, p)).find((p) => existsSync(p));
   if (!place) return undefined;

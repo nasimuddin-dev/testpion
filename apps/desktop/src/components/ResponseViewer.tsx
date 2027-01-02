@@ -24,7 +24,7 @@ import { responseBaseName, responseSpecs } from './output/response-specs';
 import { Badge, Button, cx, Empty, OverflowActions, Segmented, statusTone, Tabs, type MenuItem } from './ui';
 import { JsonTable, tableRowsOf } from './JsonTable';
 import { JwtView } from './JwtView';
-import { deprecationOf, findDecodedJwts, rateLimitOf, rateLimitText, serverTimingOf, svgFacts, type ServerTiming } from '@testpion/shared';
+import { deprecationOf, findDecodedJwts, jsonForView, rateLimitOf, rateLimitText, serverTimingOf, svgFacts, type ServerTiming } from '@testpion/shared';
 import { KvTable } from './KvTable';
 import { SelectionMenu } from './SelectionMenu';
 import { certTone } from '../lib/cert-tone';
@@ -109,7 +109,9 @@ export function ResponseViewer({
   const visualHtml = useMemo(() => (visualizer?.html !== undefined ? visualPage(visualizer.html) : undefined), [visualizer]);
   const isJson = response.json !== undefined;
   // an array of objects (or a body holding one) can also be read as a table
-  const table = useMemo(() => (isJson ? tableRowsOf(response.json) : undefined), [isJson, response.json]);
+  // what is shown has every digit of a number too long for JavaScript
+  const shownJson = useMemo(() => jsonForView(response), [response]);
+  const table = useMemo(() => (isJson ? tableRowsOf(shownJson) : undefined), [isJson, shownJson]);
   // JWTs in the body (e.g. an access_token) or the headers: decoded in their own tab
   const jwts = useMemo(() => findDecodedJwts([response.bodyPreview.slice(0, 200_000), ...response.headers.map(([, v]) => v)]), [response]);
   const isHtml = /html/i.test(response.contentType);
@@ -237,7 +239,7 @@ export function ResponseViewer({
         right={spec ? <OutputActions spec={spec}>{bodyView}</OutputActions> : bodyView}
       />
       <div className="flex-1 min-h-0">
-      <SelectionMenu body={tab === 'body' && !diffOpen ? { text: response.bodyPreview, json: response.json } : undefined} onSaveVariable={onSaveVariable}>
+      <SelectionMenu body={tab === 'body' && !diffOpen ? { text: response.bodyPreview, json: shownJson } : undefined} onSaveVariable={onSaveVariable}>
         {tab === 'body' && diffOpen && <ResponseDiffPanel response={response} memoryKey={memoryKey} sendId={sendId} requestId={requestId} historyId={historyId} onClose={() => setDiffOpen(false)} />}
         {tab === 'body' && !diffOpen && (
           <div className="h-full min-h-0" data-output="response.body">
@@ -248,7 +250,7 @@ export function ResponseViewer({
           ) : binary && mode !== 'visualize' ? (
             <MediaBody response={response} kind={binary} />
           ) : mode === 'pretty' && isJson ? (
-            <JsonTree data={response.json} onAssert={onAddAssertion} onSaveVariable={onSaveVariable} />
+            <JsonTree data={shownJson} onAssert={onAddAssertion} onSaveVariable={onSaveVariable} />
           ) : mode === 'table' && table ? (
             <JsonTable rows={table.rows} path={table.path} />
           ) : mode === 'visualize' && visualizer ? (

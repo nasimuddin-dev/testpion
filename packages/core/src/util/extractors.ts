@@ -15,7 +15,10 @@
  *
  * `match`: which of several matches: 1 (default), 2, …, `all` (a list) or `random`. `default`: the value when nothing
  * matches (without one the variable is left as it was).
+ *
+ * A whole number too long for JavaScript (an id of 17 digits or more) is taken as a text with all its digits.
  */
+import { selectExact } from '@testpion/shared';
 import { queryAll } from './jsonpath.js';
 import { jqProblem, jqValues } from './jq.js';
 import { nodeRequire } from './lazy-require.js';
@@ -244,7 +247,7 @@ const tryJson = (text: string): unknown => {
 export function extractValue(value: unknown, src: ExtractSource, random: () => number = Math.random, notes?: string[]): unknown {
   const s = extractSpecOf(value);
   if (s === undefined) return undefined;
-  if (typeof s === 'string') return s === '$status' ? src.status : s === '$text' ? src.text : queryAll(src.body, s)[0];
+  if (typeof s === 'string') return s === '$status' ? src.status : s === '$text' ? src.text : selectExact(src.text, src.body, (b) => queryAll(b, s)[0]);
   try {
     let text = src.text;
     let body = src.body;
@@ -264,7 +267,9 @@ export function extractValue(value: unknown, src: ExtractSource, random: () => n
     else if (s.from === 'headers') body = text = (src.headers ?? []).map(([k, v]) => `${k}: ${v}`).join('\n');
     // a JMESPath answer that is a list is one value unless every match is asked for
     const whole = s.jmespath !== undefined && s.match === undefined;
-    const all = whole ? [jmes().search(body as never, s.jmespath!) as unknown].filter((v) => v !== null && v !== undefined) : selectAll(s, text, body, notes);
+    const find = (b: unknown): unknown[] => (whole ? [jmes().search(b as never, s.jmespath!) as unknown].filter((v) => v !== null && v !== undefined) : selectAll(s, text, b, notes));
+    // (only these three read the parsed body: the others take a piece of the text)
+    const all = s.jsonpath !== undefined || s.jmespath !== undefined || s.jq !== undefined ? (selectExact(text, body, find) as unknown[]) : find(body);
     const picked = s.match === 'all' ? (all.length ? all : undefined) : s.match === 'random' ? all[Math.floor(random() * all.length)] : all[(s.match === undefined ? 1 : Number(s.match)) - 1];
     if (picked === undefined) return s.default;
     return s.from === 'status' && SELECTORS.every((k) => s[k] === undefined) ? Number(picked) : picked;

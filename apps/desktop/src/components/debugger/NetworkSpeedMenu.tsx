@@ -36,6 +36,7 @@ export function NetworkSpeedMenu() {
     call<SpeedState>('debug.setSpeed', params).then((s) => {
       setState(s);
       useApp.getState().toast(s.speed ? `Network speed: ${s.label}` : 'Network speed is off: full speed', 'success');
+      return true;
     }, toastError);
   const current = state?.speed;
   const items: MenuItem[] = [
@@ -54,8 +55,8 @@ export function NetworkSpeedMenu() {
   ];
   const save = async () => {
     if (!custom) return;
-    await set({ preset: 'custom', downKbps: Number(custom.down), upKbps: Number(custom.up), latencyMs: Number(custom.latency) || 0 });
-    setCustom(null);
+    // (a speed that is refused stays in the dialog, to correct it)
+    if (await set({ preset: 'custom', downKbps: Number(custom.down), upKbps: Number(custom.up), latencyMs: Number(custom.latency) || 0 })) setCustom(null);
   };
   return (
     <>

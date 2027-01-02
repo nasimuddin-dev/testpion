@@ -114,7 +114,7 @@ declare const tp: {
   variables: PmVariableScope; environment: PmVariableScope; globals: PmVariableScope; collectionVariables: PmVariableScope;
   iterationData: { get(key: string): any; has(key: string): boolean; toObject(): Record<string, any> };
   request: { method: string; url: PmUrl; headers: PmHeaderList; body: { toString(): string; update(body: string | object): void } };
-  response: { code: number; status: string; responseTime: number; responseSize: number; headers: PmHeaderList; json(): any; text(): string; to: PmResponseAssert; size(): { body: number; header: number; total: number } };
+  response: { code: number; status: string; responseTime: number; responseSize: number; headers: PmHeaderList; /** The parsed body. With exact: true: whole numbers too long for JavaScript as texts with all their digits. */ json(options?: { exact?: boolean }): any; text(): string; to: PmResponseAssert; size(): { body: number; header: number; total: number } };
   info: { requestName: string; requestId: string; iteration: number; iterationCount: number; eventName: 'prerequest' | 'test' };
   cookies: { get(name: string): string | undefined; has(name: string): boolean; toObject(): Record<string, string>; jar(): PmCookieJar };
   execution: { setNextRequest(name: string | null): void; skipRequest(): void };

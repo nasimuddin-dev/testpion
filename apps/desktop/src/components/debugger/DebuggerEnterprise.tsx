@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { call } from '../../api';
 import { toastError, useApp } from '../../store';
 import { deliverSave, pickBinaryFile, pickTextFile, type SaveResult } from '../../lib/files';
+import { splitCommandLine } from '../../lib/command-line';
 import { plural } from '../../lib/format';
 import { Badge, Button, Empty, Field, Input, Modal, Select, Tabs, Textarea, Toggle, VirtualList, type MenuItem } from '../ui';
 import { ConnectionsDialog, Note } from './ConnectionsDialog';
@@ -15,7 +16,7 @@ import { ConnectionsDialog, Note } from './ConnectionsDialog';
 export interface EnterpriseInput {
   sessions: Array<{ name: string; autosave?: boolean }>;
   running: boolean;
-  /** Exchanges on screen. */
+  /** Exchanges in the session (also those the filter hides). */
   count: number;
   /** Exchanges kept on disk beyond the ones on screen (large-session mode). */
   spilled: number;
@@ -124,7 +125,7 @@ function LaunchDialog({ running, onClose }: { running: boolean; onClose(): void 
   const [kind, setKind] = useState('');
   const [view, setView] = useState<LaunchView>();
   const [busy, setBusy] = useState(false);
-  const params = { command: command.trim(), args: args.trim() ? args.trim().split(/\s+/) : [], kind: kind || undefined };
+  const params = { command: command.trim(), args: splitCommandLine(args), kind: kind || undefined };
   const go = async (preview: boolean) => {
     setBusy(true);
     try {
@@ -163,7 +164,7 @@ function LaunchDialog({ running, onClose }: { running: boolean; onClose(): void 
         <Field label="Program" hint="A file name on the PATH, or the full path">
           <Input value={command} onChange={(e) => setCommand(e.target.value)} placeholder="java, dotnet, node, python, curl, chrome…" data-launch-command />
         </Field>
-        <Field label="Arguments" hint="Separated by spaces">
+        <Field label="Arguments" hint={'Separated by spaces; an argument with a space in quotes: -jar "my app.jar"'}>
           <Input value={args} onChange={(e) => setArgs(e.target.value)} placeholder="-jar app.jar" />
         </Field>
         <Field label="Runtime" hint="Leave on Detect unless the file name does not say">

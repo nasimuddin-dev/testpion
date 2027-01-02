@@ -4,7 +4,9 @@ import {
   harFromExchange,
   jsonLines,
   jsonPretty,
-  jsonMin,
+  jsonForView,
+  minifyJsonText,
+  stringifyView,
   junitXml,
   markdownTable,
   netscapeCookies,
@@ -72,7 +74,7 @@ export function bodyFormats(r: HttpResponseData, ctx: ResponseContext): OutputFo
   if (isJson && r.json === undefined && !spooled && pretty !== undefined)
     out.push(
       { key: 'json', format: 'json', label: 'JSON (pretty)', default: true, build: () => pretty },
-      { key: 'json-min', format: 'json-min', build: () => jsonMin(jsonOf(pretty)) },
+      { key: 'json-min', format: 'json-min', build: () => minifyJsonText(pretty) },
     );
   else if (isJson)
     out.push(
@@ -81,9 +83,9 @@ export function bodyFormats(r: HttpResponseData, ctx: ResponseContext): OutputFo
         format: 'json',
         label: 'JSON (pretty)',
         default: true,
-        ...(spooled && (r.truncated || r.json === undefined) ? { source: { ...spooled, part: 'pretty' as const } } : { build: () => jsonPretty(r.json) }),
+        ...(spooled && (r.truncated || r.json === undefined) ? { source: { ...spooled, part: 'pretty' as const } } : { build: () => `${stringifyView(jsonForView(r), 2)}\n` }),
       },
-      { key: 'json-min', format: 'json-min', ...(spooled && (r.truncated || r.json === undefined) ? { source: { ...spooled, part: 'pretty' as const } } : { build: () => jsonMin(r.json) }) },
+      { key: 'json-min', format: 'json-min', ...(spooled && (r.truncated || r.json === undefined) ? { source: { ...spooled, part: 'pretty' as const } } : { build: () => stringifyView(jsonForView(r)) }) },
     );
   out.push({
     key: 'raw',

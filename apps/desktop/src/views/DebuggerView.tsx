@@ -143,6 +143,8 @@ export function DebuggerView() {
   const viewing = sessionTabs.active.savedId;
   const list = useExchangeList(filter);
   const rows = list.rows;
+  /** The session holds exchanges, also when the filter hides every one of them: what is opened joins them, and they can be saved. */
+  const captured = Math.max(list.all.length, viewing ? 0 : (status?.exchanges ?? 0));
   useEffect(() => {
     setSelected(undefined);
     setSelectedIds([]);
@@ -175,7 +177,7 @@ export function DebuggerView() {
       Math.max(0, lastStats.current + 500 - Date.now()),
     );
     return () => clearTimeout(t);
-  }, [tab, rows.length]);
+  }, [tab, list.all]); // (not the count: a full session keeps its count while the exchanges change)
   const loadCapture = useCallback(() => call<CaptureOptions>('debug.captureOptions').then(setCapture, () => undefined), []);
   const loadSessions = useCallback(() => call<Session[]>('debug.sessions').then(setSessions, () => setSessions([])), []);
   useEffect(() => {
@@ -232,7 +234,7 @@ export function DebuggerView() {
   useEffect(() => {
     if (recording) void call<{ recording: boolean; since?: string; count: number }>('debug.record').then((r) => r.recording && r.since && setRecording({ since: r.since, count: r.count }), () => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows.length]);
+  }, [list.all.length]);
   useIntent('debugger', (p) => {
     if (p?.record && !recording) void startRecording();
     // a saved capture session (its History entry, a link): opened as the Sessions menu opens it (replace or add)
@@ -326,7 +328,7 @@ export function DebuggerView() {
     const f = await pickTextFile('.har,.json');
     if (!f) return;
     await attempt(async () => {
-      const r = await call<Status & { loaded: number }>('debug.openSession', { text: f.text, append: rows.length > 0 });
+      const r = await call<Status & { loaded: number }>('debug.openSession', { text: f.text, append: captured > 0 });
       setStatus(r);
       toast(`Imported ${plural(r.loaded, 'exchange')} from ${f.name}`);
       void load();
@@ -336,7 +338,7 @@ export function DebuggerView() {
     const f = await pickBinaryFile('.saz');
     if (!f) return;
     await attempt(async () => {
-      const r = await call<Status & { loaded: number }>('debug.openSession', { base64: f.base64, append: rows.length > 0 });
+      const r = await call<Status & { loaded: number }>('debug.openSession', { base64: f.base64, append: captured > 0 });
       setStatus(r);
       toast(`Imported ${plural(r.loaded, 'exchange')} from ${f.name}`);
       void load();
@@ -426,7 +428,7 @@ export function DebuggerView() {
         setCompareA(undefined);
         return;
       }
-      setSelected(id);
+      setSelected(id || undefined);
       setSelectedIds(ids);
     },
   });
@@ -487,7 +489,7 @@ export function DebuggerView() {
   // The narrower ways to capture: one program (a browser or a terminal opened through the proxy), a phone, one API. Everything
   // on this computer is the primary button. Each starts the proxy when it is not running yet.
   // gateway and certificates, starting a program, large sessions, SAZ / Fiddler rules / compare / bundle: components/debugger/DebuggerEnterprise.tsx
-  const ent = useDebuggerEnterprise({ sessions, running: !!status?.running, count: rows.length, spilled: status?.spilled ?? 0, startThen: (fn) => void startThen(fn), reload: () => void load() });
+  const ent = useDebuggerEnterprise({ sessions, running: !!status?.running, count: captured, spilled: status?.spilled ?? 0, startThen: (fn) => void startThen(fn), reload: () => void load() });
   const captureItems: MenuItem[] = [
     ...(capture?.browsers ?? []).map<MenuItem>((b) =>
       b.systemProxy
@@ -532,14 +534,14 @@ export function DebuggerView() {
       { format: 'json', source: { kind: 'debugger' } },
       { format: 'csv', source: { kind: 'debugger' } },
     ],
-    empty: rows.length ? undefined : 'No exchanges captured',
+    empty: captured ? undefined : 'No exchanges captured',
   };
   // Save session and Clear the session: one definition each, rendered by the strip, the Session menu and nowhere else
-  const acts = sessionActions({ canSave: rows.length > 0, canClear: !!status?.exchanges, save: () => void saveSession(), clear: () => void clear() });
+  const acts = sessionActions({ canSave: captured > 0, canClear: !!status?.exchanges, save: () => void saveSession(), clear: () => void clear() });
   const transferItems: MenuItem[] = [
     { label: 'Import a HAR file…', icon: <Upload size={14} />, onSelect: () => void importHar() },
     { label: 'Import a Fiddler session (.saz)…', icon: <Upload size={14} />, onSelect: () => void importSaz() },
-    { label: 'Export as HAR…', icon: <Download size={14} />, disabled: !rows.length, reason: 'Nothing captured yet', onSelect: () => void saveOutput(outputSpec, defaultFormat(outputSpec)) },
+    { label: 'Export as HAR…', icon: <Download size={14} />, disabled: !captured, reason: 'Nothing captured yet', onSelect: () => void saveOutput(outputSpec, defaultFormat(outputSpec)) },
   ];
   const sessionItems: MenuItem[] = [
     acts.save,

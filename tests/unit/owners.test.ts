@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { collectionOwners, ownedBy, ownersOf, ownershipOf, parseCodeowners, workspaceCodeowners } from '../../packages/core/src/index.js';
+import { join, resolve } from 'node:path';
+import { collectionOwners, ownedBy, ownersOf, ownershipOf, parseCodeowners, runGit, workspaceCodeowners } from '../../packages/core/src/index.js';
 import { makeRepo, type TestRepo } from '../helpers-git';
 
 describe('owners of an item (CODEOWNERS and the last change)', () => {
@@ -114,6 +114,23 @@ describe('owners of an item (CODEOWNERS and the last change)', () => {
       expect(o.lastChange?.author).toBeTruthy();
       const none = await ownershipOf(r.ws, 'tests/nothing.yaml');
       expect(none).toEqual({ file: 'tests/nothing.yaml', owners: [] });
+    });
+
+    it('finds the root without git as git names it: a folder inside, a worktree, and not past a .git that is no repository', async () => {
+      const inside = join(r.repo, 'collections');
+      const top = (await r.git('rev-parse', '--show-toplevel')).trim();
+      expect((await workspaceCodeowners(inside))?.repo).toBe(resolve(top));
+      const tree = join(r.repo, 'other-tree');
+      await r.git('worktree', 'add', '-b', 'other', tree);
+      mkdirSync(join(tree, '.github'), { recursive: true });
+      writeFileSync(join(tree, '.github', 'CODEOWNERS'), '* @org/tree\n');
+      const co = await workspaceCodeowners(join(tree, 'collections'));
+      expect(co?.rules).toEqual([{ pattern: '*', owners: ['@org/tree'] }]);
+      expect(co?.repo).toBe(resolve((await runGit(tree, ['rev-parse', '--show-toplevel'])).trim()));
+      // an empty .git folder is no repository: git looks above it, and so does the reader
+      mkdirSync(join(r.repo, 'tests', '.git'), { recursive: true });
+      expect((await workspaceCodeowners(join(r.repo, 'tests')))?.repo).toBe(resolve(top));
+      await r.git('worktree', 'remove', '--force', tree);
     });
 
     it("each collection's owners by id (the tree's tag and @team filter); a team is matched by its whole name or its last part", async () => {

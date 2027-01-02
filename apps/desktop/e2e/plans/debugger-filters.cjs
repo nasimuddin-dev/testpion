@@ -89,6 +89,26 @@ const steps = [
      await __t.real.click(all); await __t.sleep(500);
      return 'empty state: ' + !!empty + ' | after Show all rows: ' + rows().length + ' | filter text: ' + JSON.stringify(document.querySelector('main input[aria-label="Filter exchanges"]')?.value);`,
   ),
+  // the filter hides every row: a file that is imported joins the session, it does not take its place
+  step(
+    'import-while-the-filter-hides-all',
+    `const before = (await window.aps.invoke('debug.status')).exchanges;
+     const setText = (t) => { const input = document.querySelector('main input[aria-label="Filter exchanges"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, t); input.dispatchEvent(new Event('input', { bubbles: true })); };
+     const har = await window.aps.invoke('debug.har');
+     har.log.entries = har.log.entries.filter((e) => !/CONNECT/.test(e.request.method)).slice(0, 1);
+     setText('zzz-nothing-matches'); await __t.sleep(600);
+     const hidden = rows().length;
+     const click = HTMLInputElement.prototype.click;
+     HTMLInputElement.prototype.click = function () { if (this.type !== 'file') return click.call(this); const d = new DataTransfer(); d.items.add(new File([JSON.stringify(har)], 'one.har')); this.files = d.files; this.dispatchEvent(new Event('change')); };
+     try {
+       const menu = vis('main button').find((b) => /^Session/.test(b.textContent.trim())); if (!menu) return 'NO SESSION MENU';
+       await __t.real.click(menu); const item = await __t.waitFor(() => menuItem(/^Import a HAR file/), 3000); if (!item) return 'NO ITEM';
+       item.click(); await __t.sleep(1200);
+     } finally { HTMLInputElement.prototype.click = click; }
+     const after = (await window.aps.invoke('debug.status')).exchanges;
+     setText(''); await __t.sleep(600);
+     return 'hidden rows: ' + hidden + ' | joined: ' + (after === before + 1) + ' (' + before + ' to ' + after + ')';`,
+  ),
   step(
     'clean-up-the-rules',
     `const rules = await window.aps.invoke('debug.rules');
@@ -105,5 +125,6 @@ module.exports = withExpect(steps, {
   'chip-label-and-x-keep-the-rule': /^aria: true \| title says the rule stays: true \| chips left: 1 \| rules still there: 2 \| names without !=: true$/,
   'clear-filters-next-to-the-filters': /^apart from Save session \/ Clear: true \(Save session,Clear\) \| chips: 0 \| hide tunnels: false \| gone: true \| rows: \d+$/,
   'filtered-empty-state-shows-all': /^empty state: true \| after Show all rows: [3-9]\d* \| filter text: ""$/,
+  'import-while-the-filter-hides-all': /^hidden rows: 0 \| joined: true/,
   'clean-up-the-rules': /^left: 0$/,
 });

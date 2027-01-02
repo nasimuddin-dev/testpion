@@ -5,7 +5,7 @@ import { formatBytes, formatMs, plural, timeAgo } from '../lib/format';
 import { JsonTree, RawView } from './JsonView';
 import { LatencyTrend } from './LatencyTrend';
 import { Badge, Bar, Button, Checkbox, cx, Empty, EmptyNote, IconButton, LinkButton, Spinner, statusTone } from './ui';
-import { jsonPretty, outputFileName, toCsv } from '@testpion/shared';
+import { jsonPretty, outputFileName, parseJsonForView, toCsv } from '@testpion/shared';
 import { OutputHeader } from './output/OutputFrame';
 import type { OutputSpec } from './output/output-core';
 
@@ -186,7 +186,7 @@ export function ResponseHistory({ requestId, latestId }: { requestId: string; la
 
 function BodyView({ text }: { text: string }) {
   try {
-    return <JsonTree data={JSON.parse(text)} />;
+    return <JsonTree data={parseJsonForView(text)} />;
   } catch {
     return <RawView text={text} />;
   }

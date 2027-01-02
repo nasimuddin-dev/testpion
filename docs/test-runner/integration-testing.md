@@ -150,6 +150,8 @@ extract:
   maybe:  { regex: 'promo=(\w+)', default: none }       # the value when nothing matches
 ```
 
+A whole number too long for JavaScript, such as the id `9007199254740993`, is taken as a text with all its digits. In an address, a header or the text of a body `{{orderId}}` is then exactly what the API sent. Where a body is written as YAML fields, the value is a JSON string: write the body as text (`body: '{"id": {{orderId}}}'`) for an API that insists on a number.
+
 `match` picks which of several matches: `1` (the default), `2`, …, `all` (a list) or `random`. Without a `default`, a variable whose extractor finds nothing is left as it was. A wrong extractor (two selectors, a regular expression that does not compile) is named when the file is checked, before anything runs.
 
 The same selectors are checks: `{ type: css, path: h1.title, expected: Welcome }`, `{ type: xpath, path: 'count(//order)', expected: 2 }`, `{ type: jmespath, path: 'items[0].name', expected: Rex }`, `{ type: jq, path: '.items | length > 1' }` (without `expected`, the value must be there, and a jq condition must be true), `{ type: size, max: 100000 }` (the body in bytes) and `{ type: is-xml }`.

@@ -7,6 +7,7 @@ import { JsonTree, RawView } from '../JsonView';
 import { JwtView } from '../JwtView';
 import { useHoldsSecret } from '../../lib/hide-secrets';
 import { hexDump, type Exchange } from './model';
+import { parseJsonForView } from '@testpion/shared';
 import { copyText } from '../../lib/clipboard';
 
 /** One side of an exchange: a header table with its start line, the body, the raw text, the body as JSON, the views that fit the body, and extras. */
@@ -14,7 +15,7 @@ import { copyText } from '../../lib/clipboard';
 const parseJson = (text?: string) => {
   if (!text) return undefined;
   try {
-    return JSON.parse(text) as unknown;
+    return parseJsonForView(text);
   } catch {
     return undefined;
   }

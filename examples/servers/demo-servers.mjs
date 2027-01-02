@@ -208,6 +208,11 @@ export function createRestServer() {
       const body = await readBody(req);
       return json(res, 200, { method: req.method, path: p, query: Object.fromEntries(url.searchParams), headers: req.headers, body }, { 'set-cookie': ['session=abc123; Path=/; HttpOnly', 'theme=dark; Path=/'] });
     }
+    // ids too long for a JavaScript number, as many databases give them (written as text: JSON.stringify would round them)
+    if (p === '/long-ids') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end('{"id":9007199254740993,"orders":[{"id":9007199254740995,"item":"Collar"},{"id":9007199254740997,"item":"Leash"}]}');
+    }
     if (p === '/delay') {
       await new Promise((r) => setTimeout(r, Number(url.searchParams.get('ms') ?? 1000)));
       return json(res, 200, { delayed: true });

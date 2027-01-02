@@ -68,6 +68,28 @@ const steps = [
     `vis('main button[aria-label="Close the diff"]')[0]?.click(); await __t.sleep(400);
      return 'diff shown: ' + !!vis('main [data-response-diff]')[0] + ' | body shown: ' + !!filter();`,
   ),
+  // ids too long for a JavaScript number: every view has all their digits, and a saved variable too
+  s(
+    'long-ids',
+    `const r = await send('http://127.0.0.1:4010/long-ids'); if (r !== 'ok') return r;
+     await __t.sleep(400);
+     const rows = () => vis('main [data-line-text]').map((x) => x.textContent.trim()).join(' ');
+     const tree = rows();
+     setVal(filter(), '.orders[] | select(.item == "Leash") | .id'); await __t.sleep(500);
+     const jq = rows();
+     setVal(filter(), '$.orders[0].id'); await __t.sleep(500);
+     const path = rows();
+     setVal(filter(), ''); await __t.sleep(400);
+     vis('main button.syn-key').find((b) => b.textContent === '"id"')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' })); await __t.sleep(400);
+     const item = vis('[role=menuitem]').find((m) => m.textContent.includes('Save to variable')); if (!item) return 'NO MENU';
+     item.click();
+     const input = await __t.waitFor(() => vis('[role=dialog] input')[0], 3000); if (!input) return 'NO DIALOG';
+     setVal(input, 'longId'); await __t.sleep(100);
+     vis('[role=dialog] button').find((b) => b.textContent.trim() === 'Save')?.click(); await __t.sleep(600);
+     vis('main [aria-label="Body view"] button, main [aria-label="Body view"] [role=radio]').find((b) => b.textContent.trim() === 'Table')?.click(); await __t.sleep(400);
+     const table = vis('main td').map((x) => x.textContent.trim()).filter(Boolean).join(' ');
+     return 'tree ' + /"id":9007199254740993/.test(tree) + ' | jq ' + /9007199254740997/.test(jq) + ' | path ' + /9007199254740995/.test(path) + ' | table ' + table;`,
+  ),
 ];
 
 module.exports = withExpect(steps, {
@@ -78,4 +100,5 @@ module.exports = withExpect(steps, {
   'jq-filter': /^1 match .*"a".* \| jq: There is no function "nope" here$/,
   'diff-vs-previous': /^Body ~ changed \$\.query\.n "1" → "2"/,
   'diff-closes': /^diff shown: false \| body shown: true$/,
+  'long-ids': /^tree true \| jq true \| path true \| table 9007199254740995 Collar 9007199254740997 Leash$/,
 });

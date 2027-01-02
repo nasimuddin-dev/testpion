@@ -7,7 +7,7 @@ import { Badge, Button, cx, Empty, FilterInput, SECTION_LABEL, Split, VirtualLis
 import { JsonTree, RawView } from './JsonView';
 import { prettyBody } from '../lib/pretty';
 import { plural } from '../lib/format';
-import { outputFileName } from '@testpion/shared';
+import { outputFileName, parseJsonForView } from '@testpion/shared';
 import { OutputHeader } from './output/OutputFrame';
 import { sseFormats } from './output/response-specs';
 import type { OutputSpec } from './output/output-core';
@@ -32,7 +32,7 @@ export function SseEvents({ events, live, onStop, stopped, dropped, stateKey, ou
   const selJson = useMemo(() => {
     if (!sel) return undefined;
     try {
-      return JSON.parse(sel.data) as unknown;
+      return parseJsonForView(sel.data);
     } catch {
       return undefined;
     }

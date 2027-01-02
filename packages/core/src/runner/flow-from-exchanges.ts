@@ -7,6 +7,7 @@
  * Secrets are never written: credentials and values the redactor knows become variables to set in an environment.
  * The Debugger's "Create flow from selection", `testpion flow from-har` and the flow_from_exchanges MCP tool share it.
  */
+import { parseJsonForView, quoteLongIntegers } from '@testpion/shared';
 import type { DebuggerExchange } from '../debugger/proxy.js';
 import { exchangesFromHar } from '../debugger/har.js';
 import { ApsError } from '../errors.js';
@@ -536,7 +537,7 @@ export function flowFromExchanges(exchanges: FlowSourceExchange[], opts: FlowFro
       let isJson = false;
       if (/json/.test(ct) || /^\s*[[{]/.test(body)) {
         try {
-          json = JSON.parse(body);
+          json = parseJsonForView(body);
           isJson = typeof json === 'object' && json !== null;
         } catch {
           isJson = false;
@@ -548,17 +549,18 @@ export function flowFromExchanges(exchanges: FlowSourceExchange[], opts: FlowFro
           if (depth > 12) return x;
           if (Array.isArray(x)) return x.map((y, i) => walk(y, `${path}[${i}]`, key, depth + 1));
           if (x && typeof x === 'object') return Object.fromEntries(Object.entries(x as Record<string, unknown>).map(([k, y]) => [k, walk(y, `${path}${pathKey(k)}`, k, depth + 1)]));
-          if (typeof x === 'number') {
+          if (typeof x === 'number' || typeof x === 'bigint') {
             const f = flowed(d, String(x), `body ${path}`);
-            if (!f) return x;
+            // (a number too long for JavaScript is written into the text, as one that comes from a variable)
+            if (!f && typeof x === 'number') return x;
             numeric = true;
-            return `@@TPNUM@@${f}@@`;
+            return `@@TPNUM@@${f ?? String(x)}@@`;
           }
           if (typeof x === 'string') return valueOf(d, x, key, `body ${path}`);
           return x;
         };
         const out = walk(json, '$', '', 0);
-        d.body = numeric ? { type: 'json', content: JSON.stringify(out, null, 2).replace(/"@@TPNUM@@(\{\{[^}"]+\}\})@@"/g, '$1') } : out;
+        d.body = numeric ? { type: 'json', content: JSON.stringify(out, null, 2).replace(/"@@TPNUM@@(\{\{[^}"]+\}\}|-?\d+)@@"/g, '$1') } : out;
       } else if (/x-www-form-urlencoded/.test(ct)) {
         const fields = [...new URLSearchParams(body)].map(([key, value]) => ({ key, value: valueOf(d, value, key, `form ${key}`) }));
         d.body = { type: 'form-urlencoded', fields };
@@ -582,7 +584,8 @@ export function flowFromExchanges(exchanges: FlowSourceExchange[], opts: FlowFro
     if (res && (/json/.test(resCt) || /^\s*[[{]/.test(res))) {
       let parsed: unknown;
       try {
-        parsed = JSON.parse(res);
+        // (a long id with all its digits, or it is not the one in the next address)
+        parsed = JSON.parse(quoteLongIntegers(res));
       } catch {
         parsed = undefined;
       }

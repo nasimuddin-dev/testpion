@@ -147,7 +147,13 @@ const b64decode = (s: string) => {
   const bin = atob(t + '='.repeat((4 - (t.length % 4)) % 4));
   return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
 };
-const b64encode = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
+const b64encode = (s: string) => {
+  // (in pieces: a long text as arguments of one call is more than the stack takes)
+  const bytes = new TextEncoder().encode(s);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(bin);
+};
 const hexOf = (s: string) => [...new TextEncoder().encode(s)].map((b) => b.toString(16).padStart(2, '0')).join(' ');
 const fromHex = (s: string) => {
   const t = s.replace(/^0x/i, '').replace(/[\s:,-]/g, '');

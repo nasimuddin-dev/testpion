@@ -136,6 +136,7 @@ export const DebuggerGrid = memo(function DebuggerGrid({
   rows: Exchange[];
   selected?: string;
   selectedIds: string[];
+  /** The row shown in the details ('' when the last selected one was taken out) and every selected row. */
   onSelect(id: string, ids: string[]): void;
   actions: GridActions;
   /** The rows in the order shown (the arrow keys follow it). */
@@ -185,7 +186,8 @@ export const DebuggerGrid = memo(function DebuggerGrid({
   const click = (ev: ReactMouseEvent, e: Exchange) => {
     if (ev.ctrlKey || ev.metaKey) {
       const ids = selectedIds.includes(e.id) ? selectedIds.filter((x) => x !== e.id) : [...selectedIds, e.id];
-      return onSelect(e.id, ids);
+      // (a row that was taken out is not the one Delete or Open acts on: that is the last one still selected)
+      return onSelect(ids.includes(e.id) ? e.id : (ids[ids.length - 1] ?? ''), ids);
     }
     if (ev.shiftKey && selected) {
       const a = order.findIndex((x) => x.id === selected);

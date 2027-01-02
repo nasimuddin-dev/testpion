@@ -74,6 +74,9 @@ const GROUP_TEXT: Record<string, string> = {
 /** Another word for a group (`testpion debugger capture` is `debug capture`). */
 const GROUP_ALIAS: Record<string, string> = { debug: 'debugger' };
 
+/** The name of the top-level command a word stands for (`debugger` is `debug`). */
+export const topCommand = (word: string | undefined): string | undefined => Object.keys(GROUP_ALIAS).find((g) => GROUP_ALIAS[g] === word) ?? word;
+
 /** The old top-level spelling of a command and what it is now (so nothing written for it breaks). */
 export const LEGACY: Record<string, string> = Object.fromEntries(MOVES.filter((m) => m.from !== m.group).map((m) => [m.from, `${m.group} ${m.as}`]));
 

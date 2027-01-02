@@ -38,7 +38,7 @@ import { ResponseSplit } from '../components/ResponseSplit';
 import { saveAsTestFile, saveAsTestMenuItem } from '../lib/save-test';
 import { currentCollectionTree, refreshCollections, useCollectionTree } from '../lib/collections-store';
 import { useExternalChange } from '../lib/external-change';
-import { extensionForMime, jsonLines, jsonMin, jsonPretty, objectsToCsv, outputFileName } from '@testpion/shared';
+import { extensionForMime, jsonLines, jsonForView, jsonPretty, objectsToCsv, outputFileName, stringifyView } from '@testpion/shared';
 import { OutputActions, OutputHeader } from '../components/output/OutputFrame';
 import type { OutputFormatSpec, OutputSpec } from '../components/output/output-core';
 import { SaveButton } from '../components/SaveButton';
@@ -173,6 +173,7 @@ export function GraphQLView() {
   };
   const [running, setRunning] = useState<string>();
   const [result, setResult] = useState<{ response?: HttpResponseData; errors?: unknown[]; checks?: CheckResult[]; error?: NormalizedError; operationType?: string; persisted?: 'hit' | 'registered' | 'unsupported'; incremental?: { parts: Array<{ atMs: number; payload: unknown }>; partsDropped?: number; incomplete?: boolean }; scriptLogs?: Array<{ phase: string; message: string }> }>();
+  const shownJson = useMemo(() => (result?.response ? jsonForView(result.response) : undefined), [result]);
   const [sub, setSub] = useState<'variables' | 'headers' | 'auth' | 'scripts' | 'tests' | 'connection'>('variables');
   // a running subscription and its events
   const [subscription, setSubscription] = useState<{ id: string; protocol: string }>();
@@ -251,12 +252,12 @@ export function GraphQLView() {
     if (!r) return undefined;
     const spooled = r.payloadPath ? { kind: 'response' as const, payloadPath: r.payloadPath } : undefined;
     const fromSpool = !!spooled && (r.truncated || r.json === undefined);
-    const table = tableRowsOf(r.json);
+    const table = tableRowsOf(jsonForView(r));
     const formats: OutputFormatSpec[] = [];
     if (r.json !== undefined || (spooled && /json/i.test(r.contentType)))
       formats.push(
-        { key: 'json', format: 'json', label: 'JSON (pretty)', default: resTab === 'response', ...(fromSpool ? { source: { ...spooled!, part: 'pretty' as const } } : { build: () => jsonPretty(r.json) }) },
-        { key: 'json-min', format: 'json-min', ...(fromSpool ? { source: { ...spooled!, part: 'pretty' as const } } : { build: () => jsonMin(r.json) }) },
+        { key: 'json', format: 'json', label: 'JSON (pretty)', default: resTab === 'response', ...(fromSpool ? { source: { ...spooled!, part: 'pretty' as const } } : { build: () => `${stringifyView(jsonForView(r), 2)}\n` }) },
+        { key: 'json-min', format: 'json-min', ...(fromSpool ? { source: { ...spooled!, part: 'pretty' as const } } : { build: () => stringifyView(jsonForView(r)) }) },
       );
     formats.push({ key: 'raw', format: 'raw', label: 'Raw body (as received)', default: resTab === 'raw', fileName: `${outputName(undefined, r.status)}.${extensionForMime(r.contentType)}`, ...(spooled ? { source: { ...spooled, part: 'body' as const } } : { build: () => r.bodyPreview }) });
     if (table) formats.push({ key: 'csv', format: 'csv', label: 'Table as CSV', default: resTab === 'table', build: () => objectsToCsv(table.rows) });
@@ -666,7 +667,7 @@ export function GraphQLView() {
                     onChange={setResTab}
                     tabs={[
                       { id: 'response', label: 'Response' },
-                      ...(tableRowsOf(result.response.json) ? [{ id: 'table' as const, label: 'Table' }] : []),
+                      ...(tableRowsOf(shownJson) ? [{ id: 'table' as const, label: 'Table' }] : []),
                       { id: 'raw', label: 'Raw' },
                       ...(result.incremental ? [{ id: 'parts' as const, label: 'Parts', badge: result.incremental.parts.length }] : []),
                       { id: 'tests', label: 'Tests', badge: result.checks?.length },
@@ -674,8 +675,8 @@ export function GraphQLView() {
                     right={responseSpec && <OutputActions spec={responseSpec} />}
                   />
                   <div className="flex-1 min-h-0" data-output="graphql.response">
-                    <SelectionMenu body={resTab === 'response' || resTab === 'raw' ? { text: result.response.bodyPreview, json: result.response.json } : undefined} onSaveVariable={saveVariable}>
-                    {resTab === 'response' && (result.response.json !== undefined ? <JsonTree data={result.response.json} onAssert={(a) => (set({ assertions: [...d.assertions, a as never] }), useApp.getState().toast(`Added a check on ${a.path} (Tests tab)`, 'success'))} onSaveVariable={saveVariable} /> : <RawView text={result.response.bodyPreview} />)}
+                    <SelectionMenu body={resTab === 'response' || resTab === 'raw' ? { text: result.response.bodyPreview, json: shownJson } : undefined} onSaveVariable={saveVariable}>
+                    {resTab === 'response' && (result.response.json !== undefined ? <JsonTree data={shownJson} onAssert={(a) => (set({ assertions: [...d.assertions, a as never] }), useApp.getState().toast(`Added a check on ${a.path} (Tests tab)`, 'success'))} onSaveVariable={saveVariable} /> : <RawView text={result.response.bodyPreview} />)}
                     {resTab === 'parts' && (
                       <div className="h-full overflow-auto">
                         {(result.incremental?.parts ?? []).map((p, i) => (
@@ -689,7 +690,7 @@ export function GraphQLView() {
                     )}
                     {resTab === 'raw' && <RawView text={result.response.bodyPreview} />}
                     {resTab === 'table' && (() => {
-                      const t = tableRowsOf(result.response.json);
+                      const t = tableRowsOf(shownJson);
                       return t ? <JsonTable rows={t.rows} path={t.path} /> : <Empty title="No list of objects in this response" />;
                     })()}
                     {resTab === 'tests' && (

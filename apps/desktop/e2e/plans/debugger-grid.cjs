@@ -174,6 +174,19 @@ const steps = [
      const rule = (await window.aps.invoke('debug.rules')).rules.find((x) => x.name === 'Capture only Application = ' + name);
      return 'listed: true | rule: ' + (rule?.kind) + ' on ' + (rule?.match?.application === name);`,
   ),
+  // a row taken out of the selection with Ctrl+click is not the one Delete asks about
+  step(
+    'delete-after-a-row-was-taken-out',
+    `const click = (r, ctrl) => r.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: ctrl }));
+     document.querySelector('main [data-clear-filters]')?.click(); await __t.sleep(500); // (the program picker's filter)
+     const [a, b] = [row('health?p=1'), row('health?p=2')]; if (!a || !b) return 'NO ROWS';
+     click(a, false); await __t.sleep(200); click(b, true); await __t.sleep(200); click(row('health?p=2'), true); await __t.sleep(300);
+     row('health?p=1').dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }));
+     const dialog = await __t.waitFor(() => vis('[role=alertdialog], [role=dialog]')[0], 3000); if (!dialog) return 'NO DIALOG';
+     const asks = /health\\?p=1/.test(dialog.textContent) ? 'p=1' : /health\\?p=2/.test(dialog.textContent) ? 'p=2' : dialog.textContent.slice(0, 120);
+     [...dialog.querySelectorAll('button')].find((x) => x.textContent.trim() === 'Cancel')?.click(); await __t.sleep(300);
+     return 'asks about: ' + asks + ' | rows kept: ' + (!!row('health?p=1') && !!row('health?p=2'));`,
+  ),
   step(
     'clean-up',
     `for (const r of (await window.aps.invoke('debug.rules')).rules) if (/^Capture only Application = /.test(r.name)) await window.aps.invoke('debug.deleteRule', { id: r.id });
@@ -198,5 +211,6 @@ module.exports = withExpect(steps, {
   'resend-submenu-and-ten-times': /^items: Resend \| Once \| Resend 10 times \| Resend the selected, in order \| Resend… \| in order blocked for one row: true \| 10 of 10 sent \| rows: 10 \| statuses: true$/,
   'resend-dialog-stops-at-the-first-failure': /^sent: true \| 404 once: true \| skipped: true$/,
   'program-picker-makes-a-capture-only-rule': /^(listed: true \| rule: only on true|no programs listed.*)$/,
+  'delete-after-a-row-was-taken-out': /^asks about: p=1 \| rows kept: true$/,
   'clean-up': /^left: 0$/,
 });

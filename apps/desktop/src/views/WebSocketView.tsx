@@ -21,7 +21,7 @@ import { Badge, Button, cx, Empty, FilterInput, IconButton, Input, Segmented, Se
 import { MessageRate } from '../components/MessageRate';
 import { saveAsTestFile, saveAsTestMenuItem } from '../lib/save-test';
 import { useExternalChange } from '../lib/external-change';
-import { jsonLines, jsonPretty, outputFileName, toCsv } from '@testpion/shared';
+import { jsonLines, jsonPretty, outputFileName, parseJsonForView, toCsv } from '@testpion/shared';
 import { OutputHeader } from '../components/output/OutputFrame';
 import type { OutputSpec } from '../components/output/output-core';
 import { SaveButton } from '../components/SaveButton';
@@ -351,7 +351,7 @@ export function WebSocketView() {
   // parsed once per selected message: a new value each render would fold its tree up again on every message that arrives
   const parsed = useMemo(() => {
     try {
-      return selected ? (JSON.parse(selected.data) as unknown) : undefined;
+      return selected ? parseJsonForView(selected.data) : undefined;
     } catch {
       return undefined;
     }

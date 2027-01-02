@@ -49,6 +49,8 @@ function fieldOf(json: unknown, selected: string, before: string): SelectionValu
   // (a selected piece that happens to equal another field's value: only the field it stands in counts)
   if (hits.length !== 1 || (label !== undefined && hits[0]!.key !== label)) return undefined;
   const { key, access, value } = hits[0]!;
+  // (a number too long for JavaScript, of a view that has it exactly: see exact-integers.ts)
+  if (typeof value === 'bigint') return { name: variableNameOf(key), value: String(value), read: `tp.response.json({ exact: true })${access}` };
   return { name: variableNameOf(key), value, read: `tp.response.json()${access}` };
 }
 

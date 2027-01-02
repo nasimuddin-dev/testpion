@@ -1,7 +1,7 @@
 import { Play, Square } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { formatDuration } from '@testpion/shared';
+import { formatDuration, parseJsonForView } from '@testpion/shared';
 import { call } from '../api';
 import { toastError, useApp } from '../store';
 import type { CheckResult } from '../types';
@@ -32,7 +32,7 @@ const same = (a: string, b: string) => a.replace(/\s+$/, '') === b.replace(/\s+$
 
 function jsonOf(text: string): unknown {
   try {
-    const v = JSON.parse(text) as unknown;
+    const v = parseJsonForView(text);
     return typeof v === 'object' && v !== null ? v : undefined;
   } catch {
     return undefined;

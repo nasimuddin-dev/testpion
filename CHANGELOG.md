@@ -24,10 +24,18 @@
 - **Is it safe to send twice?** The new check **Safe to send twice** sends a request a second time, as a client does after a timeout, and fails when the answer is another one: the idempotency key was ignored, or the order was made twice. In the app, in test files and collections (`{ type: repeat-safe }`), and in monitors. Its sibling **Answers 304 when nothing changed** (`not-modified`) asks again with the `ETag` of the answer, to see that caching works.
 - **Comments in a JSON body.** Write `// a note` or `/* … */` in the body of a request, or comment out a field for now. The comments are saved with the request and never sent, wherever it runs, and **Beautify** keeps them.
 - **`--jq` on every command that prints JSON.** `testpion env list --jq ".[].name"` prints just the names, ready for a script, without jq installed.
+- **Commands start faster.** A command such as `testpion collections` starts in about a fifth less time, which adds up in scripts, CI jobs and AI agents that run many of them.
 - `testpion debugger capture` ends when a program writes `stop` to its standard input, so a script on Windows can stop it and still get the saved session.
 
 **Fixed**
 
+- **Long ids keep all their digits.** An id such as `9007199254740993` is too long for a JavaScript number, and its last digits changed when TestPion read it: a test that took it from one answer (`extract`) asked for the wrong record in the next request. Now `extract`, **Save to variable…**, `testpion send --jq` and `--json`, and flows made from recorded traffic use the id as it was sent, and the JSON tree, the table and the downloads show it. In a script, `tp.response.json({ exact: true })` gives such numbers as texts; `tp.response.json()` stays as it is in Postman.
+- **Debugger: importing a file while a filter hides every row** adds it to the session. Before, the import replaced everything you had captured. Saving and exporting also work while the filter hides all rows.
+- **Debugger: the list keeps up with steady traffic.** While a program sent requests without a pause, the list, the counters and a search in bodies stood still until it stopped. The statistics of a full session (5,000 exchanges) are refreshed too, and a slow search no longer shows its result under the next search text.
+- **Debugger breakpoints change only what you change.** When you edited the status or a header of a response held at a breakpoint, an image arrived empty and a large body was cut off. Now a body you did not touch goes on exactly as it came, and a URL that is not an address is named before you continue.
+- Debugger: after Ctrl+click took a row out of a selection, **Delete** acted on that row. It acts on the rows that are still selected.
+- Debugger: a rule that is refused, such as one with a wrong regular expression, stays open so that you can correct it. Before, the editor closed and your text was lost.
+- Debugger: **Start a program through the proxy** takes arguments with spaces in quotes (`-jar "my app.jar"`), and a custom network speed that is refused stays in its dialog to be corrected.
 - **Load tests of a collection** send the headers, settings and folder variables that the collection and its folders give, as a normal run does. Before they were left out, so an API that needs such a header answered every request of the load test with an error. The JMeter export has them too, with the collection's variables.
 - **Copy as code**, exported test code and requests that a script runs (`tp.execution.runRequest`) fill in the variables of the folders around the request.
 - **Collection docs** show the variables, headers and authorization of a GraphQL request, the description of a folder, and the headers that the collection and its folders add to every request.

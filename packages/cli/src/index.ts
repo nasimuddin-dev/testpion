@@ -18,7 +18,7 @@ import { applyCliContract, commandFromArgv } from './contract.js';
 import { beginCommand, cli, finishOutput, machine, noteWarning } from './output.js';
 import { describeDryRun, finishDryRun } from './dry-run.js';
 import { PlanOnly } from './plan.js';
-import { regroup, rewriteLegacy } from './groups.js';
+import { regroup, rewriteLegacy, topCommand } from './groups.js';
 import { registerRunCommands } from './commands/run.js';
 import { registerEvaluationCommands } from './commands/evaluations.js';
 import { registerServeCommands } from './commands/serve.js';
@@ -70,62 +70,75 @@ import { registerAuthCommands } from './commands/auth.js';
 /** The commands that send to APIs with an environment (by their path): they take --allow-production. */
 const SENDING_COMMANDS = new Set(['test', 'run', 'run-collection', 'load', 'send', 'monitor add', 'monitor run', 'monitor start', 'eval run', 'serve flows', 'ai attempt-fix', 'rag probe', 'security generate', 'security run']);
 
-/** The testpion command line: one module per area of commands (commands/*.ts). */
-export function buildProgram(): Command {
+/**
+ * Who registers which top-level commands (by their name after `regroup`), in the order of the help. A run needs one of them, and
+ * registering and preparing all of them was a fifth of its start: `main` builds only the modules its command names. A module that adds to
+ * a command of another one (`flow export`) names that command; tests/unit/cli-one-command.test.ts compares each command with the whole tree.
+ */
+const MODULES: Array<[register: (program: Command) => void, commands: string]> = [
+  [registerRunCommands, 'test lint run run-collection load send report'],
+  [registerEvaluationCommands, 'eval'],
+  [registerServeCommands, 'serve mcp-server feedback graphql-subscribe record mock graphql-op mcp debug ws mqtt kafka grpc'],
+  [registerMockMoreCommands, 'mock'],
+  [registerMockUpCommand, 'mock'],
+  [registerA2aCommands, 'a2a'],
+  [registerDebugNotesCommands, 'debug'],
+  [registerDebugGridCommands, 'debug'],
+  [registerDebugEnterpriseCommands, 'debug'],
+  [registerDataCommands, 'lint vars openapi collections storage history jwt attention certificates variable-flow workspace-report datasets requests export export-environment docs scripts ci wait-for env'],
+  [registerImportCommands, 'import import-report import-undo'],
+  [registerWorkspaceCommands, 'workspace git diff merge-driver trash'],
+  [registerDoctorCommand, 'doctor'],
+  [registerDiagnosticsCommand, 'diagnostics'],
+  [registerAgentInfoCommand, 'agent-info'],
+  [registerAgentsCommands, 'agents agents-md'],
+  [registerOpenCommand, 'search open'],
+  [registerMonitorCommands, 'monitor'],
+  [registerSecretsCommands, 'secrets'],
+  [registerVaultCommands, 'secrets'],
+  [registerTeamSecretsCommands, 'secrets'],
+  [registerHistoryCommands, 'history'],
+  [registerOpenApiCommands, 'openapi integration-suite tests-from-spec'],
+  [registerGenerateCommands, 'generate-data'],
+  [registerReplaceCommands, 'replace'],
+  [registerVarsMoveCommand, 'vars'],
+  [registerTidyCommand, 'tidy'],
+  [registerLintChecks, 'lint'],
+  [registerAiSpecCommands, 'generate'],
+  [registerAiSecurityCommands, 'security'],
+  [registerAiDriftCommand, 'openapi'],
+  [registerFlowsCommand, 'flows'],
+  [registerFlowCommand, 'flow'],
+  [registerFlowExportCommand, 'flow'],
+  [registerFlowFromHarCommand, 'flow'],
+  [registerFlowGenerateCommand, 'flow'],
+  [registerFlowReportCommand, 'flow'],
+  [registerTestFromCommand, 'test'],
+  [registerAiCommands, 'ai'],
+  [registerKindsCommand, 'kinds'],
+  [registerBundleCommands, 'bundle'],
+  [registerRagCommands, 'rag'],
+  [registerItemCommand, 'item'],
+  [registerCommentCommand, 'item'], // joins the item group: item comment list|add|resolve|delete|open
+  [registerOutputCommand, 'output'],
+  [registerTrustCommands, 'workspace'],
+  [registerSettingsCommands, 'settings'],
+  [registerAuthCommands, 'auth'],
+];
+
+/**
+ * The testpion command line: one module per area of commands (commands/*.ts). With `only`, just that top-level command (its name after
+ * `regroup`), for a run of it; a word that is no command builds all of them, so that the error can suggest the nearest.
+ */
+export function buildProgram(only?: string): Command {
   const program = new Command();
   program
     .name('testpion')
     .description('TestPion CLI — run REST, GraphQL, MCP and AI tests locally and in CI/CD.\n\nExit codes: 0 success · 1 test failure · 2 configuration error · 3 execution error')
     .version(ENGINE_VERSION);
 
-  registerRunCommands(program);
-  registerEvaluationCommands(program);
-  registerServeCommands(program);
-  registerMockMoreCommands(program);
-  registerMockUpCommand(program);
-  registerA2aCommands(program);
-  registerDebugNotesCommands(program);
-  registerDebugGridCommands(program);
-  registerDebugEnterpriseCommands(program);
-  registerDataCommands(program);
-  registerImportCommands(program);
-  registerWorkspaceCommands(program);
-  registerDoctorCommand(program);
-  registerDiagnosticsCommand(program);
-  registerAgentInfoCommand(program);
-  registerAgentsCommands(program);
-  registerOpenCommand(program);
-  registerMonitorCommands(program);
-  registerSecretsCommands(program);
-  registerVaultCommands(program);
-  registerTeamSecretsCommands(program);
-  registerHistoryCommands(program);
-  registerOpenApiCommands(program);
-  registerGenerateCommands(program);
-  registerReplaceCommands(program);
-  registerVarsMoveCommand(program);
-  registerTidyCommand(program);
-registerLintChecks(program);
-  registerAiSpecCommands(program);
-  registerAiSecurityCommands(program);
-  registerAiDriftCommand(program);
-  registerFlowsCommand(program);
-  registerFlowCommand(program);
-  registerFlowExportCommand(program);
-  registerFlowFromHarCommand(program);
-  registerFlowGenerateCommand(program);
-  registerFlowReportCommand(program);
-  registerTestFromCommand(program);
-  registerAiCommands(program);
-  registerKindsCommand(program);
-  registerBundleCommands(program);
-  registerRagCommands(program);
-  registerItemCommand(program);
-  registerCommentCommand(program); // joins the item group: item comment list|add|resolve|delete|open
-  registerOutputCommand(program);
-  registerTrustCommands(program);
-  registerSettingsCommands(program);
-  registerAuthCommands(program);
+  const modules = only === undefined ? [] : MODULES.filter(([, commands]) => commands.split(' ').includes(only));
+  for (const [register] of modules.length ? modules : MODULES) register(program);
 
   // WF-06: the commands that send take --allow-production; without it the engine refuses data-changing requests to an
   // environment marked as production (GETs still run, so a smoke run against production works as before)
@@ -179,6 +192,8 @@ registerLintChecks(program);
 
   // the same options and output for every command: --json envelope, --jsonl, --dry-run, --non-interactive (contract.ts)
   regroup(program);
+  // (a module registers its other commands too: they are not prepared)
+  if (modules.length) (program.commands as Command[]).splice(0, Infinity, ...program.commands.filter((c) => c.name() === only));
   applyCliContract(program);
   return program;
 }
@@ -263,7 +278,7 @@ export async function main(args = process.argv): Promise<number> {
   // the MCP SDK as one file, when the build made it (see core's mcp-server/sdk.ts)
   const sdkFile = fileURLToPath(new URL('./mcp-sdk.cjs', import.meta.url));
   if (existsSync(sdkFile)) useMcpSdkBundle(sdkFile);
-  const program = buildProgram();
+  const program = buildProgram(topCommand(argv[2]));
   program.exitOverride();
   running = { program, argv };
   let code: number;

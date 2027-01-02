@@ -46,16 +46,17 @@ features, review, regression, documents, push to main. No releases.
 | `import/har-import.ts`, `soapui-import.ts`, `mock-tools-import.ts`, `wsdl.ts`, `reimport.ts`, `foreign-auth*.ts`, `runner/monitor-alerts.ts` | 2027-01-01 | see *Fixed* in the changelog of that day's commit; nothing in `foreign-auth` |
 | `.env`, CSV and the other data readers (`runner/*datasets*`), `load/jtl`, thresholds, AI cost limits | 2027-01-01 | a quote inside a CSV cell lost the rows after it; tabs, `\|` and `--` in tables; `C:\new` in a `.env`; repairs did not count in the cost limit |
 | `load/` (all), `samplers/` (all), `runner/flow-history.ts`, `flow-data-run.ts` | 2027-01-01 | a database password with `@` shown in a name; the address of an A2A agent in a trace; `read.until` of a tcp step without its variables |
+| The Debugger's views: list, grid, rules, breakpoints, dialogs, body and AI views, `DebuggerView`, `DebuggerTools` (first half) | 2027-01-01 | an import replaced the capture when the filter hid every row; the list stood still under steady traffic; an untouched body lost at a breakpoint; Delete on a row taken out of the selection; a refused rule or speed closed its dialog |
 
-Next to review: the views of the app that no plan opens. (`scripts/convert` still parses each Bruno script at least twice.) (YAML aliases are not looked at in `spec-patch.ts` and `design.ts`.)
+Next to review: `DebuggerTools` from `FramesView` on, `DockRules`' script and shaping fields, the MCP and RAG views. (`scripts/convert` still parses each Bruno script at least twice.) (YAML aliases are not looked at in `spec-patch.ts` and `design.ts`.)
 
-**End-to-end plans**, in the order of the file names (`ls apps/desktop/e2e/plans`, without `_`): 1–46 (`a11y-names` … `datasets`) on 2026-12-27; 47–96 (`debugger-ai` … `git-identity`) and `git-item-ops` … `pact-contract` on 2026-12-28. `perf-console` … `test-file-intel` and `tests-tabs` … `workspace-note` on 2026-12-29: every plan was run once in three days. Second round: 1–46 (`a11y-names` … ) on 2026-12-29, in the evening; 47–98 (`core` … `friendlier`) on 2026-12-30; 99–159 (`git-auto-pull` … `perf-output-download`) on 2026-12-30, in the afternoon; 160–225 (`pinnable-panel` … `tree-mcp-server`) in the evening. 226–257 (`tree-multi-select` … `workspace-note`) on 2026-12-31: the second round is done. Round three: 1–45 (`a11y-names` … `comments`) on 2026-12-31, in the evening. Next: from 46 (`connection-controls` …).
+**End-to-end plans**, in the order of the file names (`ls apps/desktop/e2e/plans`, without `_`): 1–46 (`a11y-names` … `datasets`) on 2026-12-27; 47–96 (`debugger-ai` … `git-identity`) and `git-item-ops` … `pact-contract` on 2026-12-28. `perf-console` … `test-file-intel` and `tests-tabs` … `workspace-note` on 2026-12-29: every plan was run once in three days. Second round: 1–46 (`a11y-names` … ) on 2026-12-29, in the evening; 47–98 (`core` … `friendlier`) on 2026-12-30; 99–159 (`git-auto-pull` … `perf-output-download`) on 2026-12-30, in the afternoon; 160–225 (`pinnable-panel` … `tree-mcp-server`) in the evening. 226–257 (`tree-multi-select` … `workspace-note`) on 2026-12-31: the second round is done. Round three: 1–45 (`a11y-names` … `comments`) on 2026-12-31, in the evening; 47 to 83 (`connection-controls` … `feedback`) on 2027-01-01, in the evening. Next: from 84 (`flow-blocks-2` …).
 
 **Candidates** (source, why):
 
 - Simulations, what is left: a form beside the text, `--watch` that follows edited examples (the mocks keep the ones of the start).
 - Rate limits of mocks, what is left: a sliding window.
-- JSON trees and tables show a long number rounded (they read the parsed value); the Pretty and Raw views are right.
+- Long whole numbers, what is left: checks compare the rounded numbers (`9007199254740992` equals `…993`), the answers of MCP tools and gRPC in the tree, a typed body field that takes a long id as a number, `send` of the MCP server.
 - AI answers from a cache, what is left: a match that leaves out changing parts of a question (a date, an id), stored answers that grow old, the cache for a test step or an evaluation without the proxy (record and replay: https://pypi.org/project/pytest-agentcontract, https://www.docker.com/blog/deterministic-ai-testing-with-session-recording-in-cagent/).
 - Votes in other clients' issue lists, looked up on 2026-12-29: Hoppscotch gRPC-Web 103; Insomnia temporary tabs 72, shared fragments 44, several items selected in the tree 28; Bruno plugins 49, reset an OAuth token 29, a `.env` file per environment 24; Hoppscotch own redirect address for OAuth 26, saved WebSocket messages 18. TestPion has the OAuth token reset, the own redirect address, saved messages and comments (checked 2027-01-01).
 - Hide secrets: a value broken over two lines of the terminal, a visualizer page and pictures are not covered; a list of what was covered would help before a recording.
@@ -67,7 +68,7 @@ Next to review: the views of the app that no plan opens. (`scripts/convert` stil
 - `{{?Label}}` in WebSocket, Socket.IO, MQTT and Kafka messages, in MCP tool arguments and at the start of a collection run in the window (now the default, or an error that says how).
 - `{{?` in the list that opens after `{{` in a field, so that people find it (`VarInput.tsx`; only in requests that ask: the same field is used for WebSocket and MCP addresses, which do not).
 - *Safe to send twice* (`repeat-safe`), what is left: several copies at the same moment (a race), GraphQL mutations.
-- **Start of the command line:** a listing takes about 330 to 420 ms on an idle machine (bare node 46 to 70 ms); `cli-fast-path` allows six times bare node and now fails now and then, also alone. Measured 2027-01-01: loading the bundle from the compile cache 80 ms, the start code of hundreds of engine modules 120 to 175 ms (no single big one: the RAG metrics and `shared/index` are the largest, 10 ms each), registering all commands 45 to 85 ms, the command 40 ms. A smaller (minified) bundle brings nothing. What would: register only the group of the command that runs, and load `runner`, `eval` and `ai` at first use.
+- **Start of the command line**, what is left after 2027-01-01 (a listing: 373 to 299 ms, best of eight, bare node 50): reading and compiling the bundle of 8 MB with the compile cache is about 110 ms, the start code of 396 modules 63 ms (the largest 3 ms). A minified bundle is no faster (tried again). What would help: the bundle in several files (esbuild `splitting`), so that a listing reads only what it uses.
 - Message signatures, what is left: checking the signature of an answer, header parameters (`;sf`, `;bs`), the key in a header (https://datatracker.ietf.org/doc/draft-hardt-httpbis-signature-key/), cURL's new experimental signature options (https://daniel.haxx.se/blog/2026/07/27/) in import and code snippets.
 - MCP: the next revision of the protocol is planned for 2027-03-30 (https://microsoft.github.io/mcp-azure-security-guide/whats-new/); nothing newer than 2026-07-28 was found.
 - An Arazzo export does not say that a step waits for nothing, so steps that were independent come back one after another.
@@ -76,6 +77,22 @@ Next to review: the views of the app that no plan opens. (`scripts/convert` stil
 - The verbose MCP tool list is at its limit (330 KB, 228 tools): the next tool or parameter has to shorten older descriptions first.
 - A secret typed straight into the `key` of a `jwt` check: the commit check for typed secrets should know the field.
 - Socket.IO, MQTT, gRPC-Web, HAR import, `.env` and MCP are wanted elsewhere too; TestPion has them.
+
+## 2027-01-01, 20:04 (the 20:00 run)
+
+**NOT PUSHED: eleven local commits on main since 67fb31b1.** The dependency audit is still red (`js-yaml`, `ws`; what to do after a yes: the entry of 2026-12-30, 20:34). **The owner decides.**
+
+**Research:** two searches, no December release of another client and no MCP news that is missing here (the next revision of MCP stays 2027-03-30). The four small gaps of the market table are built; of the rest 3 and 6 wait for the owner, 18 and 19 are low. So: the start of the command line (its test failed since midday) and the candidate about long numbers.
+
+**Built:**
+- A run builds only the command it names (`MODULES` in `cli/src/index.ts`; `cli-one-command` compares each with the whole tree), and the owners of collections no longer start git for the repository's root (`git/owners.ts`). A listing takes 299 ms instead of 373 (best of eight); `cli-fast-path` passes again.
+- Long whole numbers keep their digits: `shared/exact-integers.ts`. `extract`, *Save to variable*, `send --jq` and `--json`, recorded flows (a rounded id never matched the next address), tree, table, downloads, `tp.response.json({ exact: true })`. Demo route `/long-ids`, step `long-ids` in the plan `response-tools`.
+
+**Fixed:** the faults of the Debugger in the table above (tests: `debugger-steady-traffic`, `debugger-breakpoint-edits`; steps in the plans `debugger-filters` and `debugger-grid`).
+
+**Regression** on the final code: unit and AI 7,681 passed, 6 skipped; time-based 164 passed; integration 466 passed, 1 skipped; typecheck and docs build clean; dependency audit **failed** (above). End to end: 39 plans (47 `connection-controls` to 83 `feedback`, and three that touch the change): 38 passed, `datasets` failed at the clipboard (Windows was locked), `eval-matrix` on its second try. The Debugger plans and two more again on the build with the last fixes: all passed but `perf-debugger`. Its worst frame while sorting during a capture is uneven on the locked machine: 27 to 177 ms with the change, 20 to 426 ms with the four Debugger files as they were before, limit 50. Not caused by the change, but the limit cannot be judged like this: **run it once with the screen unlocked.** Next: from 84 (`flow-blocks-2`).
+
+**Mistake to avoid:** a command line check with `workspace create` ran without `TESTPION_HOME` and added its folder to the owner's list of workspaces (`~/.testpion/settings.json`); the line was taken out again at once. Always set `TESTPION_HOME` for a check by hand.
 
 ## 2027-01-01, 11:20 to 15:20 (an owner's session, "continue the development loop next 4 hours")
 

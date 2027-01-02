@@ -3,7 +3,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, relative, isAbsolute } from 'node:path';
 import { Command, Option } from 'commander';
-import { formatUsd, splitOmitted, type AskQuestion } from '@testpion/shared';
+import { formatUsd, selectExact, splitOmitted, type AskQuestion } from '@testpion/shared';
 import { askValues, canAskHere } from './confirm.js';
 import {
   ApsError,
@@ -698,7 +698,7 @@ export async function executeSend(
   let picked: unknown[] | undefined;
   if (o.jq !== undefined) {
     try {
-      picked = jqValues(JSON.parse(response.body), o.jq);
+      picked = selectExact(response.body, JSON.parse(response.body), (b) => jqValues(b, o.jq!)) as unknown[];
     } catch (e) {
       const why = e instanceof SyntaxError ? `the body is not JSON (HTTP ${response.status}): ${response.body.slice(0, 200)}` : (e as Error).message;
       throw new CliError(`--jq: ${why}`, EXIT.EXECUTION_ERROR);
@@ -711,7 +711,8 @@ export async function executeSend(
   if (o.json) {
     let body: unknown = response.body;
     try {
-      body = JSON.parse(response.body);
+      // (a whole number too long for JavaScript as a text with all its digits)
+      body = selectExact(response.body, JSON.parse(response.body), (b) => b);
     } catch {
       /* not JSON */
     }
