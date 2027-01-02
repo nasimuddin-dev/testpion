@@ -346,3 +346,15 @@ Next to review: `DebuggerTools` from `FramesView` on, `DockRules`' script and sh
 **Regression:** unit and AI 7,384 passed, 1 failed (`script-workers-queue` "50 queued jobs while workers are killed": one job ended with a `ScriptError`, a kind the test does not list; alone 3 of 3; to look at when it repeats). Integration 465, UI plans 11 of 11, docs build.
 
 **Next:** gap 16 (alerts by mail), then 15 (`jq`), 18. Gaps 3 and 6 wait for the owner.
+
+## 2027-01-02, owner's session (afternoon: more development, clean-up, review)
+
+**Built:** upload files in a browser step (`upload:`) and record it; browser steps and the recorder reach into frames of the same site; checks tell two long IDs apart when the expected value is text; the secret check knows the `key` of a jwt check.
+
+**Fixed from reviews:** MCP and AI testing screens, flow designer, Settings, bundle import, cookies, mock tab, gRPC, connections left open by a closed tab, monitor editor, load/evaluation/prompt tabs, long numbers in MCP arguments and results. New plan `unsaved-and-outside-edits`.
+
+**Clean-up:** 14 finished review reports and three unused exports removed; no stray branches or worktrees.
+
+**Learned:** an effect must not return the value of an assignment (`useEffect(() => f(x))` where `f` returns: React calls it as a cleanup; typecheck does not see it). Build the CLI with `-w @testpion/cli`. Import `yaml` only through `util/lazy-yaml.ts`.
+
+**Not reviewed yet:** several RAG components (calibration, labels, ablation, trend, embedding map, monitor fields), load charts and samples, `simulations.ts`, `graphql-mock.ts`, the certificate screens. Environment tabs that are not on screen are still closed without a question.
