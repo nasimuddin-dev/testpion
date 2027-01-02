@@ -35,7 +35,17 @@ const closedEvent = async () => {
   throw new Error('no closed event');
 };
 /** Close the window of the recording, as a person does. */
-const closeWindow = () => (be as unknown as { browserRecording: { send(m: string): Promise<unknown> } }).browserRecording.send('Page.close');
+// (on macOS a page that has just loaded may answer "Not attached to an active page": asked again)
+const closeWindow = async () => {
+  const rec = (be as unknown as { browserRecording: { send(m: string): Promise<unknown> } }).browserRecording;
+  for (const end = Date.now() + 10_000; ; await new Promise((r) => setTimeout(r, 100))) {
+    try {
+      return await rec.send('Page.close');
+    } catch (e) {
+      if (Date.now() > end) throw e;
+    }
+  }
+};
 
 describe.skipIf(!findBrowser())('record.browser in the app', () => {
   it('records one browser at a time, and writes the flow when its window is closed', { timeout: 120_000 }, async () => {

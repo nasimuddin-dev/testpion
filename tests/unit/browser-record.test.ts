@@ -73,9 +73,9 @@ describe.skipIf(!findBrowser())('recording in the installed browser', () => {
       await me.type('example.com');
       await me.click(me.q('#pw'));
       await me.type('s3cret-pass');
-      // (a list cannot be opened in a window nobody sees: the arrow key chooses, as a person may)
+      // (a list cannot be opened in a window nobody sees: its first letter chooses, as a person may; on macOS an arrow key would open it)
       await me.evaluate(`document.querySelector('#role').focus()`);
-      await me.key('ArrowDown', 'ArrowDown', 40);
+      await me.key('o', 'KeyO', 79, 'o');
       await me.click(me.q('#keep'));
       // Enter in a field sends the form: the key is the action, not the click the browser makes of it
       await me.click(me.q('#email'));
