@@ -156,6 +156,8 @@ describe.skipIf(!findBrowser())('a window that a page opens', () => {
       const me = person(rec);
       await me.click(me.q('#in'));
       await me.there(`document.title === 'Popup'`);
+      // (a person sees the window before acting; the recorder is attached to it within that moment)
+      await new Promise((r) => setTimeout(r, 1500));
       await me.click(me.q('#pw'));
       await me.type('abc');
       await me.click(me.q('#show'));
