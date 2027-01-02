@@ -98,6 +98,10 @@ export function WsMockDialog({ onClose, onUse }: { onClose(): void; onUse(url: s
     void call<{ sent: number }>('mock.ws.broadcast', { text: push }).then((r) => useApp.getState().toast(`Sent to ${plural(r.sent, 'client')}`, 'success'), toastError);
   };
 
+  /** These buttons close the dialog themselves, past the Modal's question: an edited definition is asked about here. */
+  const leave = async (then: () => void) => {
+    if (saved === undefined || text === saved || (await confirmAction({ title: 'Unsaved changes', message: 'The mock definition has unsaved changes.', confirmLabel: 'Discard changes', danger: true }))) then();
+  };
   return (
     <Modal
       title="WebSocket mock"
@@ -107,9 +111,9 @@ export function WsMockDialog({ onClose, onUse }: { onClose(): void; onUse(url: s
       width={760}
       footer={
         <>
-          <Button onClick={onClose}>Close</Button>
+          <Button onClick={() => void leave(onClose)}>Close</Button>
           {status && (
-            <Button onClick={() => (onUse(status.url), onClose())} title="Put the mock's address in the URL field">
+            <Button onClick={() => void leave(() => (onUse(status.url), onClose()))} title="Put the mock's address in the URL field">
               Use this address
             </Button>
           )}

@@ -85,7 +85,7 @@ export function Playground({ providers, onSetUp }: { providers: ProviderConfig[]
           }),
       },
     });
-  const snapshot = (): SavedPrompt => ({ provider: d.provider, model: d.model, system: d.system, prompt: d.prompt, input: d.input, temperature: d.temperature, topP: d.topP, maxTokens: d.maxTokens, seed: d.seed, format: d.format, schema: d.schema, expected: d.expected, evaluators: d.evaluators });
+  const snapshot = (from = d): SavedPrompt => ({ provider: from.provider, model: from.model, system: from.system, prompt: from.prompt, input: from.input, temperature: from.temperature, topP: from.topP, maxTokens: from.maxTokens, seed: from.seed, format: from.format, schema: from.schema, expected: from.expected, evaluators: from.evaluators });
   // compared when the draft or the saved prompt changes, not on every streamed token
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const dirty = useMemo(() => !!current && !sameData(current.data, snapshot()), [current, d]);
@@ -267,7 +267,7 @@ export function Playground({ providers, onSetUp }: { providers: ProviderConfig[]
         dirty={dirty}
         onSelect={tabs.select}
         onClose={(ids) =>
-          void closeLibraryTabs(tabs, ids, drafts.defaults, { dirty, title: current?.name ?? 'New prompt' }).then((closed) => closed && setResults((m) => Object.fromEntries(Object.entries(m).filter(([k]) => !ids.includes(k)))))
+          void closeLibraryTabs(tabs, ids, drafts.defaults, { dirty, title: current?.name ?? 'New prompt', others: tabs.unsavedAway(ids, saved.lib.items, (i, draft) => !sameData(i.data, snapshot(draft))) }).then((closed) => closed && setResults((m) => Object.fromEntries(Object.entries(m).filter(([k]) => !ids.includes(k)))))
         }
         onKeep={tabs.keep}
         onRename={saved.ops.renameItem}

@@ -594,7 +594,7 @@ export function LoadView() {
       titleOf={(t) => saved.lib.items.find((i) => i.id === t.savedId)?.name ?? 'New load test'}
       dirty={dirty}
       onSelect={tabs.select}
-      onClose={(ids) => void closeLibraryTabs(tabs, ids, drafts.defaults, { dirty, title: current?.name ?? 'New load test' })}
+      onClose={(ids) => void closeLibraryTabs(tabs, ids, drafts.defaults, { dirty, title: current?.name ?? 'New load test', others: tabs.unsavedAway(ids, saved.lib.items, (i, draft) => !sameData({ ...drafts.defaults, ...i.data }, draft)) })}
       onKeep={tabs.keep}
       onRename={saved.ops.renameItem}
       onNew={() => tabs.newTab(drafts.defaults)}

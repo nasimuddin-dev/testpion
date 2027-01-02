@@ -164,7 +164,10 @@ export function GrpcView() {
       const it = lib?.items.find((i) => i.id === keys[0]);
       return new Map(it ? [[it.id, { snapshot: comparable(it.data), value: it.data }]] : []);
     },
-    take: (_id, data) => setD((x) => ({ ...x, ...data })),
+    take: (_id, data) => {
+      setD((x) => ({ ...x, ...data }));
+      if (data.keyRef) setKeyText(data.keyRef);
+    },
     // the library now holds the new version: the edits stay, and saving replaces it
     keep: () => undefined,
   });
@@ -176,6 +179,7 @@ export function GrpcView() {
     const clean = { ...docDrafts.load(), protoFiles: [] as ProtoFile[], descriptorSet: undefined, reflectedFrom: undefined };
     const next = { ...clean, ...it.data };
     setD(next);
+    setKeyText(next.keyRef ?? '');
     setResult(undefined);
     setError(undefined);
     // saved without .proto files: describe the service through server reflection straight away
@@ -314,6 +318,8 @@ export function GrpcView() {
     }
   };
   const stop = () => sending && call('grpc.cancel', { id: sending });
+  // closing the tab ends its call: nothing else could
+  useEffect(() => () => void (sendingRef.current && call('grpc.cancel', { id: sendingRef.current }).catch(() => undefined)), []);
 
   const streamRows = sending ? live : (result?.messages ?? []);
   // the arrival sparkline's times once per change of the stream, not on every render of the view

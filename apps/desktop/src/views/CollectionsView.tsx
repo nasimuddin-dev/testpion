@@ -467,7 +467,7 @@ export function CollectionsView() {
                 ]}
               />
               <div className={cx('flex-1 min-h-0', tab !== 'run' && tab !== 'docs' && 'overflow-auto')}>
-                {tab === 'mock' && <MockPanel collectionId={draft.id} onOpenRequest={(requestId) => void openRef({ kind: 'request', collectionId: draft.id, requestId })} onShowRequests={() => setTab('requests')} />}
+                {tab === 'mock' && <MockPanel key={draft.id} collectionId={draft.id} onOpenRequest={(requestId) => void openRef({ kind: 'request', collectionId: draft.id, requestId })} onShowRequests={() => setTab('requests')} />}
                 {tab === 'overview' && (
                   <CollectionOverview
                     collection={draft}

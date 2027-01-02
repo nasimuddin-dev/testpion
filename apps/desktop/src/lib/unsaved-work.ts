@@ -111,8 +111,9 @@ export const mayDropUnsaved = (doing: 'workspace' | 'window' | 'reload'): Promis
  * Close tabs of a view whose items are saved in a library (environments, load tests, evaluations, prompts), from its
  * strip: the one question first when the tab on screen has unsaved changes. Resolves false when the tabs were kept.
  */
-export async function closeLibraryTabs<D>(tabs: { active: { id: string }; close(ids: string[], fresh: D): void }, ids: string[], fresh: D, o: { dirty: boolean; title: string }): Promise<boolean> {
-  if (dirtyClosing(ids, tabs.active.id, o.dirty) && !(await confirmCloseUnsaved([o.title]))) return false;
+export async function closeLibraryTabs<D>(tabs: { active: { id: string }; close(ids: string[], fresh: D): void }, ids: string[], fresh: D, o: { dirty: boolean; title: string; /** Closing tabs that are not on screen and have unsaved changes. */ others?: string[] }): Promise<boolean> {
+  const names = [...(dirtyClosing(ids, tabs.active.id, o.dirty) ? [o.title] : []), ...(o.others ?? [])];
+  if (names.length && !(await confirmCloseUnsaved(names))) return false;
   tabs.close(ids, fresh);
   return true;
 }

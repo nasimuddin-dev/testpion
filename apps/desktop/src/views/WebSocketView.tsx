@@ -194,6 +194,16 @@ export function WebSocketView() {
   useSaveShortcut('websocket', () => void save());
   const sessionRef = useRef<string | undefined>(undefined);
   sessionRef.current = session;
+  // closing the tab closes its connection, also one still being made (every open tab stays mounted)
+  const closer = useRef<() => void>(undefined);
+  const gone = useRef(false);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      closer.current?.();
+    };
+  }, []);
   useEffect(() => docDrafts.save(persistable(d)), [d, docDrafts]);
   // while it connects: what came for a session this tab may be about to get (a server that greets, or hangs up, at once is
   // faster than the answer with the session's id)
@@ -228,6 +238,9 @@ export function WebSocketView() {
           ? await call<{ id: string }>('sio.connect', { url: d.url, path: d.path || undefined, headers: d.headers, auth: d.auth, environment: env, ...place })
           : await call<{ id: string }>('wsock.connect', { url: d.url, protocols: d.protocols ? d.protocols.split(',').map((s) => s.trim()) : undefined, headers: d.headers, environment: env, ...place });
       sessionRef.current = r.id;
+      const close = kafka ? 'kafka.close' : mqtt ? 'mqtt.close' : sio ? 'sio.close' : 'wsock.close';
+      closer.current = () => void call(close, { id: r.id }).catch(() => undefined);
+      if (gone.current) return closer.current();
       setSession(r.id);
       const before = waiting.messages.filter((i) => i.id === r.id).map((i) => i.message);
       if (before.length) setMessages((m) => [...m, ...before].slice(-20000));

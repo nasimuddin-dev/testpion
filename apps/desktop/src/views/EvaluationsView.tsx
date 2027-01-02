@@ -532,7 +532,7 @@ export function EvaluationsView() {
       titleOf={(t) => saved.lib.items.find((i) => i.id === t.savedId)?.name ?? (t.id === tabs.active.id && d.name ? d.name : 'New evaluation')}
       dirty={dirty}
       onSelect={tabs.select}
-      onClose={(ids) => void closeLibraryTabs(tabs, ids, drafts.defaults, { dirty, title: current?.name ?? 'New evaluation' })}
+      onClose={(ids) => void closeLibraryTabs(tabs, ids, drafts.defaults, { dirty, title: current?.name ?? 'New evaluation', others: tabs.unsavedAway(ids, saved.lib.items, (i, draft) => !sameData({ ...drafts.defaults, ...i.data, name: i.name }, withKept(draft, i.data))) })}
       onKeep={tabs.keep}
       onRename={saved.ops.renameItem}
       onNew={() => tabs.newTab(drafts.defaults)}

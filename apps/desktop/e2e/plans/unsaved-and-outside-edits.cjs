@@ -53,10 +53,30 @@ const steps = [
      const text = await window.aps.invoke('tests.read', { path: ${JSON.stringify(FILE)} });
      return 'first: ' + first.endsWith('/health') + ' | panel took it: ' + !!took + ' | file kept: ' + text.includes('/users');`,
   ),
+  step(
+    'another-monitor-asks-before-dropping-the-form',
+    `await __t.view('Monitors'); await __t.sleep(900);
+     const row = (text) => vis('[data-tree-row]').find((e) => e.textContent.trim().startsWith(text));
+     await __t.waitFor(() => row('Public APIs health'), 8000);
+     const press = async (text) => { const b = [...document.querySelectorAll('button')].find((x) => x.offsetParent && x.textContent.trim() === text); if (!b) return false; await __t.real.click(b); await __t.sleep(700); return true; };
+     if (!row('Public APIs health')) return 'NO ROW';
+     await __t.real.click(row('Public APIs health')); await __t.sleep(700);
+     if (!(await press('Edit'))) return 'NO EDIT';
+     const name = () => vis('input[placeholder="e.g. API health"]')[0]; if (!name()) return 'NO FORM';
+     setInput(name(), 'Half typed'); await __t.sleep(400);
+     const other = () => row('Learn:');
+     await __t.real.click(other()); await __t.sleep(700);
+     const asked = await press('Cancel');
+     const kept = name()?.value === 'Half typed';
+     await __t.real.click(other()); await __t.sleep(700);
+     await press('Discard changes');
+     return 'asked: ' + asked + ' | kept: ' + kept + ' | gone: ' + !name();`,
+  ),
 ];
 
 module.exports = withExpect(steps, {
   'privacy-list-takes-a-new-line': /^new line kept: true \| typed: true$/,
   'discard-puts-the-saved-values-back': /^discarded: true$/,
   'step-panel-takes-an-outside-change': /^first: true \| panel took it: true \| file kept: true$/,
+  'another-monitor-asks-before-dropping-the-form': /^asked: true \| kept: true \| gone: true$/,
 });

@@ -36,6 +36,8 @@
 - Flow designer: the step panel takes a change saved in the Editor tab or pulled from git, instead of writing its old values back; a pending edit can no longer be written into another test file; changing a Start input keeps the other inputs' types and **required** marks.
 - Settings: **Discard changes** discards, the two lists on Privacy accept a new line, the preview size can be cleared and retyped, and the assistant cannot be pointed at a workspace provider when there is none.
 - A second bundle dropped while the import preview is open shows its own preview, and the Cookies window asks before an unsaved cookie is replaced.
+- The Mock tab shows each collection its own settings; a saved gRPC call sends its client-key variable; closing a tab ends its WebSocket, Socket.IO, MQTT, Kafka or gRPC connection.
+- Unsaved edits are asked about before they are dropped: a monitor being edited, a load test, evaluation or prompt tab that is not on screen, and the WebSocket mock definition.
 - MCP tool arguments: a whole number too long for JavaScript (an ID such as 9007199254740993) is sent as text with every digit, instead of rounded.
 - The **Pretty** view of an MCP tool result or resource shows long IDs with all their digits.
 - MCP tool arguments: switching tools no longer leaves one tool's JSON in another's field, **Run** sends what is on screen, and a tool that was removed no longer leaves "This server exposes no tools".

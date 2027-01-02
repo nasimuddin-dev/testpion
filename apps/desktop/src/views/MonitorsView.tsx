@@ -1,3 +1,4 @@
+import { useUnsaved } from '../lib/unsaved-work';
 import { RecentRuns } from '../components/charts';
 import { AiAction } from '../components/ai/AiAction';
 import { AlarmClock, ChevronDown, Folder, KeyRound, Pause, Pencil, Play, Plus } from 'lucide-react';
@@ -17,7 +18,7 @@ import { touchesFiles, type DataChangedEvent } from '../lib/data-changed';
 import { asError, call, on } from '../api';
 import type { MonitorResult } from '../lib/monitor-alerts';
 import { useIntent } from '../hooks';
-import { promptText, toastError, useApp, attempt, selectEnvironments } from '../store';
+import { promptText, toastError, useApp, attempt, selectEnvironments, confirmAction } from '../store';
 import { deleteWithUndo, removeToTrash } from '../lib/undo-delete';
 import { restoreFolder } from '../components/FolderList';
 import { openRef } from '../lib/open-ref';
@@ -123,6 +124,16 @@ export function MonitorsView() {
   const [resultsById, setResultsById] = useState<Record<string, MonitorResult[]>>({});
   const collections = useCollectionTree();
   const [editing, setEditing] = useState<MonitorDraft>();
+  // another monitor or a new form: unsaved edits are asked about first, and the new form starts from its own values
+  const editorDirty = useRef(false);
+  const [editKey, setEditKey] = useState(0);
+  const edit = async (next: MonitorDraft | undefined) => {
+    if (editorDirty.current && !(await confirmAction({ title: 'Unsaved changes', message: 'The monitor has unsaved changes.', confirmLabel: 'Discard changes', danger: true }))) return false;
+    editorDirty.current = false;
+    setEditKey((k) => k + 1);
+    setEditing(next);
+    return true;
+  };
   const [busy, setBusy] = useState<string[]>([]);
   // monitors open in tabs, like requests (several can be open and running at once); remembered
   const [openIds, setOpenIds] = useState<string[]>(() => {
@@ -141,8 +152,8 @@ export function MonitorsView() {
     }
   }, [openIds]);
   /** Open a monitor in its tab (or bring its tab forward). */
-  const openTab = (id: string) => {
-    setEditing(undefined);
+  const openTab = async (id: string) => {
+    if (editing && !(await edit(undefined))) return;
     setOpenIds((ids) => (ids.includes(id) ? ids : [...ids, id]));
     setSel(id);
   };
@@ -218,11 +229,11 @@ export function MonitorsView() {
       if (p?.monitorId) openTab(p.monitorId);
       if (p?.create?.evaluation) {
         // an evaluation's ▸ Monitor on a schedule…: nightly, with the pass-rate check on (a bot with sources keeps its own gates)
-        setEditing({ name: `${p.create.evaluationName ?? 'Evaluation'} nightly`, collectionId: '', evaluation: p.create.evaluation, everyMinutes: 1440, enabled: true, environment: useApp.getState().environment });
+        void edit({ name: `${p.create.evaluationName ?? 'Evaluation'} nightly`, collectionId: '', evaluation: p.create.evaluation, everyMinutes: 1440, enabled: true, environment: useApp.getState().environment });
       } else if (p?.create) {
         const testFile = p.create.testFile || undefined;
         const name = testFile ? testFile.replace(/^.*\//, '').replace(/\.(ya?ml|json)$/i, '') : '';
-        setEditing({ name, collectionId: testFile ? '' : (p.create.collectionId ?? ''), selection: testFile ? undefined : p.create.selection, testFile, everyMinutes: 15, enabled: true, environment: p.create.environment ?? useApp.getState().environment });
+        void edit({ name, collectionId: testFile ? '' : (p.create.collectionId ?? ''), selection: testFile ? undefined : p.create.selection, testFile, everyMinutes: 15, enabled: true, environment: p.create.environment ?? useApp.getState().environment });
       }
     },
     'monitors',
@@ -252,6 +263,7 @@ export function MonitorsView() {
   };
   const save = async (d: MonitorDraft) => {
     const saved = await call<MonitorRow>('monitor.save', { monitor: d });
+    editorDirty.current = false;
     setEditing(undefined);
     await load();
     setSel(saved.id);
@@ -290,7 +302,7 @@ export function MonitorsView() {
       ref: { kind: 'monitor', monitorId: m.id },
       name: m.name,
       on: {
-        edit: () => setEditing(m),
+        edit: () => void edit(m),
         run: () => void run(m),
         ...pauseAction(m),
         rename: () => void renameMonitor(m),
@@ -400,7 +412,7 @@ export function MonitorsView() {
                 folders={folders}
                 selected={editing ? undefined : sel}
                 onSelect={openTab}
-                onAdd={(folder) => setEditing({ ...newDraft(), ...(folder ? { folder } : {}) })}
+                onAdd={(folder) => void edit({ ...newDraft(), ...(folder ? { folder } : {}) })}
                 items={rows.map((m) => ({
                   id: m.id,
                   // a tenant's row sits under its monitor's row: it is named by its environment there
@@ -414,7 +426,7 @@ export function MonitorsView() {
                 itemActions={(id) => {
                   const m = rows.find((x) => x.id === id)!;
                   return {
-                    on: { edit: () => (openTab(id), setEditing(m)), run: () => void run(m), ...pauseAction(m), ...(m.tenant ? { rename: () => void renameMonitor(m) } : {}) },
+                    on: { edit: () => void openTab(id).then(() => edit(m)), run: () => void run(m), ...pauseAction(m), ...(m.tenant ? { rename: () => void renameMonitor(m) } : {}) },
                     disabled: busy.includes(id) || m.running ? { run: 'It is running now' } : {},
                   };
                 }}
@@ -442,7 +454,7 @@ export function MonitorsView() {
                     title="No monitors yet"
                     actions={
                       collections.length
-                        ? [{ label: 'New monitor', icon: <Plus size={12} />, onClick: () => setEditing(newDraft()) }]
+                        ? [{ label: 'New monitor', icon: <Plus size={12} />, onClick: () => void edit(newDraft()) }]
                         : [{ label: 'Create a collection first', onClick: () => useApp.getState().setView('collections'), primary: false }]
                     }
                   >
@@ -480,11 +492,10 @@ export function MonitorsView() {
             ]}
             onSelect={({ id }) => {
               if (id === NEW_TAB) return;
-              setEditing(undefined);
-              setSel(id);
+              void edit(undefined).then((left) => left && setSel(id));
             }}
             onClose={(ids, closing) => {
-              if (ids.includes(NEW_TAB)) setEditing(undefined);
+              if (ids.includes(NEW_TAB)) void edit(undefined);
               // a closed monitor's tab can be reopened (Ctrl+Shift+T)
               noteClosedTabs(closing.map((t) => (t.data ? { ref: { kind: 'monitor', monitorId: t.data.id }, label: t.data.name } : undefined)));
               closeTabs(ids.filter((id) => id !== NEW_TAB));
@@ -496,7 +507,7 @@ export function MonitorsView() {
         <div className="flex-1 min-h-0 overflow-auto">
         {/* a monitor is created and edited here, like any item in its editor, not in a dialog */}
         {editing ? (
-          <MonitorEditor key={editing.id ?? 'new'} draft={editing} collections={collections} onCancel={() => setEditing(undefined)} onSave={save} />
+          <MonitorEditor key={editKey} draft={editing} collections={collections} onCancel={() => ((editorDirty.current = false), setEditing(undefined))} onSave={save} onDirty={(d) => (editorDirty.current = d)} />
         ) : current ? (
           <MonitorDetail
             m={current}
@@ -505,7 +516,7 @@ export function MonitorsView() {
             folderNames={names(collections.find((c) => c.id === current.collectionId), current.selection)}
             busy={busy.includes(current.id) || current.running}
             onRun={() => void run(current)}
-            onEdit={() => setEditing(current)}
+            onEdit={() => void edit(current)}
             onToggle={() => void toggle(current)}
             onPause={(minutes) => void pauseFor(current, minutes)}
             onApprove={() => attempt(async () => void (await call('monitor.approve', { id: current.id }))).then(load)}
@@ -515,7 +526,7 @@ export function MonitorsView() {
           loaded &&
           (rows.length > 0 ? (
             // every tab closed: the shared empty state of a tab view (Tests, Load tests, Evaluations, Playground, Environments)
-            <NoOpenItems icon={AlarmClock} title="No open monitors" newLabel="New monitor" onNew={() => setEditing(newDraft())}>
+            <NoOpenItems icon={AlarmClock} title="No open monitors" newLabel="New monitor" onNew={() => void edit(newDraft())}>
               Open a monitor from the list: its uptime, response times and runs show here.
               <div className="mt-3 flex items-center justify-center gap-2 text-xs text-muted" data-output="monitors.status">
                 <span>Every monitor as a page to host:</span>
@@ -526,7 +537,7 @@ export function MonitorsView() {
             <Empty
               icon={<AlarmClock size={24} />}
               title="Run collections and flows on a schedule"
-              actions={[{ label: 'New monitor', icon: <Plus size={13} />, onClick: () => setEditing({ name: '', collectionId: collections[0]?.id ?? '', everyMinutes: 15, enabled: true, environment: useApp.getState().environment }) }]}
+              actions={[{ label: 'New monitor', icon: <Plus size={13} />, onClick: () => void edit({ name: '', collectionId: collections[0]?.id ?? '', everyMinutes: 15, enabled: true, environment: useApp.getState().environment }) }]}
             >
               A monitor runs a collection (or some of its folders) or a test file / flow every few minutes while TestPion is open, and tells you when it starts failing. From the terminal: testpion monitor.
             </Empty>
@@ -772,7 +783,7 @@ function monitorSnapshot(m: Partial<MonitorDraft>): string {
   return JSON.stringify(['name', 'folder', 'collectionId', 'selection', 'testFile', 'evaluation', 'limit', 'gates', 'judgeSample', 'judgeBudgetUsdPerDay', 'rotate', 'maxCostUsd', 'baseline', 'maxDrop', 'environment', 'environmentGroup', 'everyMinutes', 'cron', 'enabled', 'iterations', 'bail', 'webhook', 'alertMail', 'alertAfter', 'maxP95Ms', 'minCertDays', 'quiet', 'timezone'].map((k) => x[k] ?? null));
 }
 
-function MonitorEditor({ draft, collections, onCancel, onSave }: { draft: MonitorDraft; collections: Collection[]; onCancel(): void; onSave(d: MonitorDraft): Promise<void> }) {
+function MonitorEditor({ draft, collections, onCancel, onSave, onDirty }: { draft: MonitorDraft; collections: Collection[]; onCancel(): void; onSave(d: MonitorDraft): Promise<void>; onDirty(dirty: boolean): void }) {
   const unit0 = draft.everyMinutes % 1440 === 0 ? UNITS[2] : draft.everyMinutes % 60 === 0 ? UNITS[1] : UNITS[0];
   const [d, setD] = useState<MonitorDraft>(draft);
   const setMail = (part: Partial<NonNullable<MonitorDraft['alertMail']>>) => {
@@ -808,9 +819,16 @@ function MonitorEditor({ draft, collections, onCancel, onSave }: { draft: Monito
   // the monitor changed on disk (a pull, the CLI, an agent): follow it, or ask when the form has edits (WF-15)
   const unitF = (UNITS.find((u) => u.id === unit) ?? UNITS[0]).f;
   const base = useRef(monitorSnapshot(draft));
+  const shownNow = () => monitorSnapshot(unit === 'cron' ? { ...d, cron: cronText } : { ...d, everyMinutes: Number(every) * unitF, cron: undefined });
+  const gatesAtStart = useRef(gatesText);
+  const dirty = shownNow() !== base.current || gatesText !== gatesAtStart.current;
+  useEffect(() => {
+    onDirty(dirty);
+  }, [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
+  useUnsaved('monitor-editor', dirty, 'the monitor being edited', { view: 'monitors', volatile: true });
   useExternalChange<MonitorDraft>({
     kinds: ['library'],
-    items: () => (d.id ? [{ key: d.id, label: d.name || draft.name, base: base.current, dirty: monitorSnapshot(unit === 'cron' ? { ...d, cron: cronText } : { ...d, everyMinutes: Number(every) * unitF, cron: undefined }) !== base.current }] : []),
+    items: () => (d.id ? [{ key: d.id, label: d.name || draft.name, base: base.current, dirty: shownNow() !== base.current }] : []),
     read: async (keys) => {
       const m = (await call<MonitorDraft[]>('monitor.list')).find((x) => x.id === keys[0]);
       return new Map(m ? [[keys[0]!, { snapshot: monitorSnapshot(m), value: m }]] : []);
@@ -829,7 +847,10 @@ function MonitorEditor({ draft, collections, onCancel, onSave }: { draft: Monito
   });
   // File ▸ New ▸ Monitor opens the editor before the collections have loaded
   useEffect(() => {
-    if (target === 'collection' && !d.collectionId && collections[0]) setD((x) => ({ ...x, collectionId: collections[0]!.id }));
+    if (target !== 'collection' || d.collectionId || !collections[0]) return;
+    // chosen by the form, not by the person: not an unsaved change
+    if (!dirty) base.current = monitorSnapshot({ ...JSON.parse(JSON.stringify(d)), everyMinutes: Number(every) * unitF, collectionId: collections[0].id, ...(unit === 'cron' ? { cron: cronText } : { cron: undefined }) });
+    setD((x) => ({ ...x, collectionId: collections[0]!.id }));
   }, [collections, d.collectionId, target]);
   const col = collections.find((c) => c.id === d.collectionId);
   // what the monitor's recent runs measured, to help choose a response time limit

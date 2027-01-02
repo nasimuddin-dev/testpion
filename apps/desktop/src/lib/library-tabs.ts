@@ -140,5 +140,12 @@ export function useLibraryTabs<D>(group: string, drafts: Drafts<D>, opts: { keep
   /** The active tab now shows this saved item (after Save, or Save as). */
   const setSaved = (savedId: string | undefined) => update((x) => ({ ...x, tabs: x.tabs.map((t) => (t.id === x.active ? { ...t, savedId, preview: false } : t)) }));
 
-  return { tabs: st.empty ? [] : st.tabs, empty: !!st.empty, active: tab, d: cur.d, setD, setDFor, open, newTab, select, close, keep, setSaved };
+  /** The names of the saved items whose tab, among `ids` and not on screen, holds a draft that differs from them. */
+  const unsavedAway = <I extends { id: string; name: string }>(ids: string[], items: readonly I[], differs: (item: I, draft: D) => boolean): string[] =>
+    stRef.current.tabs.flatMap((t) => {
+      const item = t.id !== curRef.current.id && ids.includes(t.id) ? items.find((i) => i.id === t.savedId) : undefined;
+      return item && differs(item, draftsOf(t.id).load()) ? [item.name] : [];
+    });
+
+  return { unsavedAway, tabs: st.empty ? [] : st.tabs, empty: !!st.empty, active: tab, d: cur.d, setD, setDFor, open, newTab, select, close, keep, setSaved };
 }
