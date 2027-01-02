@@ -56,7 +56,7 @@ export function McpClientRequestDialog({ current, onDone }: { current: ClientReq
         </div>
         <p className="text-sm mb-2 whitespace-pre-wrap">{current.params.message}</p>
         <div className="border border-line rounded-md">
-          <JsonSchemaForm schema={(current.params.requestedSchema ?? {}) as never} value={values} onChange={setValues} />
+          <JsonSchemaForm key={String(current.id)} schema={(current.params.requestedSchema ?? {}) as never} value={values} onChange={setValues} />
         </div>
       </Modal>
     );

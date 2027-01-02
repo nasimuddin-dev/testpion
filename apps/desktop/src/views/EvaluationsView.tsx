@@ -408,7 +408,11 @@ export function EvaluationsView() {
                   on: {
                     run: () =>
                       void openSaved(id).then((it) => {
-                        if (it) void startRun({ ...drafts.load(), ...it.data, name: it.name });
+                        if (!it) return;
+                        // its own settings (not those of whatever tab is open), and estimated first as the Run button does
+                        const x: Draft = { ...drafts.defaults, ...it.data, name: it.name };
+                        if (x.type === 'rag' && ragTargets.lib.items.some((t) => t.id === x.target) && x.evaluators.some((e) => spendsOnJudge(resolveMetric(e.type), e))) setEstimating(x);
+                        else void startRun(x);
                       }),
                     // a pipeline that runs it: the CI dialog opens with this evaluation picked (a bot with sources runs `rag run`)
                     ci: () => {

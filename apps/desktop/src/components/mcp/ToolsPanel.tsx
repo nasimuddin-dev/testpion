@@ -18,7 +18,7 @@ import { Badge, Bar, BAR_WRAPS, Button, cx, Empty, FilterInput, Segmented, Split
 import { ResponseSplit } from '../ResponseSplit';
 import { type Tool } from './McpPanels';
 import { McpAppView } from './McpAppView';
-import { jsonPretty, outputFileName } from '@testpion/shared';
+import { jsonPretty, outputFileName, parseJsonForView } from '@testpion/shared';
 import { OutputHeader } from '../output/OutputFrame';
 import type { OutputSpec } from '../output/output-core';
 import { saveAsTest, saveAsTestLabel } from '../../lib/save-test';
@@ -57,6 +57,10 @@ export function ToolsPanel({ serverId, tools, focus }: { serverId: string; tools
     setRaw(false);
   }, [focus, tools, setSel, setArgs, setRaw]);
   const tool = tools.find((t) => t.name === sel);
+  // the tool that was picked is gone (renamed, removed, another version of the server): the first one
+  useEffect(() => {
+    if (tools.length && !tool) setSel(tools[0]!.name);
+  }, [tools, tool, setSel]);
   const value = (sel && args[sel]) || {};
   const exec = async () => {
     if (!tool) return;
@@ -182,7 +186,7 @@ export function ToolsPanel({ serverId, tools, focus }: { serverId: string; tools
                 ) : (
                   <>
                     {tool.description && <p className="px-3 pt-3 text-sm text-muted">{tool.description}</p>}
-                    <JsonSchemaForm schema={tool.inputSchema as never} value={value} onChange={(v) => setArgs({ ...args, [tool.name]: v })} />
+                    <JsonSchemaForm key={tool.name} schema={tool.inputSchema as never} value={value} onChange={(v) => setArgs({ ...args, [tool.name]: v })} />
                   </>
                 ))}
               {sub === 'schema' && <JsonTree data={{ inputSchema: tool.inputSchema, ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}), ...(tool.annotations ? { annotations: tool.annotations } : {}) }} />}
@@ -278,7 +282,7 @@ export function ToolResult({ r, name, app }: { r: Extract<ToolRun, { content: un
             let parsed: unknown;
             if (c.type === 'text' && c.text) {
               try {
-                parsed = JSON.parse(c.text);
+                parsed = parseJsonForView(c.text); // (long ids keep their digits)
               } catch {
                 parsed = undefined;
               }

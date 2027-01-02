@@ -62,6 +62,19 @@ const steps = [
      return 'was enabled: ' + !before + ' | now disabled: ' + vis('[data-toolset-save]')[0].disabled + ' | tools in file: ' + r.definition.tools.map((t) => t.name).join(', ') + ' | script saved: ' + (ping?.responses?.[0]?.script ?? '').includes('pong') + ' | yaml has script: ' + /script:/.test(r.text);`,
   ),
   s(
+    'unsaved-edits-survive-another-tab',
+    `const field = () => vis('main [data-toolset] input[aria-label="Instructions for the agent"]')[0];
+     const was = field().value;
+     setVal(field(), was + ' (not saved yet)'); await __t.sleep(300);
+     tab('Settings')?.click(); await __t.sleep(800);
+     const left = !field();
+     tab('Tools')?.click(); const back = await __t.waitFor(() => field(), 5000); await __t.sleep(500);
+     const kept = field().value.endsWith('(not saved yet)');
+     const dirty = !vis('[data-toolset-save]')[0].disabled;
+     setVal(field(), was); await __t.sleep(500);
+     return 'left: ' + left + ' | kept: ' + kept + ' | still unsaved: ' + dirty + ' | undone: ' + vis('[data-toolset-save]')[0].disabled;`,
+  ),
+  s(
     'serve-box-has-the-commands',
     `vis('[data-toolset-serve]')[0]?.click(); await __t.sleep(600);
      const cmds = vis('[data-toolset-command]').map((c) => c.textContent.trim());
@@ -99,6 +112,7 @@ module.exports = withExpect(
     'try-answers-from-the-definition': /^result: success \| mentions Paris: true \| celsius: true$/,
     'a-script-tool-computes-its-answer': /^tools: get_forecast, get_alerts, ping \| result: success \| pong 42: true \| script badge: true$/,
     'save-writes-the-yaml': /^was enabled: true \| now disabled: true \| tools in file: get_forecast, get_alerts, ping \| script saved: true \| yaml has script: true$/,
+    'unsaved-edits-survive-another-tab': /^left: true \| kept: true \| still unsaved: true \| undone: true$/,
     'serve-box-has-the-commands':
       /^stdio: testpion mock-mcp mocks\/weather\.mcp-mock\.yaml \| http: testpion mock-mcp mocks\/weather\.mcp-mock\.yaml --http -p 3333 \| config: true \| copy buttons: 3$/,
     'yaml-view-edits-the-raw-file': /^language: yaml \| has ping: true \| raw edit saved: Answers pong \(edited raw\)\. \| back to form: get_forecast, get_alerts, ping$/,

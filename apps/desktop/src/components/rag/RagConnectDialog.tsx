@@ -1,5 +1,5 @@
 import { Eye, Play, Save } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useRef } from 'react';
 import { plural, RAG_MAP_SLOTS, RAG_PROTOCOLS, RAG_TARGET_PRESETS, assignSlot, emptyMapping, findRagTargetPreset, ragStepTemplate, type RagLimits, type RagMapSlot, type RagMapping, type RagProtocol, type RagTarget } from '@testpion/shared';
 import type { AiTaskResult, RagProbe, RagSample } from '@testpion/core';
 import { asError, call } from '../../api';
@@ -106,6 +106,9 @@ export function RagConnectDialog({ id, folder, onClose, onSaved }: { id?: string
   }, [stepText]);
   const cleanLimits = Object.fromEntries(Object.entries(limits).filter(([, v]) => typeof v === 'number' && v >= 0)) as RagLimits;
   const target: RagTarget | undefined = parsed.step ? { protocol, step: parsed.step, mapping, ...(readOnly ? { readOnly: true } : {}), ...(Object.keys(cleanLimits).length ? { limits: cleanLimits } : {}), ...(conversation ? { conversation: { mode: conversation, ...(conversation === 'server-session' && cookies ? { cookies: true } : {}) } } : {}) } : undefined;
+  // what the dialog showed once the stored bot was read into it: a change of any setting is an edit
+  const base = useRef<string | undefined>(undefined);
+  if (loaded && target && base.current === undefined) base.current = JSON.stringify(target);
 
   /** One-click start from a framework's request and mapping (OpenAI-compatible, LangServe, LlamaIndex, Haystack, Dify, Flowise …). */
   const applyPreset = (id: string) => {
@@ -199,7 +202,7 @@ export function RagConnectDialog({ id, folder, onClose, onSaved }: { id?: string
     try {
       const { problems: p } = await call<{ problems: string[] }>('rag.check', { target });
       if (p.length) return void setError(p[0]);
-      const savedId = await targets.put({ id, name: name.trim(), folder: existing ? existing.folder : folder, data: target });
+      const savedId = await targets.put({ id, name: name.trim(), folder: existing ? existing.folder : folder, data: { ...(existing?.data.description !== undefined ? { description: existing.data.description } : {}), ...(existing?.data.timeoutMs !== undefined ? { timeoutMs: existing.data.timeoutMs } : {}), ...target } });
       useApp.getState().toast(`Saved the bot "${name.trim()}"`, 'success');
       onSaved?.(savedId, name.trim());
       onClose();
@@ -221,7 +224,7 @@ export function RagConnectDialog({ id, folder, onClose, onSaved }: { id?: string
         title={existing ? `Bot · ${existing.name}` : 'Connect a bot'}
         onClose={onClose}
         onSubmit={() => void save()}
-        dirty={existing ? loaded && (name !== existing.name || stepText !== stringifyYaml(existing.data.step)) : typedAnything(name) || stepText !== ragStepTemplate(protocol)}
+        dirty={existing ? loaded && (name !== existing.name || stepText !== stringifyYaml(existing.data.step) || (!!base.current && !!target && JSON.stringify(target) !== base.current)) : typedAnything(name) || stepText !== ragStepTemplate(protocol)}
         busy={busy}
         width={1040}
         footer={

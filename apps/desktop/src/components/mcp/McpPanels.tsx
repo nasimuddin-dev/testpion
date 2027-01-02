@@ -1,4 +1,5 @@
 import { CodeBlock } from '../CodeBlock';
+import { parseJsonForView } from '@testpion/shared';
 import { Braces, FileText, MessageSquare } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { asError, call, on, type NormalizedError } from '../../api';
@@ -217,7 +218,7 @@ export function ResourcesPanel({ serverId, disc }: { serverId: string; disc: Dis
               content.contents.map((c, i) => {
                 let parsed: unknown;
                 try {
-                  parsed = c.text ? JSON.parse(c.text) : undefined;
+                  parsed = c.text ? parseJsonForView(c.text) : undefined; // (long ids keep their digits)
                 } catch {
                   parsed = undefined;
                 }

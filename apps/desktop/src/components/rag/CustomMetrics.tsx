@@ -1,5 +1,5 @@
 import { Copy, FlaskConical, Play, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useRef } from 'react';
 import { CUSTOM_METRIC_KINDS, type CustomMetricKind } from '@testpion/shared';
 import { call } from '../../api';
 import { confirmAction, promptText, toastError, useApp, attempt } from '../../store';
@@ -173,6 +173,8 @@ export function MetricEditor({ id: initial, kind: startKind, onClose, onSaved }:
   const [trying, setTrying] = useState(false);
   const [description, setDescription] = useState('');
   const checked = useDebounced(text, 350);
+  const now = useRef({ text, opened });
+  now.current = { text, opened };
   const validId = /^[a-z0-9][a-z0-9-]{0,62}$/.test(id);
   // the text of the file, or a starting file of the chosen kind
   useEffect(() => {
@@ -181,13 +183,20 @@ export function MetricEditor({ id: initial, kind: startKind, onClose, onSaved }:
       return;
     }
     if (!validId) return;
+    let live = true; // (a late answer for a shorter id is not taken)
     void call<{ text: string; exists: boolean }>('rag.customMetric.get', { id, kind }).then((r) => {
-      setText(r.text);
+      if (!live) return;
+      // what was typed in a new metric stays when its id changes; only the id in it follows
+      const edited = !r.exists && now.current.text !== undefined && now.current.text !== now.current.opened;
+      setText(edited ? now.current.text!.replace(/^id:[ \t]*.*$/m, `id: ${id}`) : r.text);
       setOpened(r.text);
       setSaved(r.exists ? r.text : '');
       setExists(r.exists);
       setResults(undefined);
     }, toastError);
+    return () => {
+      live = false;
+    };
     // the text is read when the id or the kind of a NEW metric changes, not as it is edited
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initial, validId ? id : '', exists ? '' : kind]);

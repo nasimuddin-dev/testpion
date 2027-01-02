@@ -17,6 +17,7 @@ import { ToolResult, type ToolRun } from './ToolsPanel';
 import { useAiEnabled } from '../../lib/use-ai-enabled';
 import { LABEL } from '../../lib/vocabulary';
 import { aiButton } from '../../lib/ai-menu';
+import { afterScopeChange, scopedKey } from '../../lib/ws-scope';
 
 /**
  * The Tools tab of a mock MCP server: the toolset an agent will see, designed here. The mock file (`*.mcp-mock.yaml`)
@@ -34,6 +35,11 @@ export interface ToolsetEditorHandle {
 
 const kindOf = (r: McpMockResponse): ResponseKind => (r.script !== undefined ? 'script' : r.content ? 'content' : r.json !== undefined ? 'json' : 'text');
 const EMPTY_SCHEMA = { type: 'object', properties: {} };
+/** Unsaved edits of a toolset, by its file: the editor is unmounted whenever another part of the server is looked at. */
+const drafts = new Map<string, { def: McpMockDefinition; text: string; mode: 'form' | 'yaml'; base: string }>(); // bounded: the mock files edited and not saved
+const draftKey = (file: string) => scopedKey(file) ?? file;
+afterScopeChange(() => drafts.clear());
+
 const NEW_TOOL = (): MockTool => ({ name: 'new_tool', description: '', inputSchema: { type: 'object', properties: {}, required: [] }, responses: [{ json: { ok: true } }] });
 
 export const ToolsetEditor = forwardRef<ToolsetEditorHandle, { file: string; serverName: string; connected?: boolean }>(function ToolsetEditor({ file, serverName, connected }, ref) {
@@ -51,9 +57,13 @@ export const ToolsetEditor = forwardRef<ToolsetEditorHandle, { file: string; ser
     try {
       const l = await call<Loaded>('mcp.mock.read', { file, name: serverName.replace(/\s*\(mock\)$/i, '') });
       setLoaded(l);
-      setDef(l.definition);
-      setText(l.text);
+      // unsaved edits of this file from before the editor was left (another tab of the server, another server)
+      const kept = drafts.get(draftKey(file));
+      setDef(kept?.def ?? l.definition);
+      setText(kept?.text ?? l.text);
+      setMode(kept?.mode ?? 'form');
       setSel(0);
+      if (kept && kept.base !== l.text) useApp.getState().toast(`${file} changed on disk; your unsaved edits are shown, and saving replaces it.`, 'info');
     } catch (e) {
       setLoadError(asError(e));
     }
@@ -62,6 +72,13 @@ export const ToolsetEditor = forwardRef<ToolsetEditorHandle, { file: string; ser
   const tools = def.tools ?? [];
   const tool = tools[sel];
   const dirty = !!loaded && (!loaded.exists || (mode === 'yaml' ? text !== loaded.text : JSON.stringify(def) !== JSON.stringify(loaded.definition)));
+  useEffect(() => {
+    if (!loaded) return;
+    if (dirty && (loaded.exists || JSON.stringify(def) !== JSON.stringify(loaded.definition) || mode === 'yaml')) drafts.set(draftKey(file), { def, text, mode, base: loaded.text });
+    else drafts.delete(draftKey(file));
+  }, [loaded, dirty, def, text, mode, file]);
+  const now = useRef({ mode, text });
+  now.current = { mode, text };
   const update = (next: McpMockDefinition) => setDef(next);
   const setTools = (list: MockTool[]) => update({ ...def, tools: list });
   const patchTool = (i: number, t: Partial<MockTool>) => setTools(tools.map((x, j) => (j === i ? { ...x, ...t } : x)));
@@ -94,7 +111,8 @@ export const ToolsetEditor = forwardRef<ToolsetEditorHandle, { file: string; ser
   const switchMode = async (m: 'form' | 'yaml') => {
     if (m === mode) return;
     if (m === 'yaml') {
-      setText(stringifyYaml({ schemaVersion: '1.0', ...def }));
+      // (an unchanged form shows the file as it was written, with its comments)
+      setText(loaded?.exists && JSON.stringify(def) === JSON.stringify(loaded.definition) ? loaded.text : stringifyYaml({ schemaVersion: '1.0', ...def }));
       return setMode('yaml');
     }
     await attempt(async () => {
@@ -144,7 +162,19 @@ export const ToolsetEditor = forwardRef<ToolsetEditorHandle, { file: string; ser
           } catch (e) {
             return `it is not a mock definition: ${asError(e).message}`;
           }
-          setDef({ ...def, ...d, name: d.name || def.name });
+          // onto what is there now: edits made while the assistant worked stay, also those typed as YAML
+          let typed: McpMockDefinition | undefined;
+          if (now.current.mode === 'yaml') {
+            try {
+              typed = await call<McpMockDefinition>('mcp.mock.parse', { text: now.current.text });
+            } catch (e) {
+              return `the YAML being edited does not parse: ${asError(e).message}`;
+            }
+          }
+          setDef((cur) => {
+            const base = typed ?? cur;
+            return { ...base, ...d, name: d.name || base.name };
+          });
           setMode('form');
           setSel(0);
           return { done: `${d.tools?.length ?? 0} AI-generated tools loaded: review them, Try one, then Save` };
@@ -412,7 +442,7 @@ function ToolForm({ tool, index, definition, onChange }: { tool: MockTool; index
         </Bar>
         <Split id="mcp-toolset-result" initial={40}>
           <div className="h-full overflow-auto">
-            <JsonSchemaForm schema={(tool.inputSchema ?? EMPTY_SCHEMA) as never} value={args} onChange={setArgs} />
+            <JsonSchemaForm key={tool.name} schema={(tool.inputSchema ?? EMPTY_SCHEMA) as never} value={args} onChange={setArgs} />
           </div>
           <div className="h-full min-h-0">
             {result ? (

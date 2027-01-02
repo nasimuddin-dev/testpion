@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { Button, IconButton, Select, Textarea } from './ui';
 
@@ -25,6 +26,29 @@ function typeOf(s: Schema): string {
 }
 
 /** Generates an input form from a JSON Schema (MCP tool input schemas). Falls back to raw JSON for complex shapes. */
+/** An object or a list typed as JSON: taken as soon as it parses (so Run sends what is on screen), else said. */
+function JsonField({ object, value, onChange }: { object: boolean; value: unknown; onChange(v: unknown): void }) {
+  const [bad, setBad] = useState(false);
+  return (
+    <>
+      <Textarea
+        className="field mono min-h-20 text-xs"
+        placeholder={object ? '{ }' : '[ ]'}
+        defaultValue={value === undefined ? '' : JSON.stringify(value, null, 2)}
+        onChange={(e) => {
+          try {
+            onChange(e.target.value.trim() ? JSON.parse(e.target.value) : undefined);
+            setBad(false);
+          } catch {
+            setBad(true);
+          }
+        }}
+      />
+      {bad && <span className="text-xs text-warn">Not valid JSON yet: the last value that was is sent.</span>}
+    </>
+  );
+}
+
 export function JsonSchemaForm({ schema, value, onChange }: { schema: Schema; value: Record<string, unknown>; onChange(v: Record<string, unknown>): void }) {
   const props = schema.properties ?? {};
   if (!Object.keys(props).length) return <div className="text-sm text-muted p-3">This tool takes no arguments.</div>;
@@ -93,20 +117,7 @@ function SchemaField({ name, schema, required, value, onChange }: { name: string
       </div>
     );
   } else if (t === 'object' || t === 'array')
-    input = (
-      <Textarea
-        className="field mono min-h-20 text-xs"
-        placeholder={t === 'object' ? '{ }' : '[ ]'}
-        defaultValue={value === undefined ? '' : JSON.stringify(value, null, 2)}
-        onBlur={(e) => {
-          try {
-            onChange(e.target.value.trim() ? JSON.parse(e.target.value) : undefined);
-          } catch {
-            /* keep */
-          }
-        }}
-      />
-    );
+    input = <JsonField object={t === 'object'} value={value} onChange={onChange} />;
   else input = <input className="field mono" value={value === undefined ? '' : String(value)} placeholder={schema.default !== undefined ? `default: ${schema.default}` : ''} onChange={(e) => onChange(e.target.value === '' ? undefined : e.target.value)} />;
   return (
     <label className="flex flex-col gap-1">

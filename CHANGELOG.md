@@ -31,6 +31,11 @@
 
 **Fixed**
 
+- A mock MCP server's **Tools** tab keeps your unsaved edits when you look at another tab or server, its YAML view shows an unchanged file with its comments, and **Generate with AI** no longer replaces what you typed meanwhile.
+- The **Pretty** view of an MCP tool result or resource shows long IDs with all their digits.
+- MCP tool arguments: switching tools no longer leaves one tool's JSON in another's field, **Run** sends what is on screen, and a tool that was removed no longer leaves "This server exposes no tools".
+- A saved evaluation run from its menu uses its own settings (not those of the open tab) and shows the cost estimate first, as **Run** does.
+- AI testing: trying another reviewer on a sample scores the same sample; changing the id of a new custom metric keeps what you typed; **Connect a bot** asks before dropping changed settings, and saving keeps a description and timeout set in the file.
 - The secret check before a commit, and exports, see a signing secret typed into the `key` of a `jwt` check, in test files and in saved requests, and replace it with `{{jwtSecret}}`.
 - A check can tell two long IDs apart. A response with `9007199254740993` no longer passes a check for `9007199254740992`, and passes one for its own digits, when the expected value is written as text (`equals`, `not-equals`, `contains`, `jmespath`, `jq`).
 - **Dependencies:** `js-yaml` 4.3.3 and `ws` 8.23.4, which close five high advisories.

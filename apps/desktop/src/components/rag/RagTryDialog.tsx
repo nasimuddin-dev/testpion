@@ -66,13 +66,15 @@ export function RagTryDialog({
     void call<ProviderConfig[]>('ai.providers').then(setProviders, () => undefined);
   }, []);
 
+  // the sample's own contexts (their ids, chunks of several lines) as long as neither field was changed
+  const untouched = !!initial?.contexts && contexts === initial.contexts.map((c) => c.text).join('\n') && pictures === initial.contexts.flatMap((c) => (c.image ? [c.image] : [])).join('\n');
   // the sample as typed (contexts one per line, gold ids separated by commas)
   const effective: TrySample = useMemo(
     () =>
       source === 'probe'
         ? sample
-        : { ...sample, record: fieldsText.trim() ? undefined : sample.record, question: q || undefined, contexts: [...lines(contexts).map((text) => ({ text })), ...lines(pictures).map((image) => ({ text: '', image }))], referenceIds: ids.split(',').map((x) => x.trim()).filter(Boolean) },
-    [source, sample, q, contexts, ids, pictures, fieldsText],
+        : { ...sample, record: fieldsText.trim() ? undefined : sample.record, question: q || undefined, contexts: untouched ? initial!.contexts : [...lines(contexts).map((text) => ({ text })), ...lines(pictures).map((image) => ({ text: '', image }))], referenceIds: ids.split(',').map((x) => x.trim()).filter(Boolean) },
+    [source, sample, q, contexts, ids, pictures, fieldsText, untouched, initial],
   );
   const judgeParam = j.provider || j.model || allowImages ? { ...j, ...(allowImages ? { allowImages: true } : {}) } : undefined;
   // the other fields of a record, typed as JSON (a conversation, tool calls, should_refuse …); text that is not JSON yet is left out
