@@ -180,8 +180,6 @@ export function createUpstream(o: { trustedCa(): string[] | undefined; insecure(
   };
 }
 
-export type Upstream = ReturnType<typeof createUpstream>;
-
 /**
  * Try a gateway: open a tunnel (https) or ask for the head of the page (http) through it, and say what happened in words. Never
  * rejects; `via` is `direct` when the gateway does not apply to the URL (the bypass list, loopback).

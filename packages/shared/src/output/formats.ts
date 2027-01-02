@@ -52,7 +52,6 @@ export const PROGRESS_THRESHOLD = 5 * 1024 * 1024;
 /* ------------------------------------------------------------------ builders */
 
 export const jsonPretty = (v: unknown): string => (JSON.stringify(v, null, 2) ?? 'null') + '\n';
-export const jsonMin = (v: unknown): string => JSON.stringify(v) ?? 'null';
 /** One JSON value per line (a list's items; anything else is one line). */
 export const jsonLines = (items: unknown): string => (Array.isArray(items) ? items : [items]).map((i) => JSON.stringify(i) ?? 'null').join('\n') + '\n';
 

@@ -64,4 +64,3 @@ export type TypedRpcMethod = keyof RpcResults;
 export type RpcParamsOf<M extends string> = M extends keyof RpcParamTypes ? RpcParamTypes[M] : Record<string, any> | undefined;
 
 /** Every method of the table with its parameters and answer. */
-export type RpcMethods = { [M in keyof RpcParamTypes]: { params: RpcParamTypes[M]; result: M extends keyof RpcResults ? RpcResults[M] : unknown } };
