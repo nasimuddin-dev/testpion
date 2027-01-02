@@ -80,7 +80,7 @@ Next to review: `DebuggerTools` from `FramesView` on, `DockRules`' script and sh
 
 ## 2027-01-01, 20:04 (the 20:00 run)
 
-**NOT PUSHED: eleven local commits on main since 67fb31b1.** The dependency audit is still red (`js-yaml`, `ws`; what to do after a yes: the entry of 2026-12-30, 20:34). **The owner decides.**
+**PUSHED LATER, 2027-01-01 at 23:15: the owner approved the two updates (`js-yaml` 4.3.3, `ws` 8.23.4; by hand in the lock file, because `npm audit fix` changes 69 packages).** At the time: **not pushed: eleven local commits on main since 67fb31b1.** The dependency audit was still red (`js-yaml`, `ws`; what to do after a yes: the entry of 2026-12-30, 20:34). **The owner decides.**
 
 **Research:** two searches, no December release of another client and no MCP news that is missing here (the next revision of MCP stays 2027-03-30). The four small gaps of the market table are built; of the rest 3 and 6 wait for the owner, 18 and 19 are low. So: the start of the command line (its test failed since midday) and the candidate about long numbers.
 
@@ -96,7 +96,7 @@ Next to review: `DebuggerTools` from `FramesView` on, `DockRules`' script and sh
 
 ## 2027-01-01, 11:20 to 15:20 (an owner's session, "continue the development loop next 4 hours")
 
-**NOT PUSHED: all local commits on main since 67fb31b1.** The dependency audit is still red (`js-yaml`, `ws`; what to do after a yes: the entry of 2026-12-30, 20:34). **The owner decides.**
+**PUSHED LATER, 2027-01-01 at 23:15: the owner approved the two updates (`js-yaml` 4.3.3, `ws` 8.23.4; by hand in the lock file, because `npm audit fix` changes 69 packages).** At the time: **not pushed: all local commits on main since 67fb31b1.** The dependency audit was still red (`js-yaml`, `ws`; what to do after a yes: the entry of 2026-12-30, 20:34). **The owner decides.**
 
 **Research:** lists of common gaps in API testing name retries and idempotency first (https://tech-insider.org/api-testing-tools-postman-vs-bruno-vs-insomnia-vs-hoppscotch-2026/); WireMock answers a request differently the second time with its scenarios (https://wiremock.org/2.x/docs/stubbing). No other client has a check for either.
 
