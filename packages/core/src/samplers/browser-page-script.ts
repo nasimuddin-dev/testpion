@@ -7,10 +7,13 @@ export const PAGE_SCRIPT = String.raw`(() => {
   const low = (s) => norm(s).toLowerCase();
   const FIELD = 'input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=reset]):not([type=image]), textarea, select, [contenteditable=""], [contenteditable=true], [role=textbox], [role=combobox], [role=checkbox], [role=switch], [role=radio]';
   const CLICK = 'button, a[href], summary, label, input[type=submit], input[type=button], input[type=reset], input[type=image], input[type=checkbox], input[type=radio], [role=button], [role=link], [role=tab], [role=menuitem], [role=checkbox], [role=switch], [role=radio], [role=option], [onclick]';
-  // the document and every open shadow root in it
-  const roots = (from) => { const out = [from]; for (const e of from.querySelectorAll('*')) if (e.shadowRoot) out.push(...roots(e.shadowRoot)); return out; };
-  const all = (css) => roots(document).flatMap((r) => [...r.querySelectorAll(css)]);
-  const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && (!e.checkVisibility || e.checkVisibility({ visibilityProperty: true })); };
+  // the page's document (from inside one of its frames too, as when recording there)
+  const top_ = () => { try { return window.top.document || document; } catch { return document; } };
+  // the document, every open shadow root in it, and every frame of the same site (another site's is closed to it)
+  const roots = (from) => { const out = [from]; for (const e of from.querySelectorAll('*')) { if (e.shadowRoot) out.push(...roots(e.shadowRoot)); if (e.tagName === 'IFRAME' || e.tagName === 'FRAME') { try { if (e.contentDocument) out.push(...roots(e.contentDocument)); } catch { /* another site */ } } } return out; };
+  const all = (css) => roots(top_()).flatMap((r) => [...r.querySelectorAll(css)]);
+  const frameOf = (e) => { try { const w = e.ownerDocument.defaultView; return w && w !== w.top ? w.frameElement : null; } catch { return null; } };
+  const shown = (e) => { const r = e.getBoundingClientRect(), f = frameOf(e); return r.width > 0 && r.height > 0 && (!e.checkVisibility || e.checkVisibility({ visibilityProperty: true })) && (!f || shown(f)); };
   const byIds = (e, ids) => (ids || '').split(/\s+/).map((i) => i && e.getRootNode().getElementById && e.getRootNode().getElementById(i)).filter(Boolean).map((x) => x.innerText || x.textContent).join(' ');
   const fieldNames = (e) => [...[...(e.labels || [])].map((l) => l.innerText || l.textContent), byIds(e, e.getAttribute('aria-labelledby')), e.getAttribute('aria-label'), e.getAttribute('placeholder'), e.getAttribute('name'), e.title].map(norm).filter(Boolean);
   const clickNames = (e) => [e.getAttribute('aria-label'), byIds(e, e.getAttribute('aria-labelledby')), e.innerText, e.matches('input') ? e.value : '', ...[...(e.labels || [])].map((l) => l.innerText), e.title, ...[...e.querySelectorAll('img[alt]')].map((i) => i.alt)].map(norm).filter(Boolean);
@@ -63,12 +66,20 @@ export const PAGE_SCRIPT = String.raw`(() => {
       if (!shown(at)) return { missing: 'it is there but not shown' };
       if (el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true') return { missing: 'it is disabled' };
       at.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-      const r = at.getBoundingClientRect();
-      const x = Math.min(Math.max(r.left + r.width / 2, 1), innerWidth - 1), y = Math.min(Math.max(r.top + r.height / 2, 1), innerHeight - 1);
+      const r = at.getBoundingClientRect(), view = at.ownerDocument.defaultView;
+      let x = Math.min(Math.max(r.left + r.width / 2, 1), view.innerWidth - 1), y = Math.min(Math.max(r.top + r.height / 2, 1), view.innerHeight - 1);
       const on = at.getRootNode().elementFromPoint(x, y);
       const label = on && on.closest && on.closest('label');
       if (on && on !== at && !at.contains(on) && !on.contains(at) && !(label && label.control === el)) return { missing: 'it is covered by <' + on.tagName.toLowerCase() + '>' + (norm(on.innerText) ? ' "' + norm(on.innerText).slice(0, 60) + '"' : '') };
-      return { x, y, box: [r.left, r.top, r.width, r.height].join(), checked: el.checked === undefined ? el.getAttribute('aria-checked') === 'true' : el.checked, tag: el.tagName, type: el.type || '', readOnly: !!el.readOnly };
+      // (in a frame: where that is in the window, and nothing of the page over the frame there)
+      for (let f = frameOf(at); f; f = frameOf(f)) {
+        const fr = f.getBoundingClientRect(), s = f.ownerDocument.defaultView.getComputedStyle(f);
+        x += fr.left + f.clientLeft + parseFloat(s.paddingLeft);
+        y += fr.top + f.clientTop + parseFloat(s.paddingTop);
+        const over = f.getRootNode().elementFromPoint(x, y);
+        if (over !== f) return { missing: 'its frame is covered there' };
+      }
+      return { x, y, box: [x, y, r.left, r.top, r.width, r.height].join(), checked: el.checked === undefined ? el.getAttribute('aria-checked') === 'true' : el.checked, tag: el.tagName, type: el.type || '', readOnly: !!el.readOnly };
     },
     /** Focus the field and select what is in it; a field that is no text box (a date, a range, a colour) gets the value as it is. */
     ready(value) {
@@ -80,7 +91,7 @@ export const PAGE_SCRIPT = String.raw`(() => {
         return el.value === value ? 'set' : 'refused';
       }
       if (el.select && el.matches('input, textarea')) el.select();
-      else { const s = getSelection(); s.selectAllChildren(el); }
+      else { const s = el.ownerDocument.getSelection(); s.selectAllChildren(el); }
       return 'type';
     },
     left() { if (el) el.blur(); },

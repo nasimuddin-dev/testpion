@@ -198,6 +198,8 @@ tests:
 | `waitFor: text`, `waitForGone: text`, `waitForUrl: /done` | until something is there, is gone, or the address holds a text |
 | `back`, `reload` | |
 
+Fields and buttons inside **frames** of the same site are found and used like the rest of the page, also a frame inside a frame. A frame of another site, such as an embedded payment form, is closed to the step.
+
 ### Record a browser step {#record-a-browser-step}
 
 Instead of writing the step, do it once: **Record in a browser** (an empty flow's designer, the Tests view's **New** menu or the command palette). Give the page's address and press **Start recording**: a Chrome or Edge window opens with a profile of its own, without your sign-ins.
@@ -215,7 +217,7 @@ testpion flow record-browser https://shop.example.com/login --name Sign-in -w my
 
 - **A file you choose** becomes an `upload` action that takes `files/<name>` from the workspace: a page never learns where a file came from, so put a copy there.
 
-Not recorded: what happens inside frames, a tab you open yourself (a tab the page opens is followed), and reloading. Other values you type, such as an email address, are written as they are: replace them with `{{variables}}` before you share the file.
+Not recorded: what happens inside a frame of another site, a tab you open yourself (a tab the page opens is followed), and reloading. Other values you type, such as an email address, are written as they are: replace them with `{{variables}}` before you share the file.
 
 | Key | |
 |---|---|

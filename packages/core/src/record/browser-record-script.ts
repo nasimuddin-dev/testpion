@@ -8,7 +8,9 @@ import { PAGE_SCRIPT } from '../samplers/browser-page-script.js';
 export const RECORD_BINDING = 'tpRecord';
 
 export const RECORD_SCRIPT = `(() => {
-  if (window !== window.top || globalThis.tpListening) return;
+  // the page and its frames of the same site (a step reaches those); another site's frames are not heard
+  try { if (!window.top.document) return; } catch { return; }
+  if (globalThis.tpListening) return;
   globalThis.tpListening = true;
   const tp = ${PAGE_SCRIPT};
   ${String.raw`const send = (o) => { try { globalThis.tpRecord(JSON.stringify(o)); } catch { /* the recording ended */ } };
