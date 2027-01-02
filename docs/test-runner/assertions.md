@@ -43,6 +43,8 @@ All checks share `type`, an optional `name`, and usually `path` (JSONPath such a
 | `grpc-status` | `expected`: a gRPC status name (`OK`, `NOT_FOUND` …), a code, or a list. Default `OK`. |
 | AI, RAG, agent and safety checks | see [evaluations](../ai-testing/evaluations.md) |
 
+**Long IDs:** JavaScript rounds a whole number of 16 digits or more (`9007199254740993` becomes `…992`). Write the expected value as text, `expected: "9007199254740993"`, and the response's own digits are compared.
+
 Check options can use variables, e.g. `expected: "{{expected}}"`. Script tests (`tp.test`) also appear as checks.
 
 ## Checks on traces (`spans`) {#checks-on-traces-spans}

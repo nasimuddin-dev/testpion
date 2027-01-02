@@ -436,7 +436,9 @@ export function ConnectionsView({ rows, onPick }: { rows: ConnectionRow[]; onPic
     const m = new Map<string, ConnectionRow[]>();
     for (const r of rows) {
       const k = r.connectionId ?? r.id;
-      m.set(k, [...(m.get(k) ?? []), r]);
+      const list = m.get(k);
+      if (list) list.push(r);
+      else m.set(k, [r]);
     }
     return [...m.entries()]
       .map(([id, list]) => ({ id, list, h2: list.some((x) => x.httpVersion === '2'), host: list[0]!.host, application: list.find((x) => x.application)?.application, tls: list.some((x) => x.tls) }))

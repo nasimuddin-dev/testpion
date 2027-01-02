@@ -1,7 +1,7 @@
 import { compareSnapshot, describeDifference } from './snapshot.js';
 import { decodeJwt, describeExpiry, findJwts, type DecodedJwt } from '../util/jwt.js';
 import { verifyJwt } from '../security/jwt-verify.js';
-import { rateLimitOf, rateLimitText, serverTimingOf } from '@testpion/shared';
+import { rateLimitOf, rateLimitText, selectExact, serverTimingOf } from '@testpion/shared';
 import type { CheckConfig, CheckResult } from '../model/types.js';
 import { deepEqual, exists, inferSchema, query, queryAll, tryParseJson } from '../util/jsonpath.js';
 import { cosine, lexicalCosine, tokenF1 } from './text.js';
@@ -61,10 +61,18 @@ function normalizeForCompare(v: unknown, cfg: CheckConfig): unknown {
   return s;
 }
 
+const LONG_NUMBER = /^\s*-?\d{16,}\s*$/;
+/** Whether an expected value writes a long whole number as text: JavaScript would round the response's number, so its digits are compared. */
+const asksForDigits = (v: unknown): boolean => (typeof v === 'string' ? LONG_NUMBER.test(v) : v !== null && typeof v === 'object' && Object.values(v).some(asksForDigits));
+/** What `select` finds in the body, its long numbers as they are written in the response when `expected` asks for digits. */
+const found = (expected: unknown, ctx: CheckContext, select: (body: unknown) => unknown): unknown =>
+  asksForDigits(expected) && ctx.text ? selectExact(ctx.text, ctx.body, select) : select(ctx.body);
+const atPath = (cfg: CheckConfig) => (body: unknown) => (cfg.path ? queryAll(body, String(cfg.path))[0] : body);
+
 const equalsCheck: CheckFn = (cfg, ctx) => {
   const t = target(cfg, ctx);
   if (!t.found) return res(cfg, false, `${cfg.path} not found`, { expected: cfg.expected });
-  let actual = t.value;
+  let actual = cfg.path || ctx.body !== undefined ? found(cfg.expected, ctx, atPath(cfg)) : t.value;
   // exact-match without path on free text: compare text, or JSON if expected is structured
   if (!cfg.path && typeof cfg.expected === 'string') actual = ctx.text;
   const ok = deepEqual(normalizeForCompare(actual, cfg), normalizeForCompare(cfg.expected, cfg));
@@ -85,7 +93,7 @@ registerCheck('not-equals', async (cfg, ctx) => {
 function containsCheck(negate: boolean): CheckFn {
   return (cfg, ctx) => {
     const t = target(cfg, ctx);
-    const hay = cfg.path ? t.value : ctx.text || t.value;
+    const hay = cfg.path ? found(cfg.expected, ctx, atPath(cfg)) : ctx.text || t.value;
     const needles = Array.isArray(cfg.expected) && !Array.isArray(hay) ? cfg.expected : [cfg.expected];
     const test = (n: unknown) => {
       if (Array.isArray(hay)) return hay.some((x) => deepEqual(x, n));
@@ -324,22 +332,24 @@ const selectorCheck =
   (cfg, ctx) => {
     const expr = String(cfg.path ?? cfg[kind] ?? cfg.selector ?? cfg.query ?? '');
     if (!expr) return res(cfg, false, `the ${kind} check needs a path`);
-    let found: unknown[];
+    let values: unknown[];
     let scalar: string | number | boolean | undefined;
     try {
       if (kind === 'jmespath') {
         // the whole answer, as the extractor takes it: a list is not flattened into its items
-        const whole = jmespathValue(ctx.body, expr);
-        found = whole === undefined ? [] : [whole];
+        const whole = found(cfg.expected, ctx, (body) => jmespathValue(body, expr));
+        values = whole === undefined ? [] : [whole];
       } else if (kind === 'jq') {
-        const all = jqValues(ctx.body, expr);
-        const whole = all.length === 1 ? all[0] : all;
-        found = !all.length || whole === null ? [] : [whole];
+        const whole = found(cfg.expected, ctx, (body) => {
+          const all = jqValues(body, expr);
+          return !all.length ? undefined : all.length === 1 ? all[0] : all;
+        });
+        values = whole === undefined || whole === null ? [] : [whole];
       } else if (kind === 'xpath') {
         const r = xpathResult(ctx.text, expr, cfg.namespaces ? (cfg.namespaces as Record<string, string>) : undefined);
-        found = r.values;
+        values = r.values;
         scalar = r.scalar;
-      } else found = selectAll({ [kind]: expr, ...(cfg.attr ? { attr: String(cfg.attr) } : {}) }, ctx.text, ctx.body);
+      } else values = selectAll({ [kind]: expr, ...(cfg.attr ? { attr: String(cfg.attr) } : {}) }, ctx.text, ctx.body);
     } catch (e) {
       return res(cfg, false, `${kind} ${expr}: ${(e as Error).message}`);
     }
@@ -353,13 +363,13 @@ const selectorCheck =
         return res(cfg, ok, why, { actual: typeof scalar === 'string' ? short(scalar, 500) : scalar });
       }
       // (a jq condition says yes or no: `.items | length > 3`)
-      if (kind === 'jq' && typeof found[0] === 'boolean') return res(cfg, found[0], `${expr} is ${found[0]}`, { actual: found[0] });
+      if (kind === 'jq' && typeof values[0] === 'boolean') return res(cfg, values[0], `${expr} is ${values[0]}`, { actual: values[0] });
       // (an answer that is an empty list found nothing)
-      const there = found.length > 0 && !((kind === 'jmespath' || kind === 'jq') && Array.isArray(found[0]) && !found[0].length);
-      return res(cfg, there, there ? `${expr} is there (${short(found[0], 80)})` : `${expr} not found`, { actual: short(found[0], 500) });
+      const there = values.length > 0 && !((kind === 'jmespath' || kind === 'jq') && Array.isArray(values[0]) && !values[0].length);
+      return res(cfg, there, there ? `${expr} is there (${short(values[0], 80)})` : `${expr} not found`, { actual: short(values[0], 500) });
     }
-    if (!found.length) return res(cfg, false, `${expr} not found`, { expected: cfg.expected });
-    const actual = typeof cfg.expected === 'number' && typeof found[0] === 'string' && found[0].trim() !== '' && Number.isFinite(Number(found[0])) ? Number(found[0]) : found[0];
+    if (!values.length) return res(cfg, false, `${expr} not found`, { expected: cfg.expected });
+    const actual = typeof cfg.expected === 'number' && typeof values[0] === 'string' && values[0].trim() !== '' && Number.isFinite(Number(values[0])) ? Number(values[0]) : values[0];
     const ok = deepEqual(normalizeForCompare(actual, cfg), normalizeForCompare(cfg.expected, cfg));
     return res(cfg, ok, ok ? `equals ${short(cfg.expected, 80)}` : `expected ${short(cfg.expected, 80)}, got ${short(actual, 80)}`, { expected: cfg.expected, actual: short(actual, 500), score: ok ? 1 : 0 });
   };
