@@ -31,6 +31,7 @@
 
 **Fixed**
 
+- The secret check before a commit, and exports, see a signing secret typed into the `key` of a `jwt` check, in test files and in saved requests, and replace it with `{{jwtSecret}}`.
 - A check can tell two long IDs apart. A response with `9007199254740993` no longer passes a check for `9007199254740992`, and passes one for its own digits, when the expected value is written as text (`equals`, `not-equals`, `contains`, `jmespath`, `jq`).
 - **Dependencies:** `js-yaml` 4.3.3 and `ws` 8.23.4, which close five high advisories.
 - **Long ids keep all their digits.** An id such as `9007199254740993` is too long for a JavaScript number, and its last digits changed when TestPion read it: a test that took it from one answer (`extract`) asked for the wrong record in the next request. Now `extract`, **Save to variable…**, `testpion send --jq` and `--json`, and flows made from recorded traffic use the id as it was sent, and the JSON tree, the table and the downloads show it. In a script, `tp.response.json({ exact: true })` gives such numbers as texts; `tp.response.json()` stays as it is in Postman.

@@ -22,6 +22,7 @@ import type { AuthConfig, Collection, CollectionNode, Environment, KeyValue, Mcp
 import { literalAuthSecrets } from '../eval/security.js';
 import { classifySecret, confidenceAtLeast, isNonSecretKey, isSecretKey, isSecretReference, replaceSecretValues } from '../security/secrets.js';
 import { variableNameFor } from './git-guard.js';
+import { parseAllDocuments } from 'yaml';
 import { safeKey } from '../util/safe-key.js';
 import { parseYaml, stringifyYaml } from '../util/lazy-yaml.js';
 
@@ -92,6 +93,37 @@ export class SecretStripper {
       },
       'high',
     );
+  }
+
+  /** A test or flow file: the shapes of `text`, and a signing secret typed into the `key` of a `jwt` check. */
+  testFile(item: string, field: string, s: string): string {
+    let out = this.text('test', item, field, s);
+    if (!/\bjwt\b/.test(out)) return out;
+    let keys: string[] = [];
+    try {
+      keys = parseAllDocuments(out).flatMap((d) => typedJwtKeys(d.toJS()));
+    } catch {
+      return out; // (a file that does not parse is scanned for the shapes only)
+    }
+    for (const key of new Set(keys)) {
+      const written = this.swap('test', item, 'key (jwt check)', 'jwtSecret', key);
+      if (written === key) continue; // (allowed: left as it is)
+      const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      // (a `{{variable}}` without quotes would not be YAML)
+      out = out.replace(new RegExp(`(\\bkey["']?:[ \\t]*)(["']?)${escaped}\\2`, 'g'), (_m, at: string, q: string) => `${at}${q || '"'}${written}${q || '"'}`);
+    }
+    return out;
+  }
+
+  /** The same for the checks of a saved request. */
+  private checks(item: string, checks: unknown): unknown {
+    if (!Array.isArray(checks)) return checks;
+    let out: unknown[] | undefined;
+    checks.forEach((c, i) => {
+      const [key] = typedJwtKeys([c]);
+      if (key !== undefined) (out ??= [...checks])[i] = { ...(c as object), key: this.swap('collection', item, 'assertions.key (jwt check)', 'jwtSecret', key) };
+    });
+    return out ?? checks;
   }
 
   /**
@@ -268,8 +300,10 @@ export class SecretStripper {
             k === 'auth' ? this.auth('collection', where, v as AuthConfig) : k === 'variables' ? this.variables('collection', where, v as KeyValue[]) : k === 'items' ? nodes(v as CollectionNode[], where) : scripts(where)(k, v),
           );
         else
-          next = patch(n, ['request', 'preRequestScript', 'testScript'], (k, v) =>
-            k !== 'request'
+          next = patch(n, ['request', 'preRequestScript', 'testScript', 'assertions' as 'testScript'], (k, v) =>
+            k === 'assertions'
+              ? this.checks(where, v)
+              : k !== 'request'
               ? scripts(where)(k, v)
               : v && typeof v === 'object'
                 ? patch(v as Record<string, unknown>, ['auth', 'headers', 'params', 'metadata', 'url', 'endpoint'], (part, x) =>
@@ -323,6 +357,19 @@ export class SecretStripper {
     }
     return { ...p, ...(p.apiKey !== undefined ? { apiKey } : {}), ...(p.headers !== undefined && p.headers !== null ? { headers: this.rows('provider', item, 'headers', p.headers) } : {}) };
   }
+}
+
+/**
+ * Signing secrets typed into `jwt` checks anywhere in a document: not a variable, and none of the other things a key may be
+ * (a public key or certificate, a key set written out, the address of one or of the issuer).
+ */
+function typedJwtKeys(v: unknown, depth = 0, out: string[] = []): string[] {
+  if (depth > 32 || v === null || typeof v !== 'object') return out;
+  const c = v as Record<string, unknown>;
+  const key = c.type === 'jwt' && typeof c.key === 'string' ? c.key.trim() : '';
+  if (key.length >= 4 && !key.includes('{{') && !isSecretReference(key) && !/^(https?:\/\/|-----BEGIN (RSA )?(PUBLIC KEY|CERTIFICATE)|\{|keys:|kty:)/.test(key)) out.push(c.key as string);
+  for (const x of Object.values(c)) typedJwtKeys(x, depth + 1, out);
+  return out;
 }
 
 /** An environment-variable style name for a server's field: `Petstore MCP` + `Authorization` → PETSTORE_MCP_AUTHORIZATION. */

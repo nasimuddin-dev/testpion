@@ -139,7 +139,7 @@ export function exportWorkspaceBundle(store: WorkspaceStore): WorkspaceBundle {
       if (n.kind === 'dir') walk(n.children ?? []);
       else {
         const buf = take(`tests/${n.path}`, store.path('tests', n.path));
-        if (buf) tests[n.path] = strip.text('test', `tests/${n.path}`, 'content', buf.toString('utf8'));
+        if (buf) tests[n.path] = strip.testFile(`tests/${n.path}`, 'content', buf.toString('utf8'));
       }
     }
   };

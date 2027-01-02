@@ -71,7 +71,8 @@ class Scan extends SecretStripper {
     const i = this.replaced.length;
     const key = field.split('.').pop()!.replace(/\[.*$/, '');
     const c = classifySecret(key, value.replace(SCHEME, '')) ?? classifySecret(key, value);
-    this.levels.set(i, c?.confidence === 'high' ? 'high' : 'medium');
+    // (a signing secret of a jwt check lets anyone make tokens the server takes)
+    this.levels.set(i, field.endsWith('(jwt check)') || c?.confidence === 'high' ? 'high' : 'medium');
     const out = super.swap(kind, item, field, base, value);
     if (this.allow?.(item, field, this.values[i]!)) {
       this.dropped.add(i);
@@ -181,7 +182,7 @@ export function stripFileText(
     cleaned = { value: strip.data('file', file, doc) };
     at(undefined);
   } else {
-    cleaned = { text: strip.text(k?.kind === 'test' ? 'test' : 'file', file, 'content', text) };
+    cleaned = { text: k?.kind === 'test' ? strip.testFile(file, 'content', text) : strip.text('file', file, 'content', text) };
     at(undefined);
   }
   const changed = strip.replaced.length > strip.dropped.size;
