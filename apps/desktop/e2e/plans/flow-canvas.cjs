@@ -492,7 +492,7 @@ module.exports = withExpect(
   'align-two-steps': /^same left: true \| rows differ: true$/,
   'ctrl-k-auto-arranges': /^first: Add step: HTTP request.* \| positions gone: true \| notes and frames kept: true$/,
   'toolbar-folds-into-more': /^one row: true \| buttons hidden: true \| menu: Undo,Redo,History,Auto-arrange,Find,Minimap,Snap \| fits: true$/,
-  'empty-flow-shows-start-and-suggestions': /^trigger: Manual \| suggestions: blocks,example,collection,record,ai \| edges: 5$/,
+  'empty-flow-shows-start-and-suggestions': /^trigger: Manual \| suggestions: blocks,example,collection,record,browser,ai \| edges: 6$/,
   'api-example-adds-a-runnable-step': /^node: get-a-todo \| extract: true \| check: true \| lint errors: 0 \| suggestions gone: true \| hangs off start: 1$/,
   'port-click-opens-the-picker': /^focused: true \| groups: Requests,Logic,Data,Flow \| first: Condition \(if \/ else\) \| waits for: get-a-todo$/,
   'picker-adds-a-saved-request': /^added: true \| steps: 3$/,

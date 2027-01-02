@@ -431,7 +431,10 @@ export function TestsView() {
   };
   const save = async () => {
     if (!file) return;
-    const content = contentRef.current;
+    // called for a file that is no longer on screen (a pending edit of its designer): its own text, never the screen's
+    const away = fileRef.current === file ? undefined : buffers.current[file];
+    if (fileRef.current !== file && (!away || away.content === away.saved)) return;
+    const content = away?.content ?? contentRef.current;
     await call('tests.write', { path: file, content });
     // the file that was saved: by now another tab may be on screen (its text is not what was written)
     if (draftTarget(file, fileRef.current ?? '') === 'screen') (setSaved(content), loadPreview(file));
@@ -1043,7 +1046,7 @@ export function TestsView() {
                   flow={flow}
                   onEdited={flowEdited}
                   beforeEdit={async () => {
-                    if (isDirty()) await save();
+                    if (fileDirty(file)) await save();
                   }}
                   onRun={(o) => run([file], undefined, { stay: true, flow: o ?? {} })}
                   onOpenStep={openStep}

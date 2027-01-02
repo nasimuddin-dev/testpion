@@ -72,9 +72,11 @@ export function useSaveShortcut(view: ViewId, fn: () => void): void {
  * While `dirty`, leaving this view (another view, an intent, back / forward) asks first, with the dialog the request
  * tabs show on close: `what` names the edits ("The settings"). Save with Ctrl+S is the way to keep them.
  */
-export function useLeaveGuard(view: ViewId, dirty: boolean, what: string, save?: () => Promise<unknown>): void {
+export function useLeaveGuard(view: ViewId, dirty: boolean, what: string, save?: () => Promise<unknown>, discard?: () => void): void {
   const saver = useRef(save);
   saver.current = save;
+  const dropper = useRef(discard); // the view stays mounted: "Discard changes" has to put the saved values back itself
+  dropper.current = discard;
   useEffect(() => {
     if (!dirty) return;
     setLeaveGuard(view, async () => {
@@ -100,13 +102,15 @@ export function useLeaveGuard(view: ViewId, dirty: boolean, what: string, save?:
           return false;
         }
       }
-      return confirmAction({
+      const leave = await confirmAction({
         title: 'Unsaved changes',
         message: `${what} have unsaved changes.`,
         detail: 'Leave anyway and discard them? Save with Ctrl+S to keep them.',
         confirmLabel: 'Discard changes',
         danger: true,
       });
+      if (leave) dropper.current?.();
+      return leave;
     });
     return () => setLeaveGuard(view, undefined);
   }, [view, dirty, what]);

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { environmentLabel } from '@testpion/shared';
 import { call } from '../api';
 import { environmentOf } from '../lib/active-environment';
-import { promptText, useApp, attempt } from '../store';
+import { promptText, useApp, attempt, confirmAction } from '../store';
 import { confirmDelete, deleteWithUndo } from '../lib/undo-delete';
 import { plural } from '../lib/format';
 import { Badge, Bar, Button, cx, Empty, Field, FilterInput, IconButton, Input, Modal, Toggle, EmptyNote } from './ui';
@@ -79,6 +79,11 @@ export function CookiesModal({ initialDomain, onClose }: { initialDomain?: strin
     });
   };
 
+  const unsaved = !!editing && !sameInput(editing.draft, editing.original ?? blank(editing.draft.domain));
+  /** Another cookie or domain: an unsaved one is asked about first. */
+  const replaceEdit = async (next: () => void) => {
+    if (!unsaved || (await confirmAction({ title: 'Unsaved cookie', message: `The cookie "${editing!.draft.name || 'new cookie'}" is not saved.`, confirmLabel: 'Discard changes', danger: true }))) next();
+  };
   const addDomain = async () => {
     const d = (await promptText('Add domain', { placeholder: 'api.example.com', okLabel: 'Add', message: 'Cookies you add here are sent to this domain and its subdomains.' }))?.trim().replace(/^\./, '').toLowerCase();
     if (!d) return;
@@ -102,7 +107,7 @@ export function CookiesModal({ initialDomain, onClose }: { initialDomain?: strin
       onSubmit={() => {
         if (editing?.draft.name.trim()) void save();
       }}
-      dirty={!!editing && !sameInput(editing.draft, editing.original ?? blank(editing.draft.domain))}
+      dirty={unsaved}
       width={900}
       footer={
         <>
@@ -133,10 +138,12 @@ export function CookiesModal({ initialDomain, onClose }: { initialDomain?: strin
                 key={d}
                 role="option"
                 aria-selected={d === domain}
-                onClick={() => {
-                  setDomain(d);
-                  setEditing(null);
-                }}
+                onClick={() =>
+                  void replaceEdit(() => {
+                    setDomain(d);
+                    setEditing(null);
+                  })
+                }
                 className={cx('w-full flex items-center justify-between gap-2 text-left px-3 py-1.5 text-sm', d === domain ? 'bg-accent-soft text-accent font-medium' : 'hover:bg-hover')}
               >
                 <span className="truncate mono">{d}</span>
@@ -157,7 +164,7 @@ export function CookiesModal({ initialDomain, onClose }: { initialDomain?: strin
               <div className="flex items-center gap-2 mb-2">
                 <FilterInput className="max-w-56" placeholder="Filter cookies" label="Filter cookies" value={filter} onChange={setFilter} />
                 <span className="mr-auto" />
-                <Button size="sm" icon={<Plus size={13} />} onClick={() => setEditing({ draft: blank(domain) })}>
+                <Button size="sm" icon={<Plus size={13} />} onClick={() => void replaceEdit(() => setEditing({ draft: blank(domain) }))}>
                   Add cookie
                 </Button>
                 <Button size="sm" variant="ghost" disabled={!count(domain)} reason="This domain has no cookies" onClick={() => void confirmDelete({ what: `the ${plural(count(domain), 'cookie')} of ${domain}`, done: `Cookies of ${domain} deleted`, run: () => act(() => call('cookies.clear', { environment, domain })) })}>
@@ -178,7 +185,7 @@ export function CookiesModal({ initialDomain, onClose }: { initialDomain?: strin
                     </thead>
                     <tbody>
                       {shown.map((c) => (
-                        <tr key={`${c.name}|${c.path}`} className="border-t border-line hover:bg-hover cursor-pointer" onClick={() => setEditing({ original: c, draft: { ...c } })}>
+                        <tr key={`${c.name}|${c.path}`} className="border-t border-line hover:bg-hover cursor-pointer" onClick={() => void replaceEdit(() => setEditing({ original: c, draft: { ...c } }))}>
                           <td className="px-3 py-1.5 mono">
                             {c.name}
                             {c.httpOnly && <span className="ml-1.5 text-2xs text-muted">HttpOnly</span>}

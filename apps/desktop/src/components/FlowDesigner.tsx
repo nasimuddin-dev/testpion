@@ -144,8 +144,9 @@ export function FlowDesigner({
   const onlyStep = sel.steps.length === 1 ? sel.steps[0] : undefined;
   useEffect(() => stepChange.current?.(onlyStep), [onlyStep]);
   const [busy, setBusy] = useState(false);
-  // bumped by undo and redo: the inspector's fields take the restored values
+  // bumped by undo and redo, and by a change made outside the designer: the inspector's fields take the values again
   const [version, setVersion] = useState(0);
+  const ownText = useRef<string | undefined>(undefined); // what the designer's last edit left in the file
   const [, rerender] = useState(0);
   const [picking, setPicking] = useState(false);
   const canvasAt = useRef<[number, number] | undefined>(undefined);
@@ -212,6 +213,7 @@ export function FlowDesigner({
         }
         if (opts.restoring) setVersion((v) => v + 1);
         baseText.current = r.text;
+        ownText.current = r.text;
         onEdited(r);
         if (opts.select && r.added.length) setSel({ steps: r.added });
         rerender((n) => n + 1);
@@ -228,6 +230,16 @@ export function FlowDesigner({
   );
   // the file on disk: a change made elsewhere is taken, and the undo history of the old file dropped
   const baseText = useFlowFileFollow(file, h, () => rerender((n) => n + 1), savedText);
+
+  // the step (or the output) on screen changed without the designer: saved in the Editor tab, pulled, written elsewhere
+  const shownSig = JSON.stringify([one ? (flow.raw?.[one.id] ?? null) : null, flow.output ?? null]);
+  const seen = useRef<{ id?: string; sig: string } | undefined>(undefined);
+  useEffect(() => {
+    if (busy) return;
+    const was = seen.current;
+    seen.current = { id: one?.id, sig: shownSig };
+    if (was && was.id === one?.id && was.sig !== shownSig && savedText !== ownText.current) setVersion((v) => v + 1);
+  }, [busy, shownSig, one?.id, savedText]);
 
   const undo = () => {
     const text = h.undo.pop();

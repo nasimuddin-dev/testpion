@@ -33,6 +33,9 @@
 **Fixed**
 
 - A mock MCP server's **Tools** tab keeps your unsaved edits when you look at another tab or server, its YAML view shows an unchanged file with its comments, and **Generate with AI** no longer replaces what you typed meanwhile.
+- Flow designer: the step panel takes a change saved in the Editor tab or pulled from git, instead of writing its old values back; a pending edit can no longer be written into another test file; changing a Start input keeps the other inputs' types and **required** marks.
+- Settings: **Discard changes** discards, the two lists on Privacy accept a new line, the preview size can be cleared and retyped, and the assistant cannot be pointed at a workspace provider when there is none.
+- A second bundle dropped while the import preview is open shows its own preview, and the Cookies window asks before an unsaved cookie is replaced.
 - The **Pretty** view of an MCP tool result or resource shows long IDs with all their digits.
 - MCP tool arguments: switching tools no longer leaves one tool's JSON in another's field, **Run** sends what is on screen, and a tool that was removed no longer leaves "This server exposes no tools".
 - A saved evaluation run from its menu uses its own settings (not those of the open tab) and shows the cost estimate first, as **Run** does.

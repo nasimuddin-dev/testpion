@@ -304,25 +304,39 @@ export interface StartSpec {
 }
 
 const asText = (v: unknown) => (v === undefined || v === null ? '' : typeof v === 'string' ? v : JSON.stringify(v));
+const inputRows = (inputs: StartInput[]) => inputs.map((i) => ({ name: i.name, value: asText(i.default), was: i as StartInput | undefined }));
+/** A row as saved: a value not touched keeps its type (a number stays a number, an object an object). */
+function inputOf(r: { name: string; value: string; was?: StartInput }): StartInput {
+  let value: unknown = r.value;
+  if (r.was && r.value === asText(r.was.default)) value = r.was.default;
+  else if (r.was?.default !== undefined && typeof r.was.default !== 'string') {
+    try {
+      value = JSON.parse(r.value);
+    } catch {
+      /* not that type any more: the text as typed */
+    }
+  }
+  return { name: r.name.trim(), default: value as StartInput['default'], description: r.was?.description };
+}
 
 /**
  * The Start of a flow (not a step: it is drawn from the file's header): how the flow runs (Manual, Schedule, Webhook,
  * MCP tool, CI) and its inputs (the values a run starts with). Steps that wait for nothing hang off its output.
  */
 export function StartNode({ x, y, spec, editable }: { x: number; y: number; spec: StartSpec; editable?: boolean }) {
-  const [rows, setRows] = useState(spec.inputs.map((i) => ({ name: i.name, value: asText(i.default) })));
+  const [rows, setRows] = useState(() => inputRows(spec.inputs));
   // as tall as the rows being edited (a new row shows before it is saved)
   const h = startHeight(rows.length);
   const key = JSON.stringify(spec.inputs);
   const box = useRef<HTMLDivElement>(null);
   // the file's inputs again (after a save, an undo): not while a row is being typed in
   useEffect(() => {
-    if (!box.current?.contains(document.activeElement)) setRows(spec.inputs.map((i) => ({ name: i.name, value: asText(i.default) })));
+    if (!box.current?.contains(document.activeElement)) setRows(inputRows(spec.inputs));
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const commit = (next = rows) => {
     const clean = next.filter((r) => r.name.trim());
     const same = clean.length === spec.inputs.length && clean.every((r, i) => r.name === spec.inputs[i]!.name && r.value === asText(spec.inputs[i]!.default));
-    if (!same) spec.onInputs?.(clean.map((r) => ({ name: r.name.trim(), default: r.value, description: spec.inputs.find((i) => i.name === r.name)?.description })));
+    if (!same) spec.onInputs?.(clean.map(inputOf));
   };
   return (
     <g data-flow-start transform={`translate(${x} ${y})`}>
@@ -405,7 +419,7 @@ export function StartNode({ x, y, spec, editable }: { x: number; y: number; spec
                 className="flex items-center gap-1 text-accent hover:underline h-7 w-fit"
                 data-flow-add-input
                 title="An input of the flow: a variable every step can use as {{name}}, with the value a run starts with"
-                onClick={() => setRows([...rows, { name: '', value: '' }])}
+                onClick={() => setRows([...rows, { name: '', value: '', was: undefined }])}
               >
                 <Plus size={12} /> Add input
               </button>

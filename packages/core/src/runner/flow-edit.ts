@@ -106,7 +106,10 @@ function setInputs(ctx: Ctx, inputs: FlowStartInput[]) {
   if (bad) fail(`"${bad}" is not a variable name: letters, digits, _ . - (not first)`);
   const expose = pairOf(map, 'expose');
   if (expose && isMap(expose.value)) {
-    setKey(ctx, expose.value, 'inputs', clean.length ? clean : null);
+    // what the canvas does not show (`required`) stays: by name, and by place when a row was only renamed
+    const before = ((expose.value.toJSON() as { inputs?: { name?: string; required?: boolean }[] }).inputs ?? []).filter(Boolean);
+    const old = (name: string, k: number) => before.find((b) => b.name === name) ?? (before.length === clean.length && !names.includes(before[k]?.name ?? '') ? before[k] : undefined);
+    setKey(ctx, expose.value, 'inputs', clean.length ? clean.map((i, k) => ({ ...i, ...(old(i.name, k)?.required !== undefined ? { required: old(i.name, k)!.required } : {}) })) : null);
     return;
   }
   const defaults = pairOf(map, 'defaults');

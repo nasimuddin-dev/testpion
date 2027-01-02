@@ -25,6 +25,23 @@ import { diagnosticsOutputSpec } from '../components/output/diagnostics-specs';
 
 type Tab = SettingsTabId;
 
+/** A size in MB that can be cleared and retyped: only a number above 0 is taken, and the box shows it again when left. */
+function MegabytesInput({ bytes, onBytes }: { bytes: number; onBytes(bytes: number): void }) {
+  const [text, setText] = useState<string>();
+  return (
+    <Input
+      type="number"
+      step="0.5"
+      value={text ?? bytes / 1024 / 1024}
+      onChange={(e) => {
+        setText(e.target.value);
+        if (Number(e.target.value) > 0) onBytes(Math.max(0.1, Number(e.target.value)) * 1024 * 1024);
+      }}
+      onBlur={() => setText(undefined)}
+    />
+  );
+}
+
 export function SettingsView() {
   const settings = useApp((s) => s.settings);
   const info = useApp((s) => s.info);
@@ -72,7 +89,7 @@ export function SettingsView() {
       );
   };
   useSaveShortcut('settings', () => void save());
-  useLeaveGuard('settings', changed > 0, 'The settings');
+  useLeaveGuard('settings', changed > 0, 'The settings', undefined, () => (dirty.current.clear(), setChanged(0), setS(useApp.getState().settings ?? settings)));
   // closing the window or opening another workspace asks too (lib/unsaved-work.ts)
   useUnsaved('settings', changed > 0, 'the settings', { view: 'settings', volatile: true });
   if (!s) return null;
@@ -158,7 +175,7 @@ export function SettingsView() {
                 <Input type="number" min={0} step={1000} placeholder="30000" value={s.defaultTimeoutMs} onChange={(e) => set({ defaultTimeoutMs: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
               </Field>
               <Field label="Maximum response preview (MB)" hint="Larger bodies are streamed to disk and truncated in the viewer; use the download arrow on the response bar for the full body.">
-                <Input type="number" step="0.5" value={s.maxPreviewBytes / 1024 / 1024} onChange={(e) => set({ maxPreviewBytes: Math.max(0.1, Number(e.target.value)) * 1024 * 1024 })} />
+                <MegabytesInput bytes={s.maxPreviewBytes} onBytes={(maxPreviewBytes) => set({ maxPreviewBytes })} />
               </Field>
               <Toggle checked={s.confirmUnresolvedSend !== false} onChange={(confirmUnresolvedSend) => set({ confirmUnresolvedSend })} label="Ask before sending a request that changes data with a variable that has no value" />
               <Field label="Log level" hint="Secrets are redacted at every level, so DEBUG/TRACE are safe to enable.">
@@ -197,13 +214,13 @@ export function SettingsView() {
           {tab === 'privacy' && (
             <>
               <Field label="Always-redacted field names" hint="Matched case-insensitively (and as suffixes, e.g. accessToken) in logs, traces, history, reports and exports.">
-                <Textarea className="field mono min-h-28" value={s.redactFields.join('\n')} onChange={(e) => set({ redactFields: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} />
+                <ListInput lines className="field mono min-h-28" value={s.redactFields} onValue={(redactFields) => set({ redactFields })} />
               </Field>
               <Field
                 label="OS environment variables requests may read"
                 hint="One name per line. {{$env.NAME}} works only for these: a collection someone shares with you, or one you import, could otherwise read any variable of this computer (cloud keys, tokens) and send it anywhere when run. The CLI reads all of them, as CI pipelines expect."
               >
-                <Textarea className="field mono min-h-20" placeholder={'e.g.\nAPI_BASE_URL\nSTAGING_TOKEN'} value={(s.envVariables ?? []).join('\n')} onChange={(e) => set({ envVariables: e.target.value.split('\n').map((x) => x.trim()).filter(Boolean) })} />
+                <ListInput lines className="field mono min-h-20" placeholder={'e.g.\nAPI_BASE_URL\nSTAGING_TOKEN'} value={s.envVariables ?? []} onValue={(envVariables) => set({ envVariables })} />
               </Field>
               <div className="rounded-md border border-line p-3 text-sm flex flex-col gap-2" data-network-disclosures>
                 <div className="font-medium">What leaves this computer</div>
@@ -566,9 +583,10 @@ function AssistantSettings({ s, set, providers }: { s: AppSettings; set(p: Parti
       setBusy(false);
     }
   };
-  const radio = (value: typeof source, title: string, text: string) => (
-    <label className="flex items-start gap-2 cursor-pointer">
+  const radio = (value: typeof source, title: string, text: string, unavailable?: string) => (
+    <label className={unavailable ? 'flex items-start gap-2 opacity-60' : 'flex items-start gap-2 cursor-pointer'}>
       <input
+        disabled={!!unavailable}
         type="radio"
         name="assistant-source"
         className="mt-1"
@@ -578,6 +596,7 @@ function AssistantSettings({ s, set, providers }: { s: AppSettings; set(p: Parti
       <span>
         <span className="font-medium">{title}</span>
         <span className="block text-sm text-muted">{text}</span>
+        {unavailable && <span className="block text-sm text-muted">{unavailable}</span>}
       </span>
     </label>
   );
@@ -601,7 +620,7 @@ function AssistantSettings({ s, set, providers }: { s: AppSettings; set(p: Parti
       {on && (
         <>
           {radio('claude', 'Claude (Anthropic), with your API key', `Anthropic bills your account for what you use. The key also appears in ${VIEW_NAME.aiQuality} as "Claude (your API key)".`)}
-          {radio('workspace', 'A provider of this workspace', `A provider set up in ${where(VIEW_NAME.aiQuality, AI_TAB_NAME.providers)}, for example a local Ollama model that works offline.`)}
+          {radio('workspace', 'A provider of this workspace', `A provider set up in ${where(VIEW_NAME.aiQuality, AI_TAB_NAME.providers)}, for example a local Ollama model that works offline.`, workspaceProviders.length ? undefined : 'This workspace has no provider yet.')}
           {source === 'claude' ? (
             <div className="flex flex-col gap-3 pl-6">
               {status?.hasKey ? (

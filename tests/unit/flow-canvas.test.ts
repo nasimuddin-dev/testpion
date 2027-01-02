@@ -111,6 +111,12 @@ describe('flow edit: inputs (the Start node)', () => {
     expect(parse(r.text).expose).toEqual({ tool: 'notes_flow', inputs: [{ name: 'who', default: 'a', description: 'Who logs in' }] });
     expect(parse(r.text).defaults).toBeUndefined();
   });
+
+  it('keeps what the canvas does not show (required) of an exposed input, also when it is renamed', () => {
+    const exposed = FLOW.replace('name: Notes flow\n', 'name: Notes flow\nexpose:\n  tool: notes_flow\n  inputs:\n    - { name: who, default: a, required: true }\n    - { name: n, default: 5 }\n');
+    const r = edit(exposed, { op: 'setInputs', inputs: [{ name: 'user', default: 'a' }, { name: 'n', default: 5 }] });
+    expect(parse(r.text).expose.inputs).toEqual([{ name: 'user', default: 'a', required: true }, { name: 'n', default: 5 }]);
+  });
 });
 
 describe('lint: layout', () => {

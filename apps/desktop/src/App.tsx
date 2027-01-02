@@ -773,7 +773,7 @@ export default function App() {
         guard(
           'import dialog',
           <Suspense fallback={null}>
-            <ImportBundleDialog request={importBundle} onClose={() => useApp.getState().set({ importBundle: undefined })} />
+            <ImportBundleDialog key={importBundle.n} request={importBundle} onClose={() => useApp.getState().set({ importBundle: undefined })} />
           </Suspense>,
           close({ importBundle: undefined }),
         )}

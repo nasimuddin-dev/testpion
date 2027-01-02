@@ -28,10 +28,13 @@ export interface ImportRequest {
   fileName?: string;
   /** Import here…: the bundle's collection is added under this collection (or one of its folders). */
   into?: { collectionId: string; folderId?: string; name: string };
+  /** Which request: a second bundle dropped while the preview is open gets its own preview. */
+  n?: number;
 }
 
 export const openExportBundle = (r: ExportRequest): void => useApp.getState().set({ exportBundle: r });
-export const openImportBundle = (r: ImportRequest = {}): void => useApp.getState().set({ importBundle: r });
+let asked = 0;
+export const openImportBundle = (r: ImportRequest = {}): void => useApp.getState().set({ importBundle: { ...r, n: ++asked } });
 
 /**
  * A bundle file dropped on the window (or chosen in the Import dialog) → the bundle Import with its preview. The window's one
