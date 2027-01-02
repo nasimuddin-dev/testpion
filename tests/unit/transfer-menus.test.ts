@@ -74,7 +74,7 @@ describe('Export… and Import… on every node', () => {
     const item = transferActions('spec', { ref: refOf('spec'), name: 'a', on: {} });
     expect(Object.keys(item)).toEqual(['export']);
     (item.export as () => void)();
-    expect(opened).toEqual([{ exportBundle: { section: 'dataset' } }, { importBundle: { section: 'dataset' } }, { exportBundle: { selection: [{ kind: 'spec', path: 'specs/a.yaml' }], title: 'a' } }]);
+    expect(opened).toEqual([{ exportBundle: { section: 'dataset' } }, { importBundle: { section: 'dataset', n: expect.any(Number) } }, { exportBundle: { selection: [{ kind: 'spec', path: 'specs/a.yaml' }], title: 'a' } }]);
     // a folder of a list exports the items in it (a test folder by its path under tests/), a collection or a folder takes a bundle’s requests
     opened.length = 0;
     (transferActions('folder:spec', { name: 'f', on: {} }).export as () => void)();
@@ -83,6 +83,6 @@ describe('Export… and Import… on every node', () => {
     expect(transferActions('folder:spec', { on: {} })).toEqual({});
     opened.length = 0;
     (transferActions('folder', { ref: { kind: 'folder', collectionId: 'c', folderId: 'f' }, name: 'F', on: {} }).importHere as () => void)();
-    expect(opened).toEqual([{ importBundle: { into: { collectionId: 'c', folderId: 'f', name: 'F' } } }]);
+    expect(opened).toEqual([{ importBundle: { into: { collectionId: 'c', folderId: 'f', name: 'F' }, n: expect.any(Number) } }]);
   });
 });

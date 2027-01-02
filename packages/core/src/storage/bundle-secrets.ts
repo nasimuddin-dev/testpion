@@ -22,9 +22,8 @@ import type { AuthConfig, Collection, CollectionNode, Environment, KeyValue, Mcp
 import { literalAuthSecrets } from '../eval/security.js';
 import { classifySecret, confidenceAtLeast, isNonSecretKey, isSecretKey, isSecretReference, replaceSecretValues } from '../security/secrets.js';
 import { variableNameFor } from './git-guard.js';
-import { parseAllDocuments } from 'yaml';
 import { safeKey } from '../util/safe-key.js';
-import { parseYaml, stringifyYaml } from '../util/lazy-yaml.js';
+import { parseYaml, stringifyYaml, yaml } from '../util/lazy-yaml.js';
 
 export type ReplacedSecretKind = 'mcp-server' | 'collection' | 'environment' | 'workspace' | 'provider' | 'library' | 'test' | 'file';
 
@@ -101,7 +100,7 @@ export class SecretStripper {
     if (!/\bjwt\b/.test(out)) return out;
     let keys: string[] = [];
     try {
-      keys = parseAllDocuments(out).flatMap((d) => typedJwtKeys(d.toJS()));
+      keys = yaml().parseAllDocuments(out).flatMap((d) => typedJwtKeys(d.toJS()));
     } catch {
       return out; // (a file that does not parse is scanned for the shapes only)
     }
