@@ -25,6 +25,9 @@ function typeOf(s: Schema): string {
   return 'string';
 }
 
+/** A typed number; a whole number too long for JavaScript stays text, so that no digit is lost. */
+const numberOf = (text: string): number | string => (/^-?\d+$/.test(text) && !Number.isSafeInteger(Number(text)) ? text : Number(text));
+
 /** Generates an input form from a JSON Schema (MCP tool input schemas). Falls back to raw JSON for complex shapes. */
 /** An object or a list typed as JSON: taken as soon as it parses (so Run sends what is on screen), else said. */
 function JsonField({ object, value, onChange }: { object: boolean; value: unknown; onChange(v: unknown): void }) {
@@ -96,14 +99,14 @@ function SchemaField({ name, schema, required, value, onChange }: { name: string
       </Select>
     );
   else if (t === 'number' || t === 'integer')
-    input = <input className="field w-48" type="number" step={t === 'integer' ? 1 : 'any'} value={value === undefined ? '' : String(value)} onChange={(e) => onChange(e.target.value === '' ? undefined : Number(e.target.value))} />;
+    input = <input className="field w-48" type="number" step={t === 'integer' ? 1 : 'any'} value={value === undefined ? '' : String(value)} onChange={(e) => onChange(e.target.value === '' ? undefined : numberOf(e.target.value))} />;
   else if (t === 'array' && schema.items && ['string', 'number', 'integer'].includes(typeOf(schema.items))) {
     const arr = (Array.isArray(value) ? value : []) as unknown[];
     input = (
       <div className="flex flex-col gap-1">
         {arr.map((v, i) => (
           <div key={i} className="flex gap-1">
-            <input className="field flex-1" value={String(v)} onChange={(e) => onChange(arr.map((x, j) => (j === i ? (typeOf(schema.items!) === 'string' ? e.target.value : Number(e.target.value)) : x)))} />
+            <input className="field flex-1" value={String(v)} onChange={(e) => onChange(arr.map((x, j) => (j === i ? (typeOf(schema.items!) === 'string' ? e.target.value : numberOf(e.target.value)) : x)))} />
             <IconButton label="Remove" onClick={() => onChange(arr.filter((_, j) => j !== i))}>
               <Trash2 />
             </IconButton>

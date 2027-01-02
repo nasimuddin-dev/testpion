@@ -18,7 +18,7 @@ import { Badge, Bar, BAR_WRAPS, Button, cx, Empty, FilterInput, Segmented, Split
 import { ResponseSplit } from '../ResponseSplit';
 import { type Tool } from './McpPanels';
 import { McpAppView } from './McpAppView';
-import { jsonPretty, outputFileName, parseJsonForView } from '@testpion/shared';
+import { jsonPretty, outputFileName, parseJsonForView, quoteLongIntegers } from '@testpion/shared';
 import { OutputHeader } from '../output/OutputFrame';
 import type { OutputSpec } from '../output/output-core';
 import { saveAsTest, saveAsTestLabel } from '../../lib/save-test';
@@ -31,6 +31,9 @@ const uiOf = (t: Tool): { page: boolean; appOnly: boolean } => {
 
 /** Tool calls already put on screen (each `focus` once, also when the panel mounts later, after Connect). */
 const shownFocus = new Set<number>();
+
+/** Typed arguments: a whole number too long for JavaScript is sent as text (every digit), not rounded. */
+const argsOf = (text: string) => JSON.parse(quoteLongIntegers(text || '{}'));
 
 export function ToolsPanel({ serverId, tools, focus }: { serverId: string; tools: Tool[]; /** A call to show (History ▸ Open): its tool picked, its arguments filled in. */ focus?: { tool: string; args: Record<string, unknown>; at: number } }) {
   // kept while the app runs: switching tabs, servers or views doesn't lose arguments or results
@@ -67,7 +70,7 @@ export function ToolsPanel({ serverId, tools, focus }: { serverId: string; tools
     let a = value;
     if (raw) {
       try {
-        a = JSON.parse(rawText || '{}');
+        a = argsOf(rawText);
       } catch (e) {
         return toastError(e, 'Invalid JSON');
       }
@@ -101,7 +104,7 @@ export function ToolsPanel({ serverId, tools, focus }: { serverId: string; tools
     if (!tool) return;
     let args: Record<string, unknown>;
     try {
-      args = raw ? JSON.parse(rawText || '{}') : value;
+      args = raw ? argsOf(rawText) : value;
     } catch (e) {
       return toastError(e);
     }
@@ -147,7 +150,7 @@ export function ToolsPanel({ serverId, tools, focus }: { serverId: string; tools
                   run: (code) => {
                     let v: unknown;
                     try {
-                      v = JSON.parse(code);
+                      v = argsOf(code);
                     } catch {
                       return 'it is not valid JSON';
                     }
