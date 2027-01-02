@@ -193,6 +193,7 @@ tests:
 | `fill: { Label: value }` | one or more fields; an empty text clears the field |
 | `select: { Label: choice }` | a list of choices, by the text of the choice or its value |
 | `check: Label`, `uncheck: Label` | a tick box or a switch |
+| `upload: { Attachment: files/report.pdf }` | give a file field its file, a file of the workspace (a list for several). The field is named by its label, also when the page hides it behind a button of its own |
 | `press: Enter` | a key, also `Escape`, `ArrowDown`, `Control+A` |
 | `waitFor: text`, `waitForGone: text`, `waitForUrl: /done` | until something is there, is gone, or the address holds a text |
 | `back`, `reload` | |
@@ -212,7 +213,9 @@ In the terminal:
 testpion flow record-browser https://shop.example.com/login --name Sign-in -w my-workspace
 ```
 
-Not recorded: what happens inside frames, choosing a file, a tab you open yourself (a tab the page opens is followed), and reloading. Other values you type, such as an email address, are written as they are: replace them with `{{variables}}` before you share the file.
+- **A file you choose** becomes an `upload` action that takes `files/<name>` from the workspace: a page never learns where a file came from, so put a copy there.
+
+Not recorded: what happens inside frames, a tab you open yourself (a tab the page opens is followed), and reloading. Other values you type, such as an email address, are written as they are: replace them with `{{variables}}` before you share the file.
 
 | Key | |
 |---|---|

@@ -22,14 +22,17 @@
  */
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { existsSync, realpathSync, statSync } from 'node:fs';
+import { isAbsolute, resolve } from 'node:path';
 import { ApsError } from '../errors.js';
 import type { TestBase } from '../model/types.js';
 import { getNetworkPolicy } from '../net/policy.js';
 import type { Sampler } from '../runner/samplers.js';
 import { BrowserHost, type Browser, type Closable } from './browser-host.js';
+import { isInside } from '../storage/fsutil.js';
 import { PAGE_SCRIPT } from './browser-page-script.js';
 
-const ACTIONS = ['goto', 'click', 'fill', 'select', 'check', 'uncheck', 'press', 'hover', 'waitFor', 'waitForGone', 'waitForUrl', 'back', 'reload'] as const;
+const ACTIONS = ['goto', 'click', 'fill', 'select', 'check', 'uncheck', 'upload', 'press', 'hover', 'waitFor', 'waitForGone', 'waitForUrl', 'back', 'reload'] as const;
 type ActionName = (typeof ACTIONS)[number];
 type Action = { name: ActionName; value: string | Record<string, string> };
 interface Read {
@@ -263,6 +266,15 @@ export class Page implements Closable {
     await this.send('Input.dispatchKeyEvent', { type: k.text ? 'keyDown' : 'rawKeyDown', ...same, ...(k.text ? { text: k.text } : {}) });
     await this.send('Input.dispatchKeyEvent', { type: 'keyUp', ...same });
   }
+  /** Give a file field its files, as choosing them in the window would. A text: why it cannot be done yet. */
+  async upload(field: string, files: string[]): Promise<string | undefined> {
+    await this.ask('page'); // (the script is in the page)
+    if (this.world === undefined) return 'the page is being loaded';
+    const r = (await this.send('Runtime.evaluate', { expression: `tp.fileField(${JSON.stringify(field)})`, contextId: this.world })) as { result: { objectId?: string; value?: string } };
+    if (!r.result.objectId) return r.result.value ?? 'nothing on the page matches';
+    await this.send('DOM.setFileInputFiles', { files, objectId: r.result.objectId });
+  }
+
   async picture(): Promise<Buffer> {
     const { data } = (await this.send('Page.captureScreenshot', { format: 'png' })) as { data: string };
     return Buffer.from(data, 'base64');
@@ -299,6 +311,13 @@ function readAction(raw: unknown, where: string): Action {
     if (bad) throw problem(`${name}: the value of "${bad[0]}" is a text`, where);
     return { name, value: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, x === null ? '' : String(x)])) };
   }
+  if (name === 'upload') {
+    const files = (x: unknown) => (Array.isArray(x) ? x : [x]);
+    if (!isMap(v) || !Object.keys(v).length || Object.values(v).some((x) => !files(x).length || !files(x).every(isText)))
+      throw problem('upload: is a map of file fields and files of the workspace: upload: { Attachment: files/report.pdf }', where);
+    // (several files of one field: one a line)
+    return { name, value: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, files(x).join('\n')])) };
+  }
   if (name === 'back' || name === 'reload') return { name, value: '' };
   if (!isText(v))
     throw problem(
@@ -307,6 +326,15 @@ function readAction(raw: unknown, where: string): Action {
     );
   if (name === 'press' && !/\{\{/.test(String(v)) && !keyOf(String(v))) throw problem(`press: there is no key "${String(v)}" (Enter, Tab, Escape, ArrowDown, F5, a, Control+A …)`, where);
   return { name, value: String(v) };
+}
+
+/** The file an upload names: one of the workspace, never one outside it (a shared flow must not send files of this computer). */
+function workspaceUpload(root: string | undefined, file: string, what: string): string {
+  if (!root) throw new ApsError('ConfigurationError', `${what}: files are uploaded from a workspace, and there is none`);
+  const abs = resolve(root, file);
+  if (!existsSync(abs) || !statSync(abs).isFile()) throw new ApsError('ConfigurationError', `${what}: there is no file "${file}" in the workspace`);
+  if (isAbsolute(file) || !isInside(realpathSync(root), realpathSync(abs))) throw new ApsError('ConfigurationError', `${what}: "${file}" is not a file of the workspace`, { suggestions: ['Copy it into the workspace and name it by its path there, such as files/report.pdf.'] });
+  return abs;
 }
 
 /** What an action does, for messages and the trace; the values typed into fields are not in it. */
@@ -526,6 +554,16 @@ const sampler: Pick<Sampler, 'type' | 'summary' | 'read'> & {
             );
           }
           return;
+        case 'upload':
+          for (const [field, written] of Object.entries(a.value)) {
+            const name = `${what.split(':')[0]}: upload "${field}"`;
+            const files = scope.resolve(written).split('\n').map((f) => workspaceUpload(svc.workspaceRoot, f, name));
+            await wait(name, async () => {
+              const why = await page.upload(scope.resolve(field), files);
+              return why === undefined ? { done: true } : { why };
+            }, 'field');
+          }
+          return;
         case 'press': {
           const k = keyOf(text);
           if (!k) throw new ApsError('ConfigurationError', `${what}: there is no such key`);
@@ -631,7 +669,7 @@ const sampler: Pick<Sampler, 'type' | 'summary' | 'read'> & {
     }
   },
   // looking at a page changes nothing; what a click does nobody can know
-  production: (test) => ({ action: `browser step "${test.name}"`, changesData: !!test.do?.some((a) => ['click', 'press', 'check', 'uncheck', 'select', 'fill'].includes(a.name)) }),
+  production: (test) => ({ action: `browser step "${test.name}"`, changesData: !!test.do?.some((a) => ['click', 'press', 'check', 'uncheck', 'select', 'fill', 'upload'].includes(a.name)) }),
   targets: (test, resolve) =>
     [test.url, ...(test.do ?? []).filter((a) => a.name === 'goto').map((a) => a.value as string)]
       .filter((u): u is string => !!u)

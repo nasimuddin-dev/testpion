@@ -12,7 +12,7 @@ import { RECORD_BINDING, RECORD_SCRIPT } from './browser-record-script.js';
 
 /** One thing the page's listener said. */
 export interface BrowserEvent {
-  a: 'fill' | 'select' | 'check' | 'uncheck' | 'click' | 'press' | 'expect' | 'goto' | 'back' | 'note';
+  a: 'fill' | 'select' | 'check' | 'uncheck' | 'click' | 'press' | 'expect' | 'goto' | 'back' | 'upload' | 'note';
   /** The element, as a step names it. */
   field?: string;
   value?: string;
@@ -111,7 +111,12 @@ export class BrowserActions {
       }
       fill = undefined;
       if (e.a === 'back') out.push('back');
-      else if (e.a === 'select') out.push({ select: { [e.field!]: e.value ?? '' } });
+      else if (e.a === 'upload') {
+        // (a page never learns where a file came from: the step takes it from files/ of the workspace)
+        const files = e.value!.split('\n').map((f) => `files/${red(f)}`);
+        this.note(`Put ${files.join(', ')} into the workspace before you run the flow, or change the path.`);
+        out.push({ upload: { [e.field!]: files.length === 1 ? files[0] : files } });
+      } else if (e.a === 'select') out.push({ select: { [e.field!]: e.value ?? '' } });
       else if (e.a === 'expect') out.push({ waitFor: red(e.value!) });
       else if (e.a === 'goto') out.push({ goto: this.masked(e.value!, redactor.redactUrl(e.value!)) });
       else if (e.a === 'press') out.push({ press: e.value });

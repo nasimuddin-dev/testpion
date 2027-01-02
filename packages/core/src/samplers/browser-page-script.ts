@@ -95,6 +95,15 @@ export const PAGE_SCRIPT = String.raw`(() => {
       el.dispatchEvent(new Event('change', { bubbles: true }));
       return {};
     },
+    /** The file field a step names: itself, the one its label is for, or the one inside what is named. */
+    fileField(q) {
+      let e = find(q, 'field');
+      if (!e) return 'nothing on the page matches';
+      const file = (x) => x && x.matches && x.matches('input[type=file]');
+      if (!file(e)) e = file(e.control) ? e.control : e.querySelector('input[type=file]') || e;
+      if (!file(e)) return 'it is no file field (<input type=file>)';
+      return e.disabled ? 'it is disabled' : e;
+    },
     has(q) { const e = find(q, 'any'); return !!e && shown(e); },
     /** What a step would call this element, checked with the search the step does: its label or text, else a selector. */
     describe(e, kind) {

@@ -43,7 +43,7 @@ export const RECORD_SCRIPT = `(() => {
     if (!e) return;
     if (e.tagName === 'SELECT') send({ a: 'select', field: nameOf(e), value: ((e.options[e.selectedIndex] || {}).text || e.value).trim() });
     else if (box(e)) send({ a: e.checked ? 'check' : 'uncheck', field: nameOf(e) });
-    else if (e.matches('input[type=file]')) send({ a: 'note', value: 'Choosing a file is not recorded: a browser step cannot upload one.' });
+    else if (e.matches('input[type=file]') && e.files.length) send({ a: 'upload', field: nameOf(e), value: [...e.files].slice(0, 20).map((f) => f.name).join('\n') });
   });
   on('click', (ev, e) => {
     if (!e) return;
@@ -51,6 +51,8 @@ export const RECORD_SCRIPT = `(() => {
     if (ev.detail === 0 && e !== active()) return;
     let hit = e;
     for (const p of ev.composedPath()) if (p.nodeType === 1 && p.matches(CLICKABLE)) { hit = p; break; }
+    const file = (x) => !!x && x.matches('input[type=file]');
+    if (file(hit) || file(hit.control)) return; // opening the file chooser: the files chosen are the action
     if (box(hit) || hit.tagName === 'SELECT' || hit.tagName === 'OPTION' || hit.tagName === 'BODY' || hit.tagName === 'HTML' || typed(hit)) return;
     if (hit.tagName === 'LABEL' && hit.control && (box(hit.control) || typed(hit.control) || hit.control.tagName === 'SELECT')) return;
     if (selected() && !hit.matches('button, a[href], [role=button]')) return; // text was being selected

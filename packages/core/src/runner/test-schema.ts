@@ -365,7 +365,7 @@ const BY_TYPE: Record<string, TestKeyDoc[]> = {
   ],
   browser: [
     { key: 'url', description: 'The page to open first (http or https).', shape: 'text' },
-    { key: 'do', description: 'What to do on it, in order, one action in each entry: goto, click, fill: { Label: value }, select: { Label: choice }, check, uncheck, press, hover, waitFor, waitForGone, waitForUrl, back, reload. A field is named by its label, a button by its text; #id, .class and css=… are CSS selectors.', shape: 'list' },
+    { key: 'do', description: 'What to do on it, in order, one action in each entry: goto, click, fill: { Label: value }, select: { Label: choice }, check, uncheck, upload: { Label: file of the workspace }, press, hover, waitFor, waitForGone, waitForUrl, back, reload. A field is named by its label, a button by its text; #id, .class and css=… are CSS selectors.', shape: 'list' },
     { key: 'read', description: 'What to read at the end: { name: element } or { name: { from, what: text | all | count, attribute } }. The checks see { url, title, text, read, errors, dialogs }.', shape: 'map' },
     { key: 'session', description: 'Steps with the same name go on in one window, signed in as before. Without it each step has a new private one.', shape: 'text' },
     { key: 'viewport', description: 'The size of the window: 1280x800 (default).', shape: 'text' },
